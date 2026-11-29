@@ -13,8 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
-
 	"iot-platform/internal/auth"
 	"iot-platform/internal/logctx"
 	"iot-platform/internal/metrics"
@@ -22,10 +20,10 @@ import (
 
 type endpointHandler func(http.ResponseWriter, *http.Request)
 
-// endpoint adapts the established net/http business handlers to Gin while
+// endpoint adapts the established net/http business handlers to the router while
 // preserving Request.PathValue for code that reads named route parameters.
-func (s *Server) endpoint(handler endpointHandler, pathParams ...string) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func (s *Server) endpoint(handler endpointHandler, pathParams ...string) routerHandler {
+	return func(c *routerContext) {
 		for _, name := range pathParams {
 			c.Request.SetPathValue(name, c.Param(name))
 		}
@@ -33,8 +31,8 @@ func (s *Server) endpoint(handler endpointHandler, pathParams ...string) gin.Han
 	}
 }
 
-func (s *Server) authorize(role string) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func (s *Server) authorize(role string) routerHandler {
+	return func(c *routerContext) {
 		token := auth.Bearer(c.GetHeader("Authorization"))
 		claimsValue, err := s.auth.Parse(token)
 		if err != nil {
@@ -91,12 +89,12 @@ func (s *Server) authorize(role string) gin.HandlerFunc {
 	}
 }
 
-func (s *Server) authorizeHarness() gin.HandlerFunc {
+func (s *Server) authorizeHarness() routerHandler {
 	allowedScopes := make(map[string]struct{})
 	for _, scope := range auth.HarnessReadScopes() {
 		allowedScopes[scope] = struct{}{}
 	}
-	return func(c *gin.Context) {
+	return func(c *routerContext) {
 		token := auth.Bearer(c.GetHeader("Authorization"))
 		claimsValue, err := s.harnessAuth.Parse(token)
 		if err != nil {
@@ -147,8 +145,8 @@ func (s *Server) authorizeHarness() gin.HandlerFunc {
 	}
 }
 
-func (s *Server) security() gin.HandlerFunc {
-	return func(c *gin.Context) {
+func (s *Server) security() routerHandler {
+	return func(c *routerContext) {
 		c.Header("X-Content-Type-Options", "nosniff")
 		c.Header("X-Frame-Options", "DENY")
 		c.Header("Referrer-Policy", "no-referrer")
@@ -157,12 +155,12 @@ func (s *Server) security() gin.HandlerFunc {
 	}
 }
 
-func (s *Server) cors() gin.HandlerFunc {
+func (s *Server) cors() routerHandler {
 	allowedOrigins := make(map[string]struct{}, len(s.cfg.CORSAllowedOrigins))
 	for _, origin := range s.cfg.CORSAllowedOrigins {
 		allowedOrigins[strings.TrimRight(origin, "/")] = struct{}{}
 	}
-	return func(c *gin.Context) {
+	return func(c *routerContext) {
 		origin := strings.TrimRight(c.GetHeader("Origin"), "/")
 		if origin != "" {
 			if _, allowed := allowedOrigins[origin]; allowed {
@@ -200,8 +198,8 @@ var validRequestID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
 
 // requestID keeps a caller's or proxy's X-Request-ID, or assigns one, and
 // echoes it so logs, error references and the client name the same request.
-func requestID() gin.HandlerFunc {
-	return func(c *gin.Context) {
+func requestID() routerHandler {
+	return func(c *routerContext) {
 		id := c.GetHeader("X-Request-ID")
 		if !validRequestID.MatchString(id) {
 			id = randomHex(8)
@@ -214,8 +212,8 @@ func requestID() gin.HandlerFunc {
 
 func requestIDFrom(ctx context.Context) string { return logctx.RequestID(ctx) }
 
-func (s *Server) accessLog() gin.HandlerFunc {
-	return func(c *gin.Context) {
+func (s *Server) accessLog() routerHandler {
+	return func(c *routerContext) {
 		start := time.Now()
 		c.Next()
 		status, duration := c.Writer.Status(), time.Since(start)
@@ -243,8 +241,8 @@ func (s *Server) accessLog() gin.HandlerFunc {
 	}
 }
 
-func (s *Server) recovery() gin.HandlerFunc {
-	return func(c *gin.Context) {
+func (s *Server) recovery() routerHandler {
+	return func(c *routerContext) {
 		defer func() {
 			recovered := recover()
 			if recovered == nil {
@@ -262,7 +260,7 @@ func (s *Server) recovery() gin.HandlerFunc {
 			if s.log != nil {
 				s.log.Error("http panic recovered", "reference", reference, "method", c.Request.Method, "path", c.Request.URL.Path, "error", fmt.Sprint(recovered), "stack", string(debug.Stack()))
 			}
-			c.JSON(http.StatusInternalServerError, gin.H{"type": "about:blank", "title": http.StatusText(http.StatusInternalServerError), "status": http.StatusInternalServerError, "detail": "服务内部错误（编号 " + reference + "）", "traceId": reference})
+			c.JSON(http.StatusInternalServerError, routerMap{"type": "about:blank", "title": http.StatusText(http.StatusInternalServerError), "status": http.StatusInternalServerError, "detail": "服务内部错误（编号 " + reference + "）", "traceId": reference})
 			c.Abort()
 		}()
 		c.Next()

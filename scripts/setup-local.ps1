@@ -2,10 +2,16 @@
 param(
     [string]$EnvFile = '.env.local',
     [switch]$SkipCodeDeps,
+    [switch]$Minimal,
     [switch]$IncludeBackup,
     [switch]$IncludeOps,
     [ValidateSet('keep', 'on', 'off')][string]$Video = 'keep',
     [ValidateSet('keep', 'on', 'off')][string]$Capacity = 'keep',
+    [ValidateSet('keep', 'on', 'off')][string]$ClickHouse = 'keep',
+    [ValidateSet('keep', 'on', 'off')][string]$Kafka = 'keep',
+    [ValidateSet('keep', 'on', 'off')][string]$Rustfs = 'keep',
+    [ValidateSet('keep', 'on', 'off')][string]$Redis = 'keep',
+    [ValidateSet('keep', 'on', 'off')][string]$Reranker = 'keep',
     [string]$RtcIp = '',
     [string]$RtcPort = '',
     [string]$AllowedCidrs = '',
@@ -15,6 +21,14 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Minimal) {
+    if ($Video -eq 'keep') { $Video = 'off' }
+    if ($ClickHouse -eq 'keep') { $ClickHouse = 'off' }
+    if ($Kafka -eq 'keep') { $Kafka = 'off' }
+    if ($Rustfs -eq 'keep') { $Rustfs = 'off' }
+    if ($Redis -eq 'keep') { $Redis = 'off' }
+    if ($Reranker -eq 'keep') { $Reranker = 'off' }
+}
 if (($RtcIp -or $RtcPort -or $AllowedCidrs -or $Transcode -or $NoTranscode) -and $Video -eq 'off') { throw '媒体选项不能与 -Video off 同时使用。' }
 if ($Transcode -and $NoTranscode) { throw '-Transcode 与 -NoTranscode 不能同时使用。' }
 . (Join-Path $PSScriptRoot 'lib/deployment.ps1')
@@ -32,8 +46,6 @@ function Set-LocalEnvValue {
     if ([regex]::IsMatch($content, $pattern)) {
         if (-not $Replace) {
             if (-not $FillEmpty) { return }
-            # Inspect the file itself: a process environment override must not
-            # cause us to replace a non-empty credential saved in the file.
             $currentValue = ''
             foreach ($entry in [regex]::Matches($content, $pattern)) {
                 $candidate = $entry.Groups[1].Value.Trim()
@@ -66,8 +78,13 @@ Ensure-DeploymentEnv -Path $EnvFile
 Ensure-EmqxAdminEnv -Path $EnvFile -DefaultUrl 'http://127.0.0.1:18083'
 Ensure-MetricsToken -Path $EnvFile
 Ensure-ServiceTokens -Path $EnvFile
-# Live video is deployed by default; an earlier -Video off is kept.
 if ($Video -eq 'keep') { $Video = if ((Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_VIDEO_MODULE') -eq 'off') { 'off' } else { 'on' } }
+if ($ClickHouse -eq 'keep') { $ClickHouse = if ((Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_CLICKHOUSE_MODULE') -eq 'off') { 'off' } else { 'on' } }
+if ($Kafka -eq 'keep') { $Kafka = if ((Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_KAFKA_MODULE') -eq 'off') { 'off' } else { 'on' } }
+if ($Rustfs -eq 'keep') { $Rustfs = if ((Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_RUSTFS_MODULE') -eq 'off') { 'off' } else { 'on' } }
+if ($Redis -eq 'keep') { $Redis = if ((Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_REDIS_MODULE') -eq 'on') { 'on' } else { 'off' } }
+if ($Reranker -eq 'keep') { $Reranker = if ((Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_RERANKER_MODULE') -eq 'on') { 'on' } else { 'off' } }
+
 $postgresPassword = [Uri]::EscapeDataString((Get-DeploymentEnvValue -Path $EnvFile -Key 'POSTGRES_PASSWORD'))
 $clickhousePassword = [Uri]::EscapeDataString((Get-DeploymentEnvValue -Path $EnvFile -Key 'CLICKHOUSE_PASSWORD'))
 $defaults = [ordered]@{
@@ -75,7 +92,7 @@ $defaults = [ordered]@{
     IOT_DEV_MODE = 'false'
     IOT_DATA_DIR = './data'
     IOT_POSTGRES_DSN = "postgres://iot:${postgresPassword}@127.0.0.1:15432/iot?sslmode=disable"
-    IOT_REDIS_ADDR = '127.0.0.1:16379'
+    IOT_REDIS_ADDR = ''
     IOT_REDIS_PASSWORD = (Get-DeploymentEnvValue -Path $EnvFile -Key 'REDIS_PASSWORD')
     IOT_CLICKHOUSE_URL = "http://iot:${clickhousePassword}@127.0.0.1:18123?database=iot"
     IOT_MINIO_ENDPOINT = '127.0.0.1:19000'
@@ -100,9 +117,11 @@ $defaults = [ordered]@{
     IOT_AI_MODEL = $DeepSeekModel
     IOT_BACKUP_URL = 'http://127.0.0.1:8092'
     IOT_BACKUP_HTTP_ADDR = ':8092'
+    IOT_BACKUP_OBJECTS_DIR = './data/objects'
     IOT_BACKUP_HARNESS_SNAPSHOT_URLS = 'http://127.0.0.1:8091/v1/backup/snapshot'
     IOT_BACKUP_RESTORE_HARNESS_DIR = './data/backups/restored-harness'
-    IOT_BACKUP_RESTORE_MINIO_ENDPOINT = '127.0.0.1:19001'
+    IOT_BACKUP_RESTORE_OBJECTS_DIR = './data/backups/restored-objects'
+    IOT_BACKUP_RESTORE_MINIO_ENDPOINT = ''
     IOT_BACKUP_RESTORE_MINIO_ACCESS_KEY = (Get-DeploymentEnvValue -Path $EnvFile -Key 'MINIO_DR_ROOT_USER')
     IOT_BACKUP_RESTORE_MINIO_SECRET_KEY = (Get-DeploymentEnvValue -Path $EnvFile -Key 'MINIO_DR_ROOT_PASSWORD')
     IOT_AI_HARNESS_URL = 'http://127.0.0.1:8091'
@@ -117,28 +136,66 @@ $brokerRequiredDefaults = @(
     'IOT_MQTT_TOOL_USERNAME', 'IOT_MQTT_TOOL_PASSWORD'
 )
 foreach ($key in $defaults.Keys) {
-    Set-LocalEnvValue -Key $key -Value $defaults[$key] -Replace:$newEnv -FillEmpty:($brokerRequiredDefaults -contains $key)
+    $fill = ($Kafka -ne 'off') -and ($brokerRequiredDefaults -contains $key)
+    Set-LocalEnvValue -Key $key -Value $defaults[$key] -Replace:$newEnv -FillEmpty:$fill
 }
-# The source-debugged API and backup worker run on the same host. Keep the
-# worker endpoint local even when middleware containers are remote.
+
+$localProfiles = New-Object 'System.Collections.Generic.List[string]'
+Set-LocalEnvValue 'IOT_CLICKHOUSE_MODULE' $ClickHouse -Replace
+if ($ClickHouse -eq 'on') {
+    [void]$localProfiles.Add('clickhouse')
+    if (-not (Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_CLICKHOUSE_URL')) { Set-LocalEnvValue 'IOT_CLICKHOUSE_URL' "http://iot:${clickhousePassword}@127.0.0.1:18123?database=iot" -Replace }
+} else {
+    Set-LocalEnvValue 'IOT_CLICKHOUSE_URL' '' -Replace
+}
+Set-LocalEnvValue 'IOT_KAFKA_MODULE' $Kafka -Replace
+if ($Kafka -eq 'on') {
+    [void]$localProfiles.Add('kafka')
+    if (-not (Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_KAFKA_BROKERS')) { Set-LocalEnvValue 'IOT_KAFKA_BROKERS' '127.0.0.1:19092' -Replace }
+    if (-not (Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_KAFKA_ADMIN_URL')) { Set-LocalEnvValue 'IOT_KAFKA_ADMIN_URL' 'http://127.0.0.1:19644' -Replace }
+} else {
+    Set-LocalEnvValue 'IOT_KAFKA_BROKERS' '' -Replace
+    Set-LocalEnvValue 'IOT_KAFKA_ADMIN_URL' '' -Replace
+}
+Set-LocalEnvValue 'IOT_RUSTFS_MODULE' $Rustfs -Replace
+if ($Rustfs -eq 'on') {
+    [void]$localProfiles.Add('rustfs')
+    if (-not (Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_MINIO_ENDPOINT')) { Set-LocalEnvValue 'IOT_MINIO_ENDPOINT' '127.0.0.1:19000' -Replace }
+} else {
+    Set-LocalEnvValue 'IOT_MINIO_ENDPOINT' '' -Replace
+}
+Set-LocalEnvValue 'IOT_REDIS_MODULE' $Redis -Replace
+if ($Redis -eq 'on') {
+    [void]$localProfiles.Add('redis')
+    if (-not (Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_REDIS_ADDR')) { Set-LocalEnvValue 'IOT_REDIS_ADDR' '127.0.0.1:16379' -Replace }
+} else {
+    Set-LocalEnvValue 'IOT_REDIS_ADDR' '' -Replace
+}
+Set-LocalEnvValue 'IOT_RERANKER_MODULE' $Reranker -Replace
+$rerankUrl = ''
+if ($Reranker -eq 'on') {
+    [void]$localProfiles.Add('reranker')
+    $rerankUrl = 'http://127.0.0.1:18094'
+}
+if ($Video -eq 'on') { [void]$localProfiles.Add('video') }
+Set-LocalEnvValue 'COMPOSE_PROFILES' ($localProfiles -join ',') -Replace
+
 Set-LocalEnvValue -Key 'IOT_BACKUP_URL' -Value 'http://127.0.0.1:8092' -Replace
 Set-LocalEnvValue -Key 'IOT_BACKUP_HARNESS_SNAPSHOT_URLS' -Value 'http://127.0.0.1:8091/v1/backup/snapshot' -Replace
 Set-LocalEnvValue -Key 'IOT_BACKUP_HTTP_ADDR' -Value ':8092'
 Set-LocalEnvValue 'IOT_LOCAL_BACKUP_METRICS_TARGET' $(if ($IncludeBackup) { 'backup-service:8090' } else { 'host.docker.internal:8092' }) -Replace
 Set-DeepSeekDeploymentEnv -Path $EnvFile -Model $DeepSeekModel
-# The source API reaches the bundled vector / rerank services on the published ports.
-Set-EmbeddingDeploymentEnv -Path $EnvFile -EmbeddingUrl 'http://127.0.0.1:18093/v1' -RerankUrl 'http://127.0.0.1:18094' -ExtraHosts '127.0.0.1'
+Set-EmbeddingDeploymentEnv -Path $EnvFile -EmbeddingUrl 'http://127.0.0.1:18093/v1' -RerankUrl $rerankUrl -ExtraHosts '127.0.0.1'
+Set-RerankerModule -Path $EnvFile -State $Reranker -DefaultUrl $rerankUrl
+Set-LocalEnvValue 'COMPOSE_PROFILES' ($localProfiles -join ',') -Replace
 
-# The controller follows the source API lifecycle, using its local addresses.
 if ($Capacity -eq 'keep') { $Capacity = if ((Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_CAPACITY_MODULE') -eq 'off') { 'off' } else { 'on' } }
 Set-LocalEnvValue 'IOT_OPS_CAPACITY_LOCAL' 'true' -Replace
 Set-LocalEnvValue 'IOT_CAPACITY_MODULE' $Capacity -Replace
 
-# AI 工作流服务（Harness）为必装组件：告警研判、巡检、报告、协议助手和规则草稿都通过它运行。
 Ensure-HarnessSource -ProjectRoot $projectRoot
 if ([string]::IsNullOrWhiteSpace((Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_AI_HARNESS_URL'))) { Set-LocalEnvValue 'IOT_AI_HARNESS_URL' 'http://127.0.0.1:8091' -Replace }
 Set-LocalEnvValue 'IOT_AI_HARNESS_MCP_URL' 'http://host.docker.internal:8081/mcp/harness' -Replace
-# 运维中心依赖可选；规则与通知配置通过绑定挂载与容器共享。
 if ($IncludeOps) {
     Set-LocalEnvValue 'IOT_OPS_PROMETHEUS_URL' 'http://127.0.0.1:19090' -Replace
     Set-LocalEnvValue 'IOT_OPS_LOKI_URL' 'http://127.0.0.1:13100' -Replace
@@ -179,6 +236,11 @@ try {
         } finally { Pop-Location }
     }
     $compose = @('compose', '--project-name', 'iot-platform-local', '--env-file', $EnvFile, '-f', 'compose.local.yaml')
+    if ($IncludeBackup -or $IncludeOps) {
+        foreach ($p in $localProfiles) {
+            if ($p) { $compose += @('--profile', $p) }
+        }
+    }
     if ($IncludeBackup) { $compose += @('--profile', 'backup') }
     if ($IncludeOps) { $compose += @('--profile', 'ops') }
     if ($Video -eq 'off') { & (Join-Path $PSScriptRoot 'video-module.ps1') disable -Mode local -EnvFile $EnvFile }
@@ -188,6 +250,11 @@ try {
     }
     Invoke-DockerChecked -Arguments ($compose + @('config', '--quiet'))
     Invoke-DockerChecked -Arguments ($compose + @('up', '-d', '--build', '--wait', '--wait-timeout', '900'))
+    if ($ClickHouse -eq 'off') { Invoke-DockerChecked -Arguments ($compose + @('--profile', 'clickhouse', 'rm', '-sf', 'clickhouse', 'clickhouse-tool-admin')) }
+    if ($Kafka -eq 'off') { Invoke-DockerChecked -Arguments ($compose + @('--profile', 'kafka', 'rm', '-sf', 'redpanda', 'redpanda-init')) }
+    if ($Rustfs -eq 'off') { Invoke-DockerChecked -Arguments ($compose + @('--profile', 'rustfs', 'rm', '-sf', 'rustfs')) }
+    if ($Redis -eq 'off') { Invoke-DockerChecked -Arguments ($compose + @('--profile', 'redis', 'rm', '-sf', 'redis')) }
+    if ($Reranker -eq 'off') { Invoke-DockerChecked -Arguments ($compose + @('--profile', 'reranker', 'rm', '-sf', 'reranker')) }
     if ($IncludeBackup) { Wait-DeploymentHttp -Url 'http://127.0.0.1:8092/health/ready' -TimeoutSeconds 180 }
     Wait-DeploymentHttp -Url 'http://127.0.0.1:8091/health' -TimeoutSeconds 180
     if ($IncludeOps) {
@@ -199,6 +266,7 @@ try {
     if ($Video -eq 'on') {
         & (Join-Path $PSScriptRoot 'video-module.ps1') enable -Mode local -EnvFile $EnvFile -RtcIp $RtcIp -RtcPort $RtcPort -AllowedCidrs $AllowedCidrs -Transcode:$Transcode -NoTranscode:$NoTranscode
     }
+    Set-LocalEnvValue 'COMPOSE_PROFILES' ($localProfiles -join ',') -Replace
     Add-DeploymentEnvComments -Path $EnvFile
     Write-Host "本地依赖已就绪。配置和管理员账号保存在：$EnvFile（凭据不输出）。"
     Write-Host "在仓库根目录启动后端：go run ./cmd/iot-platform --env-file `"$EnvFile`""

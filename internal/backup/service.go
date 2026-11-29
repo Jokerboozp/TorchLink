@@ -26,6 +26,9 @@ import (
 type Config struct {
 	PostgresDSN, BackupDir, BackupBucket, MinIOEndpoint, MinIOAccessKey, MinIOSecretKey string
 	ClickHouseURL, BackupTimezone                                                       string
+	// ObjectsDir is the platform's local archive root (data/objects) when MinIO
+	// is disabled, mounted read-only so FULL backups can read knowledge originals.
+	ObjectsDir string
 	// RestoreTargetDSN is a separate PostgreSQL database for restore checks.
 	RestoreTargetDSN string
 	MinIOUseTLS      bool
@@ -35,8 +38,8 @@ type Config struct {
 	HarnessSnapshotURLs []string
 	HarnessToken        string
 	// Restores use independent storage and never overwrite the running service.
-	RestoreHarnessDir, RestoreMinIOEndpoint, RestoreMinIOAccessKey, RestoreMinIOSecretKey string
-	RestoreMinIOUseTLS                                                                    bool
+	RestoreHarnessDir, RestoreObjectsDir, RestoreMinIOEndpoint, RestoreMinIOAccessKey, RestoreMinIOSecretKey string
+	RestoreMinIOUseTLS                                                                                       bool
 	// RestoreDatabaseDSN is a dedicated, disposable database that DATABASE
 	// backups are restored into for drills; its public schema is replaced.
 	RestoreDatabaseDSN string
@@ -79,33 +82,21 @@ type rawLogStats struct {
 }
 
 type Service struct {
-	cfg       Config
-	pool      *pgxpool.Pool
-	store     *minio.Client
-	offsite   *minio.Client
-	mu        sync.Mutex
-	success   atomic.Uint64
-	failed    atomic.Uint64
-	lastOK    atomic.Int64
-	lastError atomic.Value
+	cfg            Config
+	pool           *pgxpool.Pool
+	store          objectStore
+	knowledgeStore objectStore
+	offsite        *minio.Client
+	mu             sync.Mutex
+	success        atomic.Uint64
+	failed         atomic.Uint64
+	lastOK         atomic.Int64
+	lastError      atomic.Value
 }
 
 func New(ctx context.Context, cfg Config) (*Service, error) {
-	if cfg.PostgresDSN == "" || cfg.MinIOEndpoint == "" {
-		return nil, fmt.Errorf("postgres and minio configuration are required")
-	}
-	pool, err := pgxpool.New(ctx, cfg.PostgresDSN)
-	if err != nil {
-		return nil, errors.New("postgres configuration is invalid")
-	}
-	if err = pool.Ping(ctx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("postgres: %w", err)
-	}
-	store, err := minio.New(cfg.MinIOEndpoint, &minio.Options{Creds: credentials.NewStaticV4(cfg.MinIOAccessKey, cfg.MinIOSecretKey, ""), Secure: cfg.MinIOUseTLS})
-	if err != nil {
-		pool.Close()
-		return nil, err
+	if strings.TrimSpace(cfg.PostgresDSN) == "" {
+		return nil, fmt.Errorf("postgres configuration is required")
 	}
 	if cfg.BackupDir == "" {
 		cfg.BackupDir = "./data/backups"
@@ -116,7 +107,43 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 	if cfg.BackupTimezone == "" {
 		cfg.BackupTimezone = "Asia/Shanghai"
 	}
-	service := &Service{cfg: cfg, pool: pool, store: store}
+	pool, err := pgxpool.New(ctx, cfg.PostgresDSN)
+	if err != nil {
+		return nil, errors.New("postgres configuration is invalid")
+	}
+	if err = pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("postgres: %w", err)
+	}
+	var (
+		store          objectStore
+		knowledgeStore objectStore
+	)
+	if strings.TrimSpace(cfg.MinIOEndpoint) != "" {
+		mStore, mErr := newMinioObjectStore(cfg.MinIOEndpoint, cfg.MinIOAccessKey, cfg.MinIOSecretKey, cfg.MinIOUseTLS)
+		if mErr != nil {
+			pool.Close()
+			return nil, mErr
+		}
+		store = mStore
+		knowledgeStore = mStore
+	} else {
+		lStore, lErr := newLocalObjectStore(filepath.Join(cfg.BackupDir, "store"))
+		if lErr != nil {
+			pool.Close()
+			return nil, fmt.Errorf("local backup store: %w", lErr)
+		}
+		store = lStore
+		if strings.TrimSpace(cfg.ObjectsDir) != "" {
+			kStore, kErr := newReadOnlyLocalObjectStore(cfg.ObjectsDir)
+			if kErr != nil {
+				pool.Close()
+				return nil, fmt.Errorf("local knowledge objects: %w", kErr)
+			}
+			knowledgeStore = kStore
+		}
+	}
+	service := &Service{cfg: cfg, pool: pool, store: store, knowledgeStore: knowledgeStore}
 	if cfg.OffsiteEndpoint != "" {
 		if cfg.OffsiteBucket == "" {
 			cfg.OffsiteBucket = "iot-backups"
@@ -137,8 +164,8 @@ func (s *Service) Ready(ctx context.Context) error {
 	if _, err := s.pool.Exec(ctx, "SELECT 1 FROM backup_task LIMIT 0"); err != nil {
 		return fmt.Errorf("postgres: %w", err)
 	}
-	if _, err := s.store.ListBuckets(ctx); err != nil {
-		return fmt.Errorf("minio: %w", err)
+	if err := s.store.Ready(ctx); err != nil {
+		return fmt.Errorf("backup store: %w", err)
 	}
 	return nil
 }
@@ -367,7 +394,7 @@ func (s *Service) Verify(ctx context.Context, backupID string) (map[string]any, 
 	drillID := "drill_" + time.Now().UTC().Format("20060102T150405.000Z")
 	_, _ = s.pool.Exec(ctx, `INSERT INTO backup_task(id,backup_type,status,started_at) VALUES($1,'RESTORE_DRILL','RUNNING',now())`, drillID)
 	key := "backup/" + backupID + "/manifest.json"
-	object, err := s.store.GetObject(ctx, s.cfg.BackupBucket, key, minio.GetObjectOptions{})
+	object, err := s.store.GetObject(ctx, s.cfg.BackupBucket, key)
 	if err != nil {
 		return nil, err
 	}
@@ -381,7 +408,7 @@ func (s *Service) Verify(ctx context.Context, backupID string) (map[string]any, 
 		if artifact.Filename == "manifest.json" {
 			continue
 		}
-		obj, getErr := s.store.GetObject(ctx, s.cfg.BackupBucket, artifact.ObjectKey, minio.GetObjectOptions{})
+		obj, getErr := s.store.GetObject(ctx, s.cfg.BackupBucket, artifact.ObjectKey)
 		if getErr != nil {
 			err = getErr
 			break
@@ -420,11 +447,11 @@ func (s *Service) uploadAndVerify(ctx context.Context, id, path string) (Artifac
 	}
 	filename := filepath.Base(path)
 	key := "backup/" + id + "/" + filename
-	_, err = s.store.FPutObject(ctx, s.cfg.BackupBucket, key, path, minio.PutObjectOptions{ContentType: "application/octet-stream", UserMetadata: map[string]string{"sha256": checksum}})
+	err = s.store.PutFile(ctx, s.cfg.BackupBucket, key, path, "application/octet-stream", checksum)
 	if err != nil {
 		return Artifact{}, err
 	}
-	obj, err := s.store.GetObject(ctx, s.cfg.BackupBucket, key, minio.GetObjectOptions{})
+	obj, err := s.store.GetObject(ctx, s.cfg.BackupBucket, key)
 	if err != nil {
 		return Artifact{}, err
 	}

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/minio/minio-go/v7"
 )
 
 // Task is the durable history entry written by the backup worker.
@@ -104,12 +103,12 @@ func (s *Service) GetTask(ctx context.Context, id string) (Task, error) {
 		FROM backup_task WHERE id = $1`, id), true)
 }
 
-// ReadManifest reads the manifest object that the worker uploaded to MinIO.
+// ReadManifest reads the manifest object that the worker uploaded to the backup store.
 func (s *Service) ReadManifest(ctx context.Context, id string) (Manifest, error) {
 	if err := validateSegment(id, "backup id"); err != nil {
 		return Manifest{}, err
 	}
-	object, err := s.store.GetObject(ctx, s.cfg.BackupBucket, manifestKey(id), minio.GetObjectOptions{})
+	object, err := s.store.GetObject(ctx, s.cfg.BackupBucket, manifestKey(id))
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -141,7 +140,7 @@ func (s *Service) ListArtifacts(ctx context.Context, id string) (Manifest, error
 			return manifest, nil
 		}
 	}
-	manifestInfo, err := s.store.StatObject(ctx, s.cfg.BackupBucket, manifestKey(id), minio.StatObjectOptions{})
+	manifestInfo, err := s.store.StatObject(ctx, s.cfg.BackupBucket, manifestKey(id))
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -213,7 +212,7 @@ func (s *Service) OpenArtifact(ctx context.Context, id, filename string) (io.Rea
 	if objectName != selected.Filename || filepath.Base(objectName) != objectName || strings.ContainsAny(objectName, `/\\`) {
 		return nil, Artifact{}, fmt.Errorf("artifact object key is invalid")
 	}
-	object, err := s.store.GetObject(ctx, s.cfg.BackupBucket, selected.ObjectKey, minio.GetObjectOptions{})
+	object, err := s.store.GetObject(ctx, s.cfg.BackupBucket, selected.ObjectKey)
 	if err != nil {
 		return nil, Artifact{}, err
 	}

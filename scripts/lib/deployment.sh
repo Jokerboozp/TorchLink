@@ -223,7 +223,7 @@ ensure_service_tokens() {
 # cloud API; that default is replaced, an operator-chosen API is kept.
 # Arguments: env file, embedding URL, rerank URL, extra local hosts (optional).
 configure_embedding_env() {
-  local env_path="$1" embedding_url="${2:-http://embedding:8080/v1}" rerank_url="${3:-http://reranker:8080}" extra_hosts="${4:-}" url model hosts
+  local env_path="$1" embedding_url="${2:-http://embedding:8080/v1}" rerank_url="${3:-}" extra_hosts="${4:-}" url model hosts
   url="$(get_deployment_env_value "$env_path" IOT_EMBEDDING_URL)"
   model="$(get_deployment_env_value "$env_path" IOT_EMBEDDING_MODEL)"
   case "$url" in
@@ -235,7 +235,6 @@ configure_embedding_env() {
   [ -n "$(get_deployment_env_value "$env_path" IOT_EMBEDDING_DIMENSIONS)" ] || set_deployment_env_value "$env_path" IOT_EMBEDDING_DIMENSIONS 1024
   [ -n "$(get_deployment_env_value "$env_path" IOT_EMBEDDING_BATCH_SIZE)" ] || set_deployment_env_value "$env_path" IOT_EMBEDDING_BATCH_SIZE 10
   has_deployment_env_key "$env_path" IOT_EMBEDDING_API_KEY || set_deployment_env_value "$env_path" IOT_EMBEDDING_API_KEY ''
-  # An explicitly empty IOT_RERANK_URL turns reranking off and is kept.
   if ! has_deployment_env_key "$env_path" IOT_RERANK_URL || [[ "$(get_deployment_env_value "$env_path" IOT_RERANK_URL)" == http://*:18094 ]]; then
     set_deployment_env_value "$env_path" IOT_RERANK_URL "$rerank_url"
   fi
@@ -344,6 +343,78 @@ apply_clickhouse_module() {
     if [ "$previous" != off ]; then
       echo '提示：关闭 ClickHouse 后，已存入 ClickHouse 的高频原文、遥测历史与属性上报的属性不再可读（数据卷保留，重新开启后恢复）；新数据写入 PostgreSQL。' >&2
     fi
+  fi
+  set_deployment_env_value "$env_file" COMPOSE_PROFILES "$(printf '%s' "$profiles" | paste -sd, -)"
+}
+
+apply_reranker_module() {
+  local env_file="$1" state="$2" default_url="${3:-http://reranker:8080}" profiles current
+  profiles="$(get_deployment_env_value "$env_file" COMPOSE_PROFILES | tr ',' '\n' | tr -d ' ' | grep -vx reranker | grep -v '^$' || true)"
+  current="$(get_deployment_env_value "$env_file" IOT_RERANK_URL)"
+  if [ "$state" = on ]; then
+    profiles="$(printf '%s\nreranker\n' "$profiles" | grep -v '^$')"
+    set_deployment_env_value "$env_file" IOT_RERANKER_MODULE on
+    case "$current" in ''|http://reranker:8080|http://*:18094) set_deployment_env_value "$env_file" IOT_RERANK_URL "$default_url" ;; esac
+  else
+    set_deployment_env_value "$env_file" IOT_RERANKER_MODULE off
+    case "$current" in ''|http://reranker:8080|http://*:18094) set_deployment_env_value "$env_file" IOT_RERANK_URL '' ;; esac
+  fi
+  set_deployment_env_value "$env_file" COMPOSE_PROFILES "$(printf '%s' "$profiles" | paste -sd, -)"
+}
+
+apply_redis_module() {
+  local env_file="$1" state="$2" default_addr="${3:-redis:6379}" profiles current
+  profiles="$(get_deployment_env_value "$env_file" COMPOSE_PROFILES | tr ',' '\n' | tr -d ' ' | grep -vx redis | grep -v '^$' || true)"
+  current="$(get_deployment_env_value "$env_file" IOT_REDIS_ADDR)"
+  if [ "$state" = on ]; then
+    profiles="$(printf '%s\nredis\n' "$profiles" | grep -v '^$')"
+    set_deployment_env_value "$env_file" IOT_REDIS_MODULE on
+    [ -n "$current" ] || set_deployment_env_value "$env_file" IOT_REDIS_ADDR "$default_addr"
+  else
+    set_deployment_env_value "$env_file" IOT_REDIS_MODULE off
+    set_deployment_env_value "$env_file" IOT_REDIS_ADDR ''
+  fi
+  set_deployment_env_value "$env_file" COMPOSE_PROFILES "$(printf '%s' "$profiles" | paste -sd, -)"
+}
+
+apply_kafka_module() {
+  local env_file="$1" state="$2" default_brokers="${3:-}" default_admin="${4:-http://redpanda:9644}" profiles
+  profiles="$(get_deployment_env_value "$env_file" COMPOSE_PROFILES | tr ',' '\n' | tr -d ' ' | grep -vx kafka | grep -v '^$' || true)"
+  if [ "$state" = on ]; then
+    profiles="$(printf '%s\nkafka\n' "$profiles" | grep -v '^$')"
+    set_deployment_env_value "$env_file" IOT_KAFKA_MODULE on
+    if [ -z "$(get_deployment_env_value "$env_file" IOT_KAFKA_BROKERS)" ]; then
+      if [ -n "$default_brokers" ]; then
+        set_deployment_env_value "$env_file" IOT_KAFKA_BROKERS "$default_brokers"
+      else
+        unset_deployment_env_value "$env_file" IOT_KAFKA_BROKERS
+      fi
+    fi
+    [ -n "$(get_deployment_env_value "$env_file" IOT_KAFKA_ADMIN_URL)" ] || set_deployment_env_value "$env_file" IOT_KAFKA_ADMIN_URL "$default_admin"
+  else
+    set_deployment_env_value "$env_file" IOT_KAFKA_MODULE off
+    set_deployment_env_value "$env_file" IOT_KAFKA_BROKERS ''
+    set_deployment_env_value "$env_file" IOT_KAFKA_ADMIN_URL ''
+  fi
+  set_deployment_env_value "$env_file" COMPOSE_PROFILES "$(printf '%s' "$profiles" | paste -sd, -)"
+}
+
+apply_rustfs_module() {
+  local env_file="$1" state="$2" default_endpoint="${3:-}" profiles
+  profiles="$(get_deployment_env_value "$env_file" COMPOSE_PROFILES | tr ',' '\n' | tr -d ' ' | grep -vx rustfs | grep -v '^$' || true)"
+  if [ "$state" = on ]; then
+    profiles="$(printf '%s\nrustfs\n' "$profiles" | grep -v '^$')"
+    set_deployment_env_value "$env_file" IOT_RUSTFS_MODULE on
+    if [ -z "$(get_deployment_env_value "$env_file" IOT_MINIO_ENDPOINT)" ]; then
+      if [ -n "$default_endpoint" ]; then
+        set_deployment_env_value "$env_file" IOT_MINIO_ENDPOINT "$default_endpoint"
+      else
+        unset_deployment_env_value "$env_file" IOT_MINIO_ENDPOINT
+      fi
+    fi
+  else
+    set_deployment_env_value "$env_file" IOT_RUSTFS_MODULE off
+    set_deployment_env_value "$env_file" IOT_MINIO_ENDPOINT ''
   fi
   set_deployment_env_value "$env_file" COMPOSE_PROFILES "$(printf '%s' "$profiles" | paste -sd, -)"
 }

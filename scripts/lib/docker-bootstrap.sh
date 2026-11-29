@@ -75,19 +75,17 @@ docker_runtime_fetch_pinned() {
 }
 
 # Called on the connected packaging machine; also used by online bootstrap.
+# Third argument (1) adds legacy Docker 24.0.9 for CentOS 7 / 3.x-4.x kernels.
 prepare_docker_runtime() {
-  local directory="$1" arch version name build_arch
+  local directory="$1" arch legacy="${3:-0}"
   arch="$(docker_runtime_arch "$2")" || return 1
   mkdir -p "$directory"
   printf '%s\n' "$arch" > "$directory/architecture"
-  # The compatibility runtime is for CentOS 7 / older kernels only.
-  for version in 24.0.9 28.5.2; do
-    name="docker-$version.tgz"
-    docker_runtime_fetch_pinned "https://download.docker.com/linux/static/stable/$arch/$name" "$directory" "$name" "$arch" || return 1
-  done
+  docker_runtime_fetch_pinned "https://download.docker.com/linux/static/stable/$arch/docker-28.5.2.tgz" "$directory" "docker-28.5.2.tgz" "$arch" || return 1
+  if [ "$legacy" = 1 ]; then
+    docker_runtime_fetch_pinned "https://download.docker.com/linux/static/stable/$arch/docker-24.0.9.tgz" "$directory" "docker-24.0.9.tgz" "$arch" || return 1
+  fi
   docker_runtime_fetch_pinned "https://github.com/docker/compose/releases/download/v2.27.3/docker-compose-linux-$arch" "$directory" docker-compose "$arch" || return 1
-  build_arch=amd64; [ "$arch" != aarch64 ] || build_arch=arm64
-  docker_runtime_fetch_pinned "https://github.com/docker/buildx/releases/download/v0.14.1/buildx-v0.14.1.linux-$build_arch" "$directory" docker-buildx "$arch" || return 1
 }
 
 verify_docker_runtime_file() {
@@ -323,7 +321,13 @@ ensure_deployment_docker() {
       fi
     fi
     [ -f "$directory/architecture" ] && [ "$(tr -d '\r\n' < "$directory/architecture")" = "$arch" ] || { echo 'Docker 离线安装包架构与目标系统不一致或安装包缺失。' >&2; return 1; }
-    if [ "$need_engine" -eq 1 ]; then verify_docker_runtime_file "$directory/docker-$version.tgz" || return 1; fi
+    if [ "$need_engine" -eq 1 ]; then
+      if [ "$mode" = offline ] && [ "$version" = 24.0.9 ] && [ ! -f "$directory/docker-24.0.9.tgz" ]; then
+        echo "目标系统内核较旧（$(uname -r)），需要 Docker 24.0.9 兼容运行包；请在打包时添加 --legacy-kernel / -LegacyKernel。" >&2
+        return 1
+      fi
+      verify_docker_runtime_file "$directory/docker-$version.tgz" || return 1
+    fi
     if [ "$need_compose" -eq 1 ]; then verify_docker_runtime_file "$directory/docker-compose" || return 1; fi
     if [ "$need_buildx" -eq 1 ]; then verify_docker_runtime_file "$directory/docker-buildx" || return 1; fi
   fi

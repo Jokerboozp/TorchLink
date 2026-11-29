@@ -50,9 +50,9 @@ sudo bash scripts/setup-local.sh --dependencies-only \
   --api-host <依赖容器可访问的源码机地址>
 ```
 
-`--dependencies-only` 自动安装缺失的 Docker Engine、Compose、Buildx，部署 PostgreSQL（含 pgvector）、Redis、ClickHouse、Redpanda、EMQX、RustFS 主库/备库、Harness 及整套运维组件。备份服务不属于基础环境，默认与 API、Vue 一起在源码机调试；虚拟机不安装 Go/npm 源码依赖。首次需要联网下载镜像、构建 Harness、RustFS 和 PostgreSQL pgvector 镜像；失败可原命令重试，重复执行复用凭据与数据，不清理机器。
+`--dependencies-only` 自动安装缺失的 Docker Engine、Compose、Buildx，部署 PostgreSQL（含 pgvector）、ClickHouse、Redpanda、EMQX、RustFS、Harness、本地向量服务及整套运维组件（Redis、Reranker 按需启用）。备份服务不属于基础环境，默认与 API、Vue 一起在源码机调试；虚拟机不安装 Go/npm 源码依赖。首次需要联网下载镜像、构建 Harness、RustFS 和 PostgreSQL pgvector 镜像；失败可原命令重试，重复执行复用凭据与数据，不清理机器。
 
-对象存储使用 S3 兼容的 RustFS（`rustfs/rustfs:1.0.1`，Apache 2.0），本地、在线、离线与集群部署相同；平台的 `IOT_MINIO_*` 与凭据变量 `MINIO_ROOT_*` / `MINIO_DR_ROOT_*` 沿用原名。RustFS 以非 root 用户运行，数据卷为 `rustfs-data` / `rustfs-dr-data`，与原 `minio-data` / `rustfs-dr-data` 不同名，见 [从 MinIO 迁移](#从-minio-迁移到-rustfs)。
+对象存储使用 S3 兼容的 RustFS（`rustfs/rustfs:1.0.1`，Apache 2.0），本地、在线、离线与集群部署相同（单机关闭 `--rustfs off` 或 `--minimal` 时使用本地数据卷）；平台的 `IOT_MINIO_*` 与凭据变量 `MINIO_ROOT_*` 沿用原名。RustFS 以非 root 用户运行，数据卷为 `rustfs-data`，与原 `minio-data` 不同名，见 [从 MinIO 迁移](#从-minio-迁移到-rustfs)。
 
 脚本将依赖端口绑定到 `0.0.0.0`，并配置 Kafka 公告地址、Harness 地址和 API 回调；`IOT_BACKUP_URL` 保持 `http://127.0.0.1:8092`，指向源码机的备份进程，Prometheus 从源码机采集备份指标。安全复制 `.env.local` 到源码机仓库根目录；安装 Go/Node 并准备源码依赖后，在本机启动 Go API、前端和备份服务。普通虚拟机需让源码机能够访问依赖机，且容器能反向访问源码机 `8081` 和备份指标 `8092`；源码机防火墙需允许这些访问。两台机器没有共享文件目录时，运维指标、日志和组件状态可用，依赖本地配置文件的规则/通知编辑保持只读。只有显式追加 `--include-backup` 才启动备份容器；恢复默认命令会停止旧备份容器，保留备份数据。
 
@@ -169,18 +169,18 @@ sudo docker compose -p iot-platform-local --env-file .env.local \
 
 ### 知识库向量服务
 
-对话模型（DeepSeek 等外部 API）与向量模型独立配置。向量计算和检索重排默认由随平台部署的两个服务完成，部署平台时一并构建和启动，无需额外机器或密钥：
+对话模型（DeepSeek 等外部 API）与向量模型独立配置。向量计算默认由随平台部署的 `embedding` 服务完成，检索重排 `reranker` 按需启用（默认关闭以缩减镜像体积与内存占用），无需额外机器或密钥：
 
 | 服务 | 模型 | 作用 |
 |---|---|---|
-| `embedding` | bge-m3（Q8_0，1024 维） | 把知识分片和检索问题转换为向量 |
-| `reranker` | bge-reranker-v2-m3（Q8_0） | 对检索候选按相关性重新排序 |
+| `embedding`（默认启用） | bge-m3（Q4_K_M，1024 维） | 把知识分片和检索问题转换为向量 |
+| `reranker`（可选，`--reranker on`） | bge-reranker-v2-m3（Q8_0） | 对检索候选按相关性重新排序 |
 
-两者使用同一镜像 `deploy/local-ai`（llama.cpp 固定版本 b11382，按 digest 固定的多架构基础镜像，支持 **linux/amd64 与 linux/arm64**，只用 CPU）。模型在构建镜像时从固定版本下载并按 SHA-256 校验，运行时和离线环境都不再下载；镜像约 1.5 GB，每个服务常驻约 1 GB 内存。huggingface.co 不可达时设置 `IOT_HF_ENDPOINT=https://hf-mirror.com`；ghcr.io 不可达时把 `IOT_LLAMA_CPP_IMAGE` 指向镜像仓库中的同一镜像（保留 digest）。`IOT_LOCAL_AI_THREADS`（默认 -1，即全部核）可限制推理线程，主机繁忙时调小。
+两个镜像分别位于 `deploy/local-ai` 与 `deploy/local-reranker`（llama.cpp 固定版本 b11382，按 digest 固定的多架构基础镜像，支持 **linux/amd64 与 linux/arm64**，只用 CPU）。模型在构建镜像时从固定版本下载并按 SHA-256 校验，运行时和离线环境都不再下载；`embedding` 镜像模型权重约 418 MiB。huggingface.co 不可达时设置 `IOT_HF_ENDPOINT=https://hf-mirror.com`；ghcr.io 不可达时把 `IOT_LLAMA_CPP_IMAGE` 指向镜像仓库中的同一镜像（保留 digest）。`IOT_LOCAL_AI_THREADS`（默认 -1，即全部核）可限制推理线程，主机繁忙时调小。
 
-- 在线部署：`deploy-online` 构建并启动两个服务。离线包按打包机的架构构建并包含该镜像（`manifest.json` 中 `embeddingRequiresInternet=false`），目标机须与打包机架构一致。
-- 源码调试：`compose.local.yaml` 把两个服务发布在依赖机的 `18093`（embedding）和 `18094`（reranker），准备脚本写入 `IOT_EMBEDDING_URL`、`IOT_RERANK_URL` 并把依赖机地址加入 `IOT_LOCAL_AI_HOSTS`。
-- 集群：每个 API 节点在本机 `127.0.0.1:18093/18094` 运行一组，API 只访问本机实例；镜像键为 `images.localAI`，旧清单缺省时取默认值。
+- 在线部署：`deploy-online` 默认构建并启动 `embedding`；传 `--reranker on` 额外构建并启动 `reranker`。离线包默认包含 `embedding` 镜像（`--with-reranker` 额外打包重排镜像，`manifest.json` 中 `embeddingRequiresInternet=false`），目标机须与打包机架构一致。
+- 源码调试：`compose.local.yaml` 把向量服务发布在依赖机的 `18093`（启用 `--reranker on` 时重排在 `18094`），准备脚本写入 `IOT_EMBEDDING_URL`、`IOT_RERANK_URL` 并把依赖机地址加入 `IOT_LOCAL_AI_HOSTS`。
+- 集群：每个 API 节点在本机 `127.0.0.1:18093` 运行 `embedding`（镜像键 `images.localAI`）；清单配置 `images.localReranker` 时同时在 `127.0.0.1:18094` 启动 `reranker`。
 
 | 配置 | 默认或说明 |
 |---|---|
@@ -190,7 +190,7 @@ sudo docker compose -p iot-platform-local --env-file .env.local \
 | `IOT_EMBEDDING_DIMENSIONS` | `1024`，须与模型实际输出一致（bge-m3 固定 1024） |
 | `IOT_EMBEDDING_BATCH_SIZE` | `10` |
 | `IOT_EMBEDDING_QUERY_INSTRUCTION` | 默认空；仅为需要查询前缀的模型配置 |
-| `IOT_RERANK_URL` | `http://reranker:8080`；置空则不重排 |
+| `IOT_RERANK_URL` | 默认空（不重排）；启用 `--reranker on` 时设为 `http://reranker:8080` |
 | `IOT_RERANK_TIMEOUT` | `8s`，超时或失败时保留原排序 |
 | `IOT_LOCAL_AI_HOSTS` | `embedding,reranker`；只有这里列出的主机名、IP 或网段允许使用 HTTP 且无需密钥，其他地址必须是外部 HTTPS API |
 
@@ -306,6 +306,7 @@ PostgreSQL 17 镜像包含固定版本 pgvector 0.8.1，沿用原 PostgreSQL 数
 | `IOT_REDIS_ADDR` | Go API 访问 Redis 的地址 |
 | `IOT_REDIS_CPUS` | Redis 容器 CPU 上限，默认 0 表示不限制 |
 | `IOT_REDIS_MASTER_NAME` | Redis Sentinel 的主节点名；与 IOT_REDIS_SENTINELS 一起使用 |
+| `IOT_REDIS_MODULE` | Redis 热点缓存与跨实例共享限流部署开关（on/off，单机默认 off）；关闭后本机内存限流与直连数据库 |
 | `IOT_REDIS_PASSWORD` | Go API 访问 Redis 的密码 |
 | `IOT_REDIS_SENTINELS` | Redis Sentinel 地址，逗号分隔；配置后经 Sentinel 发现主节点 |
 | `MINIO_CONSOLE_BIND_ADDRESS` | RustFS 控制台绑定地址，默认仅本机 127.0.0.1 |
@@ -335,6 +336,7 @@ PostgreSQL 17 镜像包含固定版本 pgvector 0.8.1，沿用原 PostgreSQL 数
 | `IOT_KAFKA_AUTO_CREATE_TOPICS` | 是否允许自动创建 Kafka 主题，默认 true；集群设为 false，由 cmd/cluster-init 建主题 |
 | `IOT_KAFKA_BROKERS` | Go API 访问 Kafka 的地址，多个值用逗号分隔 |
 | `IOT_KAFKA_CONSUMER_CONCURRENCY` | 每个 Kafka 订阅的并行通道数（同一设备保持顺序），1 至 64 |
+| `IOT_KAFKA_MODULE` | Redpanda（Kafka）消息队列部署开关（on/off）；关闭后内部消息链路自动使用 PostgreSQL 持久队列 |
 | `IOT_KAFKA_PUBLIC_BROKERS` | 外部工具可访问的 Kafka 地址，逗号分隔 host:port |
 | `IOT_KAFKA_SASL_MECHANISM` | Kafka 认证机制，默认 SCRAM-SHA-256 |
 | `IOT_KAFKA_SASL_PASSWORD` | Kafka 服务与工具连接密码，默认 admin123 |
@@ -386,11 +388,13 @@ PostgreSQL 17 镜像包含固定版本 pgvector 0.8.1，沿用原 PostgreSQL 数
 | `IOT_LLAMA_CPP_IMAGE` | 模型镜像的 llama.cpp 基础镜像；ghcr.io 受限时可指向镜像仓库中的同一镜像（保留 digest） |
 | `IOT_LOCAL_ADVERTISED_HOST` | Kafka 等依赖向源码机公布的地址 |
 | `IOT_LOCAL_AI_HOSTS` | 随平台部署的模型服务主机名、IP 或网段；仅这些地址允许 HTTP 且无需密钥 |
+| `IOT_LOCAL_AI_IMAGE` | 知识库向量计算服务（embedding）镜像名称 |
 | `IOT_LOCAL_AI_THREADS` | 本地向量/重排服务推理线程数，-1 为全部 CPU 核 |
 | `IOT_LOCAL_API_HOST` | 本地依赖容器访问源码机 API 的主机名，供 Prometheus 采集平台指标 |
 | `IOT_LOCAL_BACKUP_METRICS_TARGET` | 本地 Prometheus 的备份指标目标，容器模式为 backup-service:8090，源码模式为源码机地址:8092 |
 | `IOT_LOCAL_BIND_ADDRESS` | 本地依赖容器绑定地址，跨机器使用时为 0.0.0.0 |
 | `IOT_LOCAL_OPS_DIR` | 本地运维组件共享配置目录，默认 ./data/ops；Compose 挂载与本机 API 使用同一目录 |
+| `IOT_LOCAL_RERANKER_IMAGE` | 可选知识库重排服务（reranker）镜像名称 |
 | `IOT_RERANK_TIMEOUT` | 检索重排服务单次请求超时，默认 8s |
 | `IOT_RERANK_URL` | 检索结果重排服务地址；默认随平台部署的 reranker 服务，置空则不重排 |
 
@@ -488,6 +492,7 @@ PostgreSQL 17 镜像包含固定版本 pgvector 0.8.1，沿用原 PostgreSQL 数
 | `IOT_BACKUP_HTTP_ADDR` | 备份服务源码调试时的监听地址 |
 | `IOT_BACKUP_HTTP_PORT` | 备份服务对外管理端口 |
 | `IOT_BACKUP_IMAGE` | 离线部署使用的备份服务镜像 |
+| `IOT_BACKUP_OBJECTS_DIR` | 未启用对象存储时，备份服务读取平台本地归档原件的只读目录 |
 | `IOT_BACKUP_OFFSITE_ACCESS_KEY` | 异地备份访问密钥 |
 | `IOT_BACKUP_OFFSITE_BUCKET` | 异地备份桶名，默认 iot-backups |
 | `IOT_BACKUP_OFFSITE_ENDPOINT` | 异地备份 S3 兼容存储地址（host:port），留空不写异地副本 |
@@ -500,6 +505,7 @@ PostgreSQL 17 镜像包含固定版本 pgvector 0.8.1，沿用原 PostgreSQL 数
 | `IOT_BACKUP_RESTORE_MINIO_ENDPOINT` | 知识原件恢复使用的独立对象存储（RustFS）灾备服务地址 |
 | `IOT_BACKUP_RESTORE_MINIO_SECRET_KEY` | 独立对象存储（RustFS）灾备恢复密钥，仅服务端使用 |
 | `IOT_BACKUP_RESTORE_MINIO_USE_TLS` | 独立对象存储（RustFS）灾备恢复服务是否使用TLS |
+| `IOT_BACKUP_RESTORE_OBJECTS_DIR` | 未配置独立灾备对象存储时，恢复演练写入知识原件的隔离目录 |
 | `IOT_BACKUP_RESTORE_TARGET_DSN` | 恢复验证使用的独立 PostgreSQL 库连接串，不能与业务库相同；留空时不提供恢复到独立库 |
 | `IOT_BACKUP_TIME` | 每天设备数据备份时间（HH:mm），备份前一天原始报文及解析数据 |
 | `IOT_BACKUP_TIMEZONE` | 每日备份使用的时区 |
@@ -536,6 +542,8 @@ PostgreSQL 17 镜像包含固定版本 pgvector 0.8.1，沿用原 PostgreSQL 数
 | `COMPOSE_PROFILES` | 启用的可选 Compose 组件，多个值用逗号分隔；包含 video 时部署摄像头直播媒体服务 |
 | `GB26875_CONTROL_TOKEN` | GB/T 26875 网关控制令牌 |
 | `IOT_ALPINE_MIRROR` | 构建 PostgreSQL 镜像时的 Alpine 软件源，默认 https://dl-cdn.alpinelinux.org/alpine，可改用 https://mirrors.aliyun.com/alpine |
+| `IOT_RERANKER_MODULE` | 知识库检索重排服务部署开关（on/off，默认 off）；关闭后不运行 reranker 容器 |
+| `IOT_RUSTFS_MODULE` | RustFS（S3 兼容对象存储）部署开关（on/off）；关闭后原件、附件与备份制品保存在本地数据卷 |
 | `SERVICE_ADMIN_PASSWORD` | 基础服务工具连接密码，默认 admin123，已有配置保留 |
 | `SERVICE_ADMIN_USER` | PostgreSQL、Redis、ClickHouse 工具连接用户名，默认 admin，保留原应用账号 |
 
@@ -750,10 +758,11 @@ IOT_BACKUP_DIR=./data/backups
 IOT_BACKUP_RESTORE_TARGET_DSN=
 # 内部 Harness 快照端点，多个实例用逗号分隔；沿用 IOT_AI_HARNESS_TOKEN
 IOT_BACKUP_HARNESS_SNAPSHOT_URLS=http://deepseek-harness:8091/v1/backup/snapshot
-# 恢复演练对象存储，Compose 默认已有 rustfs-dr
-IOT_BACKUP_RESTORE_MINIO_ENDPOINT=rustfs-dr:9000
+# 恢复演练对象存储，默认留空使用隔离本地目录 IOT_BACKUP_RESTORE_OBJECTS_DIR
+IOT_BACKUP_RESTORE_MINIO_ENDPOINT=
 IOT_BACKUP_RESTORE_MINIO_ACCESS_KEY=
 IOT_BACKUP_RESTORE_MINIO_SECRET_KEY=
+IOT_BACKUP_RESTORE_OBJECTS_DIR=./data/restore/objects
 # Agent/会话只恢复到此隔离目录，不写活跃 Harness 卷
 IOT_BACKUP_RESTORE_HARNESS_DIR=./data/restore/harness
 ```

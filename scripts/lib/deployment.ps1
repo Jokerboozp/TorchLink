@@ -325,7 +325,7 @@ function Ensure-ServiceTokens {
 # deployed with the platform. Earlier releases defaulted to the DashScope
 # cloud API; that default is replaced, an operator-chosen API is kept.
 function Set-EmbeddingDeploymentEnv {
-    param([Parameter(Mandatory)][string]$Path, [string]$EmbeddingUrl = 'http://embedding:8080/v1', [string]$RerankUrl = 'http://reranker:8080', [string]$ExtraHosts = '')
+    param([Parameter(Mandatory)][string]$Path, [string]$EmbeddingUrl = 'http://embedding:8080/v1', [string]$RerankUrl = '', [string]$ExtraHosts = '')
     $url = Get-DeploymentEnvValue -Path $Path -Key 'IOT_EMBEDDING_URL'
     $model = Get-DeploymentEnvValue -Path $Path -Key 'IOT_EMBEDDING_MODEL'
     if (-not $url -or $url -eq 'https://dashscope.aliyuncs.com/compatible-mode/v1' -or $url -eq 'http://embedding:8080/v1' -or $url -match '^http://[^/]+:18093/v1$') {
@@ -339,7 +339,6 @@ function Set-EmbeddingDeploymentEnv {
         if (-not (Get-DeploymentEnvValue -Path $Path -Key $setting.Key)) { Set-DeploymentEnvValue -Path $Path -Key $setting.Key -Value $setting.Value }
     }
     if (-not (Test-DeploymentEnvKey -Path $Path -Key 'IOT_EMBEDDING_API_KEY')) { Set-DeploymentEnvValue -Path $Path -Key 'IOT_EMBEDDING_API_KEY' -Value '' }
-    # An explicitly empty IOT_RERANK_URL turns reranking off and is kept.
     if (-not (Test-DeploymentEnvKey -Path $Path -Key 'IOT_RERANK_URL') -or (Get-DeploymentEnvValue -Path $Path -Key 'IOT_RERANK_URL') -match '^http://[^/]+:18094$') {
         Set-DeploymentEnvValue -Path $Path -Key 'IOT_RERANK_URL' -Value $RerankUrl
     }
@@ -433,6 +432,75 @@ function Set-ClickHouseModule {
         if ($previous -ne 'off') {
             Write-Warning '关闭 ClickHouse 后，已存入 ClickHouse 的高频原文、遥测历史与属性上报的属性不再可读（数据卷保留，重新开启后恢复）；新数据写入 PostgreSQL。'
         }
+    }
+    Set-DeploymentEnvValue -Path $Path -Key 'COMPOSE_PROFILES' -Value ($profiles -join ',')
+}
+
+function Set-RerankerModule {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][ValidateSet('on', 'off')][string]$State, [string]$DefaultUrl = 'http://reranker:8080')
+    $profiles = @(@("$(Get-DeploymentEnvValue -Path $Path -Key 'COMPOSE_PROFILES')" -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'reranker' })
+    $current = Get-DeploymentEnvValue -Path $Path -Key 'IOT_RERANK_URL'
+    if ($State -eq 'on') {
+        $profiles += 'reranker'
+        Set-DeploymentEnvValue -Path $Path -Key 'IOT_RERANKER_MODULE' -Value 'on'
+        if (-not $current -or $current -eq 'http://reranker:8080' -or $current -match '^http://[^/]+:18094$') {
+            Set-DeploymentEnvValue -Path $Path -Key 'IOT_RERANK_URL' -Value $DefaultUrl
+        }
+    } else {
+        Set-DeploymentEnvValue -Path $Path -Key 'IOT_RERANKER_MODULE' -Value 'off'
+        if (-not $current -or $current -eq 'http://reranker:8080' -or $current -match '^http://[^/]+:18094$') {
+            Set-DeploymentEnvValue -Path $Path -Key 'IOT_RERANK_URL' -Value ''
+        }
+    }
+    Set-DeploymentEnvValue -Path $Path -Key 'COMPOSE_PROFILES' -Value ($profiles -join ',')
+}
+
+function Set-RedisModule {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][ValidateSet('on', 'off')][string]$State, [string]$DefaultAddr = 'redis:6379')
+    $profiles = @(@("$(Get-DeploymentEnvValue -Path $Path -Key 'COMPOSE_PROFILES')" -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'redis' })
+    if ($State -eq 'on') {
+        $profiles += 'redis'
+        Set-DeploymentEnvValue -Path $Path -Key 'IOT_REDIS_MODULE' -Value 'on'
+        if (-not (Get-DeploymentEnvValue -Path $Path -Key 'IOT_REDIS_ADDR')) { Set-DeploymentEnvValue -Path $Path -Key 'IOT_REDIS_ADDR' -Value $DefaultAddr }
+    } else {
+        Set-DeploymentEnvValue -Path $Path -Key 'IOT_REDIS_MODULE' -Value 'off'
+        Set-DeploymentEnvValue -Path $Path -Key 'IOT_REDIS_ADDR' -Value ''
+    }
+    Set-DeploymentEnvValue -Path $Path -Key 'COMPOSE_PROFILES' -Value ($profiles -join ',')
+}
+
+function Set-KafkaModule {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][ValidateSet('on', 'off')][string]$State, [string]$DefaultBrokers = '', [string]$DefaultAdminUrl = 'http://redpanda:9644')
+    $profiles = @(@("$(Get-DeploymentEnvValue -Path $Path -Key 'COMPOSE_PROFILES')" -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'kafka' })
+    if ($State -eq 'on') {
+        $profiles += 'kafka'
+        Set-DeploymentEnvValue -Path $Path -Key 'IOT_KAFKA_MODULE' -Value 'on'
+        if (-not (Get-DeploymentEnvValue -Path $Path -Key 'IOT_KAFKA_BROKERS')) {
+            if ($DefaultBrokers) { Set-DeploymentEnvValue -Path $Path -Key 'IOT_KAFKA_BROKERS' -Value $DefaultBrokers }
+            else { Remove-DeploymentEnvValue -Path $Path -Key 'IOT_KAFKA_BROKERS' }
+        }
+        if (-not (Get-DeploymentEnvValue -Path $Path -Key 'IOT_KAFKA_ADMIN_URL')) { Set-DeploymentEnvValue -Path $Path -Key 'IOT_KAFKA_ADMIN_URL' -Value $DefaultAdminUrl }
+    } else {
+        Set-DeploymentEnvValue -Path $Path -Key 'IOT_KAFKA_MODULE' -Value 'off'
+        Set-DeploymentEnvValue -Path $Path -Key 'IOT_KAFKA_BROKERS' -Value ''
+        Set-DeploymentEnvValue -Path $Path -Key 'IOT_KAFKA_ADMIN_URL' -Value ''
+    }
+    Set-DeploymentEnvValue -Path $Path -Key 'COMPOSE_PROFILES' -Value ($profiles -join ',')
+}
+
+function Set-RustfsModule {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][ValidateSet('on', 'off')][string]$State, [string]$DefaultEndpoint = '')
+    $profiles = @(@("$(Get-DeploymentEnvValue -Path $Path -Key 'COMPOSE_PROFILES')" -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'rustfs' })
+    if ($State -eq 'on') {
+        $profiles += 'rustfs'
+        Set-DeploymentEnvValue -Path $Path -Key 'IOT_RUSTFS_MODULE' -Value 'on'
+        if (-not (Get-DeploymentEnvValue -Path $Path -Key 'IOT_MINIO_ENDPOINT')) {
+            if ($DefaultEndpoint) { Set-DeploymentEnvValue -Path $Path -Key 'IOT_MINIO_ENDPOINT' -Value $DefaultEndpoint }
+            else { Remove-DeploymentEnvValue -Path $Path -Key 'IOT_MINIO_ENDPOINT' }
+        }
+    } else {
+        Set-DeploymentEnvValue -Path $Path -Key 'IOT_RUSTFS_MODULE' -Value 'off'
+        Set-DeploymentEnvValue -Path $Path -Key 'IOT_MINIO_ENDPOINT' -Value ''
     }
     Set-DeploymentEnvValue -Path $Path -Key 'COMPOSE_PROFILES' -Value ($profiles -join ',')
 }

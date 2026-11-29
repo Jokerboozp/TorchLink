@@ -5,8 +5,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/google/uuid"
 	"iot-platform/internal/devicescope"
+	"iot-platform/internal/idgen"
 	"log/slog"
 	"math"
 	"net/http"
@@ -145,6 +145,11 @@ func Run(forcedRole string) {
 	a.serve()
 }
 
+type lagReporter interface {
+	ConsumerLag(context.Context) (map[string]int64, error)
+	GroupLag(context.Context, string, ...string) (int64, error)
+}
+
 // app holds what one platform process opened and started; Run builds it in
 // order: storage, messaging, engine, AI, knowledge, operations, API, access,
 // jobs, then serves HTTP until a shutdown signal.
@@ -169,6 +174,8 @@ type app struct {
 
 	bus           ports.EventBus
 	kafkaBus      *kafkaadapter.Bus
+	postgresBus   *postgres.Bus
+	lagBus        lagReporter
 	kafkaSecurity kafkaadapter.SecurityConfig
 	realtime      ports.RealtimePublisher
 	registry      *metrics.Registry
@@ -265,8 +272,15 @@ func (a *app) openMessaging() {
 		// Parallel lanes keep each device's messages in order.
 		kafkaBus.SetConsumerConcurrency(positiveOr(cfg.KafkaConsumerConcurrency, 64))
 		kafkaBus.SetMaxBlock(cfg.ConsumerMaxBlock)
-		a.kafkaBus, a.bus = kafkaBus, kafkaBus
+		a.kafkaBus, a.bus, a.lagBus = kafkaBus, kafkaBus, kafkaBus
 		log.Info("event bus enabled", "adapter", "kafka", "brokers", cfg.KafkaBrokers)
+	} else if a.postgresRepo != nil {
+		pgBus := postgres.NewBus(a.postgresRepo.Pool())
+		pgBus.SetLogger(log)
+		pgBus.SetConsumerConcurrency(positiveOr(cfg.KafkaConsumerConcurrency, 16))
+		pgBus.SetMaxBlock(cfg.ConsumerMaxBlock)
+		a.postgresBus, a.bus, a.lagBus = pgBus, pgBus, pgBus
+		log.Info("event bus enabled", "adapter", "postgres")
 	}
 	// Replaced by the MQTT client when a broker is configured; without one,
 	// realtime publications have no subscriber and are dropped.
@@ -276,14 +290,19 @@ func (a *app) openMessaging() {
 	a.every(15*time.Second, func() { a.registry.Set("realtime_dropped_total", float64(discard.Dropped.Load())) })
 	if a.kafkaBus != nil {
 		a.kafkaBus.SetMetrics(a.registry)
+	}
+	if a.postgresBus != nil {
+		a.postgresBus.SetMetrics(a.registry)
+	}
+	if a.lagBus != nil {
 		// kafka_lag is the total backlog of this process's consumer groups;
 		// kafka_lag_<group> breaks it down. A failed sample exports NaN and
 		// kafka_lag_observation_ok 0 rather than a stale value that would
 		// keep the lag alert quiet while the backlog grows.
 		a.every(15*time.Second, func() {
-			lags, err := a.kafkaBus.ConsumerLag(a.ctx)
+			lags, err := a.lagBus.ConsumerLag(a.ctx)
 			if err != nil {
-				log.Warn("sample kafka consumer lag", "error", err)
+				log.Warn("sample consumer lag", "error", err)
 				a.registry.Set("kafka_lag", math.NaN())
 				a.registry.Set("kafka_lag_observation_ok", 0)
 				return
@@ -390,7 +409,7 @@ func (a *app) buildEngine() {
 	a.deps.HarnessTokens = auth.New(auth.HarnessSecret(cfg.JWTSecret, cfg.HarnessJWTSecret))
 	a.registry.SetProcessInfo(cfg.ProcessRole, cfg.InstanceID, version.Version)
 	log.Info("platform build", "version", version.Version, "revision", version.Commit(), "role", cfg.ProcessRole)
-	if a.kafkaBus != nil && cfg.IngestMaxBacklog > 0 {
+	if a.lagBus != nil && cfg.IngestMaxBacklog > 0 {
 		a.watchBacklog()
 	}
 	var legacyRaw ports.RawMessageReader
@@ -424,12 +443,12 @@ func (a *app) watchBacklog() {
 		}
 	}
 	a.every(15*time.Second, func() {
-		parserLag, err := a.kafkaBus.GroupLag(a.ctx, model.GroupParser, model.TopicRaw)
+		parserLag, err := a.lagBus.GroupLag(a.ctx, model.GroupParser, model.TopicRaw)
 		if err != nil {
 			failed(err)
 			return
 		}
-		processorLag, err := a.kafkaBus.GroupLag(a.ctx, core.GroupProcessor, model.TopicDeviceBusiness)
+		processorLag, err := a.lagBus.GroupLag(a.ctx, core.GroupProcessor, model.TopicDeviceBusiness)
 		if err != nil {
 			failed(err)
 			return
@@ -640,7 +659,7 @@ func (a *app) startAccess() {
 	if cfg.Runs(config.ComponentAccess) || cfg.Runs(config.ComponentManagement) {
 		var coordinator *protocolruntime.Coordinator
 		if cfg.AccessCoordination && cfg.Runs(config.ComponentAccess) {
-			coordinator = protocolruntime.NewCoordinator(repo, cfg.InstanceID+"-"+strconv.Itoa(os.Getpid())+"-"+uuid.NewString(), cfg.AccessNodeURL)
+			coordinator = protocolruntime.NewCoordinator(repo, cfg.InstanceID+"-"+strconv.Itoa(os.Getpid())+"-"+idgen.NewString(), cfg.AccessNodeURL)
 			go coordinator.Run(a.ctx)
 		}
 		protocolRuntime := protocolruntime.New(repo, ingest, log, cfg.ModbusAllowedCIDRs...)
@@ -817,7 +836,7 @@ func (a *app) startVideo() {
 		api.SetVideo(newVideo())
 		control := &videoControl{}
 		api.SetVideoRouting(control.state)
-		go control.run(a.ctx, a.repo, cfg.InstanceID+"-"+uuid.NewString(), cfg.NodeURL, func(leaderCtx context.Context) {
+		go control.run(a.ctx, a.repo, cfg.InstanceID+"-"+idgen.NewString(), cfg.NodeURL, func(leaderCtx context.Context) {
 			live := newVideo()
 			api.SetVideo(live)
 			live.Start(leaderCtx)

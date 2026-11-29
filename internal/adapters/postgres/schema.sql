@@ -537,3 +537,21 @@ CREATE TABLE IF NOT EXISTS object_cleanup (
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (bucket, object_key)
 );
+
+-- Durable single-node event bus used when IOT_KAFKA_BROKERS is unset.
+CREATE TABLE IF NOT EXISTS event_bus_message (
+ id bigserial PRIMARY KEY,
+ topic text NOT NULL,
+ message_key text NOT NULL DEFAULT '',
+ payload bytea NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS event_bus_message_topic_id_idx ON event_bus_message(topic, id);
+
+CREATE TABLE IF NOT EXISTS event_bus_offset (
+ consumer_group text NOT NULL,
+ topic text NOT NULL,
+ committed_id bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (consumer_group, topic)
+);

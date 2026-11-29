@@ -5,23 +5,45 @@ script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 bundle_dir="$(dirname -- "$script_dir")"
 skip_hash_check=0
 skip_health_check=0
+minimal=0
+video=keep
 capacity=keep
 ops=keep
 clickhouse=keep
+kafka=keep
+rustfs=keep
+redis=keep
+reranker=keep
 die() { echo "错误：$*" >&2; exit 1; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --bundle-dir) [[ $# -ge 2 ]] || die "--bundle-dir 缺少目录"; bundle_dir="$2"; shift 2 ;;
     --skip-hash-check) skip_hash_check=1; shift ;;
     --skip-health-check) skip_health_check=1; shift ;;
+    --minimal) minimal=1; shift ;;
+    --video) [[ $# -ge 2 && ( "$2" == on || "$2" == off ) ]] || die "--video 需要 on 或 off"; video="$2"; shift 2 ;;
     --capacity) [[ $# -ge 2 && ( "$2" == on || "$2" == off ) ]] || die "--capacity 需要 on 或 off"; capacity="$2"; shift 2 ;;
     --ops) [[ $# -ge 2 && ( "$2" == on || "$2" == off ) ]] || die "--ops 需要 on 或 off"; ops="$2"; shift 2 ;;
     --clickhouse) [[ $# -ge 2 && ( "$2" == on || "$2" == off ) ]] || die "--clickhouse 需要 on 或 off"; clickhouse="$2"; shift 2 ;;
-    -h|--help) echo "用法：deploy-offline.sh [离线包目录] [--bundle-dir DIR] [--skip-hash-check] [--skip-health-check] [--capacity on|off] [--ops on|off] [--clickhouse on|off]（容量测试新环境默认关闭，监控组件与 ClickHouse 默认开启）"; exit 0 ;;
+    --kafka) [[ $# -ge 2 && ( "$2" == on || "$2" == off ) ]] || die "--kafka 需要 on 或 off"; kafka="$2"; shift 2 ;;
+    --rustfs) [[ $# -ge 2 && ( "$2" == on || "$2" == off ) ]] || die "--rustfs 需要 on 或 off"; rustfs="$2"; shift 2 ;;
+    --redis) [[ $# -ge 2 && ( "$2" == on || "$2" == off ) ]] || die "--redis 需要 on 或 off"; redis="$2"; shift 2 ;;
+    --reranker) [[ $# -ge 2 && ( "$2" == on || "$2" == off ) ]] || die "--reranker 需要 on 或 off"; reranker="$2"; shift 2 ;;
+    -h|--help) echo "用法：deploy-offline.sh [离线包目录] [--bundle-dir DIR] [--minimal] [--skip-hash-check] [--skip-health-check] [--video on|off] [--capacity on|off] [--ops on|off] [--clickhouse on|off] [--kafka on|off] [--rustfs on|off] [--redis on|off] [--reranker on|off]"; exit 0 ;;
     -*) die "未知参数：$1" ;;
     *) bundle_dir="$1"; shift ;;
   esac
 done
+if (( minimal )); then
+  [[ "$video" != keep ]] || video=off
+  [[ "$capacity" != keep ]] || capacity=off
+  [[ "$ops" != keep ]] || ops=off
+  [[ "$clickhouse" != keep ]] || clickhouse=off
+  [[ "$kafka" != keep ]] || kafka=off
+  [[ "$rustfs" != keep ]] || rustfs=off
+  [[ "$redis" != keep ]] || redis=off
+  [[ "$reranker" != keep ]] || reranker=off
+fi
 [[ -d "$bundle_dir" ]] || die "离线包目录不存在：$bundle_dir"
 bundle_dir="$(CDPATH= cd -- "$bundle_dir" && pwd)"
 
@@ -31,8 +53,13 @@ if [[ ! -f "$env_file" && -f "$bundle_dir/.env.offline.template" ]]; then
 fi
 compose_file="$bundle_dir/compose.yaml"
 offline_compose_file="$bundle_dir/compose.offline.yaml"
-archive_file="$bundle_dir/images.tar"
-hash_file="$bundle_dir/images.tar.sha256"
+if [[ -f "$bundle_dir/images.tar.gz" ]]; then
+  archive_file="$bundle_dir/images.tar.gz"
+  hash_file="$bundle_dir/images.tar.gz.sha256"
+else
+  archive_file="$bundle_dir/images.tar"
+  hash_file="$bundle_dir/images.tar.sha256"
+fi
 profiles_file="$bundle_dir/profiles.txt"
 for file in "$env_file" "$compose_file" "$offline_compose_file" "$archive_file" "$hash_file"; do
   [[ -f "$file" ]] || die "离线包缺少文件：$file"
@@ -66,7 +93,6 @@ if (( ! skip_hash_check )); then
   echo "镜像包 SHA256 校验通过。"
 fi
 
-# Images are saved for one CPU architecture; loading them elsewhere cannot run.
 bundle_arch="$(sed -n 's/^[[:space:]]*"arch":[[:space:]]*"\([^"]*\)".*/\1/p' "$bundle_dir/manifest.json" 2>/dev/null | head -n 1)"
 host_arch="$(docker info --format '{{.Architecture}}' 2>/dev/null || true)"
 normalize_arch() { case "$1" in x86_64|amd64) echo amd64;; aarch64|arm64) echo arm64;; *) echo "$1";; esac; }
@@ -74,44 +100,91 @@ if [[ -n "$bundle_arch" && -n "$host_arch" && "$(normalize_arch "$bundle_arch")"
   die "离线包 CPU 架构为 $bundle_arch，本机 Docker 为 $host_arch；请在相同架构的机器上重新打包"
 fi
 
-# Capacity-test module: off unless turned on here or earlier, since it puts
-# real load on the platform.
-if [[ "$capacity" == keep ]]; then
-  capacity=off
-  grep -Eq "^[[:space:]]*IOT_CAPACITY_MODULE[[:space:]]*=[[:space:]]*[\"']?on" "$env_file" 2>/dev/null && capacity=on
+explicit_change=0
+[[ "$video$capacity$ops$clickhouse$kafka$rustfs$redis$reranker" == "keepkeepkeepkeepkeepkeepkeepkeep" ]] || explicit_change=1
+
+if [[ "$video" == on ]]; then
+  bash "$script_dir/video-module.sh" prepare --mode offline --env-file "$env_file"
+elif [[ "$video" == off ]]; then
+  set_deployment_env_value "$env_file" IOT_VIDEO_MEDIA_API_URL ''
+  set_deployment_env_value "$env_file" IOT_VIDEO_MODULE off
+  vprofiles="$(get_deployment_env_value "$env_file" COMPOSE_PROFILES | tr ',' '\n' | tr -d ' ' | grep -vx video | paste -sd, - || true)"
+  set_deployment_env_value "$env_file" COMPOSE_PROFILES "$vprofiles"
 fi
-# Monitoring stack: deployed unless turned off here or earlier.
+
 if [[ "$ops" == keep ]]; then
   ops=on
   [[ "$(get_deployment_env_value "$env_file" IOT_OPS_MODULE)" == off ]] && ops=off
 fi
 apply_ops_module "$env_file" "$ops"
-# ClickHouse: deployed unless turned off here or earlier.
+
 if [[ "$clickhouse" == keep ]]; then
   clickhouse=on
   [[ "$(get_deployment_env_value "$env_file" IOT_CLICKHOUSE_MODULE)" == off ]] && clickhouse=off
 fi
 apply_clickhouse_module "$env_file" "$clickhouse"
+
+if [[ "$kafka" == keep ]]; then
+  kafka=on
+  [[ "$(get_deployment_env_value "$env_file" IOT_KAFKA_MODULE)" == off ]] && kafka=off
+fi
+apply_kafka_module "$env_file" "$kafka"
+
+if [[ "$rustfs" == keep ]]; then
+  rustfs=on
+  [[ "$(get_deployment_env_value "$env_file" IOT_RUSTFS_MODULE)" == off ]] && rustfs=off
+fi
+apply_rustfs_module "$env_file" "$rustfs"
+
+if [[ "$redis" == keep ]]; then
+  redis=off
+  [[ "$(get_deployment_env_value "$env_file" IOT_REDIS_MODULE)" == on ]] && redis=on
+fi
+apply_redis_module "$env_file" "$redis"
+
+if [[ "$reranker" == keep ]]; then
+  reranker=off
+  [[ "$(get_deployment_env_value "$env_file" IOT_RERANKER_MODULE)" == on ]] && reranker=on
+fi
+apply_reranker_module "$env_file" "$reranker"
+
+if [[ "$capacity" == keep ]]; then
+  capacity=off
+  grep -Eq "^[[:space:]]*IOT_CAPACITY_MODULE[[:space:]]*=[[:space:]]*[\"']?on" "$env_file" 2>/dev/null && capacity=on
+fi
 if [[ "$capacity" == on ]]; then
   bash "$script_dir/capacity-module.sh" prepare --mode offline --env-file "$env_file"
 elif [[ "$capacity" == off ]]; then
   bash "$script_dir/capacity-module.sh" unprepare --mode offline --env-file "$env_file"
 fi
+(( explicit_change )) && annotate_deployment_env_file "$env_file"
+
 compose=(docker compose --project-name iot-platform --env-file "$env_file" -f "$compose_file" -f "$offline_compose_file")
 if grep -Eq "^[[:space:]]*IOT_CAPACITY_MODULE[[:space:]]*=[[:space:]]*[\"']?on" "$env_file" 2>/dev/null; then
   compose+=(--profile capacity)
 else
   capacity_off=1
 fi
-[[ "$ops" == on ]] && compose+=(--profile ops)
-[[ "$clickhouse" == on ]] && compose+=(--profile clickhouse)
+if [[ "$ops" == on ]]; then compose+=(--profile ops); fi
+if [[ "$clickhouse" == on ]]; then compose+=(--profile clickhouse); fi
+if [[ "$kafka" == on ]]; then compose+=(--profile kafka); fi
+if [[ "$rustfs" == on ]]; then compose+=(--profile rustfs); fi
+if [[ "$redis" == on ]]; then compose+=(--profile redis); fi
+if [[ "$reranker" == on ]]; then compose+=(--profile reranker); fi
 if [[ -f "$profiles_file" ]]; then
   while IFS= read -r profile || [[ -n "$profile" ]]; do
     profile="${profile%$'\r'}"
     [[ -n "$profile" ]] || continue
-    # The media image is always packaged; IOT_VIDEO_MODULE=off keeps it undeployed.
-    if [[ "$profile" == video ]] && grep -Eq "^[[:space:]]*IOT_VIDEO_MODULE[[:space:]]*=[[:space:]]*[\"']?off" "$env_file" 2>/dev/null; then continue; fi
-    case "$profile" in harness|gb26875|video) compose+=(--profile "$profile") ;; *) die "离线包包含未知 profile：$profile" ;; esac
+    if [[ "$profile" == video ]]; then
+      grep -Eq "^[[:space:]]*IOT_VIDEO_MODULE[[:space:]]*=[[:space:]]*[\"']?off" "$env_file" 2>/dev/null && continue
+      compose+=(--profile video)
+      continue
+    fi
+    case "$profile" in
+      harness|ops|clickhouse|kafka|rustfs|redis|reranker) ;;
+      gb26875) compose+=(--profile "$profile") ;;
+      *) die "离线包包含未知 profile：$profile" ;;
+    esac
   done < "$profiles_file"
 fi
 "${compose[@]}" config --quiet
@@ -123,10 +196,14 @@ while IFS= read -r image; do
 done <<< "$images"
 
 "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 900
-# up does not remove profile services; drop a capacity service left from an earlier choice.
 if [[ "${capacity_off:-0}" == 1 ]]; then "${compose[@]}" --profile capacity rm -sf capacity >/dev/null 2>&1 || true; fi
-if [[ "$ops" == off ]]; then "${compose[@]}" --profile ops rm -sf prometheus loki alloy grafana alertmanager node-exporter >/dev/null 2>&1 || true; fi
+if [[ "$ops" == off ]]; then "${compose[@]}" --profile ops rm -sf ops-init prometheus loki alloy grafana alertmanager node-exporter >/dev/null 2>&1 || true; fi
 if [[ "$clickhouse" == off ]]; then "${compose[@]}" --profile clickhouse rm -sf clickhouse clickhouse-tool-admin >/dev/null 2>&1 || true; fi
+if [[ "$kafka" == off ]]; then "${compose[@]}" --profile kafka rm -sf redpanda redpanda-init >/dev/null 2>&1 || true; fi
+if [[ "$rustfs" == off ]]; then "${compose[@]}" --profile rustfs rm -sf rustfs >/dev/null 2>&1 || true; fi
+if [[ "$redis" == off ]]; then "${compose[@]}" --profile redis rm -sf redis >/dev/null 2>&1 || true; fi
+if [[ "$reranker" == off ]]; then "${compose[@]}" --profile reranker rm -sf reranker >/dev/null 2>&1 || true; fi
+if [[ "$video" == off ]]; then "${compose[@]}" --profile video rm -sf zlmediakit >/dev/null 2>&1 || true; fi
 "${compose[@]}" ps
 
 env_value() {
@@ -153,7 +230,7 @@ if (( ! skip_health_check )); then
     sleep 2
   done
   if (( ! healthy )); then
-    "${compose[@]}" logs --tail=100 platform-api postgres redpanda emqx || true
+    "${compose[@]}" logs --tail=100 platform-api postgres emqx || true
     die "平台健康检查失败：$health_url"
   fi
   echo "平台健康检查通过：$health_url"

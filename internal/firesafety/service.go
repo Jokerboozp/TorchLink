@@ -12,7 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
+	"iot-platform/internal/idgen"
 	"iot-platform/internal/model"
 	"iot-platform/internal/ports"
 )
@@ -284,7 +284,7 @@ func date(value, label string) (time.Time, error) {
 }
 func record(in model.FireRecord, old *model.FireRecord, now int64) (model.FireRecord, error) {
 	if old == nil {
-		return model.FireRecord{ID: uuid.NewString(), Version: 1, CreatedAt: now, UpdatedAt: now}, nil
+		return model.FireRecord{ID: idgen.NewString(), Version: 1, CreatedAt: now, UpdatedAt: now}, nil
 	}
 	if in.Version != old.Version {
 		return model.FireRecord{}, conflict("记录已更新，请刷新后重试")

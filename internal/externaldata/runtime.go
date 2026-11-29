@@ -8,7 +8,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/google/uuid"
+	"iot-platform/internal/idgen"
 )
 
 type schedule struct {
@@ -78,7 +78,7 @@ func (s *Service) Pull(ctx context.Context, tenant string, ep Endpoint, from, to
 		return Entry{}, invalid("拉取开始时间必须早于结束时间，结束时间不能晚于当前时间")
 	}
 	j := Job{Manual: true, From: from, To: to, Page: ep.Pagination.Start, ConfigRevision: ep.Revision}
-	return s.Store.Put(ctx, Entry{TenantID: tenant, Kind: "job", ID: uuid.NewString(), SourceID: ep.SourceID, EndpointID: ep.ID, Status: "PENDING", Body: body(j)}, 0)
+	return s.Store.Put(ctx, Entry{TenantID: tenant, Kind: "job", ID: idgen.NewString(), SourceID: ep.SourceID, EndpointID: ep.ID, Status: "PENDING", Body: body(j)}, 0)
 }
 
 func (s *Service) FetchPreview(ctx context.Context, tenant string, ep Endpoint, from, to int64) (map[string]any, error) {
@@ -111,7 +111,7 @@ func (s *Service) FetchPreview(ctx context.Context, tenant string, ep Endpoint, 
 func (s *Service) Run(ctx context.Context, log *slog.Logger) {
 	for i := 0; i < 4; i++ {
 		go func() {
-			owner := uuid.NewString()
+			owner := idgen.NewString()
 			ticker := time.NewTicker(time.Second)
 			defer ticker.Stop()
 			for {

@@ -84,7 +84,7 @@ try {
     Assert ((Get-DeploymentEnvValue -Path $localEnv -Key 'IOT_AI_HARNESS_URL') -eq 'http://127.0.0.1:8091') 'Local Harness URL is missing'
     Assert ((Get-DeploymentEnvValue -Path $localEnv -Key 'IOT_BACKUP_URL') -eq 'http://127.0.0.1:8092') 'Local backup URL is not pointed at the source host'
     Assert ((Get-DeploymentEnvValue -Path $localEnv -Key 'IOT_BACKUP_HARNESS_SNAPSHOT_URLS') -eq 'http://127.0.0.1:8091/v1/backup/snapshot') 'Source backup cannot reach Harness snapshot'
-    Assert ((Get-DeploymentEnvValue -Path $localEnv -Key 'IOT_BACKUP_RESTORE_MINIO_ENDPOINT') -eq '127.0.0.1:19001') 'MinIO DR restore endpoint is not the DR API port'
+    Assert ((Get-DeploymentEnvValue -Path $localEnv -Key 'IOT_BACKUP_RESTORE_MINIO_ENDPOINT') -eq '') 'MinIO DR restore endpoint should default to local isolated directory'
     Assert-CommentedEnv $localEnv
     Assert (Contains-Call 'compose.local.yaml up -d --build --wait') 'Local setup did not start the local services'
     Assert (-not (Contains-Call '--profile harness')) 'Local setup still selects the removed Harness profile'
@@ -93,7 +93,7 @@ try {
     Assert (Contains-Call 'npm ci') 'Local setup omitted npm dependencies'
     Assert (Contains-Call 'compose.local.yaml up -d --build --wait --wait-timeout 900') 'Local setup does not wait for dependency readiness'
     Assert ((Get-DeploymentEnvValue -Path $localEnv -Key 'IOT_EMBEDDING_URL') -eq 'http://127.0.0.1:18093/v1') 'Local embedding service URL is missing'
-    Assert ((Get-DeploymentEnvValue -Path $localEnv -Key 'IOT_RERANK_URL') -eq 'http://127.0.0.1:18094') 'Local rerank service URL is missing'
+    Assert ((Get-DeploymentEnvValue -Path $localEnv -Key 'IOT_RERANK_URL') -eq '') 'Local rerank service should be off by default'
     Assert ((Get-DeploymentEnvValue -Path $localEnv -Key 'IOT_EMBEDDING_API_KEY') -eq '') 'The bundled vector service needs no API key'
     $localModel = & $global:IotTest_composeParser --project-name iot-platform-local --env-file $localEnv -f (Join-Path $scripts '../compose.local.yaml') config --format json | ConvertFrom-Json
     Assert ($LASTEXITCODE -eq 0) 'Local Compose model failed'
@@ -241,7 +241,7 @@ try {
         Assert ((Get-DeploymentEnvValue -Path $onlineEnv -Key $key) -eq 'admin') "Online tool username incorrect: $key"
     }
     Assert-CommentedEnv $onlineEnv
-    Assert (Contains-Call 'build --pull platform-api platform-web backup-service postgres deepseek-harness embedding reranker') 'Online omitted the Harness or knowledge model image build'
+    Assert (Contains-Call 'build --pull platform-api platform-web backup-service postgres deepseek-harness embedding') 'Online omitted the Harness or knowledge model image build'
     Assert ((Get-DeploymentEnvValue -Path $onlineEnv -Key 'IOT_EMBEDDING_URL') -eq 'http://embedding:8080/v1') 'Online embedding service URL is missing'
     $onlineHash = (Get-FileHash $onlineEnv).Hash
     & (Join-Path $scripts 'deploy-online.ps1') -EnvFile $onlineEnv
@@ -285,7 +285,7 @@ try {
     $extractedBundle = Join-Path $extractRoot (Split-Path $bundle -Leaf)
     $projectRoot = Split-Path -Parent $scripts
     Assert ((Get-FileHash (Join-Path $projectRoot 'README.md')).Hash -eq (Get-FileHash (Join-Path $bundle 'README.md')).Hash) 'Bundle changed README'
-    Assert ((Get-FileHash (Join-Path $projectRoot 'iot_front/public/torchlink-logo.png')).Hash -eq (Get-FileHash (Join-Path $bundle 'iot_front/public/torchlink-logo.png')).Hash) 'Bundle omitted or changed README logo'
+    Assert ((Get-FileHash (Join-Path $projectRoot 'docs/assets/torchlink-logo.png')).Hash -eq (Get-FileHash (Join-Path $bundle 'docs/assets/torchlink-logo.png')).Hash) 'Bundle omitted or changed README logo'
     $docsRoot = Join-Path $projectRoot 'docs'
     $docs = @(Get-ChildItem -LiteralPath $docsRoot -Recurse -File)
     $bundledDocs = @(Get-ChildItem -LiteralPath (Join-Path $bundle 'docs') -Recurse -File)
@@ -327,9 +327,10 @@ try {
     Assert ($manifest.arch -eq 'x86_64') 'Bundle does not record its CPU architecture'
     Assert ($manifest.aiProvider -eq 'deepseek' -and $manifest.aiRequiresInternet) 'Bundle includes a chat model by default or omits DeepSeek metadata'
     Assert ($manifest.profiles -contains 'harness') 'Default bundle omitted Harness'
-    foreach ($file in @('docker-24.0.9.tgz', 'docker-28.5.2.tgz', 'docker-compose', 'docker-buildx')) {
+    foreach ($file in @('docker-28.5.2.tgz', 'docker-compose')) {
         Assert (Test-Path (Join-Path $bundle "docker-runtime/$file.sha256")) "Docker runtime checksum omitted: $file"
     }
+    Assert (-not (Test-Path (Join-Path $bundle 'docker-runtime/docker-24.0.9.tgz.sha256')) -and -not (Test-Path (Join-Path $bundle 'docker-runtime/docker-buildx.sha256'))) 'Default bundle included legacy engine or buildx'
     Assert (Test-Path (Join-Path $bundle 'scripts/lib/docker-bootstrap.sh')) 'Docker bootstrap helper omitted'
     Assert ((Get-DeploymentEnvValue -Path (Join-Path $bundle '.env.offline') -Key 'IOT_AI_PROVIDER') -eq 'deepseek') 'Offline default AI provider is not DeepSeek'
     Assert ((Get-DeploymentEnvValue -Path (Join-Path $bundle '.env.offline') -Key 'IOT_AI_MODEL') -eq 'deepseek-flash') 'Offline DeepSeek model is missing'
@@ -349,7 +350,7 @@ try {
     Assert $rejected 'Missing image was ignored'
     Assert (-not (Contains-Call ' up ')) 'Started after detecting a missing image'
     $global:IotTest_missingImage = $false
-    [IO.File]::AppendAllText((Join-Path $bundle 'images.tar'), 'corruption')
+    [IO.File]::AppendAllText((Join-Path $bundle 'images.tar.gz'), 'corruption')
     $global:IotTest_calls.Clear()
     $rejected = $false
     try { & (Join-Path $scripts 'deploy-offline.ps1') -BundleDir $bundle } catch { $rejected = $true }
@@ -388,6 +389,12 @@ try {
         Assert (Test-Path (Join-Path $failedBundle 'manifest.json')) 'Archive failure removed the completed directory'
     } finally { Remove-Item Function:\tar; $global:LASTEXITCODE = 0 }
     Write-Host 'PASS complete tar: explicit opt-out and cleanup after archive failure'
+    & (Join-Path $scripts 'package-offline.ps1') -OutputDir (Join-Path $testRoot 'minimal-bundle') -Minimal -SkipDockerRuntime -SkipBundleArchive
+    $minBundle = @(Get-ChildItem (Join-Path $testRoot 'minimal-bundle') -Directory)[0].FullName
+    $minManifest = Get-Content (Join-Path $minBundle 'manifest.json') -Raw | ConvertFrom-Json
+    Assert ($minManifest.images -notcontains 'rustfs/rustfs:1.0.1' -and $minManifest.images -notcontains 'iot-zlmediakit:offline') 'Minimal bundle included optional middleware'
+    & (Join-Path $scripts 'deploy-offline.ps1') -BundleDir $minBundle
+    Write-Host 'PASS minimal preset: PowerShell offline packaging and deployment'
     Write-Host 'PASS offline: complete default bundle, host entry points, no network, repeatability, missing/corrupt archives'
     Write-Host 'Deployment smoke tests PASS (Docker operations mocked; Compose parsing real).'
 } finally {

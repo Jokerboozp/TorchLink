@@ -8,8 +8,14 @@ source "$script_dir/lib/deployment.sh"
 env_file="$project_root/.env.local"
 skip_code_deps=false
 dependencies_only=false
+minimal=false
 video=keep
 capacity=keep
+clickhouse=keep
+kafka=keep
+rustfs=keep
+redis=keep
+reranker=keep
 video_args=()
 include_backup=false
 include_ops=false
@@ -22,8 +28,14 @@ while [ "$#" -gt 0 ]; do
     --env-file) [ "$#" -ge 2 ] || { echo '--env-file 需要路径。' >&2; exit 1; }; env_file="$2"; shift 2 ;;
     --skip-code-deps) skip_code_deps=true; shift ;;
     --dependencies-only) dependencies_only=true; shift ;;
+    --minimal) minimal=true; shift ;;
     --video) [ "$#" -ge 2 ] || { echo '--video 需要 on 或 off。' >&2; exit 1; }; video="$2"; shift 2 ;;
     --capacity) [ "$#" -ge 2 ] || { echo '--capacity 需要 on 或 off。' >&2; exit 1; }; capacity="$2"; shift 2 ;;
+    --clickhouse) [ "$#" -ge 2 ] || { echo '--clickhouse 需要 on 或 off。' >&2; exit 1; }; clickhouse="$2"; shift 2 ;;
+    --kafka) [ "$#" -ge 2 ] || { echo '--kafka 需要 on 或 off。' >&2; exit 1; }; kafka="$2"; shift 2 ;;
+    --rustfs) [ "$#" -ge 2 ] || { echo '--rustfs 需要 on 或 off。' >&2; exit 1; }; rustfs="$2"; shift 2 ;;
+    --redis) [ "$#" -ge 2 ] || { echo '--redis 需要 on 或 off。' >&2; exit 1; }; redis="$2"; shift 2 ;;
+    --reranker) [ "$#" -ge 2 ] || { echo '--reranker 需要 on 或 off。' >&2; exit 1; }; reranker="$2"; shift 2 ;;
     --rtc-ip|--rtc-port|--allowed-cidrs) [ "$#" -ge 2 ] || { echo "$1 需要值。" >&2; exit 1; }; video_args+=("$1" "$2"); shift 2 ;;
     --transcode|--no-transcode) video_args+=("$1"); shift ;;
     --include-backup) include_backup=true; shift ;;
@@ -32,28 +44,32 @@ while [ "$#" -gt 0 ]; do
     --api-host) [ "$#" -ge 2 ] || { echo '--api-host 需要依赖容器可访问的源码机主机名或 IPv4 地址。' >&2; exit 1; }; api_host="$2"; shift 2 ;;
     --deepseek-model) [ "$#" -ge 2 ] || { echo '--deepseek-model 需要模型名。' >&2; exit 1; }; deepseek_model="$2"; shift 2 ;;
     -h|--help)
-      echo 'Usage: bash scripts/setup-local.sh [--dependencies-only] [--env-file PATH] [--skip-code-deps] [--dependency-host HOST] [--api-host HOST] [--deepseek-model MODEL] [--include-backup] [--include-ops] [--video on|off] [--capacity on|off] [--rtc-ip IP] [--rtc-port PORT] [--allowed-cidrs LIST] [--transcode|--no-transcode]'
-      echo '--dependencies-only：仅在 Linux 部署全部基础环境（含运维），不安装源码依赖；API、Vue 和备份服务在源码机调试。OrbStack 自动使用 Mac 回调地址。'
-      echo '--video：on 部署直播媒体服务，off 关闭并在后续运行中保持关闭；省略时沿用上次选择，新环境默认开启。'
-      echo '--capacity on|off：本地容量控制服务随源码 API 启停；默认开启，显式关闭后保持关闭，不创建容量容器。'
+      echo 'Usage: bash scripts/setup-local.sh [--minimal] [--dependencies-only] [--env-file PATH] [--skip-code-deps] [--dependency-host HOST] [--api-host HOST] [--deepseek-model MODEL] [--include-backup] [--include-ops] [--video on|off] [--capacity on|off] [--clickhouse on|off] [--kafka on|off] [--rustfs on|off] [--redis on|off] [--reranker on|off] [--rtc-ip IP] [--rtc-port PORT] [--allowed-cidrs LIST] [--transcode|--no-transcode]'
       exit 0 ;;
     *) printf '未知参数：%s\n' "$1" >&2; exit 1 ;;
   esac
 done
-case "$video" in keep|on|off) ;; *) echo '--video 只能是 on 或 off。' >&2; exit 1;; esac
-case "$capacity" in keep|on|off) ;; *) echo '--capacity 只能是 on 或 off。' >&2; exit 1;; esac
+for pair in "video:$video" "capacity:$capacity" "clickhouse:$clickhouse" "kafka:$kafka" "rustfs:$rustfs" "redis:$redis" "reranker:$reranker"; do
+  case "${pair#*:}" in keep|on|off) ;; *) printf '--%s 只能是 on 或 off。\n' "${pair%%:*}" >&2; exit 1;; esac
+done
+if [ "$minimal" = true ]; then
+  [ "$video" != keep ] || video=off
+  [ "$clickhouse" != keep ] || clickhouse=off
+  [ "$kafka" != keep ] || kafka=off
+  [ "$rustfs" != keep ] || rustfs=off
+  [ "$redis" != keep ] || redis=off
+  [ "$reranker" != keep ] || reranker=off
+fi
 if [ "${#video_args[@]}" -gt 0 ] && [ "$video" = off ]; then echo '媒体选项不能与 --video off 同时使用。' >&2; exit 1; fi
 if [ "$dependencies_only" = true ]; then
   [ "$(uname -s)" = Linux ] || { echo '--dependencies-only 请在 Linux 虚拟机内执行；OrbStack 使用 orb -m develop sudo bash scripts/setup-local.sh --dependencies-only。' >&2; exit 1; }
   skip_code_deps=true
-  include_ops=true
+  [ "$minimal" = true ] || include_ops=true
 fi
 case "$env_file" in /*|[A-Za-z]:/*) ;; *) env_file="$project_root/$env_file" ;; esac
 mkdir -p -- "$(dirname -- "$env_file")"
 env_file="$(cd -- "$(dirname -- "$env_file")" && pwd)/$(basename -- "$env_file")"
 [ "$env_file" != "$project_root/.env" ] || { echo '本地环境请使用 .env.local，不能覆盖在线部署的 .env。' >&2; exit 1; }
-# Reusing the setup entry point to switch video must retain the dependency
-# addresses. OrbStack containers call the Mac through host.orb.internal.
 if [ "$dependency_host_set" = false ] && [ -f "$env_file" ]; then
   dependency_host="$(get_deployment_env_value "$env_file" IOT_LOCAL_ADVERTISED_HOST)"
   dependency_host="${dependency_host:-127.0.0.1}"
@@ -86,7 +102,6 @@ set_local_env_value() {
       }
       END { exit !(found && (fill_empty != "true" || current != "")) }
     ' "$env_file"; then return; fi
-  # Single quotes keep dotenv values literal, including $ in user passwords.
   updated="$(LOCAL_ENV_LINE="$key='$value'" awk -v key="$key" '
     { line=$0; sub(/^[[:space:]]*(export[[:space:]]+)?/, "", line) }
     line ~ "^" key "[[:space:]]*=" { if (!found++) print ENVIRON["LOCAL_ENV_LINE"]; next }
@@ -122,11 +137,31 @@ ensure_deployment_env "$env_file"
 ensure_emqx_admin_env "$env_file" "http://${dependency_host}:18083"
 ensure_metrics_token "$env_file"
 ensure_service_tokens "$env_file"
-# Live video is deployed by default; an earlier --video off is kept.
 if [ "$video" = keep ]; then
   video=on
   [ "$(get_deployment_env_value "$env_file" IOT_VIDEO_MODULE)" = off ] && video=off
 fi
+if [ "$clickhouse" = keep ]; then
+  clickhouse=on
+  [ "$(get_deployment_env_value "$env_file" IOT_CLICKHOUSE_MODULE)" = off ] && clickhouse=off
+fi
+if [ "$kafka" = keep ]; then
+  kafka=on
+  [ "$(get_deployment_env_value "$env_file" IOT_KAFKA_MODULE)" = off ] && kafka=off
+fi
+if [ "$rustfs" = keep ]; then
+  rustfs=on
+  [ "$(get_deployment_env_value "$env_file" IOT_RUSTFS_MODULE)" = off ] && rustfs=off
+fi
+if [ "$redis" = keep ]; then
+  redis=off
+  [ "$(get_deployment_env_value "$env_file" IOT_REDIS_MODULE)" = on ] && redis=on
+fi
+if [ "$reranker" = keep ]; then
+  reranker=off
+  [ "$(get_deployment_env_value "$env_file" IOT_RERANKER_MODULE)" = on ] && reranker=on
+fi
+
 postgres_password="$(urlencode "$(get_deployment_env_value "$env_file" POSTGRES_PASSWORD)")"
 clickhouse_password="$(urlencode "$(get_deployment_env_value "$env_file" CLICKHOUSE_PASSWORD)")"
 bind_address=127.0.0.1
@@ -139,7 +174,7 @@ defaults=(
   'IOT_DEV_MODE=false'
   'IOT_DATA_DIR=./data'
   "IOT_POSTGRES_DSN=postgres://iot:${postgres_password}@${dependency_host}:15432/iot?sslmode=disable"
-  "IOT_REDIS_ADDR=${dependency_host}:16379"
+  "IOT_REDIS_ADDR="
   "IOT_REDIS_PASSWORD=$(get_deployment_env_value "$env_file" REDIS_PASSWORD)"
   "IOT_CLICKHOUSE_URL=http://iot:${clickhouse_password}@${dependency_host}:18123?database=iot"
   "IOT_MINIO_ENDPOINT=${dependency_host}:19000"
@@ -164,9 +199,11 @@ defaults=(
   "IOT_AI_MODEL=$deepseek_model"
   'IOT_BACKUP_URL=http://127.0.0.1:8092'
   'IOT_BACKUP_HTTP_ADDR=:8092'
+  'IOT_BACKUP_OBJECTS_DIR=./data/objects'
   "IOT_BACKUP_HARNESS_SNAPSHOT_URLS=http://${dependency_host}:8091/v1/backup/snapshot"
   'IOT_BACKUP_RESTORE_HARNESS_DIR=./data/backups/restored-harness'
-  "IOT_BACKUP_RESTORE_MINIO_ENDPOINT=${dependency_host}:19001"
+  'IOT_BACKUP_RESTORE_OBJECTS_DIR=./data/backups/restored-objects'
+  'IOT_BACKUP_RESTORE_MINIO_ENDPOINT='
   "IOT_BACKUP_RESTORE_MINIO_ACCESS_KEY=$(get_deployment_env_value "$env_file" MINIO_DR_ROOT_USER)"
   "IOT_BACKUP_RESTORE_MINIO_SECRET_KEY=$(get_deployment_env_value "$env_file" MINIO_DR_ROOT_PASSWORD)"
   "IOT_AI_HARNESS_URL=http://${dependency_host}:8091"
@@ -180,20 +217,57 @@ for entry in "${defaults[@]}"; do
   replace="$new_env"
   fill_empty=false
   if [ "$dependency_host_set" = true ]; then
-    case "$key" in IOT_LOCAL_*|IOT_POSTGRES_DSN|IOT_REDIS_ADDR|IOT_CLICKHOUSE_URL|IOT_MINIO_ENDPOINT|IOT_KAFKA_BROKERS|IOT_KAFKA_ADMIN_URL|IOT_KAFKA_ADVERTISED_HOST|IOT_KAFKA_PUBLIC_BROKERS|IOT_MQTT_BROKER|IOT_MQTT_WEBSOCKET_PUBLIC_URL|IOT_DEVICE_MQTT_PUBLIC_URL|IOT_BACKUP_URL|IOT_BACKUP_HARNESS_SNAPSHOT_URLS|IOT_BACKUP_RESTORE_MINIO_ENDPOINT|IOT_AI_HARNESS_MCP_URL|IOT_HARNESS_MCP_ALLOWED_ORIGINS) replace=true;; esac
+    case "$key" in IOT_LOCAL_*|IOT_POSTGRES_DSN|IOT_CLICKHOUSE_URL|IOT_MINIO_ENDPOINT|IOT_KAFKA_BROKERS|IOT_KAFKA_ADMIN_URL|IOT_KAFKA_ADVERTISED_HOST|IOT_KAFKA_PUBLIC_BROKERS|IOT_MQTT_BROKER|IOT_MQTT_WEBSOCKET_PUBLIC_URL|IOT_DEVICE_MQTT_PUBLIC_URL|IOT_BACKUP_URL|IOT_BACKUP_HARNESS_SNAPSHOT_URLS|IOT_AI_HARNESS_MCP_URL|IOT_HARNESS_MCP_ALLOWED_ORIGINS) replace=true;; esac
   fi
   case "$key" in
     IOT_KAFKA_SASL_USERNAME|IOT_KAFKA_SASL_PASSWORD|IOT_KAFKA_SASL_MECHANISM|IOT_KAFKA_ADMIN_USERNAME|IOT_KAFKA_ADMIN_PASSWORD|IOT_KAFKA_ADMIN_URL|IOT_KAFKA_ADVERTISED_HOST|IOT_KAFKA_PUBLIC_BROKERS|IOT_DEVICE_MQTT_PUBLIC_URL|IOT_MQTT_TOOL_USERNAME|IOT_MQTT_TOOL_PASSWORD)
-      # Earlier templates left broker credentials empty. The setter checks the
-      # file itself, preserving saved credentials despite process overrides.
-      fill_empty=true
+      [ "$kafka" = off ] || fill_empty=true
       ;;
   esac
   set_local_env_value "$key" "${entry#*=}" "$replace" "$fill_empty"
 done
+
+local_profiles=()
+set_local_env_value IOT_CLICKHOUSE_MODULE "$clickhouse" true
+if [ "$clickhouse" = on ]; then
+  local_profiles+=(clickhouse)
+  [ -n "$(get_deployment_env_value "$env_file" IOT_CLICKHOUSE_URL)" ] || set_local_env_value IOT_CLICKHOUSE_URL "http://iot:${clickhouse_password}@${dependency_host}:18123?database=iot" true
+else
+  set_local_env_value IOT_CLICKHOUSE_URL '' true
+fi
+set_local_env_value IOT_KAFKA_MODULE "$kafka" true
+if [ "$kafka" = on ]; then
+  local_profiles+=(kafka)
+  [ -n "$(get_deployment_env_value "$env_file" IOT_KAFKA_BROKERS)" ] || set_local_env_value IOT_KAFKA_BROKERS "${dependency_host}:19092" true
+  [ -n "$(get_deployment_env_value "$env_file" IOT_KAFKA_ADMIN_URL)" ] || set_local_env_value IOT_KAFKA_ADMIN_URL "http://${dependency_host}:19644" true
+else
+  set_local_env_value IOT_KAFKA_BROKERS '' true
+  set_local_env_value IOT_KAFKA_ADMIN_URL '' true
+fi
+set_local_env_value IOT_RUSTFS_MODULE "$rustfs" true
+if [ "$rustfs" = on ]; then
+  local_profiles+=(rustfs)
+  [ -n "$(get_deployment_env_value "$env_file" IOT_MINIO_ENDPOINT)" ] || set_local_env_value IOT_MINIO_ENDPOINT "${dependency_host}:19000" true
+else
+  set_local_env_value IOT_MINIO_ENDPOINT '' true
+fi
+set_local_env_value IOT_REDIS_MODULE "$redis" true
+if [ "$redis" = on ]; then
+  local_profiles+=(redis)
+  [ -n "$(get_deployment_env_value "$env_file" IOT_REDIS_ADDR)" ] || set_local_env_value IOT_REDIS_ADDR "${dependency_host}:16379" true
+else
+  set_local_env_value IOT_REDIS_ADDR '' true
+fi
+set_local_env_value IOT_RERANKER_MODULE "$reranker" true
+rerank_url=''
+if [ "$reranker" = on ]; then
+  local_profiles+=(reranker)
+  rerank_url="http://${dependency_host}:18094"
+fi
+[ "$video" = on ] && local_profiles+=(video)
+set_local_env_value COMPOSE_PROFILES "$(IFS=,; printf '%s' "${local_profiles[*]+"${local_profiles[*]}"}")" true
+
 set_local_env_value IOT_LOCAL_API_HOST "$api_host" true
-# The source-debugged API and backup worker run on the same host. Keep the
-# worker endpoint local even when middleware containers are remote.
 set_local_env_value IOT_BACKUP_URL 'http://127.0.0.1:8092' true
 set_local_env_value IOT_BACKUP_HARNESS_SNAPSHOT_URLS "http://${dependency_host}:8091/v1/backup/snapshot" true
 set_local_env_value IOT_BACKUP_HTTP_ADDR ':8092'
@@ -204,10 +278,10 @@ else
   set_local_env_value IOT_LOCAL_BACKUP_METRICS_TARGET "${api_host}:8092" true
 fi
 configure_deepseek_env "$env_file" "$deepseek_model"
-# The source API reaches the bundled vector / rerank services on the dependency host.
-configure_embedding_env "$env_file" "http://${dependency_host}:18093/v1" "http://${dependency_host}:18094" "$dependency_host"
+configure_embedding_env "$env_file" "http://${dependency_host}:18093/v1" "$rerank_url" "$dependency_host"
+apply_reranker_module "$env_file" "$reranker" "$rerank_url"
+set_local_env_value COMPOSE_PROFILES "$(IFS=,; printf '%s' "${local_profiles[*]+"${local_profiles[*]}"}")" true
 
-# The controller follows the source API lifecycle, using its local addresses.
 if [ "$capacity" = keep ]; then
   capacity=on
   [ "$(get_deployment_env_value "$env_file" IOT_CAPACITY_MODULE)" != off ] || capacity=off
@@ -215,7 +289,6 @@ fi
 set_local_env_value IOT_OPS_CAPACITY_LOCAL true true
 set_local_env_value IOT_CAPACITY_MODULE "$capacity" true
 
-# AI 工作流服务（Harness）为必装组件：告警研判、巡检、报告、协议助手和规则草稿都通过它运行。
 ensure_deployment_git
 bash "$script_dir/fetch-deepseek-harness.sh"
 harness_url="$(get_deployment_env_value "$env_file" IOT_AI_HARNESS_URL)"
@@ -223,9 +296,6 @@ if [ -z "$harness_url" ] || [ "$dependency_host_set" = true ]; then set_local_en
 set_local_env_value IOT_AI_HARNESS_MCP_URL "http://${api_host}:8081/mcp/harness" true
 set_local_env_value IOT_HARNESS_MCP_ALLOWED_ORIGINS "http://${api_host}:8081" true
 
-# Ops center dependencies (Prometheus, Loki, Grafana, Alertmanager, log and
-# host collectors) are optional. Rule and notification files are shared with
-# the containers through bind mounts, which only works when they run here.
 if [ "$include_ops" = true ]; then
   set_local_env_value IOT_OPS_PROMETHEUS_URL "http://${dependency_host}:19090" true
   set_local_env_value IOT_OPS_LOKI_URL "http://${dependency_host}:13100" true
@@ -235,9 +305,7 @@ if [ "$include_ops" = true ]; then
   set_local_env_value IOT_OPS_GRAFANA_PASSWORD "$(get_deployment_env_value "$env_file" GRAFANA_ADMIN_PASSWORD)" true
   set_local_env_value IOT_LOG_LOKI_URL "http://${dependency_host}:13100" true
   set_local_env_value IOT_LOCAL_API_HOST "$api_host" true
-  # Containers read the shared files as their own users; local files are not secret-grade storage.
   set_local_env_value IOT_OPS_CONFIG_FILE_MODE 0644 true
-  # The containers need these files even when the API runs on another machine.
   ops_path="$(get_deployment_env_value "$env_file" IOT_LOCAL_OPS_DIR)"
   ops_path="${ops_path:-./data/ops}"
   ops_dir="$ops_path"
@@ -268,18 +336,27 @@ if [ "$skip_code_deps" = false ]; then
   (cd iot_front && npm ci)
 fi
 compose=(compose --project-name iot-platform-local --env-file "$env_file" -f compose.local.yaml)
+if [ "$include_backup" = true ] || [ "$include_ops" = true ]; then
+  for p in ${local_profiles[@]+"${local_profiles[@]}"}; do
+    [ -n "$p" ] && compose+=(--profile "$p")
+  done
+fi
 if [ "$include_backup" = true ]; then compose+=(--profile backup); fi
 if [ "$include_ops" = true ]; then compose+=(--profile ops); fi
 if [ "$video" = off ]; then
   bash "$script_dir/video-module.sh" disable --mode local --env-file "$env_file"
 fi
 if [ "$include_backup" = false ]; then
-  # Stop an older worker; preserve the container and all backup data.
   backup_compose=(compose --project-name iot-platform-local --env-file "$env_file" -f compose.local.yaml --profile backup)
   run_docker "${backup_compose[@]}" stop backup-service
 fi
 run_docker "${compose[@]}" config --quiet
 run_docker "${compose[@]}" up -d --build --wait --wait-timeout 900
+[ "$clickhouse" = off ] && run_docker "${compose[@]}" --profile clickhouse rm -sf clickhouse clickhouse-tool-admin
+[ "$kafka" = off ] && run_docker "${compose[@]}" --profile kafka rm -sf redpanda redpanda-init
+[ "$rustfs" = off ] && run_docker "${compose[@]}" --profile rustfs rm -sf rustfs
+[ "$redis" = off ] && run_docker "${compose[@]}" --profile redis rm -sf redis
+[ "$reranker" = off ] && run_docker "${compose[@]}" --profile reranker rm -sf reranker
 if [ "$include_backup" = true ]; then wait_deployment_http http://127.0.0.1:8092/health/ready 180; fi
 wait_deployment_http http://127.0.0.1:8091/health 180
 if [ "$include_ops" = true ]; then
@@ -291,6 +368,7 @@ fi
 if [ "$video" = on ]; then
   bash "$script_dir/video-module.sh" enable --mode local --env-file "$env_file" ${video_args[@]+"${video_args[@]}"}
 fi
+set_local_env_value COMPOSE_PROFILES "$(IFS=,; printf '%s' "${local_profiles[*]+"${local_profiles[*]}"}")" true
 annotate_deployment_env_file "$env_file"
 printf '本地依赖已就绪。配置和管理员账号保存在：%s（凭据不输出）。\n' "$env_file"
 echo '在源码机仓库根目录启动后端：go run ./cmd/iot-platform --env-file .env.local'

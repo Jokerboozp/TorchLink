@@ -15,8 +15,6 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
 func (s *Service) restoreKnowledgeAndAgents(ctx context.Context, target *pgx.Conn, m Manifest, res *RestoreResult) error {
@@ -242,7 +240,7 @@ func (s *Service) downloadVerifiedArtifact(ctx context.Context, m Manifest, id, 
 	if a == nil || a.ObjectKey != "backup/"+id+"/"+name || a.Size < 0 || len(a.SHA256) != 64 {
 		return "", fmt.Errorf("backup artifact missing or invalid: %s", name)
 	}
-	obj, err := s.store.GetObject(ctx, s.cfg.BackupBucket, a.ObjectKey, minio.GetObjectOptions{})
+	obj, err := s.store.GetObject(ctx, s.cfg.BackupBucket, a.ObjectKey)
 	if err != nil {
 		return "", err
 	}
@@ -337,18 +335,30 @@ func (s *Service) restoreKnowledgeObjects(ctx context.Context, tx pgx.Tx, schema
 	if len(refs) == 0 {
 		return 0, nil
 	}
-	if strings.TrimSpace(s.cfg.RestoreMinIOEndpoint) == "" {
-		return 0, errors.New("IOT_BACKUP_RESTORE_MINIO_ENDPOINT is required for knowledge original restore")
-	}
-	if strings.EqualFold(strings.TrimRight(s.cfg.MinIOEndpoint, "/"), strings.TrimRight(s.cfg.RestoreMinIOEndpoint, "/")) {
-		return 0, errors.New("knowledge originals must restore to the independent MinIO DR endpoint")
-	}
-	dr, err := minio.New(s.cfg.RestoreMinIOEndpoint, &minio.Options{Creds: credentials.NewStaticV4(s.cfg.RestoreMinIOAccessKey, s.cfg.RestoreMinIOSecretKey, ""), Secure: s.cfg.RestoreMinIOUseTLS})
-	if err != nil {
-		return 0, err
+	var dr objectStore
+	if strings.TrimSpace(s.cfg.RestoreMinIOEndpoint) != "" {
+		if strings.TrimSpace(s.cfg.MinIOEndpoint) != "" && strings.EqualFold(strings.TrimRight(s.cfg.MinIOEndpoint, "/"), strings.TrimRight(s.cfg.RestoreMinIOEndpoint, "/")) {
+			return 0, errors.New("knowledge originals must restore to the independent MinIO DR endpoint")
+		}
+		dr, err = newMinioObjectStore(s.cfg.RestoreMinIOEndpoint, s.cfg.RestoreMinIOAccessKey, s.cfg.RestoreMinIOSecretKey, s.cfg.RestoreMinIOUseTLS)
+		if err != nil {
+			return 0, err
+		}
+	} else {
+		restoreDir := strings.TrimSpace(s.cfg.RestoreObjectsDir)
+		if restoreDir == "" {
+			restoreDir = filepath.Join(s.cfg.BackupDir, "restored-objects")
+		}
+		if err = harnessRestoreTargetSafe(s.cfg.ObjectsDir, restoreDir); err != nil {
+			return 0, errors.New("knowledge original restore directory must be separate from live object directory")
+		}
+		dr, err = newLocalObjectStore(restoreDir)
+		if err != nil {
+			return 0, err
+		}
 	}
 	const bucket = "iot-restored-knowledge"
-	if err = s.ensureBucket(ctx, dr, bucket); err != nil {
+	if err = dr.EnsureBucket(ctx, bucket); err != nil {
 		return 0, err
 	}
 	seen := map[string]bool{}
@@ -366,10 +376,10 @@ func (s *Service) restoreKnowledgeObjects(ctx context.Context, tx pgx.Tx, schema
 			return 0, errors.New("knowledge original checksum mismatch")
 		}
 		key := "restore/" + restoreID + "/" + ref.Entry
-		if _, e = dr.FPutObject(ctx, bucket, key, p, minio.PutObjectOptions{ContentType: ref.ContentType}); e != nil {
+		if e = dr.PutFile(ctx, bucket, key, p, ref.ContentType, ref.SHA256); e != nil {
 			return 0, e
 		}
-		obj, e := dr.GetObject(ctx, bucket, key, minio.GetObjectOptions{})
+		obj, e := dr.GetObject(ctx, bucket, key)
 		if e != nil {
 			return 0, e
 		}

@@ -16,7 +16,6 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/minio/minio-go/v7"
 )
 
 var knowledgeTables = []string{"ai_knowledge_doc", "ai_workflow_knowledge_binding", "ai_knowledge_index_version", "ai_knowledge_chunk"}
@@ -159,9 +158,16 @@ func (s *Service) exportKnowledgeAndAgents(ctx context.Context, dir string, mani
 			if err = ctx.Err(); err != nil {
 				return err
 			}
+			sourceStore := s.knowledgeStore
+			if sourceStore == nil {
+				sourceStore = s.store
+			}
+			if sourceStore == nil {
+				return errors.New("knowledge object source is not configured")
+			}
 			ref := &refs[i]
 			ref.Entry = fmt.Sprintf("objects/%012d", i)
-			obj, e := s.store.GetObject(ctx, ref.Bucket, ref.Key, minio.GetObjectOptions{})
+			obj, e := sourceStore.GetObject(ctx, ref.Bucket, ref.Key)
 			if e != nil {
 				return e
 			}

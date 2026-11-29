@@ -18,8 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
-
 	"iot-platform/internal/adapters/local"
 	"iot-platform/internal/adapters/memory"
 	"iot-platform/internal/auth"
@@ -173,15 +171,14 @@ func TestLoginLimiterLocksAccountAfterRepeatedFailures(t *testing.T) {
 // Routine successful requests (page polling, Prometheus scrapes) must not be
 // written at the default info level; failures still are.
 func TestAccessLogKeepsRoutineRequestsOutOfInfoLogs(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	var out bytes.Buffer
 	// Production loggers add the request ID from the context (logctx).
 	s := &Server{log: slog.New(logctx.NewHandler(slog.NewJSONHandler(&out, &slog.HandlerOptions{Level: slog.LevelInfo}))), metrics: metrics.New()}
-	router := gin.New()
+	router := newRouter()
 	router.Use(requestID(), s.accessLog())
-	router.GET("/metrics", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
-	router.GET("/missing", func(c *gin.Context) { c.Status(http.StatusNotFound) })
-	router.GET("/broken", func(c *gin.Context) { c.Status(http.StatusBadGateway) })
+	router.GET("/metrics", func(c *routerContext) { c.String(http.StatusOK, "ok") })
+	router.GET("/missing", func(c *routerContext) { c.Status(http.StatusNotFound) })
+	router.GET("/broken", func(c *routerContext) { c.Status(http.StatusBadGateway) })
 
 	for _, path := range []string{"/metrics", "/metrics", "/missing", "/broken"} {
 		r := httptest.NewRequest(http.MethodGet, path, nil)

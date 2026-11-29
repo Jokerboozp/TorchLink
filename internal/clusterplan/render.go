@@ -449,9 +449,13 @@ func (r renderer) platformEnv(role, node string, salt int) map[string]string {
 		}
 		env["IOT_OPS_PROMETHEUS_URL"], env["IOT_OPS_ALERTMANAGER_URL"] = prometheus, alertmanager
 	}
-	// Each API node runs its own embedding and reranker on loopback ports.
+	// Each API node runs its own embedding on loopback; reranker is optional.
 	env["IOT_EMBEDDING_URL"] = fmt.Sprintf("http://127.0.0.1:%d/v1", LocalEmbeddingPort)
-	env["IOT_RERANK_URL"] = fmt.Sprintf("http://127.0.0.1:%d", LocalRerankPort)
+	if inv.Images.LocalReranker != "" {
+		env["IOT_RERANK_URL"] = fmt.Sprintf("http://127.0.0.1:%d", LocalRerankPort)
+	} else {
+		env["IOT_RERANK_URL"] = ""
+	}
 	env["IOT_LOCAL_AI_HOSTS"] = "127.0.0.1"
 	env["IOT_EMBEDDING_MODEL"] = "bge-m3"
 	env["IOT_EMBEDDING_DIMENSIONS"] = "1024"
@@ -761,14 +765,26 @@ func (r renderer) nodeCompose(node string, services []string, files map[string][
 				}
 			}
 			if kind == "api" {
-				// Knowledge vectors and reranking beside every API instance.
-				for svc, mode := range map[string]map[string]string{
-					"embedding": {"LLAMA_ARG_MODEL": "/models/bge-m3-Q8_0.gguf", "LLAMA_ARG_EMBEDDINGS": "true", "LLAMA_ARG_POOLING": "cls", "LLAMA_ARG_PORT": strconv.Itoa(LocalEmbeddingPort)},
-					"reranker":  {"LLAMA_ARG_MODEL": "/models/bge-reranker-v2-m3-Q8_0.gguf", "LLAMA_ARG_RERANKING": "true", "LLAMA_ARG_PORT": strconv.Itoa(LocalRerankPort)},
-				} {
-					mode["LLAMA_ARG_HOST"] = "127.0.0.1"
-					add(kind, svc, service(inv.Images.LocalAI, map[string]any{"environment": mode, "healthcheck": map[string]any{
-						"test": []string{"CMD", "curl", "-fsS", "http://127.0.0.1:" + mode["LLAMA_ARG_PORT"] + "/health"}, "interval": "10s", "timeout": "5s", "retries": 12, "start_period": "30s",
+				// Knowledge vectors beside every API instance; reranker only when configured.
+				embedEnv := map[string]string{
+					"LLAMA_ARG_MODEL":      "/models/bge-m3-Q4_K_M.gguf",
+					"LLAMA_ARG_EMBEDDINGS": "true",
+					"LLAMA_ARG_POOLING":    "cls",
+					"LLAMA_ARG_PORT":       strconv.Itoa(LocalEmbeddingPort),
+					"LLAMA_ARG_HOST":       "127.0.0.1",
+				}
+				add(kind, "embedding", service(inv.Images.LocalAI, map[string]any{"environment": embedEnv, "healthcheck": map[string]any{
+					"test": []string{"CMD", "curl", "-fsS", "http://127.0.0.1:" + embedEnv["LLAMA_ARG_PORT"] + "/health"}, "interval": "10s", "timeout": "5s", "retries": 12, "start_period": "30s",
+				}}))
+				if inv.Images.LocalReranker != "" {
+					rerankEnv := map[string]string{
+						"LLAMA_ARG_MODEL":     "/models/bge-reranker-v2-m3-Q8_0.gguf",
+						"LLAMA_ARG_RERANKING": "true",
+						"LLAMA_ARG_PORT":      strconv.Itoa(LocalRerankPort),
+						"LLAMA_ARG_HOST":      "127.0.0.1",
+					}
+					add(kind, "reranker", service(inv.Images.LocalReranker, map[string]any{"environment": rerankEnv, "healthcheck": map[string]any{
+						"test": []string{"CMD", "curl", "-fsS", "http://127.0.0.1:" + rerankEnv["LLAMA_ARG_PORT"] + "/health"}, "interval": "10s", "timeout": "5s", "retries": 12, "start_period": "30s",
 					}}))
 				}
 			}

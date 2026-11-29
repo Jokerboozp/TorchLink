@@ -9,14 +9,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
+	"iot-platform/internal/idgen"
 	"iot-platform/internal/model"
 )
 
 // Run resumes durable tasks after restart. At most two batches run in this
 // process; each batch executes one row at a time and holds a renewable lease.
 func (s *TaskService) Run(ctx context.Context) {
-	owner := "onboarding-" + uuid.NewString()
+	owner := "onboarding-" + idgen.NewString()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	for {

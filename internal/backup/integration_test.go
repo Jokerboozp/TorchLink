@@ -136,7 +136,7 @@ func TestFullKnowledgeAndAgentRestoreIntegration(t *testing.T) {
 	}
 	defer backupPool.Close()
 	cfg := Config{PostgresDSN: source, BackupDir: t.TempDir(), BackupBucket: objectBucket, MinIOEndpoint: os.Getenv("IOT_MINIO_ENDPOINT"), MinIOAccessKey: os.Getenv("IOT_MINIO_ACCESS_KEY"), MinIOSecretKey: os.Getenv("IOT_MINIO_SECRET_KEY"), MinIOUseTLS: os.Getenv("IOT_MINIO_USE_TLS") == "true", ClickHouseURL: ch.URL, BackupTimezone: "Asia/Shanghai", HarnessSnapshotURLs: []string{snapshot.URL + "/v1/backup/snapshot"}, HarnessToken: "fixture-token", RestoreTargetDSN: os.Getenv("IOT_BACKUP_RESTORE_TARGET_DSN"), RestoreHarnessDir: t.TempDir(), RestoreMinIOEndpoint: os.Getenv("IOT_BACKUP_RESTORE_MINIO_ENDPOINT"), RestoreMinIOAccessKey: os.Getenv("IOT_BACKUP_RESTORE_MINIO_ACCESS_KEY"), RestoreMinIOSecretKey: os.Getenv("IOT_BACKUP_RESTORE_MINIO_SECRET_KEY"), RestoreMinIOUseTLS: os.Getenv("IOT_BACKUP_RESTORE_MINIO_USE_TLS") == "true"}
-	s := &Service{cfg: cfg, pool: backupPool, store: store}
+	s := &Service{cfg: cfg, pool: backupPool, store: &minioObjectStore{client: store}, knowledgeStore: &minioObjectStore{client: store}}
 	manifest, err := s.Run(ctx, "FULL")
 	if err != nil {
 		t.Fatal("FULL fixture backup failed", err)

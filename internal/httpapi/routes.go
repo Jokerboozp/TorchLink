@@ -4,8 +4,6 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/gin-gonic/gin"
-
 	"iot-platform/internal/mcpserver"
 	"iot-platform/internal/version"
 )
@@ -58,8 +56,8 @@ func (s *Server) routes() {
 		register(s)
 	}
 	s.buildRouteMeta()
-	s.router.NoRoute(func(c *gin.Context) { ginProblem(c, http.StatusNotFound, "route not found") })
-	s.router.NoMethod(func(c *gin.Context) { ginProblem(c, http.StatusMethodNotAllowed, "method not allowed") })
+	s.router.NoRoute(func(c *routerContext) { ginProblem(c, http.StatusNotFound, "route not found") })
+	s.router.NoMethod(func(c *routerContext) { ginProblem(c, http.StatusMethodNotAllowed, "method not allowed") })
 }
 
 // connectorRoutes registers connector types and status.
@@ -98,8 +96,8 @@ func (s *Server) deviceIngestRoutes() {
 // workerRoutes registers only health and metrics probes for worker-only roles.
 func (s *Server) workerRoutes() {
 	s.probeRoutes()
-	s.router.NoRoute(func(c *gin.Context) { ginProblem(c, http.StatusNotFound, "route not found") })
-	s.router.NoMethod(func(c *gin.Context) { ginProblem(c, http.StatusMethodNotAllowed, "method not allowed") })
+	s.router.NoRoute(func(c *routerContext) { ginProblem(c, http.StatusNotFound, "route not found") })
+	s.router.NoMethod(func(c *routerContext) { ginProblem(c, http.StatusMethodNotAllowed, "method not allowed") })
 }
 
 func (s *Server) probeRoutes() {
@@ -270,10 +268,10 @@ func (s *Server) knowledgeRoutes() {
 
 // mcpRoutes registers MCP endpoints for browser assistants and the Harness.
 func (s *Server) mcpRoutes() {
-	mcpHandler := gin.WrapH(mcpserver.New(s.engine))
+	mcpHandler := wrapHTTPHandler(mcpserver.New(s.engine))
 	s.router.GET("/mcp", s.authorize("viewer"), mcpHandler)
 	s.router.POST("/mcp", s.authorize("viewer"), mcpHandler)
 	s.router.DELETE("/mcp", s.authorize("viewer"), mcpHandler)
-	harnessMCPHandler := gin.WrapH(mcpserver.NewHarness(s.engine))
+	harnessMCPHandler := wrapHTTPHandler(mcpserver.NewHarness(s.engine))
 	s.router.POST("/mcp/harness", s.authorizeHarness(), harnessMCPHandler)
 }

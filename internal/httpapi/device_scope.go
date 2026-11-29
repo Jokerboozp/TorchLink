@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"github.com/gin-gonic/gin"
 	"iot-platform/internal/devicescope"
 	"iot-platform/internal/model"
 	"iot-platform/internal/ports"
@@ -71,7 +70,7 @@ const (
 	scopeForbidden
 )
 
-func (s *Server) scopeRequest(c *gin.Context, v devicescope.Scope) scopeDecision {
+func (s *Server) scopeRequest(c *routerContext, v devicescope.Scope) scopeDecision {
 	path := c.FullPath()
 	// Each draft handler resolves its owner and checks the stored draft kind's
 	// exact permissions and raw account scope before exposing any body.

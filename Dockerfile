@@ -9,13 +9,18 @@ COPY cmd ./cmd
 COPY internal ./internal
 COPY ops/prometheus ./ops/prometheus
 COPY deploy/toolaccounts ./deploy/toolaccounts
-# Cluster tools ship in the same image so a deployment needs no Go toolchain:
-# cluster-render and cluster-ssh (controller), cluster-init and
-# clickhouse-migrate (on a node); capacity-test serves the capacity module.
-# Release builds pass the bundle version and commit; local builds report "dev".
+# Cluster and capacity tools dispatch from the single multi-call iot-platform
+# binary through argv[0] symlinks so the runtime image carries only one copy.
 ARG IOT_VERSION=dev
 ARG IOT_REVISION=
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X iot-platform/internal/version.Version=${IOT_VERSION} -X iot-platform/internal/version.Revision=${IOT_REVISION}" -o /out/ ./cmd/iot-platform ./cmd/iot-access-gateway ./cmd/cluster-render ./cmd/cluster-init ./cmd/clickhouse-migrate ./cmd/cluster-ssh ./cmd/capacity-test
+RUN mkdir -p /out \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X iot-platform/internal/version.Version=${IOT_VERSION} -X iot-platform/internal/version.Revision=${IOT_REVISION}" -o /out/iot-platform ./cmd/iot-platform \
+    && for tool in iot-access-gateway cluster-render cluster-init clickhouse-migrate cluster-ssh capacity-test; do ln -s iot-platform "/out/$tool"; done
+# Keep only the CGO-free compiler toolchain required by protocol-runner.
+RUN rm -rf /usr/local/go/test /usr/local/go/api /usr/local/go/doc /usr/local/go/misc /usr/local/go/lib /usr/local/go/pkg/obj /usr/local/go/bin/gofmt \
+    && for tool in /usr/local/go/pkg/tool/*/*; do \
+         case "${tool##*/}" in compile|asm|link|pack|buildid) ;; *) rm -f "$tool" ;; esac; \
+       done
 RUN mkdir -p /runtime-data /runtime-run && chmod 0750 /runtime-data && chmod 0700 /runtime-run
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab

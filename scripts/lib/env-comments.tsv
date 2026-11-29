@@ -265,3 +265,11 @@ IOT_VIDEO_HLS_PUBLIC_PATH	浏览器访问 HLS 播放地址使用的路径前缀�
 IOT_VIDEO_MEDIA_STANDBY_IDS	备用媒体服务器编号，逗号分隔，与 IOT_VIDEO_MEDIA_STANDBY_URLS 等长且互不重复
 IOT_VIDEO_MEDIA_STANDBY_URLS	备用媒体服务器的 HTTP API 地址，逗号分隔
 IOT_VIDEO_START_TIMEOUT	开始播放时等待媒体服务器拉流成功的超时，默认 15s
+IOT_LOCAL_AI_IMAGE	知识库向量计算服务（embedding）镜像名称
+IOT_LOCAL_RERANKER_IMAGE	可选知识库重排服务（reranker）镜像名称
+IOT_RERANKER_MODULE	知识库检索重排服务部署开关（on/off，默认 off）；关闭后不运行 reranker 容器
+IOT_REDIS_MODULE	Redis 热点缓存与跨实例共享限流部署开关（on/off，单机默认 off）；关闭后本机内存限流与直连数据库
+IOT_KAFKA_MODULE	Redpanda（Kafka）消息队列部署开关（on/off）；关闭后内部消息链路自动使用 PostgreSQL 持久队列
+IOT_RUSTFS_MODULE	RustFS（S3 兼容对象存储）部署开关（on/off）；关闭后原件、附件与备份制品保存在本地数据卷
+IOT_BACKUP_OBJECTS_DIR	未启用对象存储时，备份服务读取平台本地归档原件的只读目录
+IOT_BACKUP_RESTORE_OBJECTS_DIR	未配置独立灾备对象存储时，恢复演练写入知识原件的隔离目录

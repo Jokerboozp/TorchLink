@@ -21,8 +21,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
-
 	aiadapter "iot-platform/internal/adapters/ai"
 	"iot-platform/internal/adapters/knowledge"
 	"iot-platform/internal/adapters/local"
@@ -44,7 +42,7 @@ func TestHTTPWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}, parser.JavaScriptParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	installEndpointWorkflows(engine)
 	engine.AIPlugins = aiadapter.NewProviderRegistry()
 	engine.KB = knowledge.NewLocal()
@@ -58,10 +56,10 @@ func TestHTTPWorkflow(t *testing.T) {
 	cfg.CORSAllowedOrigins = []string{"http://localhost:5173"}
 	cfg.AdminTenants = []string{"tenant_001", "tenant_002", "tenant_video_other"}
 	api := New(cfg, engine, engine.Metrics.(*metrics.Registry), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if _, ok := api.Handler().(*gin.Engine); !ok {
-		t.Fatalf("HTTP server is not backed by Gin: %T", api.Handler())
+	if api.Handler() == nil {
+		t.Fatal("HTTP server handler is nil")
 	}
-	api.router.GET("/__panic_test", func(c *gin.Context) { panic("test panic") })
+	api.router.GET("/__panic_test", func(c *routerContext) { panic("test panic") })
 	server := httptest.NewServer(api.Handler())
 	defer server.Close()
 	healthResp, err := server.Client().Get(server.URL + "/health/live")
@@ -149,7 +147,7 @@ func TestHTTPWorkflow(t *testing.T) {
 	if protocolTest["success"] != true {
 		t.Fatalf("protocol test failed: %#v", protocolTest)
 	}
-	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/protocol-packages", token, map[string]any{"id": "protocol_javascript", "name": "JavaScript 解析协议", "version": "1.0.0", "protocol": "javascript", "transport": "HTTP", "payloadFormat": "hex", "parserType": parser.JavaScriptParserName, "status": "PUBLISHED", "config": map[string]any{"source": "function parse(raw) { const b = hexToBytes(raw.payload); return {properties: {temperature: b[0] / 10}} }"}}, 422)
+	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/protocol-packages", token, map[string]any{"id": "protocol_javascript", "name": "JavaScript 解析协议", "version": "1.0.0", "protocol": "javascript", "transport": "HTTP", "payloadFormat": "hex", "parserType": "javascript_sandbox_parser", "status": "PUBLISHED", "config": map[string]any{"source": "function parse(raw) { const b = hexToBytes(raw.payload); return {properties: {temperature: b[0] / 10}} }"}}, 422)
 	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/products", token, map[string]any{"id": "product_json", "name": "JSON 传感器", "category": "sensor", "protocolPackageId": "protocol_json", "status": "ENABLED"}, 201)
 	managed := requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/device-registry", token, map[string]any{"id": "device_managed", "name": "受管测试设备", "productId": "product_json", "status": "ENABLED", "trial": true}, 201)
 	credential := managed["credential"].(map[string]any)

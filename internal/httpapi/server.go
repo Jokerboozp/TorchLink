@@ -13,8 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/gin-gonic/gin"
-
 	"iot-platform/internal/aiworkflow"
 	"iot-platform/internal/auth"
 	"iot-platform/internal/config"
@@ -48,7 +46,7 @@ type Server struct {
 	harnessAuth        *auth.Manager
 	metrics            *metrics.Registry
 	log                *slog.Logger
-	router             *gin.Engine
+	router             *routerEngine
 	routeMeta          map[string]routeMetadata
 	aiProviderRuntime  ports.AIProviderRuntime
 	embeddingRuntime   ports.EmbeddingRuntime
@@ -94,8 +92,7 @@ func New(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.
 	if _, ok := engine.Repo.(*devicescope.Repository); !ok && log != nil {
 		log.Warn("engine repository is not device-scoped; requests are not limited to granted devices")
 	}
-	gin.SetMode(gin.ReleaseMode)
-	router := gin.New()
+	router := newRouter()
 	router.HandleMethodNotAllowed = true
 	router.RedirectTrailingSlash = false
 	if cfg.IsWorkerRole() {
@@ -151,7 +148,7 @@ func (s *Server) initExternalData(cfg config.Config, log *slog.Logger) {
 // and jobs processes: health/metrics endpoints, request-scope resolution, and
 // (for jobs) background onboarding, fire-safety on-duty lookup and external
 // data runners, without registering management routes or UI/AI subsystems.
-func newWorkerServer(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.Logger, router *gin.Engine) *Server {
+func newWorkerServer(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.Logger, router *routerEngine) *Server {
 	s := &Server{
 		cfg:     cfg,
 		engine:  engine,

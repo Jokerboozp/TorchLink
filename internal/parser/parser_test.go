@@ -3,9 +3,7 @@ package parser
 import (
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -121,96 +119,6 @@ func TestConfigurableHexParser(t *testing.T) {
 	}
 }
 
-func TestJavaScriptParser(t *testing.T) {
-	source := `function parse(raw) {
-  const bytes = hexToBytes(raw.payload)
-  return {
-    messageType: bytes[0] === 1 ? 'ALARM_REPORT' : 'PROPERTY_REPORT',
-    properties: { smoke: bytes[0] === 1, temperature: bytes[1] / 10 },
-    tags: { source: 'javascript' },
-    timestamp: 1234
-  }
-}`
-	r := NewRegistry(JavaScriptParser{})
-	m, err := r.ParseWithConfig(JavaScriptParserName, map[string]any{"source": source}, model.RawMessage{
-		MessageID: "raw_js", TenantID: "t", ProductID: "p", DeviceID: "d", Protocol: "javascript", PayloadFormat: "hex", ReceivedAt: 999,
-		Payload: json.RawMessage(`"01 2A"`),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m.MessageType != model.AlarmReport || m.Properties["temperature"] != 4.2 || m.Tags["source"] != "javascript" || m.Timestamp != 1234 {
-		t.Fatalf("unexpected javascript result: %#v", m)
-	}
-	if m.Parser != JavaScriptParserName || m.ParserVersion != JavaScriptParserVersion {
-		t.Fatalf("unexpected parser identity: %s@%s", m.Parser, m.ParserVersion)
-	}
-}
-
-func TestJavaScriptParserTimeout(t *testing.T) {
-	_, err := (JavaScriptParser{}).ParseWithConfig(model.RawMessage{Payload: json.RawMessage(`{}`)}, map[string]any{
-		"source": "function parse(raw) { while (true) {} }",
-	})
-	if err == nil || !strings.Contains(err.Error(), "timeout") {
-		t.Fatalf("expected javascript timeout, got %v", err)
-	}
-}
-
-func TestJavaScriptProgramCache(t *testing.T) {
-	cache := newJSProgramCache(2)
-	srcA := "function parse(raw) { return { properties: { v: 1 } } }"
-	srcB := "function parse(raw) { return { properties: { v: 2 } } }"
-	srcC := "function parse(raw) { return { properties: { v: 3 } } }"
-
-	p1, err := cache.getOrCompile(srcA)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p2, err := cache.getOrCompile(srcA)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p1 != p2 {
-		t.Fatal("expected cached program pointer reuse")
-	}
-	if _, err := cache.getOrCompile(srcB); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cache.getOrCompile(srcC); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(cache.entries); got != 2 {
-		t.Fatalf("expected cache bounded at 2, got %d", got)
-	}
-
-	var wg sync.WaitGroup
-	errs := make(chan error, 16)
-	for i := range 16 {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			msg, err := (JavaScriptParser{}).ParseWithConfig(model.RawMessage{
-				MessageID: fmt.Sprintf("raw_%d", i),
-				Payload:   json.RawMessage(fmt.Sprintf(`{"v":%d}`, i)),
-			}, map[string]any{
-				"source": "function parse(raw) { return { properties: { doubled: raw.payload.v * 2 } } }",
-			})
-			if err != nil {
-				errs <- err
-				return
-			}
-			if msg.Properties["doubled"] != float64(i*2) {
-				errs <- fmt.Errorf("unexpected result for %d: %#v", i, msg.Properties)
-			}
-		}(i)
-	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		t.Fatal(err)
-	}
-}
-
 func TestSmokeHexParser(t *testing.T) {
 	r := NewRegistry(FireSmokeHexParser{})
 	m, err := r.Parse(model.RawMessage{MessageID: "raw_2", TenantID: "t", ProductID: "fire_smoke", DeviceID: "d", PayloadFormat: "hex", Payload: json.RawMessage(`"0102D050"`)})
@@ -234,7 +142,7 @@ func TestPlatformRegistryRequiresExplicitLegacyBinding(t *testing.T) {
 	if _, err := r.ParseWith((GB26875Parser{}).Name(), raw); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{(GB26875Parser{}).Name(), ModbusTCPParserName, ModbusCoilParserName, JavaScriptParserName} {
+	for _, name := range []string{(GB26875Parser{}).Name(), ModbusTCPParserName, ModbusCoilParserName, "javascript_sandbox_parser"} {
 		if ManagedParserType(name) {
 			t.Fatalf("legacy parser offered for new packages: %s", name)
 		}

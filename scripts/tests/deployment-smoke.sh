@@ -322,7 +322,7 @@ grep -q "^IOT_AI_MODEL=deepseek-flash$" "$test_root/.env.local"
 grep -q "^IOT_AI_HARNESS_URL='http://127.0.0.1:8091'$" "$test_root/.env.local"
 grep -q "^IOT_BACKUP_URL='http://127.0.0.1:8092'$" "$test_root/.env.local"
 grep -q "^IOT_BACKUP_HARNESS_SNAPSHOT_URLS='http://127.0.0.1:8091/v1/backup/snapshot'$" "$test_root/.env.local"
-grep -q "^IOT_BACKUP_RESTORE_MINIO_ENDPOINT='127.0.0.1:19001'$" "$test_root/.env.local"
+grep -q "^IOT_BACKUP_RESTORE_MINIO_ENDPOINT=''$" "$test_root/.env.local"
 grep -q "^IOT_OPS_CAPACITY_LOCAL='true'$" "$test_root/.env.local"
 grep -q "^IOT_CAPACITY_MODULE='on'$" "$test_root/.env.local"
 assert_commented_env "$test_root/.env.local"
@@ -334,7 +334,7 @@ assert_call 'npm ci'
 assert_call 'compose.local.yaml up -d --build --wait --wait-timeout 900'
 grep -q '^IOT_EMBEDDING_URL=http://127.0.0.1:18093/v1$' "$test_root/.env.local"
 grep -q '^IOT_EMBEDDING_MODEL=bge-m3$' "$test_root/.env.local"
-grep -q '^IOT_RERANK_URL=http://127.0.0.1:18094$' "$test_root/.env.local"
+grep -q '^IOT_RERANK_URL=$' "$test_root/.env.local"
 grep -q '^IOT_LOCAL_AI_HOSTS=embedding,reranker,127.0.0.1$' "$test_root/.env.local"
 grep -q '^IOT_EMBEDDING_API_KEY=$' "$test_root/.env.local"
 grep -q '^IOT_EMBEDDING_DIMENSIONS=1024$' "$test_root/.env.local"
@@ -412,7 +412,7 @@ grep -q "^IOT_KAFKA_BROKERS='192.168.24.133:19092'$" "$test_root/.env.remote"
 grep -q "^IOT_AI_HARNESS_MCP_URL='http://192.168.24.1:8081/mcp/harness'$" "$test_root/.env.remote"
 grep -q "^IOT_HARNESS_MCP_ALLOWED_ORIGINS='http://192.168.24.1:8081'$" "$test_root/.env.remote"
 grep -q "^IOT_BACKUP_HARNESS_SNAPSHOT_URLS='http://192.168.24.133:8091/v1/backup/snapshot'$" "$test_root/.env.remote"
-grep -q "^IOT_BACKUP_RESTORE_MINIO_ENDPOINT='192.168.24.133:19001'$" "$test_root/.env.remote"
+grep -q "^IOT_BACKUP_RESTORE_MINIO_ENDPOINT=''$" "$test_root/.env.remote"
 remote_compose="$test_root/remote-compose.yaml"
 "$TEST_COMPOSE" --project-name iot-platform-local --env-file "$test_root/.env.remote" -f "$scripts/../compose.local.yaml" config > "$remote_compose"
 grep -q 'host_ip: 0.0.0.0' "$remote_compose"
@@ -502,11 +502,11 @@ done
 for key in IOT_JWT_SECRET IOT_AI_HARNESS_TOKEN IOT_BACKUP_ADMIN_TOKEN; do
   grep -Eq "^$key=[a-f0-9]{64}$" "$test_root/.env.online"
 done
-assert_call 'build --pull platform-api platform-web backup-service postgres deepseek-harness embedding reranker'
+assert_call 'build --pull platform-api platform-web backup-service postgres deepseek-harness embedding'
 assert_no_call ' pull [^|]*embedding'
 grep -q '^IOT_EMBEDDING_URL=http://embedding:8080/v1$' "$test_root/.env.online"
 grep -q '^IOT_EMBEDDING_MODEL=bge-m3$' "$test_root/.env.online"
-grep -q '^IOT_RERANK_URL=http://reranker:8080$' "$test_root/.env.online"
+grep -q '^IOT_RERANK_URL=$' "$test_root/.env.online"
 cp "$test_root/.env.online" "$test_root/online-original"
 bash "$scripts/deploy-online.sh" --env-file "$test_root/.env.online"
 cmp "$test_root/online-original" "$test_root/.env.online"
@@ -539,7 +539,7 @@ mkdir -p "$test_root/extracted with spaces"
 tar -xf "$bundle.tar" -C "$test_root/extracted with spaces"
 extracted_bundle="$test_root/extracted with spaces/$bundle_name"
 cmp "$scripts/../README.md" "$bundle/README.md"
-cmp "$scripts/../iot_front/public/torchlink-logo.png" "$bundle/iot_front/public/torchlink-logo.png"
+cmp "$scripts/../docs/assets/torchlink-logo.png" "$bundle/docs/assets/torchlink-logo.png"
 diff -r "$scripts/../docs" "$bundle/docs"
 [ ! -e "$bundle/DEPLOYMENT.md" ] && [ ! -e "$bundle/PLATFORM.md" ]
 diff -r "$bundle" "$extracted_bundle"
@@ -552,7 +552,7 @@ for key in SERVICE_ADMIN_PASSWORD POSTGRES_PASSWORD REDIS_PASSWORD CLICKHOUSE_PA
   grep -q "^$key=admin123$" "$bundle/.env.offline"
 done
 [ -f "$bundle/deploy/toolaccounts/postgres.sh" ] && [ -f "$bundle/deploy/toolaccounts/clickhouse.sh" ]
-[ -s "$bundle/docker-runtime/docker-24.0.9.tgz.sha256" ]
+[ ! -e "$bundle/docker-runtime/docker-24.0.9.tgz.sha256" ] && [ ! -e "$bundle/docker-runtime/docker-buildx.sha256" ]
 [ -s "$bundle/docker-runtime/docker-28.5.2.tgz.sha256" ]
 [ -s "$bundle/docker-runtime/docker-compose.sha256" ]
 [ -f "$bundle/scripts/lib/docker-bootstrap.sh" ]
@@ -597,7 +597,7 @@ cp "$bundle/.env.offline" "$test_root/public-original"
 bash "$scripts/deploy-offline.sh" --bundle-dir "$bundle"
 cmp "$test_root/public-original" "$bundle/.env.offline"
 echo 'PASS public bundle: target credentials, real Compose parsing and unchanged configuration on rerun'
-printf 'corruption' >> "$bundle/images.tar"
+printf 'corruption' >> "$bundle/images.tar.gz"
 : > "$TEST_CALLS"
 if bash "$scripts/deploy-offline.sh" --bundle-dir "$bundle"; then echo 'Corrupt archive accepted' >&2; exit 1; fi
 assert_no_call '^load '
@@ -612,10 +612,10 @@ grep -q '^IOT_OPS_MODULE=on$' "$test_root/offline-original"
 grep -q '^IOT_OPS_PROMETHEUS_URL=http://prometheus:9090$' "$test_root/offline-original"
 profiles_are() {
   local actual
-  actual="$(grep '^COMPOSE_PROFILES=' "$1" | tail -1 | cut -d= -f2- | tr ',' '\n' | grep -v '^$' | sort | paste -sd, -)"
+  actual="$(grep '^COMPOSE_PROFILES=' "$1" | tail -1 | cut -d= -f2- | tr ',' '\n' | grep -v '^$' | sort | paste -sd, - || true)"
   [ "$actual" = "$2" ] || { printf 'COMPOSE_PROFILES of %s is %s, want %s\n' "$1" "$actual" "$2" >&2; exit 1; }
 }
-profiles_are "$test_root/.env.online" clickhouse,ops,video
+profiles_are "$test_root/.env.online" clickhouse,kafka,ops,rustfs,video
 grep -q '^IOT_VIDEO_MEDIA_API_URL=http://zlmediakit:80$' "$test_root/.env.online"
 : > "$TEST_CALLS"
 bash "$scripts/package-offline.sh" --output-dir "$test_root/video-bundles" --skip-docker-runtime
@@ -669,7 +669,7 @@ cp "$test_root/.env.online" "$test_root/.env.online-video"
 : > "$TEST_CALLS"
 bash "$scripts/deploy-online.sh" --env-file "$test_root/.env.online-video" --video off > /dev/null
 grep -q '^IOT_VIDEO_MEDIA_API_URL=$' "$test_root/.env.online-video"
-profiles_are "$test_root/.env.online-video" clickhouse,ops
+profiles_are "$test_root/.env.online-video" clickhouse,kafka,ops,rustfs
 assert_call '--profile video rm -sf zlmediakit'
 assert_no_call 'build --pull .*zlmediakit'
 : > "$TEST_CALLS"
@@ -678,8 +678,8 @@ grep -q '^IOT_VIDEO_MODULE=off$' "$test_root/.env.online-video"
 assert_no_call 'build --pull .*zlmediakit'
 : > "$TEST_CALLS"
 bash "$scripts/deploy-online.sh" --env-file "$test_root/.env.online-video" --video on > /dev/null
-profiles_are "$test_root/.env.online-video" clickhouse,ops,video
-assert_call 'build --pull platform-api platform-web backup-service postgres deepseek-harness embedding reranker zlmediakit'
+profiles_are "$test_root/.env.online-video" clickhouse,kafka,ops,rustfs,video
+assert_call 'build --pull platform-api platform-web backup-service postgres deepseek-harness embedding zlmediakit'
 assert_no_call ' pull .*zlmediakit'
 "$TEST_COMPOSE" --env-file "$test_root/.env.online-video" -f "$scripts/../compose.yaml" config > "$test_root/video-online.yaml"
 grep -q 'published: "5060"' "$test_root/video-online.yaml"
@@ -775,7 +775,7 @@ bash "$scripts/deploy-online.sh" --env-file "$test_root/.env.online-ops" --ops o
 grep -q '^IOT_OPS_MODULE=off$' "$test_root/.env.online-ops"
 grep -q '^IOT_OPS_PROMETHEUS_URL=$' "$test_root/.env.online-ops"
 if grep -Eq '^COMPOSE_PROFILES=.*ops' "$test_root/.env.online-ops"; then echo 'ops profile kept after --ops off' >&2; exit 1; fi
-assert_call '--profile ops rm -sf prometheus loki alloy grafana alertmanager node-exporter'
+assert_call '--profile ops rm -sf ops-init prometheus loki alloy grafana alertmanager node-exporter'
 assert_no_call ' pull .*prometheus'
 "$TEST_COMPOSE" --env-file "$test_root/.env.online-ops" -f "$scripts/../compose.yaml" config > "$test_root/ops-off.yaml"
 if grep -q '^  prometheus:' "$test_root/ops-off.yaml"; then echo 'Prometheus deployed with ops off' >&2; exit 1; fi
@@ -795,7 +795,7 @@ assert_call '--profile ops'
 : > "$TEST_CALLS"
 bash "$scripts/deploy-offline.sh" --bundle-dir "$vbundle" --ops off > /dev/null
 grep -q '^IOT_OPS_MODULE=off$' "$vbundle/.env.offline"
-assert_call '--profile ops rm -sf prometheus'
+assert_call '--profile ops rm -sf ops-init prometheus'
 if bash "$scripts/deploy-online.sh" --env-file "$test_root/.env.online-ops" --ops maybe >/dev/null 2>&1; then echo 'Accepted invalid ops switch' >&2; exit 1; fi
 echo 'PASS ops module: default on, opt-out removes services and URLs, choice kept, online and offline switch'
 # ClickHouse (profile clickhouse): deployed by default; --clickhouse off removes
@@ -810,7 +810,7 @@ grep -q 'IOT_CLICKHOUSE_URL: http://iot:.*@clickhouse:8123?database=iot' "$test_
 bash "$scripts/deploy-online.sh" --env-file "$test_root/.env.online-ch" --clickhouse off > /dev/null 2>&1
 grep -q '^IOT_CLICKHOUSE_MODULE=off$' "$test_root/.env.online-ch"
 grep -q '^IOT_CLICKHOUSE_URL=$' "$test_root/.env.online-ch"
-profiles_are "$test_root/.env.online-ch" ops,video
+profiles_are "$test_root/.env.online-ch" kafka,ops,rustfs,video
 assert_call '--profile clickhouse rm -sf clickhouse clickhouse-tool-admin'
 "$TEST_COMPOSE" --env-file "$test_root/.env.online-ch" -f "$scripts/../compose.yaml" config > "$test_root/ch-off.yaml"
 if grep -q '^  clickhouse:' "$test_root/ch-off.yaml"; then echo 'ClickHouse deployed with clickhouse off' >&2; exit 1; fi
@@ -822,7 +822,7 @@ grep -q '^IOT_CLICKHOUSE_MODULE=off$' "$test_root/.env.online-ch"
 bash "$scripts/deploy-online.sh" --env-file "$test_root/.env.online-ch" --clickhouse on > /dev/null
 grep -q '^IOT_CLICKHOUSE_MODULE=on$' "$test_root/.env.online-ch"
 if grep -q '^IOT_CLICKHOUSE_URL=' "$test_root/.env.online-ch"; then echo 'empty ClickHouse URL kept after --clickhouse on' >&2; exit 1; fi
-profiles_are "$test_root/.env.online-ch" clickhouse,ops,video
+profiles_are "$test_root/.env.online-ch" clickhouse,kafka,ops,rustfs,video
 : > "$TEST_CALLS"
 bash "$scripts/deploy-offline.sh" --bundle-dir "$vbundle" > /dev/null
 assert_call '--profile clickhouse'
@@ -850,3 +850,29 @@ grep -q '^IOT_EMBEDDING_API_KEY=operator-key$' "$cloud_env"
 grep -q '^IOT_EMBEDDING_DIMENSIONS=768$' "$cloud_env"
 grep -q '^IOT_EMBEDDING_BATCH_SIZE=4$' "$cloud_env"
 echo 'PASS cloud AI: operator settings kept'
+
+# Minimal single-node preset: only PostgreSQL + EMQX + platform/Harness/embedding/backup.
+: > "$TEST_CALLS"
+minimal_env="$test_root/.env.online-minimal"
+bash "$scripts/deploy-online.sh" --env-file "$minimal_env" --minimal > /dev/null 2>&1
+profiles_are "$minimal_env" ''
+grep -q '^IOT_KAFKA_BROKERS=$' "$minimal_env"
+grep -q '^IOT_MINIO_ENDPOINT=$' "$minimal_env"
+grep -q '^IOT_CLICKHOUSE_URL=$' "$minimal_env"
+grep -q '^IOT_REDIS_ADDR=$' "$minimal_env"
+grep -q '^IOT_RERANK_URL=$' "$minimal_env"
+"$TEST_COMPOSE" --env-file "$minimal_env" -f "$scripts/../compose.yaml" config > "$test_root/minimal-online.yaml"
+for absent in redpanda rustfs clickhouse redis prometheus zlmediakit reranker capacity; do
+  if grep -q "^  $absent:" "$test_root/minimal-online.yaml"; then echo "Minimal Compose unexpectedly includes $absent" >&2; exit 1; fi
+done
+: > "$TEST_CALLS"
+bash "$scripts/package-offline.sh" --output-dir "$test_root/minimal-bundles" --minimal --skip-docker-runtime --skip-bundle-archive > /dev/null
+mbundles=("$test_root"/minimal-bundles/iot-platform-offline-*)
+mbundle="${mbundles[0]}"
+[ -f "$mbundle/images.tar.gz" ] && [ -f "$mbundle/images.tar.gz.sha256" ]
+for absent_img in redpanda rustfs clickhouse redis prometheus iot-zlmediakit iot-local-reranker; do
+  if grep -q "$absent_img" "$mbundle/manifest.json"; then echo "Minimal offline bundle unexpectedly includes $absent_img" >&2; exit 1; fi
+done
+bash "$scripts/deploy-offline.sh" --bundle-dir "$mbundle" > /dev/null 2>&1
+profiles_are "$mbundle/.env.offline" ''
+echo 'PASS minimal preset: online, offline packaging and offline deployment omit optional middleware'

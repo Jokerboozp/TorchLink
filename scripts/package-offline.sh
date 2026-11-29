@@ -9,7 +9,15 @@ source "$script_dir/lib/docker-bootstrap.sh"
 
 output_dir="offline-bundles"
 env_file=""
+minimal=0
 include_video=1
+include_ops=1
+include_clickhouse=1
+include_kafka=1
+include_rustfs=1
+include_redis=0
+include_reranker=0
+legacy_kernel=0
 deepseek_model="deepseek-flash"
 skip_docker_runtime=0
 skip_bundle_archive=0
@@ -24,11 +32,19 @@ usage() {
 选项：
   --output-dir DIR       输出父目录，默认 offline-bundles
   --env-file FILE        使用已有正式环境配置；不传则自动生成随机密钥
-  --without-video        不打包摄像头直播媒体服务（默认打包固定版本 ZLMediaKit，内含 FFmpeg 转码依赖）
+  --minimal              极致精简离线包：仅打包 PostgreSQL、EMQX、应用/Harness、embedding 与备份服务
+  --without-video        不打包摄像头直播媒体服务（ZLMediaKit）
+  --without-ops          不打包监控组件（Prometheus、Grafana、Loki、Alertmanager、Alloy、node-exporter）
+  --without-clickhouse   不打包 ClickHouse（遥测与高频原文全部写 PostgreSQL）
+  --without-kafka        不打包 Redpanda（内部事件链路使用 PostgreSQL 持久队列）
+  --without-rustfs       不打包 RustFS 对象存储（归档与备份使用本地数据卷）
+  --with-redis           额外打包 Redis 热点缓存与跨实例共享限流（单机默认不打包）
+  --with-reranker        额外打包知识库重排模型镜像（bge-reranker-v2-m3，默认不打包）
+  --legacy-kernel        额外携带 CentOS 7 / 3.x-4.x 内核兼容的 Docker 24.0.9 安装包
   --deepseek-model MODEL DeepSeek API 模型，默认 deepseek-flash
-  --skip-docker-runtime 不携带 Docker 安装文件（目标机须已有 Docker 和 Compose）
-  --skip-bundle-archive 只输出目录，不额外生成完整 .tar 和校验文件
-  --target-os OS        generic（默认）或 openeuler-24.03-lts-sp4；后者自动准备容器策略及系统依赖
+  --skip-docker-runtime  不携带 Docker 安装文件（目标机须已有 Docker 和 Compose）
+  --skip-bundle-archive  只输出目录，不额外生成完整 .tar 和校验文件
+  --target-os OS         generic（默认）或 openeuler-24.03-lts-sp4；后者自动准备容器策略及系统依赖
   --docker-packages-dir DIR  可选：匹配目标系统的系统工具/SELinux 及依赖 RPM/DEB 目录
   -h, --help             显示帮助
 EOF
@@ -105,8 +121,8 @@ validate_env() {
     IOT_BACKUP_ADMIN_TOKEN
     EMQX_DASHBOARD_USER EMQX_DASHBOARD_PASSWORD IOT_EMQX_API_URL IOT_EMQX_API_KEY IOT_EMQX_API_SECRET
     GRAFANA_ADMIN_USER GRAFANA_ADMIN_PASSWORD
+    IOT_AI_HARNESS_TOKEN
   )
-  required_keys+=(IOT_AI_HARNESS_TOKEN)
   for key in "${required_keys[@]}"; do
     value="$(env_value "$key" "$file")"
     [[ -n "${value//[[:space:]]/}" ]] || die "EnvFile 缺少必填安全配置：$key"
@@ -210,8 +226,7 @@ Grafana：admin / $grafana_password
 PostgreSQL 密码：$postgres_password
 Redis 密码：$redis_password
 ClickHouse 密码：$clickhouse_password
-RustFS（对象存储）主密码：$minio_password
-RustFS（对象存储）灾备密码：$minio_dr_password
+RustFS（对象存储）密码：$minio_password
 EOF
   fi
 
@@ -220,16 +235,16 @@ EOF
   set_env_value "$destination" IOT_BACKUP_IMAGE iot-platform-backup:offline
   set_env_value "$destination" IOT_DEEPSEEK_HARNESS_IMAGE iot-deepseek-harness:offline
   set_env_value "$destination" IOT_LOCAL_AI_IMAGE iot-local-ai:offline
+  if (( include_reranker )); then
+    set_env_value "$destination" IOT_LOCAL_RERANKER_IMAGE iot-local-reranker:offline
+  fi
   if (( include_video )); then
-    # 摄像头直播：密钥只在缺失时生成；WebRTC 地址须在目标机上填写 IOT_VIDEO_RTC_EXTERN_IP。
     set_env_value "$destination" IOT_ZLMEDIAKIT_IMAGE iot-zlmediakit:offline
     [[ -n "$(env_value IOT_VIDEO_MEDIA_SECRET "$destination")" ]] || set_env_value "$destination" IOT_VIDEO_MEDIA_SECRET "$(random_hex 32)"
     [[ -n "$(env_value IOT_VIDEO_HOOK_SECRET "$destination")" ]] || set_env_value "$destination" IOT_VIDEO_HOOK_SECRET "$(random_hex 32)"
     [[ -n "$(env_value IOT_VIDEO_CREDENTIAL_KEY "$destination")" ]] || set_env_value "$destination" IOT_VIDEO_CREDENTIAL_KEY "$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
     [[ -n "$(env_value IOT_VIDEO_TRANSCODE_ENABLED "$destination")" ]] || set_env_value "$destination" IOT_VIDEO_TRANSCODE_ENABLED true
     [[ -n "$(env_value IOT_VIDEO_RTC_EXTERN_IP "$destination")" ]] || set_env_value "$destination" IOT_VIDEO_RTC_EXTERN_IP ''
-    # An explicit opt-out in the source configuration is kept; the image is
-    # still packaged so video-module.sh enable works on the target later.
     if [[ "$(env_value IOT_VIDEO_MODULE "$destination")" == off ]]; then
       set_env_value "$destination" IOT_VIDEO_MEDIA_API_URL ''
     else
@@ -243,24 +258,31 @@ EOF
   ensure_emqx_admin_env "$destination" "http://emqx:18083"
   ensure_metrics_token "$destination"
   ensure_service_tokens "$destination"
+  ensure_kafka_bind_address "$destination"
   configure_deepseek_env "$destination" "$deepseek_model"
   configure_embedding_env "$destination"
   set_env_value "$destination" IOT_POSTGRES_IMAGE iot-platform-postgres:17-pgvector-0.8.1
-  # Capacity-test module: off unless the source env turned it on (deploy
-  # applies the same rule, so a rerun leaves the file unchanged).
+
+  local ops_state=off clickhouse_state=off kafka_state=off rustfs_state=off redis_state=off reranker_state=off
+  if (( include_ops )) && [[ "$(env_value IOT_OPS_MODULE "$destination")" != off ]]; then ops_state=on; fi
+  if (( include_clickhouse )) && [[ "$(env_value IOT_CLICKHOUSE_MODULE "$destination")" != off ]]; then clickhouse_state=on; fi
+  if (( include_kafka )) && [[ "$(env_value IOT_KAFKA_MODULE "$destination")" != off ]]; then kafka_state=on; fi
+  if (( include_rustfs )) && [[ "$(env_value IOT_RUSTFS_MODULE "$destination")" != off ]]; then rustfs_state=on; fi
+  if (( include_redis )); then redis_state=on; fi
+  if (( include_reranker )); then reranker_state=on; fi
+
+  apply_ops_module "$destination" "$ops_state"
+  apply_clickhouse_module "$destination" "$clickhouse_state" 2>/dev/null
+  apply_kafka_module "$destination" "$kafka_state"
+  apply_rustfs_module "$destination" "$rustfs_state"
+  apply_redis_module "$destination" "$redis_state"
+  apply_reranker_module "$destination" "$reranker_state"
+
   if [[ "$(env_value IOT_CAPACITY_MODULE "$destination")" == on ]]; then
     bash "$script_dir/capacity-module.sh" prepare --mode offline --env-file "$destination" >/dev/null
   else
     bash "$script_dir/capacity-module.sh" unprepare --mode offline --env-file "$destination" >/dev/null
   fi
-  # Monitoring stack: on unless the source env turned it off (same rule as deploy).
-  ops_state=on
-  [[ "$(env_value IOT_OPS_MODULE "$destination")" == off ]] && ops_state=off
-  apply_ops_module "$destination" "$ops_state"
-  # ClickHouse: on unless the source env turned it off (same rule as deploy).
-  clickhouse_state=on
-  [[ "$(env_value IOT_CLICKHOUSE_MODULE "$destination")" == off ]] && clickhouse_state=off
-  apply_clickhouse_module "$destination" "$clickhouse_state" 2>/dev/null
   annotate_deployment_env_file "$destination"
 
   if (( ! generated )); then
@@ -277,7 +299,15 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --output-dir) output_dir="${2:-}"; shift 2 ;;
     --env-file) env_file="${2:-}"; shift 2 ;;
+    --minimal) minimal=1; include_video=0; include_ops=0; include_clickhouse=0; include_kafka=0; include_rustfs=0; include_redis=0; include_reranker=0; shift ;;
     --without-video) include_video=0; shift ;;
+    --without-ops) include_ops=0; shift ;;
+    --without-clickhouse) include_clickhouse=0; shift ;;
+    --without-kafka) include_kafka=0; shift ;;
+    --without-rustfs) include_rustfs=0; shift ;;
+    --with-redis) include_redis=1; shift ;;
+    --with-reranker) include_reranker=1; shift ;;
+    --legacy-kernel) legacy_kernel=1; shift ;;
     --deepseek-model) deepseek_model="${2:-}"; shift 2 ;;
     --skip-docker-runtime) skip_docker_runtime=1; shift ;;
     --skip-bundle-archive) skip_bundle_archive=1; shift ;;
@@ -292,7 +322,7 @@ done
 if (( ! skip_bundle_archive )); then
   command -v tar >/dev/null 2>&1 || die "生成完整离线包需要 tar；请安装，或使用 --skip-bundle-archive 只输出目录"
 fi
-
+command -v gzip >/dev/null 2>&1 || die "压缩离线镜像归档需要 gzip"
 command -v docker >/dev/null 2>&1 || die "找不到 docker 命令"
 docker info >/dev/null || die "Docker Engine 不可用，请先启动 Docker"
 
@@ -324,6 +354,7 @@ bundle_hash_partial=""
 cleanup() {
   if [[ -n "$bundle_tar_partial" ]]; then rm -f -- "$bundle_tar_partial"; fi
   if [[ -n "$bundle_hash_partial" ]]; then rm -f -- "$bundle_hash_partial"; fi
+  rm -f -- "$bundle_root/.images.tar.tmp"
 }
 trap cleanup EXIT
 
@@ -334,35 +365,36 @@ add_profile() {
   compose_profile_args+=(--profile "$1")
 }
 add_profile harness
-# Monitoring images are always packaged; IOT_OPS_MODULE=off keeps them undeployed.
-compose_profile_args+=(--profile ops)
-# The ClickHouse image is always packaged; IOT_CLICKHOUSE_MODULE=off keeps it undeployed.
-compose_profile_args+=(--profile clickhouse)
 (( include_video )) && add_profile video
+(( include_ops )) && add_profile ops
+(( include_clickhouse )) && add_profile clickhouse
+(( include_kafka )) && add_profile kafka
+(( include_rustfs )) && add_profile rustfs
+(( include_redis )) && add_profile redis
+(( include_reranker )) && add_profile reranker
 
 run_compose "${compose_profile_args[@]}" config --quiet
-pull_services=(
-  postgres-wal-init redis redpanda redpanda-init rustfs
-  clickhouse emqx prometheus grafana loki
-  ops-init alertmanager alloy node-exporter
-)
-run_compose --profile ops --profile clickhouse pull "${pull_services[@]}"
-run_compose build --pull platform-api platform-web backup-service postgres
-# Knowledge embedding / rerank image with its models, built for this machine's
-# architecture (amd64 or arm64) like every other packaged image.
-run_compose build --pull embedding
+pull_services=(emqx)
+(( include_rustfs )) && pull_services+=(rustfs)
+(( include_kafka )) && pull_services+=(redpanda)
+(( include_clickhouse )) && pull_services+=(clickhouse)
+(( include_redis )) && pull_services+=(redis)
+(( include_ops )) && pull_services+=(prometheus grafana loki alertmanager alloy node-exporter)
+
+run_compose "${compose_profile_args[@]}" pull "${pull_services[@]}"
+run_compose build --pull platform-api platform-web backup-service postgres embedding
+if (( include_reranker )); then run_compose --profile reranker build --pull reranker; fi
 if (( include_video )); then run_compose --profile video build --pull zlmediakit; fi
 
 command -v git >/dev/null 2>&1 || die "打包 Harness 需要 Git"
 sh "$script_dir/fetch-deepseek-harness.sh"
 run_compose --profile harness build --pull deepseek-harness
 
-mkdir -p "$bundle_root/scripts"
 mkdir -p "$bundle_root/scripts/lib"
 cp "$script_dir/lib/docker-bootstrap.sh" "$bundle_root/scripts/lib/"
 if (( ! skip_docker_runtime )); then
   runtime_arch="$(docker info --format '{{.Architecture}}')"
-  prepare_docker_runtime "$bundle_root/docker-runtime" "$runtime_arch"
+  prepare_docker_runtime "$bundle_root/docker-runtime" "$runtime_arch" "$legacy_kernel"
   if [ "$target_os" = openeuler-24.03-lts-sp4 ]; then
     prepare_openeuler_packages "$bundle_root/docker-runtime/packages" "$script_dir/lib/prepare-openeuler-packages.sh" "$runtime_arch"
   fi
@@ -382,12 +414,10 @@ cp "$project_root/compose.offline.yaml" "$bundle_root/"
 cp "$project_root/compose.access.yaml" "$bundle_root/"
 cp "$project_root/README.md" "$bundle_root/"
 cp -R "$project_root/docs" "$bundle_root/"
-mkdir -p "$bundle_root/iot_front/public"
-cp "$project_root/iot_front/public/torchlink-logo.png" "$bundle_root/iot_front/public/"
-cp -R "$project_root/deploy" "$bundle_root/"
-# compose.yaml 直接引用 ops/ 下的 Prometheus 与 Grafana 配置。
+mkdir -p "$bundle_root/deploy"
+cp -R "$project_root/deploy/toolaccounts" "$bundle_root/deploy/"
+# compose.yaml top-level configs reference ops/ Prometheus & Grafana config files.
 cp -R "$project_root/ops" "$bundle_root/"
-# 视频与容量测试模块启停脚本及其依赖的配置工具（在目标机上开启 / 关闭）。
 for lib_name in deployment.sh deployment.ps1 env-comments.sh env-comments.tsv; do
   cp "$script_dir/lib/$lib_name" "$bundle_root/scripts/lib/"
 done
@@ -405,10 +435,13 @@ for image in "${images[@]}"; do
   docker image inspect "$image" >/dev/null || die "镜像不存在，无法导出：$image"
 done
 
-archive_path="$bundle_root/images.tar"
-run_docker save -o "$archive_path" "${images[@]}"
+raw_archive_path="$bundle_root/.images.tar.tmp"
+archive_path="$bundle_root/images.tar.gz"
+run_docker save -o "$raw_archive_path" "${images[@]}"
+gzip -c -6 "$raw_archive_path" > "$archive_path"
+rm -f -- "$raw_archive_path"
 archive_hash="$(sha256_file "$archive_path")"
-printf '%s  images.tar\n' "$archive_hash" > "$bundle_root/images.tar.sha256"
+printf '%s  images.tar.gz\n' "$archive_hash" > "$bundle_root/images.tar.gz.sha256"
 printf '%s\n' "${profiles[@]}" > "$bundle_root/profiles.txt"
 
 json_array() {
@@ -425,6 +458,8 @@ commit="$(cd "$project_root" && git rev-parse HEAD 2>/dev/null || printf 'unknow
 profiles_json="$(json_array "${profiles[@]}")"
 images_json="$(json_array "${images[@]}")"
 bundle_arch="$(docker info --format '{{.Architecture}}')"
+local_ai_desc="llama.cpp b11382: bge-m3 (embedding, Q4_K_M)"
+(( include_reranker )) && local_ai_desc="llama.cpp b11382: bge-m3 (embedding, Q4_K_M), bge-reranker-v2-m3 (rerank, Q8_0)"
 cat > "$bundle_root/manifest.json" <<EOF
 {
   "format": 1,
@@ -434,7 +469,7 @@ cat > "$bundle_root/manifest.json" <<EOF
   "gitCommit": "${commit//$'\n'/}",
   "profiles": $profiles_json,
   "images": $images_json,
-  "imageArchive": "images.tar",
+  "imageArchive": "images.tar.gz",
   "imageArchiveSha256": "$archive_hash",
   "envFile": ".env.offline",
   "composeFiles": ["compose.yaml", "compose.offline.yaml"],
@@ -444,7 +479,8 @@ cat > "$bundle_root/manifest.json" <<EOF
   "arch": "$bundle_arch",
   "knowledgeStore": "postgres-pgvector",
   "embeddingRequiresInternet": false,
-  "localAI": "llama.cpp b11382: bge-m3 (embedding), bge-reranker-v2-m3 (rerank), Q8_0",
+  "localAI": "$local_ai_desc",
+  "minimal": $( (( minimal )) && echo true || echo false ),
   "generatedCredentials": $([[ "$generated_credentials" = 1 ]] && echo true || echo false)
 }
 EOF
@@ -455,7 +491,6 @@ if (( ! skip_bundle_archive )); then
   bundle_tar_partial="${bundle_tar}.partial"
   bundle_hash_partial="${bundle_tar}.sha256.partial"
   echo "正在归档完整离线包：$bundle_tar"
-  # Include the top-level directory itself, including .env.offline; avoid globs.
   tar -cf "$bundle_tar_partial" -C "$output_parent" "$(basename -- "$bundle_root")"
   bundle_tar_hash="$(sha256_file "$bundle_tar_partial")"
   printf '%s  %s\n' "$bundle_tar_hash" "$(basename -- "$bundle_tar")" > "$bundle_hash_partial"

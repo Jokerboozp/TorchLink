@@ -1,7 +1,7 @@
 # 炬联 TorchLink
 
 <p align="center">
-  <img src="iot_front/public/torchlink-logo.png" alt="炬联 TorchLink Logo" width="600">
+  <img src="docs/assets/torchlink-logo.png" alt="炬联 TorchLink Logo" width="600">
 </p>
 
 <p align="center"><strong>连接设备，感知安全。</strong></p>
@@ -22,7 +22,7 @@
 | 智能巡检 | 在线情况、上报时效和活动告警检查，后台进度、分页报告、AI 建议及 PDF 下载。[巡检报告](docs/PLATFORM.md#智能巡检与报告) |
 | 智能助手 | 流式对话、运维报告、自定义聊天 Agent、会话记录和运行轨迹；通过 Harness 与受控 MCP 查询授权数据。[AI 功能](docs/PLATFORM.md#ai-与知识库) |
 | 模型与 AI 工作流管理 | 统一模型配置、可选连接测试；查看当前租户运行/排队任务，手动刷新、逐条强制停止和停止审计，支持多 Harness 实例。[工作流管理](docs/PLATFORM.md#运行中的-ai-工作流) |
-| 知识库 | PostgreSQL + pgvector 持久检索、随平台部署的本地向量与重排服务（amd64 / arm64，仅 CPU）、异步索引与自动重试、原子重建；按租户及 Agent / workflowId 隔离。[知识检索](docs/PLATFORM.md#ai-与知识库) |
+| 知识库 | PostgreSQL + pgvector 持久检索、随平台部署的本地向量服务（`bge-m3` Q4_K_M，amd64 / arm64，仅 CPU；可选 `reranker` 重排）、异步索引与自动重试、原子重建；按租户及 Agent / workflowId 隔离。[知识检索](docs/PLATFORM.md#ai-与知识库) |
 | 摄像头映射与直播 | 摄像头资料、位置、设备关联、视频告警；ONVIF / RTSP / GB28181 接入，WebRTC / HLS 播放和可选转码。[摄像头](docs/PLATFORM.md#摄像头) |
 | 运维中心 | 原生管理 Prometheus 指标、Loki 日志、Grafana 仪表盘、Alertmanager 告警、静默与通知；自动补齐内置仪表盘。[运维功能](docs/PLATFORM.md#运维中心) |
 | 容量测试 | 页面预设、CLI 与多 Agent 发压，按当前权限准备测试设备，阶梯搜索、长稳、故障注入、ID 核对、续跑、报告及跨运行比较。[模块部署](docs/DEPLOYMENT.md#容量测试模块) · [容量验证](docs/DEVELOPMENT.md#容量验证) |
@@ -49,7 +49,7 @@ go run ./cmd/backup-service --env-file .env.local
 
 访问 `http://localhost:5173`。平台登录、MQTT/Kafka 等基础服务工具连接与外部对接授权使用不同用途的凭据，见 [工具连接账号](docs/DEPLOYMENT.md#工具连接账号)；IDE 调试、端口与停止命令见 [部署指南](docs/DEPLOYMENT.md)。
 
-对话模型在“模型管理”配置密钥，未配置时可先使用设备业务；知识库向量与重排服务随平台部署，无需密钥。离线包内含向量与重排模型，对话推理仍通过外部 API，见 [AI 配置](docs/DEPLOYMENT.md#ai-与工作流)。本地容量模块随源码 API 启停，入口为“运维中心 → 容量测试”，见 [本地容量模块](docs/DEVELOPMENT.md#容量测试模块)。
+对话模型在“模型管理”配置密钥，未配置时可先使用设备业务；知识库向量服务随平台部署（重排服务按需启用），无需密钥。离线包默认内置向量模型（可追加 `--with-reranker`），对话推理仍通过外部 API，见 [AI 配置](docs/DEPLOYMENT.md#ai-与工作流)。单机轻量环境可在部署或打包命令追加 `--minimal`，仅运行 PostgreSQL、EMQX、应用/Harness、向量与备份服务。本地容量模块随源码 API 启停，入口为“运维中心 → 容量测试”，见 [本地容量模块](docs/DEVELOPMENT.md#容量测试模块)。
 
 | 环境 | 配置与操作入口 |
 | --- | --- |

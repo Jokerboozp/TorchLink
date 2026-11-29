@@ -66,9 +66,10 @@ type Images struct {
 	// LB is the HAProxy image of the per-node internal load balancers used
 	// when platform.internalURL/gatewayURL are left empty.
 	LB string `yaml:"lb"`
-	// LocalAI holds the knowledge embedding and rerank models
-	// (deploy/local-ai); every API node runs both next to its API.
-	LocalAI string `yaml:"localAI"`
+	// LocalAI holds the knowledge embedding model (deploy/local-ai, bge-m3 Q4_K_M);
+	// LocalReranker optionally adds the reranker beside each API instance.
+	LocalAI       string `yaml:"localAI"`
+	LocalReranker string `yaml:"localReranker,omitempty"`
 }
 
 type Node struct {

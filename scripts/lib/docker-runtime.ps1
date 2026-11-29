@@ -1,6 +1,6 @@
 ﻿# Packaging only: the Windows build host can prepare Linux Docker installers.
 function Save-LinuxDockerRuntime {
-    param([string]$Directory, [string]$Architecture)
+    param([string]$Directory, [string]$Architecture, [switch]$LegacyKernel)
     $arch = switch ($Architecture) {
         { $_ -in @('amd64', 'x86_64') } { 'x86_64'; break }
         { $_ -in @('arm64', 'aarch64') } { 'aarch64'; break }
@@ -9,12 +9,12 @@ function Save-LinuxDockerRuntime {
     New-Item -ItemType Directory -Force -Path $Directory | Out-Null
     [IO.File]::WriteAllText((Join-Path $Directory 'architecture'), $arch)
     $files = [ordered]@{
-        'docker-24.0.9.tgz' = "https://download.docker.com/linux/static/stable/$arch/docker-24.0.9.tgz"
         'docker-28.5.2.tgz' = "https://download.docker.com/linux/static/stable/$arch/docker-28.5.2.tgz"
-        'docker-compose' = "https://github.com/docker/compose/releases/download/v2.27.3/docker-compose-linux-$arch"
     }
-    $buildArch = if ($arch -eq 'x86_64') { 'amd64' } else { 'arm64' }
-    $files['docker-buildx'] = "https://github.com/docker/buildx/releases/download/v0.14.1/buildx-v0.14.1.linux-$buildArch"
+    if ($LegacyKernel) {
+        $files['docker-24.0.9.tgz'] = "https://download.docker.com/linux/static/stable/$arch/docker-24.0.9.tgz"
+    }
+    $files['docker-compose'] = "https://github.com/docker/compose/releases/download/v2.27.3/docker-compose-linux-$arch"
     # Expected SHA256, kept identical to docker_runtime_pinned_hash in docker-bootstrap.sh.
     $pinned = @{
         'docker-24.0.9.tgz/x86_64' = '692ecfc28333485d184f628b74c25b2894cee9495a51a5418ba60ef95bf733ca'

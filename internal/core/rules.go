@@ -1,7 +1,12 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"math"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -9,9 +14,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/bilibili/gengine/builder"
-	gcontext "github.com/bilibili/gengine/context"
-	"github.com/bilibili/gengine/engine"
 	"iot-platform/internal/model"
 )
 
@@ -63,49 +65,23 @@ func evaluateGengine(expression string, msg model.StandardMessage, execute bool)
 	if !execute {
 		return false, nil
 	}
-	matched := false
-	dc := gcontext.NewDataContext()
-	for _, binding := range compiled.bindings {
-		var value any = float64(0)
-		var source map[string]any
-		switch binding.kind {
-		case "Properties":
-			source = msg.Properties
-		case "Event":
-			source = msg.Event
-		case "Tags":
-			if v, ok := msg.Tags[binding.field]; ok {
-				value = v
-			}
-		}
-		if v, ok := source[binding.field]; ok {
-			value = v
-		}
-		dc.Add(binding.name, value)
+	val, err := evalExpr(compiled.expr, compiled.byName, msg)
+	if err != nil {
+		return false, fmt.Errorf("execute rule expression: %w", err)
 	}
-	dc.Add("Message", msg)
-	dc.Add("MarkMatched", func() { matched = true })
-	dc.Add("Contains", func(value, target any) bool {
-		return strings.Contains(fmt.Sprint(value), fmt.Sprint(target))
-	})
-	dc.Add("Exists", func(field string) bool {
-		_, ok := fieldValue(msg, field)
-		return ok
-	})
-	// The compiled rule tree is read-only during execution and shared; the
-	// data context and engine carry the per-message state.
-	if err := engine.NewGengine().Execute(&builder.RuleBuilder{Kc: compiled.compiled.Kc, Dc: dc}, true); err != nil {
-		return false, fmt.Errorf("execute gengine expression: %w", err)
+	matched, ok := val.(bool)
+	if !ok {
+		return false, fmt.Errorf("rule expression must evaluate to a boolean, got %T", val)
 	}
 	return matched, nil
 }
 
-// compiledExpression is an expression parsed once: the rewritten rule text
-// depends only on the expression, so every message reuses the rule tree and
-// binds its own field values.
+// compiledExpression is an expression parsed once: the AST is read-only and
+// shared across concurrent message evaluations.
 type compiledExpression struct {
 	bindings []expressionBinding
-	compiled *builder.RuleBuilder
+	byName   map[string]expressionBinding
+	expr     ast.Expr
 	err      error
 }
 
@@ -163,12 +139,363 @@ func buildExpression(expression string) *compiledExpression {
 		return &compiledExpression{err: err}
 	}
 	expressionCompiles.Add(1)
-	rb := builder.NewRuleBuilder(gcontext.NewDataContext())
-	ruleText := "rule \"iot_expression\" \"controlled expression\"\nbegin\nif " + rewritten + " { MarkMatched() }\nend"
-	if err := rb.BuildRuleFromString(ruleText); err != nil {
-		return &compiledExpression{err: fmt.Errorf("compile gengine expression: %w", err)}
+	expr, err := parser.ParseExpr(rewritten)
+	if err != nil {
+		return &compiledExpression{err: fmt.Errorf("compile rule expression: %w", err)}
 	}
-	return &compiledExpression{bindings: bindings, compiled: rb}
+	byName := make(map[string]expressionBinding, len(bindings))
+	for _, b := range bindings {
+		byName[b.name] = b
+	}
+	if err := validateExpr(expr, byName); err != nil {
+		return &compiledExpression{err: fmt.Errorf("compile rule expression: %w", err)}
+	}
+	return &compiledExpression{bindings: bindings, byName: byName, expr: expr}
+}
+
+func validateExpr(expr ast.Expr, byName map[string]expressionBinding) error {
+	switch e := expr.(type) {
+	case *ast.ParenExpr:
+		return validateExpr(e.X, byName)
+	case *ast.Ident:
+		if e.Name == "true" || e.Name == "false" {
+			return nil
+		}
+		if _, ok := byName[e.Name]; ok {
+			return nil
+		}
+		return fmt.Errorf("unknown identifier %q", e.Name)
+	case *ast.BasicLit:
+		switch e.Kind {
+		case token.INT, token.FLOAT:
+			return nil
+		case token.STRING:
+			_, err := strconv.Unquote(e.Value)
+			return err
+		default:
+			return fmt.Errorf("unsupported literal %s", e.Value)
+		}
+	case *ast.UnaryExpr:
+		switch e.Op {
+		case token.NOT, token.SUB, token.ADD:
+			return validateExpr(e.X, byName)
+		default:
+			return fmt.Errorf("unsupported unary operator %s", e.Op)
+		}
+	case *ast.BinaryExpr:
+		switch e.Op {
+		case token.LAND, token.LOR, token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ, token.ADD, token.SUB, token.MUL, token.QUO, token.REM:
+			if err := validateExpr(e.X, byName); err != nil {
+				return err
+			}
+			return validateExpr(e.Y, byName)
+		default:
+			return fmt.Errorf("unsupported operator %s", e.Op)
+		}
+	case *ast.CallExpr:
+		ident, ok := e.Fun.(*ast.Ident)
+		if !ok || e.Ellipsis.IsValid() {
+			return fmt.Errorf("unsupported function call")
+		}
+		switch ident.Name {
+		case "Contains":
+			if len(e.Args) != 2 {
+				return fmt.Errorf("Contains expects 2 arguments")
+			}
+		case "Exists":
+			if len(e.Args) != 1 {
+				return fmt.Errorf("Exists expects 1 argument")
+			}
+		default:
+			return fmt.Errorf("unsupported function %q", ident.Name)
+		}
+		for _, arg := range e.Args {
+			if err := validateExpr(arg, byName); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsupported expression construct %T", expr)
+	}
+}
+
+func evalExpr(expr ast.Expr, byName map[string]expressionBinding, msg model.StandardMessage) (any, error) {
+	switch e := expr.(type) {
+	case *ast.ParenExpr:
+		return evalExpr(e.X, byName, msg)
+	case *ast.Ident:
+		if e.Name == "true" {
+			return true, nil
+		}
+		if e.Name == "false" {
+			return false, nil
+		}
+		binding := byName[e.Name]
+		return lookupBinding(binding, msg), nil
+	case *ast.BasicLit:
+		switch e.Kind {
+		case token.INT:
+			if i, err := strconv.ParseInt(e.Value, 0, 64); err == nil {
+				return float64(i), nil
+			}
+			return strconv.ParseFloat(e.Value, 64)
+		case token.FLOAT:
+			return strconv.ParseFloat(e.Value, 64)
+		case token.STRING:
+			return strconv.Unquote(e.Value)
+		default:
+			return nil, fmt.Errorf("unsupported literal %s", e.Value)
+		}
+	case *ast.UnaryExpr:
+		v, err := evalExpr(e.X, byName, msg)
+		if err != nil {
+			return nil, err
+		}
+		switch e.Op {
+		case token.NOT:
+			b, ok := v.(bool)
+			if !ok {
+				return nil, fmt.Errorf("logical ! requires boolean operand")
+			}
+			return !b, nil
+		case token.SUB:
+			n, ok := exprNumber(v)
+			if !ok {
+				return nil, fmt.Errorf("unary - requires numeric operand")
+			}
+			return -n, nil
+		case token.ADD:
+			n, ok := exprNumber(v)
+			if !ok {
+				return nil, fmt.Errorf("unary + requires numeric operand")
+			}
+			return n, nil
+		}
+	case *ast.BinaryExpr:
+		if e.Op == token.LAND {
+			lv, err := evalExpr(e.X, byName, msg)
+			if err != nil {
+				return nil, err
+			}
+			lb, ok := lv.(bool)
+			if !ok {
+				return nil, fmt.Errorf("&& requires boolean operands")
+			}
+			if !lb {
+				return false, nil
+			}
+			rv, err := evalExpr(e.Y, byName, msg)
+			if err != nil {
+				return nil, err
+			}
+			rb, ok := rv.(bool)
+			if !ok {
+				return nil, fmt.Errorf("&& requires boolean operands")
+			}
+			return rb, nil
+		}
+		if e.Op == token.LOR {
+			lv, err := evalExpr(e.X, byName, msg)
+			if err != nil {
+				return nil, err
+			}
+			lb, ok := lv.(bool)
+			if !ok {
+				return nil, fmt.Errorf("|| requires boolean operands")
+			}
+			if lb {
+				return true, nil
+			}
+			rv, err := evalExpr(e.Y, byName, msg)
+			if err != nil {
+				return nil, err
+			}
+			rb, ok := rv.(bool)
+			if !ok {
+				return nil, fmt.Errorf("|| requires boolean operands")
+			}
+			return rb, nil
+		}
+		lv, err := evalExpr(e.X, byName, msg)
+		if err != nil {
+			return nil, err
+		}
+		rv, err := evalExpr(e.Y, byName, msg)
+		if err != nil {
+			return nil, err
+		}
+		return evalBinaryOp(e.Op, lv, rv)
+	case *ast.CallExpr:
+		ident := e.Fun.(*ast.Ident)
+		switch ident.Name {
+		case "Contains":
+			v0, err := evalExpr(e.Args[0], byName, msg)
+			if err != nil {
+				return nil, err
+			}
+			v1, err := evalExpr(e.Args[1], byName, msg)
+			if err != nil {
+				return nil, err
+			}
+			return strings.Contains(fmt.Sprint(v0), fmt.Sprint(v1)), nil
+		case "Exists":
+			v0, err := evalExpr(e.Args[0], byName, msg)
+			if err != nil {
+				return nil, err
+			}
+			_, ok := fieldValue(msg, fmt.Sprint(v0))
+			return ok, nil
+		}
+	}
+	return nil, fmt.Errorf("unsupported expression")
+}
+
+func lookupBinding(binding expressionBinding, msg model.StandardMessage) any {
+	switch binding.kind {
+	case "Properties":
+		if v, ok := msg.Properties[binding.field]; ok {
+			return v
+		}
+	case "Event":
+		if v, ok := msg.Event[binding.field]; ok {
+			return v
+		}
+	case "Tags":
+		if v, ok := msg.Tags[binding.field]; ok {
+			return v
+		}
+	}
+	return float64(0)
+}
+
+func exprNumber(v any) (float64, bool) {
+	switch x := v.(type) {
+	case float64:
+		return x, true
+	case float32:
+		return float64(x), true
+	case int:
+		return float64(x), true
+	case int64:
+		return float64(x), true
+	case int32:
+		return float64(x), true
+	case int16:
+		return float64(x), true
+	case int8:
+		return float64(x), true
+	case uint:
+		return float64(x), true
+	case uint64:
+		return float64(x), true
+	case uint32:
+		return float64(x), true
+	case uint16:
+		return float64(x), true
+	case uint8:
+		return float64(x), true
+	case json.Number:
+		f, err := x.Float64()
+		return f, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func evalBinaryOp(op token.Token, lv, rv any) (any, error) {
+	lf, lok := exprNumber(lv)
+	rf, rok := exprNumber(rv)
+	switch op {
+	case token.ADD:
+		if lok && rok {
+			return lf + rf, nil
+		}
+		ls, lsOK := lv.(string)
+		rs, rsOK := rv.(string)
+		if lsOK && rsOK {
+			return ls + rs, nil
+		}
+		return nil, fmt.Errorf("+ requires two numbers or two strings")
+	case token.SUB:
+		if !lok || !rok {
+			return nil, fmt.Errorf("- requires numeric operands")
+		}
+		return lf - rf, nil
+	case token.MUL:
+		if !lok || !rok {
+			return nil, fmt.Errorf("* requires numeric operands")
+		}
+		return lf * rf, nil
+	case token.QUO:
+		if !lok || !rok {
+			return nil, fmt.Errorf("/ requires numeric operands")
+		}
+		if rf == 0 {
+			return nil, fmt.Errorf("division by zero")
+		}
+		return lf / rf, nil
+	case token.REM:
+		if !lok || !rok {
+			return nil, fmt.Errorf("%% requires numeric operands")
+		}
+		if rf == 0 {
+			return nil, fmt.Errorf("modulo by zero")
+		}
+		return math.Mod(lf, rf), nil
+	case token.EQL, token.NEQ:
+		var eq bool
+		switch {
+		case lok && rok:
+			eq = lf == rf
+		default:
+			lb, lbOK := lv.(bool)
+			rb, rbOK := rv.(bool)
+			ls, lsOK := lv.(string)
+			rs, rsOK := rv.(string)
+			switch {
+			case lbOK && rbOK:
+				eq = lb == rb
+			case lsOK && rsOK:
+				eq = ls == rs
+			default:
+				eq = false
+			}
+		}
+		if op == token.NEQ {
+			return !eq, nil
+		}
+		return eq, nil
+	case token.LSS, token.LEQ, token.GTR, token.GEQ:
+		if lok && rok {
+			switch op {
+			case token.LSS:
+				return lf < rf, nil
+			case token.LEQ:
+				return lf <= rf, nil
+			case token.GTR:
+				return lf > rf, nil
+			default:
+				return lf >= rf, nil
+			}
+		}
+		ls, lsOK := lv.(string)
+		rs, rsOK := rv.(string)
+		if lsOK && rsOK {
+			switch op {
+			case token.LSS:
+				return ls < rs, nil
+			case token.LEQ:
+				return ls <= rs, nil
+			case token.GTR:
+				return ls > rs, nil
+			default:
+				return ls >= rs, nil
+			}
+		}
+		return false, nil
+	}
+	return nil, fmt.Errorf("unsupported operator %s", op)
 }
 
 var expressionField = regexp.MustCompile(`^(Properties|Tags|Event)\s*\[\s*(?:"([A-Za-z0-9_.-]+)"|'([A-Za-z0-9_.-]+)')\s*\]`)
@@ -183,30 +510,12 @@ func rewriteExpressionFields(expression string) (string, []expressionBinding, er
 	for i := 0; i < len(expression); {
 		ch := expression[i]
 		if ch == '"' || ch == '\'' {
-			end := i + 1
-			closed := false
-			for end < len(expression) {
-				if expression[end] == '\\' {
-					end += 2
-					continue
-				}
-				if expression[end] == ch {
-					// Gengine also accepts doubled double quotes in a string.
-					if ch == '"' && end+1 < len(expression) && expression[end+1] == '"' {
-						end += 2
-						continue
-					}
-					end++
-					closed = true
-					break
-				}
-				end++
+			quoted, next, err := scanStringLiteral(expression, i)
+			if err != nil {
+				return "", nil, err
 			}
-			if !closed {
-				return "", nil, fmt.Errorf("unterminated expression string")
-			}
-			out.WriteString(expression[i:end])
-			i = end
+			out.WriteString(quoted)
+			i = next
 			continue
 		}
 		if strings.ContainsRune("{};", rune(ch)) {
@@ -223,12 +532,12 @@ func rewriteExpressionFields(expression string) (string, []expressionBinding, er
 			for end < len(expression) && expressionIdentifier(expression[end]) {
 				end++
 			}
-			token := expression[i:end]
-			switch strings.ToLower(token) {
+			tokenText := expression[i:end]
+			switch strings.ToLower(tokenText) {
 			case "rule", "begin", "end", "import", "exec", "system":
-				return "", nil, fmt.Errorf("expression contains forbidden token %q", token)
+				return "", nil, fmt.Errorf("expression contains forbidden token %q", tokenText)
 			}
-			out.WriteString(token)
+			out.WriteString(tokenText)
 			i = end
 			continue
 		}
@@ -249,9 +558,52 @@ func rewriteExpressionFields(expression string) (string, []expressionBinding, er
 	return out.String(), bindings, nil
 }
 
+// scanStringLiteral scans a double- or single-quoted string starting at start
+// and returns a normalized Go double-quoted literal for go/parser.
+func scanStringLiteral(s string, start int) (string, int, error) {
+	quote := s[start]
+	var raw strings.Builder
+	for i := start + 1; i < len(s); {
+		c := s[i]
+		if c == '\\' {
+			if i+1 >= len(s) {
+				return "", 0, fmt.Errorf("unterminated expression string")
+			}
+			esc := s[i+1]
+			switch esc {
+			case '\\', '"', '\'':
+				raw.WriteByte(esc)
+			case 'n':
+				raw.WriteByte('\n')
+			case 'r':
+				raw.WriteByte('\r')
+			case 't':
+				raw.WriteByte('\t')
+			default:
+				raw.WriteByte('\\')
+				raw.WriteByte(esc)
+			}
+			i += 2
+			continue
+		}
+		if c == quote {
+			if quote == '"' && i+1 < len(s) && s[i+1] == '"' {
+				raw.WriteByte('"')
+				i += 2
+				continue
+			}
+			return strconv.Quote(raw.String()), i + 1, nil
+		}
+		raw.WriteByte(c)
+		i++
+	}
+	return "", 0, fmt.Errorf("unterminated expression string")
+}
+
 func expressionIdentifier(ch byte) bool {
 	return ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_'
 }
+
 func MatchConditions(conditions []model.RuleCondition, msg model.StandardMessage) bool {
 	if len(conditions) == 0 {
 		return false
@@ -264,6 +616,7 @@ func MatchConditions(conditions []model.RuleCondition, msg model.StandardMessage
 	}
 	return true
 }
+
 func fieldValue(msg model.StandardMessage, path string) (any, bool) {
 	if strings.HasPrefix(path, "properties.") {
 		v, ok := msg.Properties[strings.TrimPrefix(path, "properties.")]
@@ -288,6 +641,7 @@ func fieldValue(msg model.StandardMessage, path string) (any, bool) {
 	}
 	return nil, false
 }
+
 func compare(a any, op string, b any) bool {
 	op = strings.ToLower(strings.TrimSpace(op))
 	if op == "exists" {
@@ -334,6 +688,7 @@ func compare(a any, op string, b any) bool {
 		return as == bs
 	}
 }
+
 func asFloat(v any) (float64, bool) {
 	switch x := v.(type) {
 	case float64:

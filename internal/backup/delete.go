@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-
-	"github.com/minio/minio-go/v7"
 )
 
 var ErrTaskRunning = errors.New("backup task is running")
@@ -43,13 +41,8 @@ func (s *Service) DeleteTask(ctx context.Context, id string) error {
 		return ErrTaskReferenced
 	}
 	prefix := "backup/" + id + "/"
-	for object := range s.store.ListObjects(ctx, s.cfg.BackupBucket, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
-		if object.Err != nil {
-			return object.Err
-		}
-		if err = s.store.RemoveObject(ctx, s.cfg.BackupBucket, object.Key, minio.RemoveObjectOptions{}); err != nil {
-			return err
-		}
+	if err = s.store.DeletePrefix(ctx, s.cfg.BackupBucket, prefix); err != nil {
+		return err
 	}
 	base, err := filepath.Abs(s.cfg.BackupDir)
 	if err != nil {

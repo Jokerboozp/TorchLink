@@ -4,7 +4,7 @@
 
 ## 离线部署
 
-打包机需联网、Docker 和 Compose 2.24.4+，CPU 架构须与目标一致。Linux 目标机可从包内安装 Docker；Windows/macOS 须先安装 Docker Desktop。目标机无需 Go、Node 或源码。包内包含应用、基础环境、备份、运维组件、Harness 和带 pgvector 的 PostgreSQL。包内含知识向量与重排模型（embedding / reranker 服务），不含对话大模型；AI 对话仍需访问外部 API。
+打包机需联网、Docker 和 Compose 2.24.4+，CPU 架构须与目标一致。Linux 目标机可从包内安装 Docker；Windows/macOS 须先安装 Docker Desktop。目标机无需 Go、Node 或源码。默认包内含应用、基础环境、备份、运维组件、Harness、带 pgvector 的 PostgreSQL 与知识向量模型（`embedding` 服务，不含对话大模型；追加 `--with-reranker` 可包含重排模型；AI 对话仍需访问外部 API）。轻量单机场景可使用 `--minimal`（PowerShell `-Minimal`）仅打包 PostgreSQL、EMQX、应用/Harness、向量与备份镜像；镜像归档压缩为 `images.tar.gz`（部署脚本兼容旧 `images.tar`），需要 CentOS 7 / 3.x–4.x 内核兼容 Docker 24.0.9 时追加 `--legacy-kernel`。
 
 ### 获取或制作离线包
 
@@ -14,14 +14,15 @@
 
 ```bash
 bash scripts/package-offline.sh
+# 极致单机轻量化（仅 PostgreSQL + EMQX + 应用/Harness/向量/备份）：--minimal
 # openEuler 目标追加：--target-os openeuler-24.03-lts-sp4
 # 沿用已有配置追加：--env-file /path/to/.env.offline
-# 不打包直播媒体服务：--without-video
+# 按需裁剪或追加模块：--without-video --without-ops --without-clickhouse --without-kafka --without-rustfs --with-redis --with-reranker --legacy-kernel
 ```
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\package-offline.ps1
-# 对应参数：-TargetOS openeuler-24.03-lts-sp4 -EnvFile <路径> -WithoutVideo
+# 对应参数：-Minimal -TargetOS openeuler-24.03-lts-sp4 -EnvFile <路径> -WithoutVideo -WithoutOps -WithoutClickHouse -WithoutKafka -WithoutRustfs -WithRedis -WithReranker -LegacyKernel
 ```
 
 Linux / macOS 共用 Bash 入口。默认同时输出 `offline-bundles/iot-platform-offline-*` 目录、同名 `.tar` 和 `.tar.sha256`。归档含完整顶层目录及隐藏配置，只需上传归档和校验文件；目录输出仍可用于本机检查或直接部署。`.tar` 不压缩内容，可减少逐个传输文件的开销，但会额外占用约一份部署目录的磁盘空间。只需目录时，Bash 使用 `--skip-bundle-archive`，PowerShell 使用 `-SkipBundleArchive`。GitHub 公开发布流程跳过私有归档，在清除凭据后另行压缩分卷。
@@ -70,7 +71,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\deploy-offline.ps1
 
 脚本校验哈希和 CPU 架构、导入镜像、启动并检查服务，使用 `--no-build --pull never`。默认项目为 `iot-platform`，Web 为 `http://服务器IP:8080`。重复部署保留已有配置与数据；不创建模型卷、不下载模型。离线部署包不含业务数据库备份，AI 与知识向量计算仍需联网和相应 API Key。
 
-仅替换 API/Web 镜像时，使用相同标签构建、导出与校验，在原包目录导入后重建 API；若已启用容量模块，同时重建使用该 API 镜像的 `capacity` 服务，再重建 Web（让 nginx 重新解析地址）。此方式不更新 Compose 或 Harness；这些组件变化时交付完整新包，不能再用旧 `images.tar` 覆盖更新。
+仅替换 API/Web 镜像时，使用相同标签构建、导出与校验，在原包目录导入后重建 API；若已启用容量模块，同时重建使用该 API 镜像的 `capacity` 服务，再重建 Web（让 nginx 重新解析地址）。此方式不更新 Compose 或 Harness；这些组件变化时交付完整新包，不能再用旧 `images.tar.gz`（或 `images.tar`）覆盖更新。
 
 ### Linux 与 openEuler
 

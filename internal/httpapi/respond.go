@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
-
 	"iot-platform/internal/auth"
 	"iot-platform/internal/model"
 )
@@ -38,16 +36,16 @@ const (
 	codeDeviceScopeDenied = "DEVICE_SCOPE_DENIED"
 )
 
-func ginProblemCode(c *gin.Context, status int, code, detail string) {
-	c.JSON(status, gin.H{"type": "about:blank", "title": http.StatusText(status), "status": status, "code": code, "detail": detail})
+func ginProblemCode(c *routerContext, status int, code, detail string) {
+	c.JSON(status, routerMap{"type": "about:blank", "title": http.StatusText(status), "status": status, "code": code, "detail": detail})
 }
 
 func problemCode(w http.ResponseWriter, status int, code, detail string) {
 	write(w, status, map[string]any{"type": "about:blank", "title": http.StatusText(status), "status": status, "code": code, "detail": detail})
 }
 
-func ginProblem(c *gin.Context, status int, detail string) {
-	c.JSON(status, gin.H{"type": "about:blank", "title": http.StatusText(status), "status": status, "detail": detail})
+func ginProblem(c *routerContext, status int, detail string) {
+	c.JSON(status, routerMap{"type": "about:blank", "title": http.StatusText(status), "status": status, "detail": detail})
 }
 
 func claims(r *http.Request) auth.Claims {

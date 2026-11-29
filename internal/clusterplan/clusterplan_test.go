@@ -303,10 +303,10 @@ func TestExampleInventoryRendersIsolatedSecretsAndConfigs(t *testing.T) {
 	if !strings.Contains(string(files["cluster.json"]), `"coordination"`) {
 		t.Fatal("start stages missing")
 	}
-	// Knowledge uses the replicated database and the embedding / reranker
-	// services running beside each API on loopback ports.
-	if !strings.Contains(n1, "iot-platform-postgres-ha:17-pgvector-0.8.1") || !strings.Contains(n1, "IOT_EMBEDDING_URL: http://127.0.0.1:18093/v1") || !strings.Contains(n1, "IOT_RERANK_URL: http://127.0.0.1:18094") || !strings.Contains(n1, "IOT_EMBEDDING_DIMENSIONS: \"1024\"") {
-		t.Fatal("platform must use pgvector and the bundled vector services")
+	// Knowledge uses the replicated database and the embedding service
+	// running beside each API on loopback ports (reranker is optional).
+	if !strings.Contains(n1, "iot-platform-postgres-ha:17-pgvector-0.8.1") || !strings.Contains(n1, "IOT_EMBEDDING_URL: http://127.0.0.1:18093/v1") || !strings.Contains(n1, "IOT_EMBEDDING_DIMENSIONS: \"1024\"") {
+		t.Fatal("platform must use pgvector and the bundled vector service")
 	}
 	apiNodes := map[string]bool{}
 	for _, node := range inv.Platform.Roles["api"].Nodes {
@@ -314,9 +314,9 @@ func TestExampleInventoryRendersIsolatedSecretsAndConfigs(t *testing.T) {
 	}
 	for _, node := range inv.Nodes {
 		compose := string(files[node.Name+"/compose.yaml"])
-		local := strings.Contains(compose, "image: iot-local-ai:offline") && strings.Contains(compose, "LLAMA_ARG_HOST: 127.0.0.1") && strings.Contains(compose, "bge-reranker-v2-m3-Q8_0.gguf")
+		local := strings.Contains(compose, "image: iot-local-ai:offline") && strings.Contains(compose, "LLAMA_ARG_HOST: 127.0.0.1") && strings.Contains(compose, "bge-m3-Q4_K_M.gguf")
 		if local != apiNodes[node.Name] {
-			t.Fatalf("node %s: bundled vector services=%v, api node=%v", node.Name, local, apiNodes[node.Name])
+			t.Fatalf("node %s: bundled vector service=%v, api node=%v", node.Name, local, apiNodes[node.Name])
 		}
 	}
 	backup := string(files[inv.Backup.Node+"/compose.yaml"])

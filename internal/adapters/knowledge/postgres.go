@@ -15,9 +15,10 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"iot-platform/internal/idgen"
 
 	"iot-platform/internal/model"
 	"iot-platform/internal/ports"
@@ -235,7 +236,7 @@ func (p *Postgres) writeVersion(ctx context.Context, tx pgx.Tx) (string, error) 
 }
 
 func (p *Postgres) createVersion(ctx context.Context, tx pgx.Tx, status string) (string, error) {
-	id := uuid.NewString()
+	id := idgen.NewString()
 	_, err := tx.Exec(ctx, `INSERT INTO ai_knowledge_index_version(id,signature,provider,model,dimensions,preprocessing,status,activated_at) VALUES($1,$2,$3,$4,$5,$6,$7,CASE WHEN $7='active' THEN now() END)`, id, p.signature, p.options.Provider, p.EmbeddingModel(), p.options.Dimensions, p.options.Preprocessing, status)
 	if err != nil {
 		return "", err
@@ -331,7 +332,7 @@ func (p *Postgres) ResetIndex(ctx context.Context) error {
 			rows.Close()
 			return err
 		}
-		if _, parseErr := uuid.Parse(id); parseErr != nil {
+		if parseErr := idgen.Parse(id); parseErr != nil {
 			rows.Close()
 			return errors.New("knowledge index version has an invalid identifier")
 		}

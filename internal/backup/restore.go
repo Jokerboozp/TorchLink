@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/minio/minio-go/v7"
 )
 
 // ErrRestoreTargetUnsafe refuses restores that would write into the live
@@ -148,7 +147,7 @@ func (s *Service) Restore(ctx context.Context, backupID string) (RestoreResult, 
 }
 
 func (s *Service) restore(ctx context.Context, res *RestoreResult) error {
-	object, err := s.store.GetObject(ctx, s.cfg.BackupBucket, "backup/"+res.BackupID+"/manifest.json", minio.GetObjectOptions{})
+	object, err := s.store.GetObject(ctx, s.cfg.BackupBucket, "backup/"+res.BackupID+"/manifest.json")
 	if err != nil {
 		return err
 	}

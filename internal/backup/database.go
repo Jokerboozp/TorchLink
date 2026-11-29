@@ -198,7 +198,7 @@ func (s *Service) finishFailed(id string, manifest *Manifest, err *error) {
 // publish uploads the artifacts and manifest, copies them off site when
 // configured and marks the task completed.
 func (s *Service) publish(ctx context.Context, id, dir string, paths []string, manifest *Manifest) error {
-	if err := s.ensureBucket(ctx, s.store, s.cfg.BackupBucket); err != nil {
+	if err := s.store.EnsureBucket(ctx, s.cfg.BackupBucket); err != nil {
 		return err
 	}
 	for _, path := range paths {

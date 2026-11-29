@@ -1,0 +1,222 @@
+package postgres
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"iot-platform/internal/model"
+)
+
+type memoryBusStore struct {
+	mu      sync.Mutex
+	nextID  int64
+	records []busRecord
+	offsets map[string]int64
+}
+
+func newMemoryBusStore() *memoryBusStore {
+	return &memoryBusStore{offsets: map[string]int64{}}
+}
+
+func (m *memoryBusStore) offsetKey(group, topic string) string { return group + "\x00" + topic }
+
+func (m *memoryBusStore) insertMessage(_ context.Context, topic, key string, payload []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nextID++
+	cp := append([]byte(nil), payload...)
+	m.records = append(m.records, busRecord{ID: m.nextID, Topic: topic, Key: key, Payload: cp, CreatedAt: time.Now().UTC()})
+	return nil
+}
+
+func (m *memoryBusStore) ensureOffset(_ context.Context, group, topic string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := m.offsetKey(group, topic)
+	if _, ok := m.offsets[k]; !ok {
+		m.offsets[k] = 0
+	}
+	return nil
+}
+
+func (m *memoryBusStore) loadOffset(_ context.Context, group, topic string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.offsets[m.offsetKey(group, topic)], nil
+}
+
+func (m *memoryBusStore) saveOffset(_ context.Context, group, topic string, committedID int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := m.offsetKey(group, topic)
+	if committedID > m.offsets[k] {
+		m.offsets[k] = committedID
+	}
+	return nil
+}
+
+func (m *memoryBusStore) fetchBatch(_ context.Context, topic string, afterID int64, limit int) ([]busRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []busRecord
+	for _, r := range m.records {
+		if r.Topic == topic && r.ID > afterID {
+			out = append(out, r)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (m *memoryBusStore) countLag(_ context.Context, topic, group string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	committed := m.offsets[m.offsetKey(group, topic)]
+	var count int64
+	for _, r := range m.records {
+		if r.Topic == topic && r.ID > committed {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (m *memoryBusStore) listDeadLetters(_ context.Context, topic string, limit int) (int64, []busRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var matching []busRecord
+	for _, r := range m.records {
+		if r.Topic == topic {
+			matching = append(matching, r)
+		}
+	}
+	total := int64(len(matching))
+	var out []busRecord
+	for i := len(matching) - 1; i >= 0 && len(out) < limit; i-- {
+		out = append(out, matching[i])
+	}
+	return total, out, nil
+}
+
+func (m *memoryBusStore) getDeadLetter(_ context.Context, topic string, id int64) (busRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.records {
+		if r.Topic == topic && r.ID == id {
+			return r, nil
+		}
+	}
+	return busRecord{}, model.ErrNotFound
+}
+
+func (m *memoryBusStore) compact(context.Context) error { return nil }
+func (m *memoryBusStore) ping(context.Context) error    { return nil }
+
+func TestPostgresBusPreservesPerKeyOrderCommitsContiguouslyAndHandlesDLQ(t *testing.T) {
+	store := newMemoryBusStore()
+	bus := newBusWithStore(store)
+	bus.pollInterval = 10 * time.Millisecond
+	bus.retryDelay = func(int) time.Duration { return time.Millisecond }
+	bus.SetConsumerConcurrency(4)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var (
+		mu      sync.Mutex
+		perKey  = map[string][]string{}
+		handled atomic.Int32
+	)
+	if err := bus.Subscribe(ctx, model.TopicRaw, model.GroupParser, func(_ context.Context, payload []byte) error {
+		text := string(payload)
+		if text == `{"bad":true}` {
+			return fmt.Errorf("malformed frame: %w", model.ErrPermanent)
+		}
+		var obj struct {
+			Key string `json:"key"`
+			Seq string `json:"seq"`
+		}
+		if text[0] == '{' {
+			// quick split for test payload {"key":"d1","seq":"1"}
+			fmt.Sscanf(text, `{"key":%q,"seq":%q}`, &obj.Key, &obj.Seq)
+		}
+		mu.Lock()
+		perKey[obj.Key] = append(perKey[obj.Key], obj.Seq)
+		mu.Unlock()
+		handled.Add(1)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 1; i <= 5; i++ {
+		if err := bus.Publish(ctx, model.TopicRaw, "dev-a", []byte(fmt.Sprintf(`{"key":"dev-a","seq":"%d"}`, i))); err != nil {
+			t.Fatal(err)
+		}
+		if err := bus.Publish(ctx, model.TopicRaw, "dev-b", []byte(fmt.Sprintf(`{"key":"dev-b","seq":"%d"}`, i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := bus.Publish(ctx, model.TopicRaw, "dev-bad", []byte(`{"bad":true}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		lag, err := bus.GroupLag(ctx, model.GroupParser, model.TopicRaw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		totalDLQ, _, err := bus.DeadLetters(ctx, model.GroupParser, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if handled.Load() == 10 && lag == 0 && totalDLQ == 1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if handled.Load() != 10 {
+		t.Fatalf("handled=%d, want 10", handled.Load())
+	}
+
+	mu.Lock()
+	for _, k := range []string{"dev-a", "dev-b"} {
+		got := perKey[k]
+		if len(got) != 5 || got[0] != "1" || got[4] != "5" {
+			t.Fatalf("per-key order broken for %s: %v", k, got)
+		}
+	}
+	mu.Unlock()
+
+	totalDLQ, items, err := bus.DeadLetters(ctx, model.GroupParser, 10)
+	if err != nil || totalDLQ != 1 || len(items) != 1 {
+		t.Fatalf("dlq total=%d items=%v err=%v", totalDLQ, items, err)
+	}
+	if items[0].Key != "dev-bad" || items[0].SourceTopic != model.TopicRaw {
+		t.Fatalf("unexpected dlq item: %+v", items[0])
+	}
+
+	// ReplayDeadLetter republishes to TopicRaw (which fails permanently again -> 2nd DLQ entry).
+	replayed, err := bus.ReplayDeadLetter(ctx, model.GroupParser, 0, items[0].Offset)
+	if err != nil || replayed.Offset != items[0].Offset {
+		t.Fatalf("replay=%+v err=%v", replayed, err)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		totalDLQ, _, _ = bus.DeadLetters(ctx, model.GroupParser, 10)
+		if totalDLQ == 2 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if totalDLQ != 2 {
+		t.Fatalf("expected replayed bad message to produce 2nd DLQ, got %d", totalDLQ)
+	}
+}

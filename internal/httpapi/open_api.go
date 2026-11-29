@@ -20,8 +20,6 @@ import (
 	"iot-platform/internal/auth"
 	"iot-platform/internal/model"
 	"iot-platform/internal/onboarding"
-
-	"github.com/gin-gonic/gin"
 )
 
 // The open API lets external systems read alarms and device data, report
@@ -133,8 +131,8 @@ func requestAPIKeyRecord(ctx context.Context) (model.APIKey, bool) {
 	return key, ok
 }
 
-func (s *Server) authorizeAPIKey(capability, consoleMethod, consolePath string) gin.HandlerFunc {
-	return func(c *gin.Context) {
+func (s *Server) authorizeAPIKey(capability, consoleMethod, consolePath string) routerHandler {
+	return func(c *routerContext) {
 		fail := func(status int, detail string) {
 			ginProblem(c, status, detail)
 			c.Abort()

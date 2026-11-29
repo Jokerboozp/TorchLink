@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
+	"iot-platform/internal/idgen"
 )
 
 type Authorize func(context.Context, string, Source, Endpoint) (context.Context, error)
@@ -123,7 +123,7 @@ func PublicEndpoint(v Endpoint) Endpoint {
 func (s *Service) SaveSource(ctx context.Context, tenant string, v Source) (Source, error) {
 	v.Runtime = nil
 	if v.ID == "" {
-		v.ID = uuid.NewString()
+		v.ID = idgen.NewString()
 	}
 	if v.Revision > 0 {
 		e, err := s.Store.Get(ctx, tenant, "source", v.ID)
@@ -157,7 +157,7 @@ func (s *Service) SaveSource(ctx context.Context, tenant string, v Source) (Sour
 func (s *Service) SaveEndpoint(ctx context.Context, tenant string, v Endpoint) (Endpoint, error) {
 	v.Runtime = nil
 	if v.ID == "" {
-		v.ID = uuid.NewString()
+		v.ID = idgen.NewString()
 	}
 	source, err := s.SourceInfo(ctx, tenant, v.SourceID)
 	if err != nil {
@@ -387,7 +387,7 @@ func (s *Service) ReceiveFailed(ctx context.Context, tenant string, ep Endpoint,
 		raw = body(string(payload))
 	}
 	v := Receipt{Payload: raw, Endpoint: Endpoint{ID: ep.ID, SourceID: ep.SourceID, Revision: ep.Revision, Mapping: ep.Mapping}, JobID: jobID, Error: detail}
-	e, err := s.Store.Put(ctx, Entry{TenantID: tenant, Kind: "receipt", ID: uuid.NewString(), SourceID: ep.SourceID, EndpointID: ep.ID, Status: "PENDING", Body: body(v)}, 0)
+	e, err := s.Store.Put(ctx, Entry{TenantID: tenant, Kind: "receipt", ID: idgen.NewString(), SourceID: ep.SourceID, EndpointID: ep.ID, Status: "PENDING", Body: body(v)}, 0)
 	if err != nil {
 		return err
 	}
@@ -402,7 +402,7 @@ func (s *Service) Receive(ctx context.Context, tenant string, ep Endpoint, paylo
 	if !json.Valid(payload) {
 		return 0, invalid("请求内容必须是有效 JSON")
 	}
-	rid := uuid.NewString()
+	rid := idgen.NewString()
 	// The snapshot intentionally omits credentials and request configuration.
 	receipt := Receipt{Payload: append(json.RawMessage(nil), payload...), Endpoint: Endpoint{ID: ep.ID, SourceID: ep.SourceID, Revision: ep.Revision, Mapping: ep.Mapping}, JobID: jobID}
 	e, err := s.Store.Put(ctx, Entry{TenantID: tenant, Kind: "receipt", ID: rid, SourceID: ep.SourceID, EndpointID: ep.ID, Status: "PENDING", Body: body(receipt)}, 0)

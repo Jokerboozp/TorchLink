@@ -4,13 +4,11 @@
 package main
 
 import (
-	"fmt"
 	"os"
+
+	"iot-platform/internal/capacity"
 )
 
 func main() {
-	if !subcommand(os.Args[1:]) {
-		fmt.Fprint(os.Stderr, subcommandUsage)
-		os.Exit(2)
-	}
+	os.Exit(capacity.RunCLI(os.Args[1:]))
 }

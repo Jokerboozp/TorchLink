@@ -18,12 +18,12 @@ services:
   backup-service:
     image: iot-platform-backup:offline
 
-  # 知识库向量计算与重排（模型已打包在镜像内）。
+  # 知识库向量计算（默认）与可选重排（profile "reranker"）。
   embedding:
     image: iot-local-ai:offline
 
   reranker:
-    image: iot-local-ai:offline
+    image: iot-local-reranker:offline
 
   # 可选摄像头直播媒体服务；仅在离线包包含视频组件且启用 profile "video" 时使用。
   zlmediakit:

@@ -29,8 +29,10 @@ bash ./scripts/setup-local.sh
 | 启动运维中心依赖（Prometheus、Loki、Grafana、Alertmanager、采集器） | `-IncludeOps` | `--include-ops` |
 | 开启 / 关闭摄像头直播媒体服务（默认开启，省略沿用上次选择） | `-Video on` / `-Video off` | `--video on` / `--video off` |
 | 开启 / 关闭随源码 API 运行的容量控制器（默认开启，省略沿用上次选择） | `-Capacity on` / `-Capacity off` | `--capacity on` / `--capacity off` |
+| 极致单机轻量化（仅启动 PostgreSQL、EMQX、Harness 与向量服务） | `-Minimal` | `--minimal` |
+| 按需开关本地中间件与重排服务 | `-ClickHouse` / `-Kafka` / `-Rustfs` / `-Redis` / `-Reranker` `on\|off` | `--clickhouse` / `--kafka` / `--rustfs` / `--redis` / `--reranker` `on\|off` |
 
-对话与推理默认使用 DeepSeek API。启动后在“模型管理”填写 API Key 并保存即可，连接测试可选；也可通过各环境文件的 `DEEPSEEK_API_KEY` 配置。未填密钥不阻止平台启动。知识库使用 PostgreSQL + pgvector，向量计算与检索重排由随平台部署的 `embedding` / `reranker` 服务完成，无需密钥，见[知识库向量服务](DEPLOYMENT.md#知识库向量服务)。完整配置、升级与离线联网边界见 [AI 配置](DEPLOYMENT.md#ai-与工作流)。
+对话与推理默认使用 DeepSeek API。启动后在“模型管理”填写 API Key 并保存即可，连接测试可选；也可通过各环境文件的 `DEEPSEEK_API_KEY` 配置。未填密钥不阻止平台启动。知识库使用 PostgreSQL + pgvector，向量计算由随平台部署的 `embedding` 服务完成（可选启用 `reranker` 重排），无需密钥，见[知识库向量服务](DEPLOYMENT.md#知识库向量服务)。完整配置、升级与离线联网边界见 [AI 配置](DEPLOYMENT.md#ai-与工作流)。
 
 依赖部署到虚拟机时使用 `--dependencies-only`，网络与配置共享见 [端口与地址](DEPLOYMENT.md#端口与地址)；Mac 使用 [OrbStack 调试](#orbstack-虚拟机本地调试)。
 

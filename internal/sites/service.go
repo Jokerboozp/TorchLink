@@ -13,8 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
-
+	"iot-platform/internal/idgen"
 	"iot-platform/internal/model"
 	"iot-platform/internal/ports"
 )
@@ -157,7 +156,7 @@ func texts(checks ...func() error) error {
 // of old when the caller edited the version it read.
 func stamp(in *model.SiteRecord, old *model.SiteRecord, actor string, now int64) error {
 	if old == nil {
-		*in = model.SiteRecord{ID: uuid.NewString(), Version: 1, CreatedAt: now, UpdatedAt: now, UpdatedBy: actor}
+		*in = model.SiteRecord{ID: idgen.NewString(), Version: 1, CreatedAt: now, UpdatedAt: now, UpdatedBy: actor}
 		return nil
 	}
 	if in.Version != old.Version {

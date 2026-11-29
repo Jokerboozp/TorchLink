@@ -3,13 +3,30 @@ param(
     [string]$BundleDir = "",
     [switch]$SkipHashCheck,
     [switch]$SkipHealthCheck,
+    [switch]$Minimal,
+    [ValidateSet("keep", "on", "off")][string]$Video = "keep",
     [ValidateSet("keep", "on", "off")][string]$Capacity = "keep",
     [ValidateSet("keep", "on", "off")][string]$Ops = "keep",
-    [ValidateSet("keep", "on", "off")][string]$ClickHouse = "keep"
+    [ValidateSet("keep", "on", "off")][string]$ClickHouse = "keep",
+    [ValidateSet("keep", "on", "off")][string]$Kafka = "keep",
+    [ValidateSet("keep", "on", "off")][string]$Rustfs = "keep",
+    [ValidateSet("keep", "on", "off")][string]$Redis = "keep",
+    [ValidateSet("keep", "on", "off")][string]$Reranker = "keep"
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+if ($Minimal) {
+    if ($Video -eq 'keep') { $Video = 'off' }
+    if ($Capacity -eq 'keep') { $Capacity = 'off' }
+    if ($Ops -eq 'keep') { $Ops = 'off' }
+    if ($ClickHouse -eq 'keep') { $ClickHouse = 'off' }
+    if ($Kafka -eq 'keep') { $Kafka = 'off' }
+    if ($Rustfs -eq 'keep') { $Rustfs = 'off' }
+    if ($Redis -eq 'keep') { $Redis = 'off' }
+    if ($Reranker -eq 'keep') { $Reranker = 'off' }
+}
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ([string]::IsNullOrWhiteSpace($BundleDir)) {
@@ -19,7 +36,6 @@ $BundleDir = [System.IO.Path]::GetFullPath($BundleDir)
 
 function Invoke-Checked {
     param([Parameter(Mandatory)][string[]]$Arguments)
-
     Write-Host ("> docker " + ($Arguments -join " ")) -ForegroundColor DarkGray
     & docker @Arguments
     if ($LASTEXITCODE -ne 0) {
@@ -29,7 +45,6 @@ function Invoke-Checked {
 
 function Get-EnvValue {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Key)
-
     $processValue = [Environment]::GetEnvironmentVariable($Key, 'Process')
     if ($null -ne $processValue) { return $processValue }
     $value = $null
@@ -51,8 +66,13 @@ if (-not (Test-Path -LiteralPath $envPath -PathType Leaf) -and
 }
 $composePath = Join-Path $BundleDir "compose.yaml"
 $offlineComposePath = Join-Path $BundleDir "compose.offline.yaml"
-$archivePath = Join-Path $BundleDir "images.tar"
-$hashPath = Join-Path $BundleDir "images.tar.sha256"
+if (Test-Path -LiteralPath (Join-Path $BundleDir "images.tar.gz") -PathType Leaf) {
+    $archivePath = Join-Path $BundleDir "images.tar.gz"
+    $hashPath = Join-Path $BundleDir "images.tar.gz.sha256"
+} else {
+    $archivePath = Join-Path $BundleDir "images.tar"
+    $hashPath = Join-Path $BundleDir "images.tar.sha256"
+}
 $profilesPath = Join-Path $BundleDir "profiles.txt"
 foreach ($path in @($envPath, $composePath, $offlineComposePath, $archivePath, $hashPath)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
@@ -75,17 +95,13 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 if (-not $SkipHashCheck) {
-    $archives = @(,@($archivePath, $hashPath))
-    foreach ($pair in $archives) {
-        if (-not (Test-Path -LiteralPath $pair[1] -PathType Leaf)) { throw "离线包缺少校验文件：$($pair[1])" }
-        $expectedHash = ((Get-Content -LiteralPath $pair[1] -Encoding UTF8 | Select-Object -First 1) -split '\s+')[0].ToLowerInvariant()
-        $actualHash = (Get-FileHash -LiteralPath $pair[0] -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($expectedHash -ne $actualHash) { throw "SHA256 校验失败：$($pair[0])" }
-    }
+    if (-not (Test-Path -LiteralPath $hashPath -PathType Leaf)) { throw "离线包缺少校验文件：$hashPath" }
+    $expectedHash = ((Get-Content -LiteralPath $hashPath -Encoding UTF8 | Select-Object -First 1) -split '\s+')[0].ToLowerInvariant()
+    $actualHash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($expectedHash -ne $actualHash) { throw "SHA256 校验失败：$archivePath" }
     Write-Host "镜像包 SHA256 校验通过。" -ForegroundColor Green
 }
 
-# Images are saved for one CPU architecture; loading them elsewhere cannot run.
 $manifestPath = Join-Path $BundleDir "manifest.json"
 if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
     $bundleArch = [string](Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json).arch
@@ -96,17 +112,40 @@ if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
     }
 }
 
-# Capacity-test module: off unless turned on here or earlier, since it puts
-# real load on the platform.
-if ($Capacity -eq "keep") { $Capacity = if ((Get-EnvValue -Path $envPath -Key 'IOT_CAPACITY_MODULE') -eq 'on') { "on" } else { "off" } }
-# Monitoring stack: deployed unless turned off here or earlier.
+$explicitChange = ($Video -ne 'keep') -or ($Capacity -ne 'keep') -or ($Ops -ne 'keep') -or ($ClickHouse -ne 'keep') -or ($Kafka -ne 'keep') -or ($Rustfs -ne 'keep') -or ($Redis -ne 'keep') -or ($Reranker -ne 'keep')
+
+if ($Video -eq 'on') {
+    & (Join-Path $scriptDir 'video-module.ps1') prepare -Mode offline -EnvFile $envPath
+} elseif ($Video -eq 'off') {
+    Set-DeploymentEnvValue -Path $envPath -Key 'IOT_VIDEO_MEDIA_API_URL' -Value ''
+    Set-DeploymentEnvValue -Path $envPath -Key 'IOT_VIDEO_MODULE' -Value 'off'
+    $vProfiles = @(@("$(Get-DeploymentEnvValue -Path $envPath -Key 'COMPOSE_PROFILES')" -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'video' })
+    Set-DeploymentEnvValue -Path $envPath -Key 'COMPOSE_PROFILES' -Value ($vProfiles -join ',')
+}
+
 if ($Ops -eq "keep") { $Ops = if ((Get-EnvValue -Path $envPath -Key 'IOT_OPS_MODULE') -eq 'off') { "off" } else { "on" } }
 Set-OpsModule -Path $envPath -State $Ops
-# ClickHouse: deployed unless turned off here or earlier.
+
 if ($ClickHouse -eq "keep") { $ClickHouse = if ((Get-EnvValue -Path $envPath -Key 'IOT_CLICKHOUSE_MODULE') -eq 'off') { "off" } else { "on" } }
 Set-ClickHouseModule -Path $envPath -State $ClickHouse
+
+if ($Kafka -eq "keep") { $Kafka = if ((Get-EnvValue -Path $envPath -Key 'IOT_KAFKA_MODULE') -eq 'off') { "off" } else { "on" } }
+Set-KafkaModule -Path $envPath -State $Kafka
+
+if ($Rustfs -eq "keep") { $Rustfs = if ((Get-EnvValue -Path $envPath -Key 'IOT_RUSTFS_MODULE') -eq 'off') { "off" } else { "on" } }
+Set-RustfsModule -Path $envPath -State $Rustfs
+
+if ($Redis -eq "keep") { $Redis = if ((Get-EnvValue -Path $envPath -Key 'IOT_REDIS_MODULE') -eq 'on') { "on" } else { "off" } }
+Set-RedisModule -Path $envPath -State $Redis
+
+if ($Reranker -eq "keep") { $Reranker = if ((Get-EnvValue -Path $envPath -Key 'IOT_RERANKER_MODULE') -eq 'on') { "on" } else { "off" } }
+Set-RerankerModule -Path $envPath -State $Reranker
+
+if ($Capacity -eq "keep") { $Capacity = if ((Get-EnvValue -Path $envPath -Key 'IOT_CAPACITY_MODULE') -eq 'on') { "on" } else { "off" } }
 $capacityAction = if ($Capacity -eq "on") { "prepare" } else { "unprepare" }
 & (Join-Path $scriptDir "capacity-module.ps1") $capacityAction -Mode offline -EnvFile $envPath
+if ($explicitChange) { Add-DeploymentEnvComments -Path $envPath }
+
 $capacityOn = (Get-EnvValue -Path $envPath -Key 'IOT_CAPACITY_MODULE') -eq 'on'
 $composeArguments = @(
     "compose", "--project-name", "iot-platform",
@@ -116,15 +155,26 @@ $composeArguments = @(
 )
 if (Test-Path -LiteralPath $profilesPath -PathType Leaf) {
     foreach ($profile in @(Get-Content -LiteralPath $profilesPath -Encoding UTF8 | Where-Object { $_.Trim() })) {
-        if ($profile.Trim() -notin @("harness", "gb26875", "video")) { throw "离线包包含未知 profile：$profile" }
-        # The media image is always packaged; IOT_VIDEO_MODULE=off keeps it undeployed.
-        if ($profile.Trim() -eq 'video' -and (Get-EnvValue -Path $envPath -Key 'IOT_VIDEO_MODULE') -eq 'off') { continue }
-        $composeArguments += @("--profile", $profile.Trim())
+        $p = $profile.Trim()
+        if ($p -notin @("harness", "gb26875", "video", "ops", "clickhouse", "kafka", "rustfs", "redis", "reranker")) {
+            throw "离线包包含未知 profile：$p"
+        }
+        if ($p -eq 'video') {
+            if ((Get-EnvValue -Path $envPath -Key 'IOT_VIDEO_MODULE') -eq 'off') { continue }
+            $composeArguments += @("--profile", "video")
+        } elseif ($p -eq 'gb26875') {
+            $composeArguments += @("--profile", "gb26875")
+        }
     }
 }
 if ($capacityOn) { $composeArguments += @("--profile", "capacity") }
 if ($Ops -eq "on") { $composeArguments += @("--profile", "ops") }
 if ($ClickHouse -eq "on") { $composeArguments += @("--profile", "clickhouse") }
+if ($Kafka -eq "on") { $composeArguments += @("--profile", "kafka") }
+if ($Rustfs -eq "on") { $composeArguments += @("--profile", "rustfs") }
+if ($Redis -eq "on") { $composeArguments += @("--profile", "redis") }
+if ($Reranker -eq "on") { $composeArguments += @("--profile", "reranker") }
+
 Invoke-Checked -Arguments ($composeArguments + @("config", "--quiet"))
 Invoke-Checked -Arguments @("load", "-i", $archivePath)
 $images = @(& docker @($composeArguments + @("config", "--images")))
@@ -135,16 +185,29 @@ foreach ($image in @($images | Sort-Object -Unique)) {
 }
 
 Invoke-Checked -Arguments ($composeArguments + @("up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "900"))
-# up does not remove profile services; drop a capacity service left from an earlier choice.
 if (-not $capacityOn) {
-    # Windows PowerShell turns redirected native stderr into errors under "Stop".
     & { $ErrorActionPreference = "Continue"; & docker @($composeArguments + @("--profile", "capacity", "rm", "-sf", "capacity")) *> $null }
 }
 if ($Ops -eq "off") {
-    & { $ErrorActionPreference = "Continue"; & docker @($composeArguments + @("--profile", "ops", "rm", "-sf", "prometheus", "loki", "alloy", "grafana", "alertmanager", "node-exporter")) *> $null }
+    & { $ErrorActionPreference = "Continue"; & docker @($composeArguments + @("--profile", "ops", "rm", "-sf", "ops-init", "prometheus", "loki", "alloy", "grafana", "alertmanager", "node-exporter")) *> $null }
 }
 if ($ClickHouse -eq "off") {
     & { $ErrorActionPreference = "Continue"; & docker @($composeArguments + @("--profile", "clickhouse", "rm", "-sf", "clickhouse", "clickhouse-tool-admin")) *> $null }
+}
+if ($Kafka -eq "off") {
+    & { $ErrorActionPreference = "Continue"; & docker @($composeArguments + @("--profile", "kafka", "rm", "-sf", "redpanda", "redpanda-init")) *> $null }
+}
+if ($Rustfs -eq "off") {
+    & { $ErrorActionPreference = "Continue"; & docker @($composeArguments + @("--profile", "rustfs", "rm", "-sf", "rustfs")) *> $null }
+}
+if ($Redis -eq "off") {
+    & { $ErrorActionPreference = "Continue"; & docker @($composeArguments + @("--profile", "redis", "rm", "-sf", "redis")) *> $null }
+}
+if ($Reranker -eq "off") {
+    & { $ErrorActionPreference = "Continue"; & docker @($composeArguments + @("--profile", "reranker", "rm", "-sf", "reranker")) *> $null }
+}
+if ($Video -eq "off") {
+    & { $ErrorActionPreference = "Continue"; & docker @($composeArguments + @("--profile", "video", "rm", "-sf", "zlmediakit")) *> $null }
 }
 Invoke-Checked -Arguments ($composeArguments + @("ps"))
 
@@ -156,17 +219,12 @@ if (-not $SkipHealthCheck) {
     for ($i = 0; $i -lt 60; $i++) {
         try {
             $response = Invoke-WebRequest -UseBasicParsing -Uri $healthUrl -TimeoutSec 3
-            if ($response.StatusCode -eq 200) {
-                $healthy = $true
-                break
-            }
-        } catch {
-            # Compose health/dependency checks may still be in progress.
-        }
+            if ($response.StatusCode -eq 200) { $healthy = $true; break }
+        } catch { }
         Start-Sleep -Seconds 2
     }
     if (-not $healthy) {
-        & docker @($composeArguments + @("logs", "--tail=100", "platform-api", "postgres", "redpanda", "emqx"))
+        & docker @($composeArguments + @("logs", "--tail=100", "platform-api", "postgres", "emqx"))
         throw "平台健康检查失败：$healthUrl"
     }
     Write-Host "平台健康检查通过：$healthUrl" -ForegroundColor Green
