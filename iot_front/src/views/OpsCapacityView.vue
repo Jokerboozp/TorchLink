@@ -11,25 +11,18 @@ import {
   boundText,
   buildPlan,
   classText,
-  cleanupCountItems,
-  cleanupCountText,
-  cleanupRuntimeItems,
   defaultForm,
   formProblems,
   historyCleanupHasTargets,
-  historyCleanupProgress,
-  historyCleanupResultText,
   historyCleanupRunning,
   historyCleanupStatusText,
   historyCleanupWarnings,
   isFinished,
   loadDraft,
-  perDeviceLimit,
   phaseSummary,
   pollDelay,
   presetDefaults,
   presetText,
-  rateCeiling,
   reportFormats,
   runStatusText,
   saveDraft,
@@ -37,8 +30,9 @@ import {
   verdictText,
   windowProgress
 } from '../ops/capacity'
+import CapacityHistoryCleanupPanel from '../components/ops/CapacityHistoryCleanupPanel.vue'
+import CapacityPlanEditor from '../components/ops/CapacityPlanEditor.vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
-import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
 import StatusDot from '../components/layout/StatusDot.vue'
 import { confirmed } from '../deleteAction'
@@ -564,171 +558,50 @@ onBeforeUnmount(() => {
       show-icon
     />
 
-    <section v-if="canCleanup" class="cap-history surface-panel">
-      <div class="cap-history-toolbar">
-        <div>
-          <strong>测试数据</strong>
-          <p class="cap-sub">一次清理全部已结束的运行，以及容量测试专用产品下的设备、报文、告警和测试任务。</p>
-        </div>
-        <div class="cap-history-actions">
-          <ui-button size="small" :loading="historyLoading" @click="refreshHistoryCleanup"><RefreshCw />刷新状态</ui-button>
-          <ui-button
-            size="small"
-            type="danger"
-            :loading="busy === 'history-preview'"
-            :disabled="!historyAvailable || !historyReady || cleanupBlocked || Boolean(busy)"
-            @click="previewHistoryCleanup"
-            >{{ historyJob?.status === 'FAILED' ? '重新预览并重试' : '清理全部测试数据' }}</ui-button
-          >
-        </div>
-      </div>
-      <p v-if="historyError" class="cap-sub cap-sub--danger" role="alert">{{ historyError }}</p>
-      <div v-if="historyJob || historyPending" class="cap-history-result" aria-live="polite">
-        <strong>{{ historyPending ? '正在确认后台清理任务' : historyCleanupResultText(historyJob) }}</strong>
-        <p v-if="historyJob?.environment" class="cap-sub">
-          清理环境：{{ historyJob.environment === 'self' ? '本平台' : historyJob.environment }}
-        </p>
-        <p v-if="historyJob?.phase" class="cap-sub">{{ historyJob.phase }}</p>
-        <template v-if="historyCleanupProgress(historyJob) != null">
-          <ui-progress :percentage="historyCleanupProgress(historyJob)" :stroke-width="6" :show-text="false" />
-          <p class="cap-sub">
-            实际处理 {{ cleanupCountText(historyJob.processed) }} / {{ cleanupCountText(historyJob.total) }} 个运行或产品
-          </p>
-        </template>
-        <p v-if="historyJob?.error" class="cap-sub cap-sub--danger">{{ historyJob.error }}</p>
-        <p v-if="cleanupCountItems(historyJob?.counts).length" class="cap-sub">
-          已清理：<span v-for="(item, index) in cleanupCountItems(historyJob.counts)" :key="item.key"
-            >{{ index ? ' · ' : '' }}{{ item.label }} {{ cleanupCountText(item.value) }}</span
-          >
-        </p>
-        <details v-if="cleanupRuntimeItems(historyJob?.counts).length">
-          <summary>更多处理结果</summary>
-          <p v-for="item in cleanupRuntimeItems(historyJob.counts)" :key="item.key" class="cap-sub">
-            {{ item.label }}：{{ cleanupCountText(item.value) }}
-          </p>
-        </details>
-        <p v-for="(warning, index) in historyCleanupWarnings(historyJob)" :key="index" class="cap-sub">{{ warning }}</p>
-        <p v-if="historyJob?.updatedAt" class="cap-sub">后台更新时间：{{ formatTime(historyJob.updatedAt) }}</p>
-      </div>
-      <p v-if="historyCleaning && !historyRunning" class="cap-sub">其他清理任务正在后台执行，结束后可再次操作。</p>
-    </section>
+    <CapacityHistoryCleanupPanel
+      v-if="canCleanup"
+      v-model:history-dialog="historyDialog"
+      :environment="environment"
+      :history-job="historyJob"
+      :history-preview="historyPreview"
+      :history-loading="historyLoading"
+      :history-error="historyError"
+      :history-pending="historyPending"
+      :history-running="historyRunning"
+      :history-cleaning="historyCleaning"
+      :history-ready="historyReady"
+      :history-available="historyAvailable"
+      :cleanup-blocked="cleanupBlocked"
+      :active-run-id="activeRunId"
+      :cleaning-run-id="cleaningRunId"
+      :busy="busy"
+      @refresh="refreshHistoryCleanup"
+      @preview="previewHistoryCleanup"
+      @confirm="confirmHistoryCleanup"
+    />
 
-    <section class="cap-editor surface-panel">
-      <FilterBar>
-        <span v-if="selfOnly" class="cap-env-meta"
-          >测试环境：本平台（{{ selectedEnv?.metricsTargets || 0 }} 个平台进程指标{{ selectedEnv?.mqtt ? ' · MQTT' : '' }}）</span
-        >
-        <template v-else>
-          <ui-select
-            v-model="environment"
-            placeholder="选择测试环境"
-            aria-label="测试环境"
-            :disabled="Boolean(notConfigured)"
-            class="cap-env"
-          >
-            <ui-option
-              v-for="env in environments"
-              :key="env.name"
-              :label="env.title ? `${env.name}（${env.title}）` : env.name"
-              :value="env.name"
-              :disabled="Boolean(env.error)"
-            />
-          </ui-select>
-          <span v-if="selectedEnv" class="cap-env-meta"
-            >Agent {{ selectedEnv.agents }} 个 · 指标目标 {{ selectedEnv.metricsTargets }} 个{{ selectedEnv.mqtt ? ' · MQTT' : ''
-            }}{{ selectedEnv.tcp ? ' · TCP' : '' }}{{ selectedEnv.web ? ' · Web' : '' }}</span
-          >
-        </template>
-        <template #actions>
-          <ui-button v-if="canValidate" :loading="busy === 'validate'" :disabled="Boolean(notConfigured)" @click="validate">校验</ui-button>
-          <ui-button
-            v-if="canRun"
-            type="primary"
-            :loading="busy === 'start'"
-            :disabled="Boolean(notConfigured || activeRunId || cleaningRunId || cleanupBlocked)"
-            @click="start"
-            >启动测试</ui-button
-          >
-        </template>
-      </FilterBar>
-      <p class="cap-hint">
-        测试以你的账号权限运行：自动准备测试产品 cap-standard、测试规则 cap-stress-alarm 与测试设备（前缀
-        cap），测试后保留以便复测；不再需要时可删除单次运行，或清理全部测试数据。<template v-if="activeRunId"
-          >当前运行 {{ activeRunId }} 结束前不能启动新的测试。</template
-        ><template v-else-if="cleaningRunId">正在清理 {{ cleaningRunId }}，完成前不能启动新的测试。</template
-        ><template v-if="!canRun && !canCleanup">当前账号只能查看运行与结论。</template>
-      </p>
-      <template v-if="canValidate || canRun">
-        <div v-if="!advanced" class="cap-form">
-          <div class="cap-field cap-field--wide">
-            <span>测试类型</span>
-            <ui-radio-group v-model="form.preset" size="small" class="segmented-choice-group" aria-label="测试类型" @change="choosePreset">
-              <ui-radio-button value="quick">快速检查</ui-radio-button>
-              <ui-radio-button value="capacity">容量搜索</ui-radio-button>
-              <ui-radio-button value="soak">长稳</ui-radio-button>
-            </ui-radio-group>
-            <small>{{
-              {
-                quick: '固定速率跑一档，确认链路正常，不给出最大容量',
-                capacity: '从起始速率逐步加压并二分，找出稳定通过的最高速率',
-                soak: '固定速率长时间运行，观察积压、时延和资源是否稳定'
-              }[form.preset]
-            }}</small>
-          </div>
-          <label class="cap-field"
-            ><span>测试设备数</span><ui-input-number v-model="form.devices" :min="1" :max="10000" controls-position="right"
-          /></label>
-          <label class="cap-field"
-            ><span>{{ form.preset === 'capacity' ? '起始速率（条/秒）' : '速率（条/秒）' }}</span
-            ><ui-input-number v-model="form.startRate" :min="1" controls-position="right"
-          /></label>
-          <label class="cap-field"
-            ><span>速率上限（条/秒）</span><ui-input-number v-model="form.maxRate" :min="1" controls-position="right" /><small
-              >单台设备限速 {{ perDeviceLimit }} 条/秒，最多 {{ rateCeiling(form) }}</small
-            ></label
-          >
-          <label class="cap-field"
-            ><span>{{ form.preset === 'soak' ? '持续时长（分钟）' : '每档测量时长（分钟）' }}</span
-            ><ui-input-number v-model="form.measureMinutes" :min="1" :max="1440" controls-position="right"
-          /></label>
-          <div class="cap-field cap-field--wide">
-            <span>同时测试</span>
-            <div class="cap-checks">
-              <ui-checkbox v-model="form.alarms">告警触发与恢复核对</ui-checkbox>
-              <ui-checkbox v-model="form.queries">管理查询</ui-checkbox>
-              <ui-checkbox v-model="form.mqtt" :disabled="Boolean(selectedEnv && !selectedEnv.mqtt)">一半设备走 MQTT</ui-checkbox>
-              <ui-checkbox v-model="form.realtime" :disabled="Boolean(selectedEnv && !selectedEnv.mqtt)">实时推送</ui-checkbox>
-              <ui-checkbox v-model="form.exports">原文下载与回放</ui-checkbox>
-              <ui-checkbox v-model="form.ai">AI 研判（真实模型，最多 20 次）</ui-checkbox>
-            </div>
-          </div>
-          <ul v-if="problems.length" class="cap-problems">
-            <li v-for="item in problems" :key="item">{{ item }}</li>
-          </ul>
-        </div>
-        <ui-input v-else v-model="planText" type="textarea" :rows="16" spellcheck="false" aria-label="容量测试计划 YAML" class="cap-plan" />
-        <div class="cap-advanced"><ui-switch v-model="advanced" size="small" /><span>高级：直接编辑计划 YAML</span></div>
-      </template>
-      <div v-if="check" class="cap-check" :class="check.valid ? 'is-ok' : 'is-bad'">
-        <template v-if="check.valid">
-          <strong>校验通过</strong>
-          <span
-            >{{ presetText[check.preset] || check.preset }} · 设备 {{ check.deviceCount }} 台<template v-if="check.rates?.length">
-              · 速率 {{ check.rates.join(' / ') }} 条/秒</template
-            >
-            · 时长上限 {{ check.maximumWallTime }}</span
-          >
-          <span v-if="check.modules?.length">业务场景：{{ check.modules.join('、') }}</span>
-          <span v-if="check.faults">故障动作 {{ check.faults }} 个</span>
-        </template>
-        <template v-else>
-          <strong>计划不可运行</strong>
-          <ul>
-            <li v-for="(item, index) in check.errors" :key="index">{{ item }}</li>
-          </ul>
-        </template>
-      </div>
-    </section>
+    <CapacityPlanEditor
+      v-model:environment="environment"
+      v-model:advanced="advanced"
+      v-model:plan-text="planText"
+      :self-only="selfOnly"
+      :environments="environments"
+      :selected-env="selectedEnv"
+      :form="form"
+      :problems="problems"
+      :check="check"
+      :not-configured="notConfigured"
+      :active-run-id="activeRunId"
+      :cleaning-run-id="cleaningRunId"
+      :cleanup-blocked="cleanupBlocked"
+      :busy="busy"
+      :can-validate="canValidate"
+      :can-run="canRun"
+      :can-cleanup="canCleanup"
+      @choose-preset="choosePreset"
+      @validate="validate"
+      @start="start"
+    />
 
     <DataTableCard
       class="cap-table"
@@ -795,48 +668,6 @@ onBeforeUnmount(() => {
       </ui-table>
     </DataTableCard>
 
-    <ui-dialog v-model="historyDialog" title="确认清理全部测试数据" width="min(780px, 94vw)" :close-on-click-modal="false">
-      <div class="cap-history-preview">
-        <p v-if="historyError" class="cap-sub cap-sub--danger" role="alert">{{ historyError }}</p>
-        <template v-if="historyPreview">
-          <p class="cap-sub">清理环境：{{ environment === 'self' ? '本平台' : environment }}</p>
-          <p>
-            本次待清理：{{ cleanupCountText(historyPreview.runs) }} 次运行、{{
-              cleanupCountText(historyPreview.products?.length || 0)
-            }}
-            个测试产品、{{ cleanupCountText(historyPreview.devices) }} 个设备、{{ cleanupCountText(historyPreview.rawMessages) }}
-            条测试原文及关联数据。
-          </p>
-          <ul class="cap-history-items">
-            <li v-for="item in historyPreview.products || []" :key="item.productId">
-              <strong>{{ item.name || item.productId }}</strong>
-              <p class="cap-sub">设备 {{ cleanupCountText(item.deviceCount) }} · 测试原文 {{ cleanupCountText(item.rawMessages) }}</p>
-            </li>
-          </ul>
-          <p v-for="(warning, index) in historyPreview.warnings || []" :key="index" class="cap-sub">{{ warning }}</p>
-          <p v-if="!historyCleanupHasTargets(historyPreview)" class="cap-sub">当前没有测试数据。</p>
-          <p class="cap-sub">清理后无法恢复，需要保留的报告请先下载。</p>
-        </template>
-        <ui-button v-else size="small" :loading="busy === 'history-preview'" @click="previewHistoryCleanup">重新预览</ui-button>
-        <p v-if="activeRunId || cleaningRunId || cleanupBlocked" class="cap-sub">当前测试或清理结束后，请重新预览再确认。</p>
-      </div>
-      <template #footer
-        ><ui-button :disabled="busy === 'history-start'" @click="historyDialog = false">取消</ui-button
-        ><ui-button
-          type="danger"
-          :loading="busy === 'history-start'"
-          :disabled="
-            !historyAvailable ||
-            cleanupBlocked ||
-            Boolean(activeRunId || cleaningRunId || busy) ||
-            !historyCleanupHasTargets(historyPreview)
-          "
-          @click="confirmHistoryCleanup"
-          >确认清理</ui-button
-        ></template
-      >
-    </ui-dialog>
-
     <ui-dialog
       :model-value="Boolean(detail)"
       :title="detail ? `容量测试 · ${detail.runId}` : ''"
@@ -891,83 +722,8 @@ onBeforeUnmount(() => {
 .cap-gap {
   margin-bottom: var(--space-4);
 }
-.cap-history {
-  margin-bottom: var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-}
-.cap-history-toolbar,
-.cap-history-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-.cap-history-result {
-  display: grid;
-  gap: 5px;
-  margin-top: var(--space-3);
-}
-.cap-history-preview {
-  max-height: 60vh;
-  overflow: auto;
-  overflow-wrap: anywhere;
-}
-.cap-history-items {
-  list-style: none;
-  margin: var(--space-3) 0;
-  padding: 0;
-}
-.cap-history-items li {
-  border-bottom: 1px solid var(--border);
-  padding: var(--space-2) 0;
-}
 .cap-gap-top {
   margin-top: var(--space-4);
-}
-.cap-editor {
-  margin-bottom: var(--space-4);
-  padding: var(--space-4);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-}
-.cap-env {
-  min-width: 220px;
-}
-.cap-env-meta {
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
-}
-.cap-hint {
-  margin: var(--space-2) 0 var(--space-3);
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
-}
-.cap-plan :deep(textarea) {
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 12px;
-}
-.cap-check {
-  margin-top: var(--space-3);
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: var(--font-size-sm);
-}
-.cap-check.is-ok {
-  background: var(--success-soft, #ecfdf5);
-}
-.cap-check.is-bad {
-  background: var(--danger-soft, #fef2f2);
-}
-.cap-check ul {
-  margin: 0;
-  padding-left: 18px;
 }
 .cap-sub {
   color: var(--text-muted);
@@ -996,49 +752,6 @@ onBeforeUnmount(() => {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.cap-form {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-3) var(--space-4);
-  margin-top: var(--space-2);
-}
-.cap-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  font-size: var(--font-size-sm);
-}
-.cap-field > span {
-  font-weight: 600;
-}
-.cap-field small {
-  color: var(--text-muted);
-  font-size: 12px;
-}
-.cap-field--wide {
-  grid-column: 1 / -1;
-}
-.cap-checks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-}
-.cap-problems {
-  grid-column: 1 / -1;
-  margin: 0;
-  padding-left: 18px;
-  color: var(--danger-text, #b91c1c);
-  font-size: var(--font-size-sm);
-}
-.cap-advanced {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
-}
 .cap-downloads {
   display: flex;
   flex-wrap: wrap;
@@ -1048,22 +761,5 @@ onBeforeUnmount(() => {
 .cap-table :deep(.data-table-card__header) h2 {
   margin: 0;
   font-size: 15px;
-}
-@media (max-width: 767px) {
-  .cap-form {
-    grid-template-columns: 1fr 1fr;
-  }
-  .cap-env {
-    min-width: 0;
-    width: 100%;
-  }
-  .cap-editor {
-    padding: var(--space-3);
-  }
-}
-@media (max-width: 480px) {
-  .cap-form {
-    grid-template-columns: 1fr;
-  }
 }
 </style>

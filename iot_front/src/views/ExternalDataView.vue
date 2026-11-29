@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Plus, RefreshCw } from '@lucide/vue'
-import { formatTime, notifyError, pretty, session } from '../api'
+import { formatTime, notifyError, session } from '../api'
 import { can, permissionState } from '../permissions'
 import { UiMessage } from '../ui/feedback'
 import { externalApi, externalBase } from '../externalDataApi'
@@ -18,6 +18,9 @@ import {
   timeWindow
 } from '../externalData'
 import ExternalDataEditor from '../components/ExternalDataEditor.vue'
+import ExternalOperationDialog from '../components/external/ExternalOperationDialog.vue'
+import ExternalPushKeyDialog from '../components/external/ExternalPushKeyDialog.vue'
+import ExternalRecordDetailDialog from '../components/external/ExternalRecordDetailDialog.vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
@@ -714,120 +717,43 @@ onBeforeUnmount(() => {
         @save="save"
         @cancel="editorOpen = false"
     /></ui-dialog>
-    <ui-dialog v-model="operationOpen" :title="`${operationTitle} · ${operationEndpoint?.name || ''}`" width="min(900px, 94vw)">
-      <p class="intro">
-        {{
-          operation === 'pull' ? '此操作创建正式拉取任务，接收到的数据会进入告警或设备业务。' : '仅预览请求与字段转换结果，不写入正式业务。'
-        }}
-      </p>
-      <ui-form label-position="top"
-        ><ui-form-item v-if="operation === 'test'" label="对方报文样例（JSON 对象或数组）"
-          ><ui-input v-model="sample" type="textarea" :rows="9" /></ui-form-item
-        ><ui-form-item v-else label="拉取时间范围"><ui-date-range v-model="range" /></ui-form-item
-      ></ui-form>
-      <p v-if="previewError" role="alert" class="failure">{{ previewError }}</p>
-      <section v-if="preview" class="preview-result">
-        <h3>预览 {{ preview.items?.length || 0 }} 条数据</h3>
-        <article v-for="(item, index) in previewItems" :key="index" class="preview-item">
-          <StatusDot
-            :tone="item.error ? 'danger' : item.filtered ? 'neutral' : 'success'"
-            :label="item.error ? '转换失败' : item.filtered ? '已按规则过滤' : '转换成功'"
-          />
-          <p v-if="item.error" class="failure">{{ item.error }}</p>
-          <div class="raw-grid">
-            <section>
-              <h3>接收原文</h3>
-              <pre>{{ pretty(item.raw) }}</pre>
-            </section>
-            <section>
-              <h3>转换结果</h3>
-              <pre>{{ pretty(item.event) }}</pre>
-            </section>
-          </div>
-        </article>
-        <ui-pagination v-if="preview.items?.length > 20" v-model:current-page="previewPage" :page-size="20" :total="preview.items.length" />
-        <ui-empty v-if="!preview.items?.length" description="当前样例或时间范围未提取到数据，请核对列表路径和过滤规则" />
-        <details v-if="preview.raw">
-          <summary>完整响应原文</summary>
-          <pre>{{ pretty(preview.raw) }}</pre>
-        </details>
-      </section>
-      <template #footer
-        ><ui-button @click="operationOpen = false">关闭</ui-button
-        ><ui-button
-          v-permission="`POST ${externalBase}/endpoints/:id/${operation}`"
-          type="primary"
-          :loading="previewLoading"
-          @click="executeOperation"
-          >{{ operation === 'pull' ? '开始正式拉取' : '运行测试' }}</ui-button
-        ></template
-      >
-    </ui-dialog>
-    <ui-dialog v-model="detailOpen" title="接收记录详情" width="min(1120px, 96vw)">
-      <p v-if="detailLoading">正在读取详情…</p>
-      <p v-if="detailError" class="failure" role="alert">{{ detailError }}</p>
-      <template v-if="detail"
-        ><div class="detail-meta">
-          <StatusDot :label="stateText(detail.entry?.status)" :tone="stateTone(detail.entry?.status)" /><span
-            >接收时间 {{ formatTime(detail.entry?.createdAt) }}</span
-          ><span>规则修订 {{ detail.entry?.body?.configRevision }}</span>
-        </div>
-        <p v-if="detail.entry?.body?.error" class="failure">{{ detail.entry.body.error }}</p>
-        <div class="raw-grid">
-          <section>
-            <h3>接收原文</h3>
-            <pre>{{ pretty(detail.entry?.body?.raw) }}</pre>
-          </section>
-          <section>
-            <h3>转换结果</h3>
-            <pre>{{ pretty(detail.entry?.body?.event || {}) }}</pre>
-          </section>
-        </div>
-        <details>
-          <summary>关联结果与接收信息</summary>
-          <pre>{{
-            pretty({
-              deviceId: detail.entry?.body?.deviceId,
-              cameraId: detail.entry?.body?.cameraId,
-              messageId: detail.entry?.body?.messageId,
-              alarmId: detail.entry?.body?.alarmId,
-              receipt: detail.receipt
-            })
-          }}</pre>
-        </details>
-        <div
-          v-if="
-            allowed('POST', 'records', '/:id/retry') && ['FAILED', 'BLOCKED', 'WAITING_BINDING', 'CONFLICT'].includes(detail.entry?.status)
-          "
-          class="retry-row"
-        >
-          <ui-checkbox v-model="retryCurrentMapping">使用当前字段规则重新转换</ui-checkbox
-          ><ui-button :loading="busy" @click="retry(detail.entry, 'records', retryCurrentMapping)">重试此记录</ui-button>
-        </div>
-      </template>
-    </ui-dialog>
-    <ui-dialog v-model="keyOpen" title="推送接收设置" width="min(680px, 94vw)" :close-on-click-modal="!busy" :show-close="!busy">
-      <template v-if="keyResult"
-        ><p class="intro">将此地址与认证方式交给对方配置回调。接收地址使用当前访问域名。</p>
-        <h3>接收地址 · POST</h3>
-        <pre>{{ keyResult.receiveUrl }}</pre>
-        <ui-button @click="copy(keyResult.receiveUrl)">复制地址</ui-button>
-        <h3>认证方式</h3>
-        <p class="intro">{{ receiveHint }}</p>
-        <template v-if="keyResult.key"
-          ><p class="intro">新密钥仅在本次显示，请复制保存；关闭窗口后无法再次查看。</p>
-          <pre>{{ keyResult.key }}</pre>
-          <ui-button @click="copy(keyResult.key)">复制密钥</ui-button></template
-        >
-        <ui-button
-          v-else-if="!receiveAuth(receiveEndpoint).type || receiveAuth(receiveEndpoint).type === 'none'"
-          v-permission="`POST ${externalBase}/endpoints/:id/rotate-key`"
-          :loading="busy"
-          @click="rotateKey(receiveEndpoint)"
-          >{{ receiveEndpoint?.pushKeySet ? '轮换接收密钥' : '生成接收密钥' }}</ui-button
-        >
-      </template>
-    </ui-dialog>
+    <ExternalOperationDialog
+      v-model="operationOpen"
+      v-model:sample="sample"
+      v-model:range="range"
+      v-model:preview-page="previewPage"
+      :title="`${operationTitle} · ${operationEndpoint?.name || ''}`"
+      :operation="operation"
+      :preview="preview"
+      :preview-items="previewItems"
+      :preview-error="previewError"
+      :preview-loading="previewLoading"
+      @execute="executeOperation"
+    />
+    <ExternalRecordDetailDialog
+      v-model="detailOpen"
+      v-model:retry-current-mapping="retryCurrentMapping"
+      :loading="detailLoading"
+      :error="detailError"
+      :detail="detail"
+      :busy="busy"
+      :state-label="stateText(detail?.entry?.status)"
+      :state-tone="stateTone(detail?.entry?.status)"
+      :can-retry="
+        allowed('POST', 'records', '/:id/retry') && ['FAILED', 'BLOCKED', 'WAITING_BINDING', 'CONFLICT'].includes(detail?.entry?.status)
+      "
+      @retry="retry(detail.entry, 'records', retryCurrentMapping)"
+    />
+    <ExternalPushKeyDialog
+      v-model="keyOpen"
+      :busy="busy"
+      :key-result="keyResult"
+      :receive-endpoint="receiveEndpoint"
+      :receive-hint="receiveHint"
+      :can-rotate-key="!receiveAuth(receiveEndpoint).type || receiveAuth(receiveEndpoint).type === 'none'"
+      @copy="copy"
+      @rotate="rotateKey"
+    />
   </div>
 </template>
 
@@ -883,54 +809,7 @@ onBeforeUnmount(() => {
   color: var(--danger-text);
   overflow-wrap: anywhere;
 }
-.raw-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
-}
-.raw-grid section,
-.preview-result {
-  min-width: 0;
-}
-pre {
-  color: var(--text);
-  max-height: 380px;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--surface-muted, var(--surface));
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-size: 12px;
-  line-height: 1.6;
-}
-h3 {
-  font-size: 13px;
-  margin: 16px 0 8px;
-}
-.detail-meta,
-.retry-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 16px;
-  font-size: 12px;
-}
-.retry-row {
-  justify-content: flex-end;
-  margin-top: 18px;
-}
-summary {
-  cursor: pointer;
-  color: var(--text-muted);
-  font-size: 13px;
-  margin-top: 16px;
-}
 @media (max-width: 640px) {
-  .raw-grid {
-    grid-template-columns: 1fr;
-  }
   .filter-select {
     width: 100%;
   }

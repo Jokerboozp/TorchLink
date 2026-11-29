@@ -9,14 +9,21 @@ import (
 )
 
 func (s *Server) SetDeviceOperations(publish func(context.Context, string, []byte, byte, bool) error, revoke func(context.Context, string) error) {
+	if s.onboarding == nil {
+		return
+	}
 	s.onboarding.PublishCommand = publish
 	s.onboarding.RevokeUsername = revoke
 }
 
 // SetRateLimiter shares device, open API and login budgets across replicas.
 func (s *Server) SetRateLimiter(l ratelimit.Limiter) {
-	s.onboarding.Limiter = l
-	s.logins = newLoginLimiter(l)
+	if s.onboarding != nil {
+		s.onboarding.Limiter = l
+	}
+	if !s.cfg.IsWorkerRole() {
+		s.logins = newLoginLimiter(l)
+	}
 }
 
 // RetryCredentialRevocationsOnce retries pending broker revocations once.

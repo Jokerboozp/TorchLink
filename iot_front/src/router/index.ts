@@ -1,5 +1,9 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { routes } from './routes.ts'
+import { createRoutes } from './routes.ts'
+import { pageViews } from './views.ts'
 
-export { linkablePages, PAGES } from './routes.ts'
-export const router = createRouter({ history: createWebHistory(), routes })
+export { createRoutes, linkablePages, PAGES } from './routes.ts'
+export const router = createRouter({
+  history: createWebHistory(),
+  routes: createRoutes(page => pageViews[page])
+})

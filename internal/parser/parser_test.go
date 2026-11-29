@@ -3,7 +3,9 @@ package parser
 import (
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -151,6 +153,61 @@ func TestJavaScriptParserTimeout(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "timeout") {
 		t.Fatalf("expected javascript timeout, got %v", err)
+	}
+}
+
+func TestJavaScriptProgramCache(t *testing.T) {
+	cache := newJSProgramCache(2)
+	srcA := "function parse(raw) { return { properties: { v: 1 } } }"
+	srcB := "function parse(raw) { return { properties: { v: 2 } } }"
+	srcC := "function parse(raw) { return { properties: { v: 3 } } }"
+
+	p1, err := cache.getOrCompile(srcA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := cache.getOrCompile(srcA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p1 != p2 {
+		t.Fatal("expected cached program pointer reuse")
+	}
+	if _, err := cache.getOrCompile(srcB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.getOrCompile(srcC); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(cache.entries); got != 2 {
+		t.Fatalf("expected cache bounded at 2, got %d", got)
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 16)
+	for i := range 16 {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			msg, err := (JavaScriptParser{}).ParseWithConfig(model.RawMessage{
+				MessageID: fmt.Sprintf("raw_%d", i),
+				Payload:   json.RawMessage(fmt.Sprintf(`{"v":%d}`, i)),
+			}, map[string]any{
+				"source": "function parse(raw) { return { properties: { doubled: raw.payload.v * 2 } } }",
+			})
+			if err != nil {
+				errs <- err
+				return
+			}
+			if msg.Properties["doubled"] != float64(i*2) {
+				errs <- fmt.Errorf("unexpected result for %d: %#v", i, msg.Properties)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
 	}
 }
 

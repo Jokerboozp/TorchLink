@@ -51,6 +51,49 @@ func TestRegisteredRoutesMatchSnapshot(t *testing.T) {
 	}
 }
 
+func TestRouteMetadataIntegrity(t *testing.T) {
+	api := New(config.Config{DevMode: true}, &core.Engine{Repo: devicescope.Wrap(memory.NewRepository())}, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	registered := api.router.Routes()
+	if len(api.routeMeta) != len(registered) {
+		t.Fatalf("routeMeta has %d entries, router has %d routes", len(api.routeMeta), len(registered))
+	}
+	for _, r := range registered {
+		key := r.Method + " " + r.Path
+		meta, ok := api.routeMeta[key]
+		if !ok {
+			t.Fatalf("missing route metadata for %s", key)
+		}
+		if meta.CatalogAction && (meta.Menu == "" || meta.Action == "") {
+			t.Fatalf("catalog route %s missing menu or action: %+v", key, meta)
+		}
+		concrete := strings.NewReplacer(":id", "x", ":deviceId", "d", ":tenantId", "t", ":productId", "p", ":kind", "property", ":version", "v1").Replace(r.Path)
+		if meta.AccessGateway != accessRoute(concrete) {
+			t.Fatalf("accessRoute mismatch for %s (%s): meta=%v concrete=%v", key, concrete, meta.AccessGateway, accessRoute(concrete))
+		}
+	}
+	// Ensure explicit permission maps do not drift from actual registered routes.
+	for name, table := range map[string]map[string]bool{
+		"protocolCodePermissions": protocolCodePermissions,
+		"aiPlatformPermissions":   aiPlatformPermissions,
+	} {
+		for key := range table {
+			if _, ok := api.routeMeta[key]; !ok {
+				t.Fatalf("%s references unregistered route %q", name, key)
+			}
+		}
+	}
+	for key := range opsActionNames {
+		if _, ok := api.routeMeta[key]; !ok {
+			t.Fatalf("opsActionNames references unregistered route %q", key)
+		}
+	}
+	for key := range exactRouteActions {
+		if _, ok := api.routeMeta[key]; !ok {
+			t.Fatalf("exactRouteActions references unregistered route %q", key)
+		}
+	}
+}
+
 // apiReference lists every route grouped by its resource, with the menu that
 // shows it and the separately granted operation, if any.
 func apiReference(api *Server) string {

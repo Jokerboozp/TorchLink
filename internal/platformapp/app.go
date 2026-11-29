@@ -637,29 +637,31 @@ func (a *app) startAccess() {
 		_, _, err := engine.IngestRaw(c, raw)
 		return err
 	}
-	var coordinator *protocolruntime.Coordinator
-	if cfg.AccessCoordination && cfg.Runs(config.ComponentAccess) {
-		coordinator = protocolruntime.NewCoordinator(repo, cfg.InstanceID+"-"+strconv.Itoa(os.Getpid())+"-"+uuid.NewString(), cfg.AccessNodeURL)
-		go coordinator.Run(a.ctx)
-	}
-	protocolRuntime := protocolruntime.New(repo, ingest, log, cfg.ModbusAllowedCIDRs...)
-	protocolRuntime.SetCoordinator(coordinator)
-	if cfg.Runs(config.ComponentAccess) {
-		protocolRuntime.Start(a.ctx)
-	}
-	listeners := protocolruntime.NewListeners(repo, cfg.DataDir, ingest, log)
-	a.protocolListeners = listeners
-	listeners.SetAllowedCIDRs(cfg.ModbusAllowedCIDRs)
-	listeners.SetMaxSessions(int(cfg.ProtocolListenerMaxSessions))
-	a.every(5*time.Second, func() {
-		a.registry.Set("protocol_listener_rejected_total", float64(listeners.RejectedSessions()))
-		a.registry.Set("protocol_listener_dropped_frames_total", float64(listeners.DroppedFrames()))
-	})
-	listeners.SetConnectionReporter(engine.ReportConnection)
-	listeners.SetCoordinator(coordinator)
-	if cfg.Runs(config.ComponentAccess) {
-		listeners.Start(a.ctx)
-		log.Info("active protocol runtime enabled", "transports", []string{"TCP", "UDP", "MODBUS_TCP (legacy)"})
+	if cfg.Runs(config.ComponentAccess) || cfg.Runs(config.ComponentManagement) {
+		var coordinator *protocolruntime.Coordinator
+		if cfg.AccessCoordination && cfg.Runs(config.ComponentAccess) {
+			coordinator = protocolruntime.NewCoordinator(repo, cfg.InstanceID+"-"+strconv.Itoa(os.Getpid())+"-"+uuid.NewString(), cfg.AccessNodeURL)
+			go coordinator.Run(a.ctx)
+		}
+		protocolRuntime := protocolruntime.New(repo, ingest, log, cfg.ModbusAllowedCIDRs...)
+		protocolRuntime.SetCoordinator(coordinator)
+		if cfg.Runs(config.ComponentAccess) {
+			protocolRuntime.Start(a.ctx)
+		}
+		listeners := protocolruntime.NewListeners(repo, cfg.DataDir, ingest, log)
+		a.protocolListeners = listeners
+		listeners.SetAllowedCIDRs(cfg.ModbusAllowedCIDRs)
+		listeners.SetMaxSessions(int(cfg.ProtocolListenerMaxSessions))
+		a.every(5*time.Second, func() {
+			a.registry.Set("protocol_listener_rejected_total", float64(listeners.RejectedSessions()))
+			a.registry.Set("protocol_listener_dropped_frames_total", float64(listeners.DroppedFrames()))
+		})
+		listeners.SetConnectionReporter(engine.ReportConnection)
+		listeners.SetCoordinator(coordinator)
+		if cfg.Runs(config.ComponentAccess) {
+			listeners.Start(a.ctx)
+			log.Info("active protocol runtime enabled", "transports", []string{"TCP", "UDP", "MODBUS_TCP (legacy)"})
+		}
 	}
 	if cfg.Runs(config.ComponentAccess) && a.mqttClient != nil {
 		// The API's onboarding service also checks standard MQTT reports, so
@@ -767,6 +769,9 @@ func (a *app) startJobs() {
 // wireAPI hands the API the optional runtimes it reports on and manages.
 func (a *app) wireAPI() {
 	cfg, api := a.cfg, a.api
+	if cfg.IsWorkerRole() {
+		return
+	}
 	if a.mqttClient != nil {
 		api.SetMQTTHealth(a.mqttClient.Probe)
 		api.SetCapacityMQTT(a.mqttClient)

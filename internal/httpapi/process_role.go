@@ -2,22 +2,9 @@ package httpapi
 
 import (
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"strings"
 )
 
-// Access routes execute on the process which owns transport sessions. Authentication
-// is preserved and evaluated by the same API handlers at the destination.
-func accessRoute(path string) bool {
-	if strings.HasPrefix(path, "/api/v1/device-ingest/") || path == "/api/v1/device-mqtt/token" || path == "/api/v1/connectors" || path == "/api/v1/onboarding" || path == "/api/v1/onboarding/preflight" {
-		return true
-	}
-	if strings.HasPrefix(path, "/api/v1/device-registry/") && (strings.HasSuffix(path, "/connection") || strings.HasSuffix(path, "/commands")) {
-		return true
-	}
-	return strings.HasPrefix(path, "/api/v2/device-access-profiles/") && (strings.HasSuffix(path, "/commands") || strings.HasSuffix(path, "/sessions") || strings.HasSuffix(path, "/test"))
-}
 func (s *Server) roleHandler() http.Handler {
 	if s.cfg.IsWorkerRole() {
 		// Worker processes serve no business routes, only their own health
@@ -54,13 +41,9 @@ func (s *Server) roleHandler() http.Handler {
 	if s.cfg.ProcessRole != "api" {
 		return local
 	}
-	target, err := url.Parse(s.cfg.AccessGatewayURL)
-	if err != nil || target.Host == "" || (target.Scheme != "http" && target.Scheme != "https") {
+	proxy, err := executionProxies.get(s.cfg.AccessGatewayURL, "access gateway is unavailable; operation was not confirmed")
+	if err != nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { problem(w, 503, "access gateway is not configured") })
-	}
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-		problem(w, 503, "access gateway is unavailable; operation was not confirmed")
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if accessRoute(r.URL.Path) {

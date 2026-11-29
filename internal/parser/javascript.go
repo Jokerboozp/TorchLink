@@ -1,12 +1,15 @@
 package parser
 
 import (
+	"container/list"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dop251/goja"
@@ -25,7 +28,63 @@ const (
 	MaxJavaScriptSourceBytes   = 64 * 1024
 	MaxJavaScriptOutputBytes   = 512 * 1024
 	JavaScriptExecutionTimeout = 250 * time.Millisecond
+	jsProgramCacheCapacity     = 256
 )
+
+type jsProgramEntry struct {
+	key     [32]byte
+	program *goja.Program
+}
+
+type jsProgramCache struct {
+	mu       sync.Mutex
+	capacity int
+	entries  map[[32]byte]*list.Element
+	order    *list.List
+}
+
+func newJSProgramCache(capacity int) *jsProgramCache {
+	return &jsProgramCache{
+		capacity: capacity,
+		entries:  make(map[[32]byte]*list.Element, capacity),
+		order:    list.New(),
+	}
+}
+
+func (c *jsProgramCache) getOrCompile(source string) (*goja.Program, error) {
+	key := sha256.Sum256([]byte(source))
+	c.mu.Lock()
+	if elem, ok := c.entries[key]; ok {
+		c.order.MoveToFront(elem)
+		prog := elem.Value.(*jsProgramEntry).program
+		c.mu.Unlock()
+		return prog, nil
+	}
+	c.mu.Unlock()
+
+	prog, err := goja.Compile("protocol.js", source, false)
+	if err != nil {
+		return nil, err
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if elem, ok := c.entries[key]; ok {
+		c.order.MoveToFront(elem)
+		return elem.Value.(*jsProgramEntry).program, nil
+	}
+	if c.capacity > 0 && c.order.Len() >= c.capacity {
+		if oldest := c.order.Back(); oldest != nil {
+			c.order.Remove(oldest)
+			delete(c.entries, oldest.Value.(*jsProgramEntry).key)
+		}
+	}
+	elem := c.order.PushFront(&jsProgramEntry{key: key, program: prog})
+	c.entries[key] = elem
+	return prog, nil
+}
+
+var defaultJSPrograms = newJSProgramCache(jsProgramCacheCapacity)
 
 type JavaScriptParser struct{}
 
@@ -44,6 +103,11 @@ func (JavaScriptParser) ParseWithConfig(raw model.RawMessage, config map[string]
 		return nil, err
 	}
 
+	program, err := defaultJSPrograms.getOrCompile(source)
+	if err != nil {
+		return nil, fmt.Errorf("javascript parser compile failed: %w", err)
+	}
+
 	input, err := rawInput(raw)
 	if err != nil {
 		return nil, err
@@ -57,7 +121,7 @@ func (JavaScriptParser) ParseWithConfig(raw model.RawMessage, config map[string]
 	})
 	defer timer.Stop()
 
-	if _, err = vm.RunString(source); err != nil {
+	if _, err = vm.RunProgram(program); err != nil {
 		return nil, fmt.Errorf("javascript parser compile failed: %w", err)
 	}
 	parseValue := vm.Get("parse")

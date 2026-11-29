@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"encoding/json"
 	"errors"
@@ -526,6 +527,19 @@ func TestWorkerRolesServeOnlyHealthAndMetrics(t *testing.T) {
 		registry := metrics.New()
 		registry.SetProcessInfo(role, cfg.InstanceID, "dev")
 		server := New(cfg, engine, registry, log)
+		if got := len(server.router.Routes()); got != 3 {
+			t.Fatalf("%s worker registered %d routes, want only health/metrics (3)", role, got)
+		}
+		if server.ai != nil || server.logins != nil || server.events != nil {
+			t.Fatalf("%s worker initialized management-only subsystems", role)
+		}
+		if role == config.RoleJobs {
+			if server.onboarding == nil || server.fireSafety == nil || server.externalData == nil {
+				t.Fatalf("jobs worker missing required background services")
+			}
+		} else if server.onboarding != nil || server.fireSafety != nil || server.externalData != nil {
+			t.Fatalf("%s worker initialized jobs-only services", role)
+		}
 		call := func(path string) *httptest.ResponseRecorder {
 			w := httptest.NewRecorder()
 			server.Handler().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
@@ -723,5 +737,39 @@ func TestReadinessSeparatesOptionalDependenciesAndSlowChecks(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > readinessTimeout+2*time.Second {
 		t.Fatalf("checks did not run concurrently: %s", elapsed)
+	}
+}
+
+func TestReverseProxyCacheReusesAndBoundsEntries(t *testing.T) {
+	cache := &reverseProxyCache{
+		capacity: 2,
+		entries:  make(map[string]*list.Element, 2),
+		order:    list.New(),
+	}
+	if _, err := cache.get("ftp://bad-host", "err"); err == nil {
+		t.Fatal("expected invalid scheme rejected")
+	}
+	if _, err := cache.get("http://user:pass@127.0.0.1:8080", "err"); err == nil {
+		t.Fatal("expected userinfo rejected")
+	}
+	p1, err := cache.get("http://127.0.0.1:8081", "unavailable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := cache.get("http://127.0.0.1:8081", "unavailable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p1 != p2 {
+		t.Fatal("expected reverse proxy instance to be reused for same origin")
+	}
+	if _, err := cache.get("http://127.0.0.1:8082", "unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.get("http://127.0.0.1:8083", "unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(cache.entries); got != 2 {
+		t.Fatalf("expected proxy cache bounded at 2, got %d", got)
 	}
 }

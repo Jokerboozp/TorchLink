@@ -57,6 +57,7 @@ func (s *Server) routes() {
 	for _, register := range routeModules {
 		register(s)
 	}
+	s.buildRouteMeta()
 	s.router.NoRoute(func(c *gin.Context) { ginProblem(c, http.StatusNotFound, "route not found") })
 	s.router.NoMethod(func(c *gin.Context) { ginProblem(c, http.StatusMethodNotAllowed, "method not allowed") })
 }
@@ -94,10 +95,14 @@ func (s *Server) deviceIngestRoutes() {
 	s.router.POST("/api/v1/device-ingest/:deviceId", s.endpoint(s.deviceIngest, "deviceId"))
 }
 
-// platformRoutes registers login, password change, health, metrics and MQTT credentials.
-func (s *Server) platformRoutes() {
-	s.router.POST("/api/v1/auth/login", s.endpoint(s.login))
-	s.router.POST("/api/v1/auth/password", s.endpoint(s.changeOwnPassword))
+// workerRoutes registers only health and metrics probes for worker-only roles.
+func (s *Server) workerRoutes() {
+	s.probeRoutes()
+	s.router.NoRoute(func(c *gin.Context) { ginProblem(c, http.StatusNotFound, "route not found") })
+	s.router.NoMethod(func(c *gin.Context) { ginProblem(c, http.StatusMethodNotAllowed, "method not allowed") })
+}
+
+func (s *Server) probeRoutes() {
 	s.router.GET("/health/live", s.endpoint(func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, map[string]string{"status": "ok", "version": version.Version})
 	}))
@@ -111,6 +116,13 @@ func (s *Server) platformRoutes() {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		_, _ = io.WriteString(w, s.metrics.Prometheus())
 	}))
+}
+
+// platformRoutes registers login, password change, health, metrics and MQTT credentials.
+func (s *Server) platformRoutes() {
+	s.router.POST("/api/v1/auth/login", s.endpoint(s.login))
+	s.router.POST("/api/v1/auth/password", s.endpoint(s.changeOwnPassword))
+	s.probeRoutes()
 	s.router.POST("/api/v1/mqtt/token", s.authorize("viewer"), s.endpoint(s.mqttToken))
 	s.router.POST("/api/v1/mqtt/load-token", s.authorize("admin"), s.endpoint(s.mqttLoadToken))
 	s.router.POST("/api/v1/device-mqtt/token", s.endpoint(s.deviceMQTTToken))

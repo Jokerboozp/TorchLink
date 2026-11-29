@@ -1,42 +1,19 @@
 <script setup>
-import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { RouterView } from 'vue-router'
 import {
-  Activity,
   Bell,
-  BellRing,
-  Bot,
-  Boxes,
-  BrainCircuit,
-  Building2,
-  Cable,
-  CalendarDays,
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
-  Cpu,
-  Database,
-  FileText,
-  FireExtinguisher,
-  FlaskConical,
-  Gauge,
-  House,
   KeyRound,
-  LayoutDashboard,
-  LayoutGrid,
-  Library,
-  LineChart,
   LogOut,
-  Megaphone,
   Menu,
   Network,
   PanelLeftClose,
   PanelLeftOpen,
-  ScrollText,
   Search,
   Settings2,
-  ShieldCheck,
-  SlidersHorizontal,
-  Video,
   X
 } from '@lucide/vue'
 import { UiMessage } from './ui/feedback.js'
@@ -47,11 +24,10 @@ import { liveUsable, loadLiveStatus, resetLiveState } from './liveVideo'
 import { resetAIConversation } from './aiConversation'
 import { clearAIHistory } from './aiHistory'
 import { api, notifyError, session } from './api'
-import { pageGuide } from './pageGuide'
 import { linkablePages, router } from './router'
+import { menuGroups, pages } from './router/navigation'
 import { NAVIGATION_KEY, detailFromLocation, locationFor, pathOf } from './router/paths'
 import { confirmDiscard, hasUnsaved } from './composables/unsavedGuard.js'
-import PageLoadState from './components/layout/PageLoadState.vue'
 import { can, permissionState } from './permissions'
 import { storeToRefs } from 'pinia'
 import { onSessionReset, useSessionStore } from './stores/session'
@@ -59,44 +35,6 @@ import { isDark, setThemeMode, themeMode } from './theme/mode.js'
 import { realtimeStatus, retryRealtime, startRealtime, stopRealtime } from './realtime'
 import { toRealtimeEvent } from './composables/useRealtime'
 import { useMediaQuery } from './composables/useMediaQuery'
-
-// 页面按需加载：慢网络显示加载提示，加载失败（如升级后旧文件已不存在）提示刷新。
-const lazyView = loader =>
-  defineAsyncComponent({
-    loader,
-    loadingComponent: PageLoadState,
-    errorComponent: { render: () => h(PageLoadState, { failed: true }) },
-    delay: 200,
-    timeout: 30000
-  })
-const DashboardView = lazyView(() => import('./views/DashboardView.vue'))
-const SitesView = lazyView(() => import('./views/SitesView.vue'))
-const DevicesView = lazyView(() => import('./views/DevicesView.vue'))
-const ProductsView = lazyView(() => import('./views/ProductsView.vue'))
-const ProtocolsView = lazyView(() => import('./views/ProtocolsView.vue'))
-const TestDeviceView = lazyView(() => import('./views/TestDeviceView.vue'))
-const CameraMappingsView = lazyView(() => import('./views/CameraMappingsView.vue'))
-const ExternalDataView = lazyView(() => import('./views/ExternalDataView.vue'))
-const MessageTopicsView = lazyView(() => import('./views/MessageTopicsView.vue'))
-const AlarmsView = lazyView(() => import('./views/AlarmsView.vue'))
-const HealthInspectionView = lazyView(() => import('./views/HealthInspectionView.vue'))
-const RawView = lazyView(() => import('./views/RawView.vue'))
-const RulesView = lazyView(() => import('./views/RulesView.vue'))
-const NotificationsView = lazyView(() => import('./views/NotificationsView.vue'))
-const KnowledgeView = lazyView(() => import('./views/KnowledgeView.vue'))
-const AiView = lazyView(() => import('./views/AiView.vue'))
-const AiProvidersView = lazyView(() => import('./views/AiProvidersView.vue'))
-const BackupsView = lazyView(() => import('./views/BackupsView.vue'))
-const AccessView = lazyView(() => import('./views/AccessView.vue'))
-const DutyView = lazyView(() => import('./views/DutyView.vue'))
-const ExtinguishersView = lazyView(() => import('./views/ExtinguishersView.vue'))
-const FireStationsView = lazyView(() => import('./views/FireStationsView.vue'))
-const OpsOverviewView = lazyView(() => import('./views/OpsOverviewView.vue'))
-const OpsMetricsView = lazyView(() => import('./views/OpsMetricsView.vue'))
-const OpsLogsView = lazyView(() => import('./views/OpsLogsView.vue'))
-const OpsDashboardsView = lazyView(() => import('./views/OpsDashboardsView.vue'))
-const OpsAlertsView = lazyView(() => import('./views/OpsAlertsView.vue'))
-const OpsCapacityView = lazyView(() => import('./views/OpsCapacityView.vue'))
 
 const sessionStore = useSessionStore()
 const { authenticated, identity, platformVersion } = storeToRefs(sessionStore)
@@ -145,52 +83,10 @@ const currentRole = computed(() =>
   identity.value.role === 'admin' ? '管理员' : identity.value.roleNames?.length ? identity.value.roleNames.join('、') : '平台用户'
 )
 
-// layout=full 的页面占满内容高度；header=false 的页面使用自己的介绍区。
-const pages = {
-  dashboard: { ...pageGuide.dashboard, icon: LayoutDashboard, component: DashboardView },
-  alarms: { ...pageGuide.alarms, icon: Bell, component: AlarmsView },
-  inspection: { ...pageGuide.inspection, icon: ClipboardCheck, component: HealthInspectionView },
-  raw: { ...pageGuide.raw, icon: FileText, component: RawView },
-  rules: { ...pageGuide.rules, icon: SlidersHorizontal, component: RulesView },
-  notifications: { ...pageGuide.notifications, icon: Megaphone, component: NotificationsView },
-  devices: { ...pageGuide.devices, icon: Cpu, component: DevicesView },
-  products: { ...pageGuide.products, icon: Boxes, component: ProductsView },
-  profiles: { ...pageGuide.profiles, icon: Cable, component: ProtocolsView, props: { section: 'profiles' } },
-  protocols: { ...pageGuide.protocols, icon: Network, component: ProtocolsView, props: { section: 'protocols' } },
-  cameras: { ...pageGuide.cameras, icon: Video, component: CameraMappingsView },
-  externalData: { ...pageGuide.externalData, icon: Cable, component: ExternalDataView },
-  messageTopics: { ...pageGuide.messageTopics, icon: Network, component: MessageTopicsView },
-  integration: { ...pageGuide.integration, icon: FlaskConical, component: TestDeviceView },
-  ai: { ...pageGuide.ai, icon: Bot, component: AiView, layout: 'full' },
-  knowledge: { ...pageGuide.knowledge, icon: Library, component: KnowledgeView },
-  aiProviders: { ...pageGuide.aiProviders, icon: BrainCircuit, component: AiProvidersView },
-  backups: { ...pageGuide.backups, icon: Database, component: BackupsView },
-  access: { ...pageGuide.access, icon: ShieldCheck, component: AccessView },
-  duty: { ...pageGuide.duty, icon: CalendarDays, component: DutyView },
-  extinguishers: { ...pageGuide.extinguishers, icon: FireExtinguisher, component: ExtinguishersView },
-  fireStations: { ...pageGuide.fireStations, icon: House, component: FireStationsView },
-  sites: { ...pageGuide.sites, icon: Building2, component: SitesView },
-  opsOverview: { ...pageGuide.opsOverview, icon: Gauge, component: OpsOverviewView },
-  opsMetrics: { ...pageGuide.opsMetrics, icon: LineChart, component: OpsMetricsView },
-  opsLogs: { ...pageGuide.opsLogs, icon: ScrollText, component: OpsLogsView },
-  opsDashboards: { ...pageGuide.opsDashboards, icon: LayoutGrid, component: OpsDashboardsView },
-  opsAlerts: { ...pageGuide.opsAlerts, icon: BellRing, component: OpsAlertsView },
-  opsCapacity: { ...pageGuide.opsCapacity, icon: Activity, component: OpsCapacityView }
-}
-const menuGroups = [
-  { label: '运行监控', items: ['dashboard', 'alarms', 'notifications', 'inspection', 'raw', 'rules'] },
-  {
-    label: '设备与接入',
-    items: ['devices', 'products', 'profiles', 'protocols', 'cameras', 'externalData', 'messageTopics', 'integration']
-  },
-  { label: '智能助手', items: ['ai', 'knowledge', 'aiProviders'] },
-  { label: '消防管理', items: ['sites', 'duty', 'extinguishers', 'fireStations'] },
-  { label: '运维中心', items: ['opsOverview', 'opsMetrics', 'opsLogs', 'opsDashboards', 'opsAlerts', 'opsCapacity'] },
-  { label: '系统', items: ['backups', 'access'] }
-]
 const current = computed(() => pages[active.value] || { title: '暂无可用功能' })
 const currentGroup = computed(() => menuGroups.find(group => group.items.includes(active.value))?.label || '')
-const showHeader = computed(() => current.value.layout !== 'full' && current.value.header !== false && Boolean(current.value.component))
+const hasActivePage = computed(() => Boolean(active.value && pages[active.value] && can('menu:' + active.value)))
+const showHeader = computed(() => current.value.layout !== 'full' && current.value.header !== false && hasActivePage.value)
 // 接入点在设备模板详情中管理；没有模板菜单权限的账号仍保留独立入口。
 // 容量测试是可选部署模块：未部署时菜单不出现（直接打开页面会显示启用方法）。
 const capacityModuleOn = ref(true)
@@ -277,7 +173,7 @@ async function syncIdentity() {
 }
 
 // 地址栏与当前页面由 vue-router 同步：打开页面写入历史记录，前进后退和深链接按地址切换页面。
-// 守卫按菜单权限放行，未知或无权限的地址改到首个可用页面；页面仍由下方 <component> 渲染。
+// 守卫按菜单权限放行，未知或无权限的地址改到首个可用页面；页面由下方 <RouterView> 渲染。
 let routeApplied = false
 // 权限就绪后按当前地址重新导航一次（登录前打开的深链接在登录后继续打开）。
 function applyRoute() {
@@ -752,13 +648,9 @@ onBeforeUnmount(() => {
             <h1>{{ current.title }}</h1>
             <p v-if="current.sub">{{ current.sub }}</p>
           </header>
-          <component
-            :is="current.component"
-            v-if="permissionState.ready && current.component"
-            :key="`${active}-${pageKey}`"
-            v-bind="current.props || {}"
-            @navigate="navigate"
-          />
+          <RouterView v-if="permissionState.ready && hasActivePage" v-slot="{ Component }">
+            <component :is="Component" v-if="Component" :key="`${active}-${pageKey}`" @navigate="navigate" />
+          </RouterView>
           <ui-empty v-else-if="permissionState.ready" description="尚未分配菜单权限，请联系管理员" />
         </main>
       </div>

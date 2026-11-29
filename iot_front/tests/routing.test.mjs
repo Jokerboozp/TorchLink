@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { routes, linkablePages } from '../src/router/routes.ts'
+import { createRoutes, routes, linkablePages, PAGES } from '../src/router/routes.ts'
 import { detailFromLocation, pathFor } from '../src/router/paths.ts'
 
 const router = createRouter({ history: createMemoryHistory(), routes })
@@ -36,6 +36,18 @@ test('unknown or malformed paths resolve to no page; the guard picks the first p
 test('rule linkage may open only the listed pages', () => {
   for (const page of ['dashboard', 'alarms', 'raw', 'cameras', 'ai', 'backups']) assert.ok(linkablePages.has(page), page)
   for (const page of ['access', 'duty', 'opsOverview', 'messageTopics', 'notifications']) assert.ok(!linkablePages.has(page), page)
+})
+
+test('createRoutes binds page components and route props for RouterView rendering', () => {
+  const stubs = Object.fromEntries(PAGES.map(({ name }) => [name, { name }]))
+  const wired = createRouter({ history: createMemoryHistory(), routes: createRoutes(name => stubs[name]) })
+  const profiles = wired.resolve('/profiles').matched[0]
+  assert.equal(profiles.components.default, stubs.profiles)
+  assert.deepEqual(profiles.props.default, { section: 'profiles' })
+  const alarmDetail = wired.resolve('/alarms/a-1').matched[0]
+  assert.equal(alarmDetail.components.default, stubs.alarms)
+  const ai = wired.resolve('/ai')
+  assert.equal(ai.meta.layout, 'full')
 })
 
 test('list filters persist in the address and per-user session storage', async () => {

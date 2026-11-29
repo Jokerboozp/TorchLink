@@ -1,12 +1,79 @@
 package httpapi
 
 import (
+	"container/list"
+	"errors"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
+
+const proxyCacheCapacity = 64
+
+var sharedProxyTransport = func() *http.Transport {
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		cloned := base.Clone()
+		cloned.MaxIdleConns = 128
+		cloned.MaxIdleConnsPerHost = 32
+		cloned.IdleConnTimeout = 90 * time.Second
+		return cloned
+	}
+	return &http.Transport{
+		MaxIdleConns:        128,
+		MaxIdleConnsPerHost: 32,
+		IdleConnTimeout:     90 * time.Second,
+	}
+}()
+
+type proxyCacheEntry struct {
+	key   string
+	proxy *httputil.ReverseProxy
+}
+
+type reverseProxyCache struct {
+	mu       sync.Mutex
+	capacity int
+	entries  map[string]*list.Element
+	order    *list.List
+}
+
+var executionProxies = &reverseProxyCache{
+	capacity: proxyCacheCapacity,
+	entries:  make(map[string]*list.Element, proxyCacheCapacity),
+	order:    list.New(),
+}
+
+func (c *reverseProxyCache) get(origin, errMsg string) (*httputil.ReverseProxy, error) {
+	target, err := url.Parse(origin)
+	if err != nil || target.Host == "" || (target.Scheme != "http" && target.Scheme != "https") || target.User != nil {
+		return nil, errors.New("invalid proxy endpoint")
+	}
+	key := origin + "\x00" + errMsg
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if elem, ok := c.entries[key]; ok {
+		c.order.MoveToFront(elem)
+		return elem.Value.(*proxyCacheEntry).proxy, nil
+	}
+	if c.capacity > 0 && c.order.Len() >= c.capacity {
+		if oldest := c.order.Back(); oldest != nil {
+			c.order.Remove(oldest)
+			delete(c.entries, oldest.Value.(*proxyCacheEntry).key)
+		}
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.Transport = sharedProxyTransport
+	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+		problem(w, 503, errMsg)
+	}
+	elem := c.order.PushFront(&proxyCacheEntry{key: key, proxy: proxy})
+	c.entries[key] = elem
+	return proxy, nil
+}
 
 // Execution endpoints are advertised by configured runtimes through PostgreSQL,
 // never taken from a request body or arbitrary redirect supplied by the device.
@@ -60,16 +127,12 @@ func executionProxy(w http.ResponseWriter, r *http.Request, origin string) {
 		problem(w, 503, "execution routing changed; retry status lookup")
 		return
 	}
-	target, err := url.Parse(origin)
-	if err != nil || target.Host == "" || (target.Scheme != "http" && target.Scheme != "https") || target.User != nil {
+	proxy, err := executionProxies.get(origin, "execution node unavailable; command result is unconfirmed")
+	if err != nil {
 		problem(w, 503, "invalid execution endpoint")
 		return
 	}
 	forwarded := r.Clone(r.Context())
 	forwarded.Header.Set("X-Iot-Gateway-Hops", strconv.Itoa(hops+1))
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-		problem(w, 503, "execution node unavailable; command result is unconfirmed")
-	}
 	proxy.ServeHTTP(w, forwarded)
 }

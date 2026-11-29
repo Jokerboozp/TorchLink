@@ -16,6 +16,8 @@ import { clientPagination } from '../listPagination'
 import { usePageState } from '../composables/usePageState.js'
 import { confirmClose, trackDialogForm } from '../composables/unsavedGuard.js'
 import RowActions from '../components/layout/RowActions.vue'
+import SiteEditorDialog from '../components/sites/SiteEditorDialog.vue'
+import SiteImportDialog from '../components/sites/SiteImportDialog.vue'
 import { floorLabel, pointFraction, sitePayload, siteTree } from '../sites'
 defineEmits(['navigate'])
 
@@ -514,117 +516,25 @@ onBeforeUnmount(() => {
     </section>
   </div>
 
-  <ui-dialog
-    :model-value="dialog.visible"
-    :title="`${form.id ? '编辑' : '新增'}${kinds[dialog.kind]?.label || ''}`"
-    width="min(620px,94vw)"
-    @update:model-value="value => value || closeEditor()"
-  >
-    <ui-alert v-if="dialog.error" type="error" :title="dialog.error" :closable="false" class="site-gap" />
-    <ui-form label-position="top" :disabled="dialog.saving">
-      <template v-if="dialog.kind === 'unit'">
-        <div class="site-form-grid">
-          <ui-form-item label="单位名称" required><ui-input v-model="form.name" maxlength="100" /></ui-form-item
-          ><ui-form-item label="单位编码"><ui-input v-model="form.code" maxlength="64" placeholder="例如统一社会信用代码" /></ui-form-item
-          ><ui-form-item label="联系人"><ui-input v-model="form.contact" maxlength="50" /></ui-form-item
-          ><ui-form-item label="联系电话"><ui-input v-model="form.phone" maxlength="32" /></ui-form-item>
-        </div>
-        <ui-form-item label="地址"><ui-input v-model="form.address" maxlength="200" /></ui-form-item>
-        <ui-form-item label="备注"><ui-input v-model="form.notes" type="textarea" :rows="2" maxlength="500" /></ui-form-item>
-      </template>
-      <template v-else-if="dialog.kind === 'building'">
-        <ui-form-item label="所属单位" required
-          ><ui-select v-model="form.unitId" filterable
-            ><ui-option v-for="item in data.units" :key="item.id" :value="item.id" :label="item.name" /></ui-select
-        ></ui-form-item>
-        <div class="site-form-grid">
-          <ui-form-item label="建筑名称" required><ui-input v-model="form.name" maxlength="100" /></ui-form-item
-          ><ui-form-item label="地址"><ui-input v-model="form.address" maxlength="200" /></ui-form-item
-          ><ui-form-item label="地上层数"><ui-input-number v-model="form.aboveFloors" :min="0" :max="300" :precision="0" /></ui-form-item
-          ><ui-form-item label="地下层数"><ui-input-number v-model="form.belowFloors" :min="0" :max="20" :precision="0" /></ui-form-item>
-        </div>
-        <ui-form-item label="备注"><ui-input v-model="form.notes" type="textarea" :rows="2" maxlength="500" /></ui-form-item>
-      </template>
-      <template v-else-if="dialog.kind === 'floor'">
-        <div class="site-form-grid">
-          <ui-form-item label="楼层名称" required
-            ><ui-input v-model="form.name" maxlength="50" placeholder="例如 3F、B1、屋面" /></ui-form-item
-          ><ui-form-item label="楼层序号"><ui-input-number v-model="form.level" :min="-20" :max="300" :precision="0" /></ui-form-item>
-        </div>
-        <small class="site-hint">序号用于排序，地下层填负数。</small>
-      </template>
-      <template v-else-if="dialog.kind === 'point'">
-        <ui-form-item label="设备" required
-          ><ui-select
-            v-model="form.deviceId"
-            filterable
-            remote
-            :loading="devicesLoading"
-            placeholder="输入设备名称或编号搜索"
-            @search="onDeviceSearch"
-            ><ui-option
-              v-for="item in devices"
-              :key="item.id"
-              :label="`${item.name || item.id} · ${item.id}`"
-              :value="item.id" /></ui-select
-        ></ui-form-item>
-        <ui-form-item label="部件编号（可选）"
-          ><ui-input v-model="form.componentId" maxlength="128" placeholder="消防主机下的回路/点位编号；留空表示设备本身"
-        /></ui-form-item>
-        <ui-form-item label="点位名称"><ui-input v-model="form.name" maxlength="100" placeholder="例如 三层东侧走廊" /></ui-form-item>
-        <div class="site-form-grid">
-          <ui-form-item label="单位" required
-            ><ui-select
-              v-model="form.unitId"
-              filterable
-              @change="
-                () => {
-                  form.buildingId = ''
-                  form.floorId = ''
-                }
-              "
-              ><ui-option v-for="item in data.units" :key="item.id" :value="item.id" :label="item.name" /></ui-select
-          ></ui-form-item>
-          <ui-form-item label="建筑"
-            ><ui-select v-model="form.buildingId" clearable filterable @change="form.floorId = ''"
-              ><ui-option v-for="item in pointBuildings" :key="item.id" :value="item.id" :label="item.name" /></ui-select
-          ></ui-form-item>
-          <ui-form-item label="楼层"
-            ><ui-select v-model="form.floorId" clearable :disabled="!form.buildingId"
-              ><ui-option v-for="item in pointFloors" :key="item.id" :value="item.id" :label="floorLabel(item)" /></ui-select
-          ></ui-form-item>
-        </div>
-        <small class="site-hint">设备本身（不填部件）的单位决定按单位授权的范围；更换楼层会清除原平面图位置。</small>
-      </template>
-    </ui-form>
-    <template #footer
-      ><ui-button :disabled="dialog.saving" @click="closeEditor">取消</ui-button
-      ><ui-button type="primary" :loading="dialog.saving" @click="save">保存</ui-button></template
-    >
-  </ui-dialog>
+  <SiteEditorDialog
+    :visible="dialog.visible"
+    :kind="dialog.kind"
+    :kind-label="kinds[dialog.kind]?.label || ''"
+    :saving="dialog.saving"
+    :error="dialog.error"
+    :form="form"
+    :units="data.units"
+    :devices="devices"
+    :devices-loading="devicesLoading"
+    :point-buildings="pointBuildings"
+    :point-floors="pointFloors"
+    :floor-label="floorLabel"
+    @close="closeEditor"
+    @save="save"
+    @device-search="onDeviceSearch"
+  />
 
-  <ui-dialog v-model="importing.visible" title="批量导入单位与点位" width="min(620px,94vw)" :close-on-click-modal="!importing.running">
-    <p class="site-hint">
-      支持 XLSX（第一个工作表）或 CSV（UTF-8 或 Excel
-      默认的中文编码），首行为表头：单位名称、单位编码、单位地址、建筑名称、楼层名称、楼层序号、设备编号、部件编号、点位名称。按名称匹配已有单位、建筑和楼层，不存在时自动创建；已有点位的设备会移动到新位置。任一行有误时不保存任何数据。
-    </p>
-    <input type="file" accept=".xlsx,.csv" :disabled="importing.running" @change="importing.file = $event.target.files?.[0] || null" />
-    <ui-alert v-if="importing.error" type="error" :title="importing.error" :closable="false" class="site-gap" />
-    <ul v-if="importing.result?.errors?.length" class="site-import-errors">
-      <li v-for="item in importing.result.errors" :key="item.line">第 {{ item.line }} 行：{{ item.message }}</li>
-    </ul>
-    <ui-alert
-      v-else-if="importing.result"
-      type="success"
-      :closable="false"
-      class="site-gap"
-      :title="`已处理 ${importing.result.rows} 行：新建单位 ${importing.result.units}、建筑 ${importing.result.buildings}、楼层 ${importing.result.floors}，新增点位 ${importing.result.pointsCreated}，更新点位 ${importing.result.pointsUpdated}`"
-    />
-    <template #footer
-      ><ui-button :disabled="importing.running" @click="importing.visible = false">关闭</ui-button
-      ><ui-button type="primary" :loading="importing.running" :disabled="!importing.file" @click="runImport">开始导入</ui-button></template
-    >
-  </ui-dialog>
+  <SiteImportDialog :importing="importing" @run-import="runImport" />
 </template>
 
 <style scoped>

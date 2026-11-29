@@ -49,6 +49,7 @@ type Server struct {
 	metrics            *metrics.Registry
 	log                *slog.Logger
 	router             *gin.Engine
+	routeMeta          map[string]routeMetadata
 	aiProviderRuntime  ports.AIProviderRuntime
 	embeddingRuntime   ports.EmbeddingRuntime
 	knowledgeJobs      ports.KnowledgeDocumentJobs
@@ -97,12 +98,15 @@ func New(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.
 	router := gin.New()
 	router.HandleMethodNotAllowed = true
 	router.RedirectTrailingSlash = false
+	if cfg.IsWorkerRole() {
+		return newWorkerServer(cfg, engine, m, log, router)
+	}
 	s := &Server{
 		cfg:            cfg,
 		engine:         engine,
 		fireSafety:     firesafety.New(engine.Repo),
 		sites:          siteService(engine),
-		onboarding:     onboarding.New(engine.Repo, engine.Parsers, cfg.DataDir, cfg.ModbusAllowedCIDRs),
+		onboarding:     newOnboardingService(cfg, engine),
 		auth:           auth.New(cfg.JWTSecret),
 		harnessAuth:    harnessIssuer(cfg, engine),
 		metrics:        m,
@@ -116,19 +120,54 @@ func New(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.
 	}
 	s.ai = aiworkflow.New(engine, s)
 	s.ai.Quota = &aiQuota{server: s, now: time.Now}
-	s.onboarding.LoadRaw = engine.GetRaw
-	s.onboarding.RequirePrepared = true
-	s.onboarding.PublicHTTP = publicEndpoint(cfg.DeviceHTTPPublicURL)
-	s.onboarding.PublicMQTT = publicEndpoint(cfg.MQTTPublicURL)
-	var externalErr error
-	s.externalData, externalErr = externaldata.New(s.unscopedRepo().ExternalDataStore(), cfg.JWTSecret, s.authorizeExternalSource, s.deliverExternalEvent)
-	if externalErr != nil {
-		log.Error("external data initialization failed", "error", externalErr)
-	} else {
-		s.externalData.SetOutbound(netguard.Policy{Allowed: cfg.ExternalDataAllowedCIDRs})
-	}
+	s.initExternalData(cfg, log)
 	router.Use(requestID(), s.cors(), s.security(), s.accessLog(), s.recovery())
 	s.routes()
+	return s
+}
+
+func newOnboardingService(cfg config.Config, engine *core.Engine) *onboarding.Service {
+	svc := onboarding.New(engine.Repo, engine.Parsers, cfg.DataDir, cfg.ModbusAllowedCIDRs)
+	svc.LoadRaw = engine.GetRaw
+	svc.RequirePrepared = true
+	svc.PublicHTTP = publicEndpoint(cfg.DeviceHTTPPublicURL)
+	svc.PublicMQTT = publicEndpoint(cfg.MQTTPublicURL)
+	return svc
+}
+
+func (s *Server) initExternalData(cfg config.Config, log *slog.Logger) {
+	var err error
+	s.externalData, err = externaldata.New(s.unscopedRepo().ExternalDataStore(), cfg.JWTSecret, s.authorizeExternalSource, s.deliverExternalEvent)
+	if err != nil {
+		if log != nil {
+			log.Error("external data initialization failed", "error", err)
+		}
+		return
+	}
+	s.externalData.SetOutbound(netguard.Policy{Allowed: cfg.ExternalDataAllowedCIDRs})
+}
+
+// newWorkerServer constructs the minimal runtime needed by parser, processor
+// and jobs processes: health/metrics endpoints, request-scope resolution, and
+// (for jobs) background onboarding, fire-safety on-duty lookup and external
+// data runners, without registering management routes or UI/AI subsystems.
+func newWorkerServer(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.Logger, router *gin.Engine) *Server {
+	s := &Server{
+		cfg:     cfg,
+		engine:  engine,
+		sites:   siteService(engine),
+		auth:    auth.New(cfg.JWTSecret),
+		metrics: m,
+		log:     log,
+		router:  router,
+	}
+	if cfg.Runs(config.ComponentJobs) {
+		s.fireSafety = firesafety.New(engine.Repo)
+		s.onboarding = newOnboardingService(cfg, engine)
+		s.initExternalData(cfg, log)
+	}
+	router.Use(requestID(), s.recovery())
+	s.workerRoutes()
 	return s
 }
 
