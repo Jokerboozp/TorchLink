@@ -27,6 +27,7 @@ import (
 	"iot-platform/internal/adapters/knowledge"
 	"iot-platform/internal/adapters/local"
 	"iot-platform/internal/adapters/memory"
+	"iot-platform/internal/auth"
 	"iot-platform/internal/config"
 	"iot-platform/internal/core"
 	"iot-platform/internal/metrics"
@@ -1169,6 +1170,160 @@ func TestReplayRateValidationHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	requestJSON(t, srv.Client(), "POST", srv.URL+"/api/v1/raw-messages/replay", token, map[string]any{"start": 1, "end": 2, "mode": "REINGEST", "ratePerSecond": 10001}, 422)
+}
+
+func TestReplayMultiReplicaHTTP(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	archive, err := local.NewArchive(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus := local.NewBus()
+	cfg := config.Config{JWTSecret: "replay-multi-replica-secret-at-least-32-chars"}
+	newReplica := func() (*Server, *httptest.Server) {
+		engine := core.New(devicescope.Wrap(repo), archive, bus, local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		api := New(cfg, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		srv := httptest.NewServer(api.Handler())
+		t.Cleanup(srv.Close)
+		return api, srv
+	}
+	apiA, srvA := newReplica()
+	apiB, srvB := newReplica()
+
+	for i := range 20 {
+		raw := model.RawMessage{
+			MessageID:     fmt.Sprintf("http-replay-%d", i),
+			TenantID:      "t1",
+			ProductID:     "p1",
+			DeviceID:      "d1",
+			Protocol:      "json",
+			PayloadFormat: "json",
+			ReceivedAt:    int64(1000 + i),
+			Payload:       json.RawMessage(`{"properties":{"temperature":42}}`),
+		}
+		idx, putErr := archive.PutRaw(ctx, raw)
+		if putErr != nil {
+			t.Fatal(putErr)
+		}
+		if _, saveErr := repo.SaveRawIndex(ctx, idx); saveErr != nil {
+			t.Fatal(saveErr)
+		}
+	}
+
+	// Seed a limited-scope user who has replay cancel permission to verify devicescope.Limited -> 404.
+	hash, err := hashPassword("synthetic-limited-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := repo.SaveAccessState(ctx, "t1", model.AccessState{
+		Users: []model.PlatformUser{{
+			Username:     "limited-op",
+			PasswordHash: hash,
+			Enabled:      true,
+			DeviceScope:  "selected",
+			DeviceIDs:    []string{"d1"},
+			Permissions:  []string{"menu:raw", "POST /api/v1/replays/:id/cancel", "GET /api/v1/replays/:id"},
+		}},
+	}); !ok || err != nil {
+		t.Fatalf("seed limited user: ok=%v err=%v", ok, err)
+	}
+
+	adminT1, err := apiA.auth.IssueWithVersion("admin", "t1", "admin", apiA.adminSessionVersion(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminT2, err := apiB.auth.IssueWithVersion("admin", "t2", "admin", apiB.adminSessionVersion(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limitedLogin := requestJSON(t, srvB.Client(), http.MethodPost, srvB.URL+"/api/v1/auth/login", "", map[string]any{
+		"username": "limited-op",
+		"password": "synthetic-limited-password",
+		"tenantId": "t1",
+	}, 200)
+	limitedToken := limitedLogin["accessToken"].(string)
+
+	// Start a slow replay on Replica A.
+	started := requestJSON(t, srvA.Client(), http.MethodPost, srvA.URL+"/api/v1/raw-messages/replay", adminT1, map[string]any{
+		"start":         1,
+		"end":           10_000,
+		"mode":          "DRY_RUN",
+		"ratePerSecond": 5,
+	}, http.StatusAccepted)
+	replayID := started["id"].(string)
+
+	// Same tenant submitting on Replica B must be rejected with 409.
+	requestJSON(t, srvB.Client(), http.MethodPost, srvB.URL+"/api/v1/raw-messages/replay", adminT1, map[string]any{
+		"start":         1,
+		"end":           10_000,
+		"mode":          "DRY_RUN",
+		"ratePerSecond": 5,
+	}, http.StatusConflict)
+
+	// Cross-tenant cancel on Replica B must return 404.
+	requestJSON(t, srvB.Client(), http.MethodPost, srvB.URL+"/api/v1/replays/"+replayID+"/cancel", adminT2, nil, http.StatusNotFound)
+
+	// Limited-scope user is blocked at the router (403) and the handlers themselves
+	// return 404 when devicescope.Limited(ctx) is true, without stopping the replay.
+	requestJSON(t, srvB.Client(), http.MethodGet, srvB.URL+"/api/v1/replays/"+replayID, limitedToken, nil, http.StatusForbidden)
+	requestJSON(t, srvB.Client(), http.MethodPost, srvB.URL+"/api/v1/replays/"+replayID+"/cancel", limitedToken, nil, http.StatusForbidden)
+
+	limitedCtx := context.WithValue(ctx, claimsKey, auth.Claims{TenantID: "t1", Username: "limited-op", Role: "operator"})
+	limitedCtx = devicescope.With(limitedCtx, devicescope.Scope{Tenant: "t1", All: false, IDs: map[string]bool{"d1": true}})
+	limitedCancelReq := httptest.NewRequest(http.MethodPost, "/api/v1/replays/"+replayID+"/cancel", nil).WithContext(limitedCtx)
+	limitedCancelReq.SetPathValue("id", replayID)
+	limitedCancelRec := httptest.NewRecorder()
+	apiB.cancelReplay(limitedCancelRec, limitedCancelReq)
+	if limitedCancelRec.Code != http.StatusNotFound {
+		t.Fatalf("devicescope.Limited cancelReplay returned %d, want 404: %s", limitedCancelRec.Code, limitedCancelRec.Body.String())
+	}
+	limitedGetReq := httptest.NewRequest(http.MethodGet, "/api/v1/replays/"+replayID, nil).WithContext(limitedCtx)
+	limitedGetReq.SetPathValue("id", replayID)
+	limitedGetRec := httptest.NewRecorder()
+	apiB.getReplay(limitedGetRec, limitedGetReq)
+	if limitedGetRec.Code != http.StatusNotFound {
+		t.Fatalf("devicescope.Limited getReplay returned %d, want 404: %s", limitedGetRec.Code, limitedGetRec.Body.String())
+	}
+
+	// Wait until Replica A marks it RUNNING and processes at least one message.
+	waitDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(waitDeadline) {
+		state := requestJSON(t, srvB.Client(), http.MethodGet, srvB.URL+"/api/v1/replays/"+replayID, adminT1, nil, http.StatusOK)
+		if state["status"] == "RUNNING" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// Cancel on Replica B returns 202.
+	cancelResp := requestJSON(t, srvB.Client(), http.MethodPost, srvB.URL+"/api/v1/replays/"+replayID+"/cancel", adminT1, nil, http.StatusAccepted)
+	if cancelling, _ := cancelResp["cancelling"].(bool); !cancelling {
+		t.Fatalf("unexpected cancel response: %#v", cancelResp)
+	}
+
+	// Replica A observes cancellation and persists CANCELLED with final counts.
+	deadline := time.Now().Add(5 * time.Second)
+	var finalState map[string]any
+	for {
+		finalState = requestJSON(t, srvB.Client(), http.MethodGet, srvB.URL+"/api/v1/replays/"+replayID, adminT1, nil, http.StatusOK)
+		if finalState["status"] == "CANCELLED" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("cross-replica HTTP cancel did not complete: %#v", finalState)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if completedAt, _ := finalState["completedAt"].(float64); completedAt <= 0 {
+		t.Fatalf("cancelled replay missing completedAt: %#v", finalState)
+	}
+	if _, ok := finalState["processed"].(float64); !ok {
+		t.Fatalf("cancelled replay missing processed count: %#v", finalState)
+	}
+
+	// Cancelling the already-cancelled replay returns 409 Conflict.
+	requestJSON(t, srvB.Client(), http.MethodPost, srvB.URL+"/api/v1/replays/"+replayID+"/cancel", adminT1, nil, http.StatusConflict)
 }
 
 func TestBackupEndpointSurfacesUpstreamFailureDetail(t *testing.T) {

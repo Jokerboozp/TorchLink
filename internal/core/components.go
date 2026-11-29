@@ -42,7 +42,11 @@ func (e *Engine) StartWith(ctx context.Context, c Components) error {
 		subs = append(subs, sub{model.TopicRaw, GroupParser, e.handleRaw})
 	}
 	if c.Processor {
-		subs = append(subs, sub{model.TopicDeviceBusiness, GroupProcessor, e.handleStandard}, sub{model.TopicDeviceState, "state", e.handleState})
+		subs = append(subs,
+			sub{model.TopicDeviceBusiness, GroupProcessor, e.handleStandard},
+			sub{model.TopicDeviceBusiness, GroupExternalDispatch, e.handleExternalDispatch},
+			sub{model.TopicDeviceState, GroupState, e.handleState},
+		)
 	}
 	// Alarm events remain available for notifications, but must never start
 	// analysis. Only the explicit operator API starts an analysis job.
@@ -51,8 +55,8 @@ func (e *Engine) StartWith(ctx context.Context, c Components) error {
 			return err
 		}
 	}
-	if c.Processor {
-		// Outbox rows are drained with SKIP LOCKED, so every processor may relay.
+	if c.Processor || c.Jobs {
+		// Outbox rows are drained with SKIP LOCKED, so every processor or jobs replica may relay.
 		go e.relayOutbox(ctx)
 	}
 	if c.Jobs {
@@ -72,6 +76,8 @@ func (e *Engine) StartWith(ctx context.Context, c Components) error {
 
 // Consumer group names (Kafka groups are prefixed with "iot-platform-").
 const (
-	GroupParser    = "parser"
-	GroupProcessor = "processor"
+	GroupParser           = model.GroupParser
+	GroupProcessor        = model.GroupProcessor
+	GroupExternalDispatch = model.GroupExternalDispatch
+	GroupState            = model.GroupState
 )

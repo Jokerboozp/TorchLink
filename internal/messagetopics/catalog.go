@@ -58,8 +58,8 @@ func buildCatalog() []Topic {
 	} {
 		add("kafka."+v.id, v.name, "kafka", "internal", v.topic, false, "平台内部处理契约，不允许修改或停用。")
 	}
-	for _, group := range model.ConsumerGroups {
-		add("kafka.dlq-"+group, "失败消息保留（"+group+"）", "kafka", "internal", model.DLQTopic(group), false, "失败消息恢复使用的内部主题，不允许修改或停用。")
+	for _, spec := range model.ConsumerGroupSpecs {
+		add("kafka.dlq-"+spec.Group, "失败消息保留（"+spec.Group+"）", "kafka", "internal", spec.DLQTopic(), false, "失败消息恢复使用的内部主题，不允许修改或停用。")
 	}
 	add("mqtt.parsed", "成功解析的设备数据", "mqtt", "outbound", "/iot/parsed/{tenantId}/{productId}/{deviceId}/{messageType}", true, "仅成功解析的数据会发布。", "tenantId", "productId", "deviceId", "messageType")
 	for _, event := range []struct{ id, name string }{{"raised", "告警触发"}, {"recovered", "告警恢复"}, {"confirmed", "告警确认"}, {"ai-analysis", "告警研判结果"}} {

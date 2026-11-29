@@ -53,13 +53,13 @@ func (e *Engine) applyComponentAlarms(ctx context.Context, msg model.StandardMes
 			if saved.ID != "" {
 				ids = append(ids, saved.ID)
 			}
-			if event != "" {
-				topic := model.TopicAlarmRaised
-				if event == "recovered" {
-					topic = model.TopicAlarmRecovered
-				}
+			if event == "recovered" {
+				// TopicAlarmRecovered is committed atomically in the outbox by
+				// ApplyComponentAlarm and drained by defer e.flushOutbox(ctx).
+				e.publishRealtime(ctx, model.TopicAlarmRecovered, saved.MQTTTopic("recovered"), mustJSON(saved))
+			} else if event != "" {
 				payload := mustJSON(saved)
-				if err = e.Bus.Publish(ctx, topic, saved.ID, payload); err != nil {
+				if err = e.Bus.Publish(ctx, model.TopicAlarmRaised, saved.ID, payload); err != nil {
 					return nil, err
 				}
 				if e.Realtime != nil {

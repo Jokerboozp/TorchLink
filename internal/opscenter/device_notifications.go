@@ -56,7 +56,7 @@ func (s *Service) StartDeviceNotifications(ctx context.Context, bus ports.EventB
 	if err := n.coalescePending(); err != nil {
 		return err
 	}
-	if err := bus.Subscribe(ctx, model.TopicAlarmReported, "device-alarm-notifications", n.enqueue); err != nil {
+	if err := bus.Subscribe(ctx, model.TopicAlarmReported, model.GroupDeviceAlarmNotifications, n.enqueue); err != nil {
 		return err
 	}
 	go n.run(ctx)

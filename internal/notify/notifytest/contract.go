@@ -67,6 +67,15 @@ func StoreContract(t *testing.T, store notify.Store) {
 	if err = store.FinishTask(ctx, claimed[0]); err != nil {
 		t.Fatal(err)
 	}
+	recovery := []notify.Task{
+		{TenantID: "t", AlarmID: "a-rec", PolicyID: "p1", Stage: 0, Kind: notify.KindRecovery, ChannelID: "c1", Status: notify.StatusPending, NextAt: 2000, CreatedAt: 2000},
+	}
+	if n, err := store.EnqueueTasks(ctx, recovery); err != nil || n != 1 {
+		t.Fatalf("enqueue recovery %d %v", n, err)
+	}
+	if n, err := store.EnqueueTasks(ctx, recovery); err != nil || n != 0 {
+		t.Fatalf("duplicate recovery queued again: %d %v", n, err)
+	}
 	timeline, err := store.ListAlarmTasks(ctx, "t", "a")
 	if err != nil || len(timeline) != 2 || timeline[0].Status != notify.StatusSent || timeline[0].Recipients[0] != "值班员" {
 		t.Fatalf("timeline %+v %v", timeline, err)

@@ -450,6 +450,13 @@ func (r *Repository) UpdateAlarmIf(ctx context.Context, v model.Alarm) (bool, er
 	return r.Repository.UpdateAlarmIf(ctx, v)
 }
 
+func (r *Repository) UpdateAlarmIfWithOutbox(ctx context.Context, v model.Alarm, events ...model.OutboxEvent) (bool, error) {
+	if !Allowed(ctx, v.TenantID, v.DeviceID) {
+		return false, ErrDenied
+	}
+	return r.Repository.UpdateAlarmIfWithOutbox(ctx, v, events...)
+}
+
 func (r *Repository) UpsertExternalAlarm(ctx context.Context, v model.Alarm) (model.Alarm, bool, bool, error) {
 	if !Allowed(ctx, v.TenantID, v.DeviceID) {
 		return v, false, false, ErrDenied

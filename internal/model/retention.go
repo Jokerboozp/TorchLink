@@ -63,14 +63,3 @@ type DeadLetter struct {
 	PayloadEncoding string    `json:"payloadEncoding,omitempty"`
 	Truncated       bool      `json:"truncated,omitempty"`
 }
-
-// DeadLetterGroups are the consumer groups whose dead letters can be viewed
-// and replayed, with the only topic each may be replayed to.
-var DeadLetterGroups = map[string]string{
-	"parser":                       TopicRaw,
-	"processor":                    TopicDeviceBusiness,
-	"state":                        TopicDeviceState,
-	"device-alarm-notifications":   TopicAlarmReported,
-	"alarm-notifications":          TopicAlarmReported,
-	"alarm-recovery-notifications": TopicAlarmRecovered,
-}

@@ -14,6 +14,13 @@ func (e *Engine) publishEvent(ctx context.Context, topic, key, realtimeTopic str
 	if err := e.Bus.Publish(ctx, topic, key, payload); err != nil {
 		e.deliveryFailed("bus", topic, err)
 	}
+	e.publishRealtime(ctx, topic, realtimeTopic, payload)
+}
+
+func (e *Engine) publishRealtime(ctx context.Context, topic, realtimeTopic string, payload []byte) {
+	if e.Realtime == nil {
+		return
+	}
 	if err := e.Realtime.Publish(ctx, realtimeTopic, payload, 1, false); err != nil {
 		e.deliveryFailed("realtime", topic, err)
 	}

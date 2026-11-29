@@ -35,12 +35,22 @@ type RawCursor struct {
 type AlarmFilter struct {
 	Summary                                   bool // omit telemetry details/camera payloads for notifications and AI summaries
 	TenantID, DeviceID, Status, Level, Source string
-	Start, End                                int64
-	Limit, Offset                             int
+	// RuleID, when set, restricts results to one exact rule ID.
+	RuleID string
+	// RuleIDPrefix, when set, restricts results to rule IDs starting with this prefix.
+	RuleIDPrefix string
+	// ExcludeComponent, when true, restricts results to alarms without a component ID.
+	ExcludeComponent bool
+	// ExcludeExternal, when true, excludes external-event alarms (RuleID containing ":external:").
+	ExcludeExternal bool
+	Start, End      int64
+	Limit, Offset   int
 	// DeviceIDs, when non-nil, restricts results to these devices.
 	DeviceIDs []string
 	// AlarmType, when set, restricts results to one alarm type.
 	AlarmType string
+	// AlarmTypes, when non-empty, restricts results to these alarm types.
+	AlarmTypes []string
 }
 
 // ObjectCleanupStore queues object storage files whose records are gone,

@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -57,6 +58,11 @@ func TestReplayRejectsExcessiveRateBeforeSaving(t *testing.T) {
 type replaySaveProbe struct {
 	ports.Repository
 	saved bool
+}
+
+func (p *replaySaveProbe) ReserveReplay(context.Context, model.ReplayRequest, int, int, int64, int64) error {
+	p.saved = true
+	return fmt.Errorf("persistence probe")
 }
 
 func (p *replaySaveProbe) SaveReplay(context.Context, model.ReplayRequest) error {
@@ -239,7 +245,7 @@ func TestReplaySelectedProtocolVersion(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err = e.Bus.Subscribe(ctx, model.TopicPropertyReport, "audit", func(c context.Context, b []byte) error {
+	if err = e.Bus.Subscribe(ctx, model.TopicDeviceBusiness, "audit", func(c context.Context, b []byte) error {
 		if err := json.Unmarshal(b, &parsed); err != nil {
 			return err
 		}
@@ -350,10 +356,10 @@ func TestReplaysAreBoundedAndCancellable(t *testing.T) {
 	if _, err = e.StartReplay(ctx, req); !errors.Is(err, ErrReplayBusy) {
 		t.Fatalf("a second replay of the same tenant must wait, got %v", err)
 	}
-	if err = e.CancelReplay("other-tenant", first.ID); !errors.Is(err, ErrReplayNotRunning) {
-		t.Fatalf("another tenant cancelled the replay: %v", err)
+	if err = e.CancelReplay(ctx, "other-tenant", first.ID); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("another tenant must not see or cancel the replay: %v", err)
 	}
-	if err = e.CancelReplay("t1", first.ID); err != nil {
+	if err = e.CancelReplay(ctx, "t1", first.ID); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -367,7 +373,204 @@ func TestReplaysAreBoundedAndCancellable(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	if err = e.CancelReplay(ctx, "t1", first.ID); !errors.Is(err, ErrReplayNotRunning) {
+		t.Fatalf("cancelling already-finished replay must return ErrReplayNotRunning, got %v", err)
+	}
 	if _, err = e.StartReplay(ctx, req); err != nil {
 		t.Fatalf("a finished replay must free its slot: %v", err)
+	}
+}
+
+type syncTestClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *syncTestClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *syncTestClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+
+type blockingRawStore struct {
+	ports.RawMessageStore
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingRawStore) GetRaw(ctx context.Context, idx model.RawArchiveIndex) (model.RawMessage, error) {
+	b.once.Do(func() { close(b.entered) })
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+		return model.RawMessage{}, ctx.Err()
+	}
+	return b.RawMessageStore.GetRaw(ctx, idx)
+}
+
+func TestReplayMultiReplicaCancelQuotaAndStaleRecovery(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	archive, err := local.NewArchive(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := &syncTestClock{now: time.Unix(1_700_000_000, 0)}
+	newReplica := func() *Engine {
+		e := New(repo, archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		e.Clock = clock
+		return e
+	}
+	replicaA := newReplica()
+	replicaB := newReplica()
+
+	// Seed archived raw messages for t1 and other tenants so replays stay active long enough to observe.
+	for _, tenant := range []string{"t1", "t2", "t3", "t4", "t5"} {
+		for i := range 20 {
+			raw := model.RawMessage{
+				MessageID:     fmt.Sprintf("%s-raw-%d", tenant, i),
+				TenantID:      tenant,
+				ProductID:     "p1",
+				DeviceID:      "d1",
+				Protocol:      "json",
+				PayloadFormat: "json",
+				ReceivedAt:    int64(1000 + i),
+				Payload:       json.RawMessage(`{"properties":{"temperature":42}}`),
+			}
+			idx, putErr := archive.PutRaw(ctx, raw)
+			if putErr != nil {
+				t.Fatal(putErr)
+			}
+			if _, saveErr := repo.SaveRawIndex(ctx, idx); saveErr != nil {
+				t.Fatal(saveErr)
+			}
+		}
+	}
+
+	// 1) Instance A starts a replay; Instance B cancels it via CancelReplay.
+	reqT1 := model.ReplayRequest{TenantID: "t1", Start: 1, End: 10_000, Mode: "DRY_RUN", RatePerSecond: 10}
+	started, err := replicaA.StartReplay(ctx, reqT1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Same tenant submitting to Instance B must hit ErrReplayBusy across replicas.
+	if _, err := replicaB.StartReplay(ctx, reqT1); !errors.Is(err, ErrReplayBusy) {
+		t.Fatalf("replica B bypassed per-tenant replay limit: %v", err)
+	}
+	// Wait for at least one message to be processed before cancelling from B.
+	waitDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(waitDeadline) {
+		cur, getErr := repo.GetReplay(ctx, started.ID)
+		if getErr == nil && cur.Status == "RUNNING" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := replicaB.CancelReplay(ctx, "t1", started.ID); err != nil {
+		t.Fatalf("replica B failed to cancel replica A replay: %v", err)
+	}
+	cancelDeadline := time.Now().Add(5 * time.Second)
+	var cancelled model.ReplayRequest
+	for {
+		cancelled, err = repo.GetReplay(ctx, started.ID)
+		if err == nil && cancelled.Status == "CANCELLED" && cancelled.CompletedAt > 0 {
+			break
+		}
+		if time.Now().After(cancelDeadline) {
+			t.Fatalf("replica A did not stop after replica B cancel: %+v err=%v", cancelled, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !cancelled.CancelRequested || cancelled.CancelRequestedAt == 0 {
+		t.Fatalf("cancelled replay missing cancel metadata: %+v", cancelled)
+	}
+
+	// 2) Global concurrency limit (maxReplaysTotal = 4) enforced across replicas A and B.
+	var activeIDs []struct {
+		tenant string
+		id     string
+	}
+	for i, tenant := range []string{"t1", "t2", "t3", "t4"} {
+		target := replicaA
+		if i%2 == 1 {
+			target = replicaB
+		}
+		task, startErr := target.StartReplay(ctx, model.ReplayRequest{TenantID: tenant, Start: 1, End: 10_000, Mode: "DRY_RUN", RatePerSecond: 1})
+		if startErr != nil {
+			t.Fatalf("tenant %s should acquire global slot %d: %v", tenant, i+1, startErr)
+		}
+		activeIDs = append(activeIDs, struct{ tenant, id string }{tenant, task.ID})
+	}
+	if _, err := replicaB.StartReplay(ctx, model.ReplayRequest{TenantID: "t5", Start: 1, End: 10_000, Mode: "DRY_RUN", RatePerSecond: 1}); !errors.Is(err, ErrReplayBusy) {
+		t.Fatalf("5th concurrent tenant across replicas must fail with ErrReplayBusy, got %v", err)
+	}
+	for _, item := range activeIDs {
+		if err := replicaA.CancelReplay(ctx, item.tenant, item.id); err != nil {
+			t.Fatalf("cancel %s/%s: %v", item.tenant, item.id, err)
+		}
+	}
+	cleanupDeadline := time.Now().Add(5 * time.Second)
+	for _, item := range activeIDs {
+		for {
+			cur, getErr := repo.GetReplay(ctx, item.id)
+			if getErr == nil && cur.Status == "CANCELLED" {
+				break
+			}
+			if time.Now().After(cleanupDeadline) {
+				t.Fatalf("replay %s did not finish cancelling: %+v err=%v", item.id, cur, getErr)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+
+	// 3) Owner stops heartbeating (simulated by blocking A inside GetRaw and advancing clock past replayStale):
+	// quota slot is released automatically on B's next StartReplay and stale task is marked INTERRUPTED.
+	stalledStore := &blockingRawStore{
+		RawMessageStore: archive,
+		entered:         make(chan struct{}),
+		release:         make(chan struct{}),
+	}
+	replicaA.RawStore = stalledStore
+	stalled, err := replicaA.StartReplay(ctx, model.ReplayRequest{TenantID: "t1", Start: 1, End: 10_000, Mode: "DRY_RUN", RatePerSecond: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-stalledStore.entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("replica A never entered GetRaw")
+	}
+	// Advance clock past replayStale while replica A is stalled without heartbeating.
+	clock.Advance(replayStale + 5*time.Second)
+	replacement, err := replicaB.StartReplay(ctx, model.ReplayRequest{TenantID: "t1", Start: 1, End: 10_000, Mode: "DRY_RUN", RatePerSecond: 1000})
+	if err != nil {
+		t.Fatalf("replica B should reclaim stale quota slot after owner stopped heartbeating: %v", err)
+	}
+	expired, err := repo.GetReplay(ctx, stalled.ID)
+	if err != nil || expired.Status != "INTERRUPTED" || expired.CompletedAt == 0 {
+		t.Fatalf("stalled replay should be marked INTERRUPTED: %+v err=%v", expired, err)
+	}
+	// Unblock the zombie replica A; it must observe fencing and not overwrite INTERRUPTED.
+	close(stalledStore.release)
+	finishDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(finishDeadline) {
+		cur, getErr := repo.GetReplay(ctx, replacement.ID)
+		if getErr == nil && cur.Status == "COMPLETED" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if cur, err := repo.GetReplay(ctx, replacement.ID); err != nil || cur.Status != "COMPLETED" || cur.Processed != 20 {
+		t.Fatalf("replacement replay did not complete: %+v err=%v", cur, err)
+	}
+	if stillExpired, err := repo.GetReplay(ctx, stalled.ID); err != nil || stillExpired.Status != "INTERRUPTED" {
+		t.Fatalf("zombie replica overwrote INTERRUPTED status: %+v err=%v", stillExpired, err)
 	}
 }

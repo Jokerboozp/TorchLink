@@ -9,7 +9,15 @@ import { isAbort, latest, opsErrorText, opsGet, opsSend } from '../../ops/opsApi
 import { formatTime } from '../../format'
 import { confirmed } from '../../deleteAction'
 
-const groupNames = { parser: '解析', processor: '业务处理', state: '设备状态', 'device-alarm-notifications': '告警邮件通知' }
+const groupNames = {
+  parser: '解析',
+  processor: '业务处理',
+  'external-dispatch': '对外分发',
+  state: '设备状态',
+  'device-alarm-notifications': '告警邮件通知',
+  'alarm-notifications': '消防告警通知',
+  'alarm-recovery-notifications': '告警恢复通知'
+}
 const groups = ref([])
 const loading = ref(false)
 const error = ref('')

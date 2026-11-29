@@ -17,6 +17,11 @@ var (
 	ErrForbidden = errors.New("operation not allowed")
 	// ErrUnavailable marks a temporarily unavailable dependency (503).
 	ErrUnavailable = errors.New("temporarily unavailable")
+	// ErrReplayBusy rejects a replay when the tenant or platform already runs
+	// the maximum number of active replays.
+	ErrReplayBusy = Conflict("已有回放任务在运行，请等待其完成或先取消")
+	// ErrReplayNotRunning rejects cancelling a replay that is not active.
+	ErrReplayNotRunning = Conflict("回放任务未在运行或已结束")
 )
 
 // Error is a domain error with a message for the caller and a category.

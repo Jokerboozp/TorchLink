@@ -62,33 +62,93 @@ func (e *Engine) raiseRuleAlarm(ctx context.Context, rule model.AlarmRule, msg m
 	return saved, created, nil
 }
 
-func (e *Engine) recoverRuleAlarm(ctx context.Context, rule model.AlarmRule, msg model.StandardMessage) error {
-	// Acknowledged alarms are still open: a recovery report must close them
-	// the same way as direct and component alarms, or the device stays ALARM.
-	for _, status := range []string{"ACTIVE", "ACKED"} {
-		alarms, err := e.Repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: msg.TenantID, DeviceID: msg.DeviceID, Status: status, Limit: 100})
+const alarmRecoveryBatchSize = 200
+
+func (e *Engine) recoverAlarm(ctx context.Context, tenant, alarmID string) (model.Alarm, bool, error) {
+	a, written, err := e.mutateAlarmWithOutbox(ctx, tenant, alarmID, func(a *model.Alarm) (bool, []model.OutboxEvent, error) {
+		if a.Status != "ACTIVE" && a.Status != "ACKED" {
+			return false, nil, nil
+		}
+		a.Status = "RECOVERED"
+		a.RecoveredAt = e.Clock.Now().UnixMilli()
+		return true, []model.OutboxEvent{model.AlarmRecoveredEvent(*a)}, nil
+	})
+	if err != nil || !written {
+		return a, false, err
+	}
+	e.publishRealtime(ctx, model.TopicAlarmRecovered, a.MQTTTopic("recovered"), mustJSON(a))
+	return a, true, nil
+}
+
+func (e *Engine) recoverMatchingAlarms(ctx context.Context, filter ports.AlarmFilter, match func(model.Alarm) bool, onRecovered func(model.Alarm)) error {
+	if filter.Limit <= 0 {
+		filter.Limit = alarmRecoveryBatchSize
+	}
+	offset := 0
+	for {
+		page := filter
+		page.Offset = offset
+		alarms, err := e.Repo.ListAlarms(ctx, page)
 		if err != nil {
 			return err
 		}
+		if len(alarms) == 0 {
+			return nil
+		}
+		removed := false
 		for _, listed := range alarms {
-			if listed.RuleID != rule.ID {
+			if match != nil && !match(listed) {
 				continue
 			}
-			a, written, err := e.mutateAlarm(ctx, listed.TenantID, listed.ID, func(a *model.Alarm) (bool, error) {
-				if a.Status != "ACTIVE" && a.Status != "ACKED" {
-					return false, nil
-				}
-				a.Status = "RECOVERED"
-				a.RecoveredAt = e.Clock.Now().UnixMilli()
-				return true, nil
-			})
+			alarm, written, err := e.recoverAlarm(ctx, listed.TenantID, listed.ID)
 			if err != nil {
 				return err
 			}
-			if written {
-				payload, _ := json.Marshal(a)
-				e.publishEvent(ctx, model.TopicAlarmRecovered, a.ID, a.MQTTTopic("recovered"), payload)
+			// Once recoverAlarm succeeds, the alarm is no longer ACTIVE/ACKED
+			// (either we recovered it or a concurrent writer already closed/recovered it).
+			removed = true
+			if written && onRecovered != nil {
+				onRecovered(alarm)
 			}
+		}
+		if !removed {
+			if len(alarms) < filter.Limit {
+				return nil
+			}
+			offset += len(alarms)
+			continue
+		}
+		if offset == 0 && len(alarms) < filter.Limit {
+			return nil
+		}
+		offset = 0
+	}
+}
+
+func (e *Engine) recoverRuleAlarm(ctx context.Context, rule model.AlarmRule, msg model.StandardMessage) error {
+	recovered := false
+	defer func() {
+		if recovered {
+			e.flushOutbox(ctx)
+		}
+	}()
+	// Acknowledged alarms are still open: a recovery report must close them
+	// the same way as direct and component alarms, or the device stays ALARM.
+	for _, status := range []string{"ACTIVE", "ACKED"} {
+		err := e.recoverMatchingAlarms(ctx, ports.AlarmFilter{
+			TenantID: msg.TenantID,
+			DeviceID: msg.DeviceID,
+			Status:   status,
+			RuleID:   rule.ID,
+			Summary:  true,
+			Limit:    alarmRecoveryBatchSize,
+		}, func(listed model.Alarm) bool {
+			return listed.RuleID == rule.ID
+		}, func(model.Alarm) {
+			recovered = true
+		})
+		if err != nil {
+			return err
 		}
 	}
 	return nil
@@ -137,47 +197,26 @@ func (e *Engine) DisableRule(ctx context.Context, tenant, ruleID string) error {
 func (e *Engine) closeRuleAlarms(ctx context.Context, tenant, ruleID string) error {
 	const batchSize = 1000
 	affectedDevices := make(map[string]struct{})
+	defer func() {
+		if len(affectedDevices) > 0 {
+			e.flushOutbox(ctx)
+		}
+	}()
+	externalPrefix := ruleID + ":external:"
 	for _, status := range []string{"ACTIVE", "ACKED"} {
-		offset := 0
-		for {
-			alarms, err := e.Repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: tenant, Status: status, Limit: batchSize, Offset: offset})
+		filters := []ports.AlarmFilter{
+			{TenantID: tenant, Status: status, RuleID: ruleID, Summary: true, Limit: batchSize},
+			{TenantID: tenant, Status: status, RuleIDPrefix: externalPrefix, Summary: true, Limit: batchSize},
+		}
+		for _, filter := range filters {
+			err := e.recoverMatchingAlarms(ctx, filter, func(listed model.Alarm) bool {
+				return listed.RuleID == ruleID || strings.HasPrefix(listed.RuleID, externalPrefix)
+			}, func(alarm model.Alarm) {
+				affectedDevices[alarm.DeviceID] = struct{}{}
+			})
 			if err != nil {
 				return err
 			}
-			if len(alarms) == 0 {
-				break
-			}
-			changed := false
-			for _, listed := range alarms {
-				if listed.RuleID != ruleID && !strings.HasPrefix(listed.RuleID, ruleID+":external:") {
-					continue
-				}
-				alarm, written, err := e.mutateAlarm(ctx, listed.TenantID, listed.ID, func(a *model.Alarm) (bool, error) {
-					if a.Status != "ACTIVE" && a.Status != "ACKED" {
-						return false, nil
-					}
-					a.Status = "RECOVERED"
-					a.RecoveredAt = e.Clock.Now().UnixMilli()
-					return true, nil
-				})
-				if err != nil {
-					return err
-				}
-				if !written {
-					continue
-				}
-				affectedDevices[alarm.DeviceID] = struct{}{}
-				payload := mustJSON(alarm)
-				e.publishEvent(ctx, model.TopicAlarmRecovered, alarm.ID, alarm.MQTTTopic("recovered"), payload)
-				changed = true
-			}
-			if changed {
-				// Updating rows removes them from the status-filtered result set;
-				// restart at zero so offset pagination cannot skip the next row.
-				offset = 0
-				continue
-			}
-			offset += len(alarms)
 		}
 	}
 	for deviceID := range affectedDevices {

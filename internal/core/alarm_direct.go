@@ -230,31 +230,50 @@ func directAlarmCleared(msg model.StandardMessage) bool {
 	return found
 }
 
+var directRecoverableAlarmTypes = []string{"FIRE", "SMOKE_DETECTED", "DEVICE_FAULT", "DEVICE_OFFLINE", "MANUAL_ALARM"}
+
+func clearedDirectAlarmTypes(msg model.StandardMessage) []string {
+	var types []string
+	for _, kind := range directRecoverableAlarmTypes {
+		if directAlarmTypeCleared(msg, kind) {
+			types = append(types, kind)
+		}
+	}
+	return types
+}
+
 func (e *Engine) recoverDirectAlarms(ctx context.Context, msg model.StandardMessage) error {
+	clearedTypes := clearedDirectAlarmTypes(msg)
+	if len(clearedTypes) == 0 {
+		return nil
+	}
+	recovered := false
+	defer func() {
+		if recovered {
+			e.flushOutbox(ctx)
+		}
+	}()
 	for _, status := range []string{"ACTIVE", "ACKED"} {
-		alarms, err := e.Repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: msg.TenantID, DeviceID: msg.DeviceID, Status: status, Limit: 100})
+		err := e.recoverMatchingAlarms(ctx, ports.AlarmFilter{
+			TenantID:         msg.TenantID,
+			DeviceID:         msg.DeviceID,
+			Status:           status,
+			RuleIDPrefix:     directAlarmRulePrefix,
+			ExcludeComponent: true,
+			ExcludeExternal:  true,
+			AlarmTypes:       clearedTypes,
+			Summary:          true,
+			Limit:            alarmRecoveryBatchSize,
+		}, func(listed model.Alarm) bool {
+			return listed.ComponentID == "" &&
+				!strings.Contains(listed.RuleID, ":external:") &&
+				strings.HasPrefix(listed.RuleID, directAlarmRulePrefix) &&
+				directAlarmTypeCleared(msg, listed.AlarmType)
+		}, func(model.Alarm) {
+			recovered = true
+		})
 		if err != nil {
 			return err
-		}
-		for _, listed := range alarms {
-			if listed.ComponentID != "" || strings.Contains(listed.RuleID, ":external:") || !strings.HasPrefix(listed.RuleID, directAlarmRulePrefix) || !directAlarmTypeCleared(msg, listed.AlarmType) {
-				continue
-			}
-			alarm, written, err := e.mutateAlarm(ctx, listed.TenantID, listed.ID, func(a *model.Alarm) (bool, error) {
-				if a.Status != "ACTIVE" && a.Status != "ACKED" {
-					return false, nil
-				}
-				a.Status = "RECOVERED"
-				a.RecoveredAt = e.Clock.Now().UnixMilli()
-				return true, nil
-			})
-			if err != nil {
-				return err
-			}
-			if written {
-				payload := mustJSON(alarm)
-				e.publishEvent(ctx, model.TopicAlarmRecovered, alarm.ID, alarm.MQTTTopic("recovered"), payload)
-			}
 		}
 	}
 	return nil

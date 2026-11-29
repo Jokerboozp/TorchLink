@@ -414,28 +414,51 @@ func (e *Engine) handleRaw(ctx context.Context, b []byte) error {
 		e.Metrics.Inc("parse_success_total")
 	}
 	out, _ := json.Marshal(msg)
-	// The business stream is published first: a redelivered raw message
-	// republishes it, and the processor's claim makes that idempotent.
+	// Publish only to the internal device-ordered business stream. Business
+	// processing and external Kafka/MQTT dispatch consume this stream in
+	// separate consumer groups so outbound failures never retry parsing.
 	key := model.DeviceKey(msg.TenantID, msg.DeviceID)
 	if err := e.Bus.Publish(ctx, model.TopicDeviceBusiness, key, out); err != nil {
 		return fmt.Errorf("publish parsed message to device business stream: %w", err)
 	}
-	if e.PublishExternalTopics {
-		topic := model.TopicParsed
-		switch msg.MessageType {
-		case model.EventReport, model.AlarmReport:
-			topic = model.TopicEventReport
-		case model.PropertyReport:
-			topic = model.TopicPropertyReport
-		}
-		if err := e.Bus.Publish(ctx, topic, key, out); err != nil {
+	return nil
+}
+
+func externalKafkaTopic(messageType model.MessageType) string {
+	switch messageType {
+	case model.EventReport, model.AlarmReport:
+		return model.TopicEventReport
+	case model.PropertyReport:
+		return model.TopicPropertyReport
+	default:
+		return model.TopicParsed
+	}
+}
+
+// handleExternalDispatch fans out parsed standard messages from the internal
+// business stream to external Kafka and MQTT topics in its own consumer group.
+// Outbound failures retry here without blocking or re-running parsing or
+// business processing, and MessageTopics evaluates current authorization at
+// send time.
+func (e *Engine) handleExternalDispatch(ctx context.Context, b []byte) error {
+	var msg model.StandardMessage
+	if err := json.Unmarshal(b, &msg); err != nil {
+		return model.Permanent(err)
+	}
+	if msg.TenantID == "" || msg.DeviceID == "" {
+		return model.Permanent(errors.New("external dispatch message missing tenantId or deviceId"))
+	}
+	key := model.DeviceKey(msg.TenantID, msg.DeviceID)
+	if e.PublishExternalTopics && e.Bus != nil {
+		topic := externalKafkaTopic(msg.MessageType)
+		if err := e.Bus.Publish(ctx, topic, key, b); err != nil {
 			return fmt.Errorf("publish parsed message to kafka topic %s: %w", topic, err)
 		}
 	}
 	if e.Realtime == nil {
 		return nil
 	}
-	if err := e.Realtime.Publish(ctx, msg.MQTTTopic(), out, 1, false); err != nil {
+	if err := e.Realtime.Publish(ctx, msg.MQTTTopic(), b, 1, false); err != nil {
 		if e.Metrics != nil {
 			e.Metrics.Inc("parsed_mqtt_publish_failed_total")
 		}

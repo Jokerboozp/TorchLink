@@ -28,6 +28,8 @@ func (r *Repository) ApplyComponentAlarm(_ context.Context, candidate model.Alar
 		r.alarms[key(alarm.TenantID, alarm.ID)] = cloneAlarm(alarm)
 		if state.Active {
 			r.addOutbox(model.AlarmReportEvent(alarm, candidate))
+		} else if event == "recovered" {
+			r.addOutbox(model.AlarmRecoveredEvent(alarm))
 		}
 	}
 	r.componentAlarms[k] = state

@@ -247,27 +247,295 @@ test('product pagination does not discard an in-flight protocol catalog', async 
   await first
   assert.ok(c.protocols.value.some(item => item.id === 'late-protocol'))
 })
-test('child device can choose a gateway outside current registry page', async () => {
-  const rows = Array.from({ length: 101 }, (_, i) => ({ device: { id: `device-${i + 1}`, deviceRole: 'GATEWAY' } }))
-  const paths = []
+test('child device searches gateways remotely beyond the 5,000-item catalog cap and preserves selected gateway name', async () => {
+  const totalGateways = 5001
+  const gatewayCatalog = Array.from({ length: totalGateways }, (_, i) => ({
+    device: { id: `gw-${i + 1}`, name: `主设备 ${i + 1}`, deviceRole: 'GATEWAY' }
+  }))
+  // 复现 apiAll / loadAllPages 的 5,000 条上限，证明超过 5,000 台主设备时整表拉取会漏掉第 5,001 台。
+  const capped = await loadAllPages(async path => {
+    const query = new URL(path, 'http://audit.invalid').searchParams
+    const size = Number(query.get('pageSize') || 100)
+    const start = (Number(query.get('page') || 1) - 1) * size
+    return { items: gatewayCatalog.slice(start, start + size), total: gatewayCatalog.length }
+  }, '/api/v1/device-registry?role=GATEWAY')
+  assert.equal(capped.items.length, 5000)
+  assert.equal(capped.truncated, true)
+  assert.equal(
+    capped.items.some(item => item.device.id === 'gw-5001'),
+    false
+  )
+
+  const requests = []
+  let savedPayload = null
+  const c = component(
+    'DevicesView.vue',
+    async (path, options) => {
+      requests.push({ path, method: options?.method || 'GET' })
+      if (options?.method === 'PUT') {
+        savedPayload = JSON.parse(options.body)
+        return {}
+      }
+      if (!path.startsWith('/api/v1/device-registry')) return { items: [], total: 0 }
+      const query = new URL(path, 'http://audit.invalid').searchParams
+      const role = query.get('role') || ''
+      const q = (query.get('q') || '').toLowerCase()
+      const size = Number(query.get('pageSize') || 20)
+      const start = (Number(query.get('page') || 1) - 1) * size
+      const pool =
+        role === 'GATEWAY'
+          ? [...gatewayCatalog, { device: { id: 'direct-leak', name: '不应混入的独立设备', deviceRole: 'DIRECT' } }]
+          : gatewayCatalog
+      const matched = pool.filter(
+        row =>
+          (!q || row.device.id.toLowerCase().includes(q) || row.device.name.toLowerCase().includes(q)) &&
+          (!role || row.device.deviceRole === role)
+      )
+      return { items: matched.slice(start, start + size), total: matched.length }
+    },
+    'open,save,dialog,form,gateways,searchGateways'
+  )
+
+  // 打开子设备编辑弹窗：当前主设备在 50 条之外，仍保留且保留来自 row.parent 的可读名称。
+  c.open({
+    device: { id: 'child-1', name: '一层烟感', productId: 'p-1', deviceRole: 'CHILD', gatewayId: 'gw-4999' },
+    parent: { id: 'gw-4999', name: '东楼总控网关' }
+  })
+  assert.deepEqual(
+    Array.from(c.gateways.value, item => ({ id: item.id, name: item.name })),
+    [{ id: 'gw-4999', name: '东楼总控网关' }]
+  )
+  await new Promise(resolve => setImmediate(resolve))
+  const initialGatewayRequests = requests.filter(r => r.path.startsWith('/api/v1/device-registry'))
+  assert.equal(initialGatewayRequests.length, 1, '打开子设备弹窗只发起一次受限远程检索，不再整表翻页')
+  const initialQuery = new URL(initialGatewayRequests[0].path, 'http://audit.invalid').searchParams
+  assert.equal(initialQuery.get('role'), 'GATEWAY')
+  assert.equal(initialQuery.get('page'), '1')
+  assert.equal(initialQuery.get('pageSize'), '50')
+  assert.equal(c.gateways.value[0].id, 'gw-4999')
+  assert.equal(c.gateways.value[0].name, '东楼总控网关')
+  assert.equal(
+    c.gateways.value.some(item => item.id === 'direct-leak'),
+    false
+  )
+
+  // 检索第 5,001 台主设备，选中后即使再次检索不包含它，仍保留已选主设备及其可读名称，并能正确保存。
+  await c.searchGateways('5001')
+  const searchQuery = new URL(requests.at(-1).path, 'http://audit.invalid').searchParams
+  assert.equal(searchQuery.get('role'), 'GATEWAY')
+  assert.equal(searchQuery.get('q'), '5001')
+  assert.equal(searchQuery.get('pageSize'), '50')
+  const target = c.gateways.value.find(item => item.id === 'gw-5001')
+  assert.equal(target?.name, '主设备 5001')
+
+  c.form.gatewayId = 'gw-5001'
+  await c.searchGateways('')
+  assert.equal(c.gateways.value[0].id, 'gw-5001')
+  assert.equal(c.gateways.value[0].name, '主设备 5001')
+
+  await c.save()
+  assert.equal(savedPayload.deviceRole, 'CHILD')
+  assert.equal(savedPayload.gatewayId, 'gw-5001')
+  assert.ok(requests.some(r => r.method === 'PUT' && r.path === '/api/v1/device-registry/child-1'))
+
+  // 未知名称的主设备（例如无 parent 信息）回退到编号，不丢失已选值。
+  c.open({ id: 'child-2', name: '二层烟感', productId: 'p-1', deviceRole: 'CHILD', gatewayId: 'gw-unknown' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual({ id: c.gateways.value[0].id, name: c.gateways.value[0].name }, { id: 'gw-unknown', name: 'gw-unknown' })
+})
+
+test('device edit triggers gateway search when switching to CHILD and cancels in-flight requests on close or unmount', async () => {
+  const signals = []
+  let unmountHook = () => {}
+  const source = setupScript(new URL('DevicesView.vue', root))
+  const context = vm.createContext({
+    ...pageStubs,
+    ref,
+    reactive,
+    computed,
+    watch,
+    api: (path, options) => {
+      if (path.startsWith('/api/v1/device-registry')) {
+        signals.push({ path, signal: options?.signal })
+        return new Promise((resolve, reject) => {
+          options?.signal?.addEventListener?.('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))
+        })
+      }
+      return Promise.resolve({ items: [], total: 0 })
+    },
+    apiAll: async () => ({ items: [], total: 0 }),
+    onMounted() {},
+    onBeforeUnmount(fn) {
+      unmountHook = fn
+    },
+    defineEmits: () => () => {},
+    notifyError: e => {
+      throw e
+    },
+    UiMessage: { success() {}, warning() {}, info() {} },
+    URLSearchParams,
+    setTimeout,
+    clearTimeout
+  })
+  const c = vm.runInContext(source + '\n;({open,dialog,form,gateways,gatewaysLoading,onGatewaySearch})', context)
+
+  // 打开独立设备时不触发主设备检索；切换到子设备后触发远程检索。
+  c.open({ device: { id: 'd-1', name: '独立烟感', productId: 'p-1', deviceRole: 'DIRECT' } })
+  assert.equal(signals.length, 0)
+  c.form.deviceRole = 'CHILD'
+  assert.equal(signals.length, 1)
+  assert.equal(new URL(signals[0].path, 'http://audit.invalid').searchParams.get('role'), 'GATEWAY')
+  assert.equal(c.gatewaysLoading.value, true)
+
+  // 关闭弹窗立即中止在途检索并结束加载状态。
+  c.dialog.value = false
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(signals[0].signal.aborted, true)
+  assert.equal(c.gatewaysLoading.value, false)
+
+  // 重新打开并触发防抖检索后卸载页面，既中止在途请求也取消未执行的防抖定时器。
+  c.open({ device: { id: 'd-2', name: '子设备', productId: 'p-1', deviceRole: 'CHILD', gatewayId: 'gw-1' } })
+  assert.equal(signals.length, 2)
+  c.onGatewaySearch('delayed-keyword')
+  unmountHook()
+  await new Promise(resolve => setTimeout(resolve, 350))
+  assert.equal(signals[1].signal.aborted, true)
+  assert.equal(signals.length, 2, '卸载后不应继续触发防抖后的远程检索')
+})
+
+test('DeviceEditDialog wires remote gateway search props and formats readable or fallback labels', async () => {
+  const Vue = await import('vue')
+  const { compile } = await import('@vue/compiler-dom')
+  const { renderToString } = await import('@vue/server-renderer')
+  const source = readFileSync(new URL('../src/components/devices/DeviceEditDialog.vue', import.meta.url), 'utf8')
+  const selectTemplate = source.match(/<ui-form-item v-if="form\.deviceRole === 'CHILD'"[\s\S]*?<\/ui-form-item>/)?.[0]
+  assert.ok(selectTemplate, 'DeviceEditDialog 应包含子设备主设备选择器')
+  assert.match(selectTemplate, /\bfilterable\b/)
+  assert.match(selectTemplate, /\bremote\b/)
+  assert.match(selectTemplate, /:loading="gatewaysLoading"/)
+  assert.match(selectTemplate, /@search="\$emit\('gateway-search', \$event\)"/)
+
+  const render = new Function('Vue', compile(selectTemplate, { mode: 'function', prefixIdentifiers: true }).code)(Vue)
+  const captured = { selectProps: null, options: [] }
+  const app = Vue.createSSRApp({
+    render,
+    setup: () => ({
+      form: { deviceRole: 'CHILD', gatewayId: 'gw-5001' },
+      gatewaysLoading: true,
+      gateways: [
+        { id: 'gw-5001', name: '东楼网关' },
+        { id: 'gw-unknown', name: 'gw-unknown' }
+      ]
+    })
+  })
+  app.component('ui-form-item', {
+    setup:
+      (_, { slots }) =>
+      () =>
+        Vue.h('div', slots.default?.())
+  })
+  app.component('ui-select', {
+    inheritAttrs: false,
+    setup: (_, { attrs, slots }) => {
+      captured.selectProps = attrs
+      return () => Vue.h('div', slots.default?.())
+    }
+  })
+  app.component('ui-option', {
+    props: ['label', 'value'],
+    setup: props => {
+      captured.options.push({ label: props.label, value: props.value })
+      return () => null
+    }
+  })
+  await renderToString(app)
+  assert.equal(captured.selectProps.filterable, '')
+  assert.equal(captured.selectProps.remote, '')
+  assert.equal(captured.selectProps.loading, true)
+  assert.equal(typeof captured.selectProps.onSearch, 'function')
+  assert.deepEqual(captured.options, [
+    { label: '东楼网关 · gw-5001', value: 'gw-5001' },
+    { label: 'gw-unknown', value: 'gw-unknown' }
+  ])
+})
+
+test('device table pagination, filtering, search and tab switches reuse loaded product catalog', async () => {
+  const requests = []
   const c = component(
     'DevicesView.vue',
     async path => {
-      paths.push(path)
-      if (!path.includes('device-registry')) return { items: [], total: 0 }
-      const query = new URL(path, 'http://audit.invalid').searchParams
-      const size = Number(query.get('pageSize') || 20)
-      const start = (Number(query.get('page') || 1) - 1) * size
-      return { items: rows.slice(start, start + size), total: rows.length }
+      requests.push(path)
+      if (path.startsWith('/api/v1/products')) return { items: [{ id: 'p-smoke', name: '烟感模板', category: 'smoke' }], total: 1 }
+      return { items: [], total: 60 }
     },
-    'loadGateways,gateways'
+    'load,deviceTab,filters,changeFilter,search,changeRegistryPage,changeRegistryPageSize,changeUnregisteredPage,changeUnregisteredPageSize,productName,categoryOf'
   )
-  await c.loadGateways()
-  assert.ok(paths.every(path => new URL(path, 'http://audit.invalid').searchParams.get('role') === 'GATEWAY'))
-  assert.ok(
-    c.gateways.value.some(item => item.device.id === 'device-101'),
-    `only ${c.gateways.value.length}/101 gateways loaded`
+  await c.load()
+  const productRequests = () => requests.filter(path => path.startsWith('/api/v1/products')).length
+  assert.equal(productRequests(), 1)
+  assert.equal(c.productName('p-smoke'), '烟感模板')
+  assert.equal(c.categoryOf('p-smoke'), 'smoke')
+
+  c.changeRegistryPage(2)
+  await new Promise(resolve => setImmediate(resolve))
+  c.changeRegistryPageSize(50)
+  await new Promise(resolve => setImmediate(resolve))
+  c.filters.category = 'smoke'
+  c.filters.runtime = 'ONLINE'
+  c.filters.q = '一层'
+  c.changeFilter()
+  await new Promise(resolve => setImmediate(resolve))
+  c.search()
+  await new Promise(resolve => setTimeout(resolve, 350))
+  c.deviceTab.value = 'pending'
+  c.changeFilter()
+  await new Promise(resolve => setImmediate(resolve))
+  c.changeUnregisteredPage(2)
+  await new Promise(resolve => setImmediate(resolve))
+  c.changeUnregisteredPageSize(50)
+  await new Promise(resolve => setImmediate(resolve))
+
+  assert.equal(productRequests(), 1, '翻页、改每页条数、筛选、搜索与切换分组不应重复拉取设备模板目录')
+  assert.equal(c.productName('p-smoke'), '烟感模板')
+  assert.equal(c.categoryOf('p-smoke'), 'smoke')
+
+  // 手动刷新仍会重新同步设备模板目录。
+  await c.load()
+  assert.equal(productRequests(), 2)
+})
+
+test('device pagination does not abort in-flight products and initial product failure recovers on refresh', async () => {
+  let finishProducts
+  let failProducts = true
+  const c = component(
+    'DevicesView.vue',
+    async path => {
+      if (path.startsWith('/api/v1/products')) {
+        if (failProducts) throw new Error('products unavailable')
+        return new Promise(resolve => {
+          finishProducts = resolve
+        })
+      }
+      return { items: [{ device: { id: 'd-1', name: '烟感', productId: 'p-1' } }], total: 40 }
+    },
+    'load,changeRegistryPage,registry,products,listError,productName,categoryOf'
   )
+
+  // 首次模板目录失败不影响设备表显示，名称与类型平滑回退；手动刷新时重试并恢复。
+  await c.load()
+  assert.equal(c.listError.value, '')
+  assert.equal(c.registry.value.length, 1)
+  assert.equal(c.productName('p-1'), 'p-1')
+  assert.equal(c.categoryOf('p-1'), 'other')
+
+  failProducts = false
+  const refreshing = c.load()
+  await new Promise(resolve => setImmediate(resolve))
+  c.changeRegistryPage(2)
+  finishProducts({ items: [{ id: 'p-1', name: '消防烟感', category: 'smoke' }], total: 1 })
+  await refreshing
+  assert.equal(c.productName('p-1'), '消防烟感')
+  assert.equal(c.categoryOf('p-1'), 'smoke')
 })
 test('camera pagination retains latest requested page when responses arrive out of order', async () => {
   const pending = []
@@ -516,6 +784,7 @@ async function devicesView(globals) {
         return fn()
       }
     }),
+    watch: () => {},
     defineEmits: () => () => {},
     pretty: JSON.stringify,
     onMounted: () => {},

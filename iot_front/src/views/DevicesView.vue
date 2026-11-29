@@ -1,9 +1,10 @@
 <script setup>
 import { takeNavigation } from '../router/paths'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, toRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, toRef, watch } from 'vue'
 import { UiMessage } from '../ui/feedback.js'
 import { api, apiAll, formatTime, isAbort, notifyError } from '../api'
 import { useListLoader } from '../composables/useListLoader'
+import { useDeviceSearch } from '../composables/useDeviceSearch'
 import { errorMessage } from '../presentation'
 import { usePageState } from '../composables/usePageState.js'
 import { confirmClose, trackDialogForm } from '../composables/unsavedGuard.js'
@@ -116,7 +117,6 @@ const loading = ref(false),
   updatesAvailable = ref(false)
 const dialog = ref(false),
   saving = ref(false)
-const gateways = ref([])
 const credentialDialog = ref(false),
   credential = ref({})
 const filtered = computed(() => Boolean(filters.category || filters.q.trim() || filters.runtime))
@@ -149,20 +149,31 @@ function registryQuery() {
 
 let searchTimer = 0
 const loader = useListLoader(loading)
-async function load() {
+const productsLoaded = ref(false)
+const productsLoader = useListLoader()
+async function loadProducts({ force = false } = {}) {
+  if (productsLoaded.value && !force) return
+  try {
+    const productData = await productsLoader.run(signal => apiAll('/api/v1/products', { signal }))
+    products.value = productData.items || []
+    productsLoaded.value = true
+  } catch (error) {
+    if (!isAbort(error)) productsLoaded.value = false
+  }
+}
+async function load({ catalog = true } = {}) {
   const pending = pendingTab.value
   updatesAvailable.value = false
+  const productTask = catalog ? loadProducts({ force: true }) : null
   try {
-    const [productData, list, pendingData] = await loader.run(signal =>
+    const [list, pendingData] = await loader.run(signal =>
       Promise.all([
-        apiAll('/api/v1/products', { signal }),
         pending
           ? api(`/api/v1/devices?unregistered=true&page=${unregisteredPage.value}&pageSize=${unregisteredPageSize.value}`, { signal })
           : api(`/api/v1/device-registry?${registryQuery()}`, { signal }),
         pending ? null : api('/api/v1/devices?unregistered=true&page=1&pageSize=1', { signal })
       ])
     )
-    products.value = productData.items || []
     listError.value = ''
     if (pending) {
       unregistered.value = list.items || []
@@ -176,12 +187,13 @@ async function load() {
     // 失败只在列表上方显示一处可重试的错误。
     if (!isAbort(error)) listError.value = error?.status === 401 ? '' : errorMessage(error) || '读取设备失败'
   }
+  if (productTask) await productTask
 }
 function changeFilter() {
   clearTimeout(searchTimer)
   registryPage.value = 1
   unregisteredPage.value = 1
-  load()
+  load({ catalog: false })
 }
 function search() {
   clearTimeout(searchTimer)
@@ -189,21 +201,21 @@ function search() {
 }
 function changeRegistryPage(value) {
   registryPage.value = value
-  load()
+  load({ catalog: false })
 }
 function changeRegistryPageSize(value) {
   registryPageSize.value = value
   registryPage.value = 1
-  load()
+  load({ catalog: false })
 }
 function changeUnregisteredPage(value) {
   unregisteredPage.value = value
-  load()
+  load({ catalog: false })
 }
 function changeUnregisteredPageSize(value) {
   unregisteredPageSize.value = value
   unregisteredPage.value = 1
-  load()
+  load({ catalog: false })
 }
 
 // 编辑设备；新设备统一通过“添加设备”向导创建。
@@ -220,27 +232,42 @@ const blank = () => ({
   offlineToleranceSec: null
 })
 const form = reactive(blank())
+const selectedGateway = ref(null)
+const {
+  devices: gateways,
+  loading: gatewaysLoading,
+  search: searchGateways,
+  onSearch: onGatewaySearch,
+  dispose: disposeGateways
+} = useDeviceSearch(() => ({ id: form.gatewayId, name: selectedGateway.value?.id === form.gatewayId ? selectedGateway.value.name : '' }), {
+  role: 'GATEWAY'
+})
 const formGuard = trackDialogForm(dialog, () => form)
 async function closeEditor() {
   if (saving.value) return
   if (await confirmClose(formGuard.dirty())) dialog.value = false
 }
-async function loadGateways() {
-  try {
-    gateways.value = ((await apiAll('/api/v1/device-registry?role=GATEWAY')).items || []).filter(item => roleOf(item.device) === 'GATEWAY')
-  } catch (error) {
-    notifyError(error)
-  }
-}
-function open(device) {
+watch(
+  () => [dialog.value, form.deviceRole],
+  ([openState, role]) => {
+    if (openState && role === 'CHILD') void searchGateways('')
+    else disposeGateways()
+  },
+  { flush: 'sync' }
+)
+function open(target) {
+  const device = target?.device || target || {}
+  const parent = target?.parent || null
   const tags = Object.entries(device.tags || {}).map(([key, value]) => ({ key, value }))
   Object.assign(form, blank(), {
     ...device,
     deviceRole: device.deviceRole || roleOf(device),
     tags: tags.length ? tags : [{ key: '', value: '' }]
   })
+  const parentName = parent?.id === form.gatewayId ? parent?.name || '' : ''
+  selectedGateway.value = form.gatewayId ? { id: form.gatewayId, name: parentName } : null
+  gateways.value = form.gatewayId ? [{ id: form.gatewayId, name: parentName || form.gatewayId }] : []
   dialog.value = true
-  loadGateways()
 }
 async function save() {
   if (saving.value || !form.id) return
@@ -254,7 +281,7 @@ async function save() {
     await api(`/api/v1/device-registry/${encodeURIComponent(value.id)}`, { method: 'PUT', body: JSON.stringify(value) })
     dialog.value = false
     UiMessage.success('设备已保存')
-    await load()
+    await load({ catalog: false })
   } catch (error) {
     notifyError(error)
   } finally {
@@ -270,7 +297,7 @@ async function register(id) {
     const result = await api(`/api/v1/discovered-devices/${encodeURIComponent(id)}/register`, { method: 'POST', body: '{}' })
     if (result.credential) showCredential(result.credential)
     UiMessage.success('设备已登记，可在设备列表中查看')
-    await load()
+    await load({ catalog: false })
   } catch (error) {
     notifyError(error)
   } finally {
@@ -293,7 +320,11 @@ function openRaw(id) {
   emit('navigate', 'raw', { deviceId: id })
 }
 function removeDevice(row) {
-  return confirmDelete({ label: row.name || row.id, path: `/api/v1/device-registry/${encodeURIComponent(row.id)}`, onDeleted: load })
+  return confirmDelete({
+    label: row.name || row.id,
+    path: `/api/v1/device-registry/${encodeURIComponent(row.id)}`,
+    onDeleted: () => load({ catalog: false })
+  })
 }
 function rowActions(row) {
   return [
@@ -305,7 +336,7 @@ function rowActions(row) {
       }
     },
     { key: 'raw', label: '查看数据', permission: 'menu:raw', disabled: !hasReported(row), onClick: () => openRaw(row.device.id) }, // 未上报时禁用而不隐藏，各行操作位置保持一致。
-    { key: 'edit', label: '编辑', permission: 'PUT /api/v1/device-registry/:id', onClick: () => open(row.device) },
+    { key: 'edit', label: '编辑', permission: 'PUT /api/v1/device-registry/:id', onClick: () => open(row) },
     {
       key: 'delete',
       label: '删除',
@@ -365,6 +396,10 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   clearTimeout(searchTimer)
+  loader.cancel()
+  productsLoader.cancel()
+  recordsLoader.cancel()
+  disposeGateways()
 })
 </script>
 
@@ -435,7 +470,7 @@ onBeforeUnmount(() => {
       </template>
       <span v-if="updatesAvailable" class="devices-update-hint" role="status">有新数据，点击“刷新”查看</span>
       <template #actions>
-        <ui-button :loading="loading" @click="load"><RefreshCw />刷新</ui-button>
+        <ui-button :loading="loading" @click="load()"><RefreshCw />刷新</ui-button>
         <ui-button v-permission="'POST /api/v1/device-registry'" @click="showRecords('drafts')">接入草稿</ui-button>
         <ui-button v-permission="'POST /api/v1/device-registry'" @click="showRecords('batches')">批量记录</ui-button>
         <ui-button v-permission="'POST /api/v1/device-registry'" @click="startBatch">批量添加</ui-button>
@@ -487,7 +522,7 @@ onBeforeUnmount(() => {
       :page-size="registryPageSize"
       :total="registryTotal"
       :error="listError"
-      @retry="load"
+      @retry="load()"
       @update:page="changeRegistryPage"
       @update:page-size="changeRegistryPageSize"
     >
@@ -560,7 +595,7 @@ onBeforeUnmount(() => {
       :page-size="unregisteredPageSize"
       :total="unregisteredTotal"
       :error="listError"
-      @retry="load"
+      @retry="load()"
       @update:page="changeUnregisteredPage"
       @update:page-size="changeUnregisteredPageSize"
     >
@@ -608,8 +643,10 @@ onBeforeUnmount(() => {
       :product-name="productName"
       :device-roles="deviceRoles"
       :gateways="gateways"
+      :gateways-loading="gatewaysLoading"
       @close="closeEditor"
       @save="save"
+      @gateway-search="onGatewaySearch"
     />
 
     <DeviceCredentialDialog v-model="credentialDialog" :credential="credential" @closed="credential = {}" @copy="copyCredential" />

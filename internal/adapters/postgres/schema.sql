@@ -353,6 +353,7 @@ CREATE TABLE IF NOT EXISTS replay_task (
   id text PRIMARY KEY, tenant_id text NOT NULL, status text NOT NULL, body jsonb NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX IF NOT EXISTS replay_task_active_idx ON replay_task (tenant_id, status) WHERE status IN ('PENDING', 'RUNNING');
 CREATE TABLE IF NOT EXISTS backup_task (
   id text PRIMARY KEY, backup_type text NOT NULL, status text NOT NULL, object_key text,
   checksum text, details jsonb NOT NULL DEFAULT '{}', started_at timestamptz, completed_at timestamptz

@@ -277,15 +277,23 @@ func (s *Server) startReplay(w http.ResponseWriter, r *http.Request) {
 	write(w, 202, task)
 }
 
-// cancelReplay stops a running replay; it must reach the API instance that
-// runs it, which a single-replica deployment always does.
+// cancelReplay records cancellation intent in the shared repository so any API
+// replica can cancel a replay regardless of which instance started it.
 func (s *Server) cancelReplay(w http.ResponseWriter, r *http.Request) {
 	if devicescope.Limited(r.Context()) {
 		problem(w, 404, "replay not found")
 		return
 	}
-	if err := s.engine.CancelReplay(claims(r).TenantID, r.PathValue("id")); err != nil {
-		problem(w, http.StatusConflict, err.Error())
+	if err := s.engine.CancelReplay(r.Context(), claims(r).TenantID, r.PathValue("id")); err != nil {
+		if errors.Is(err, model.ErrNotFound) {
+			problem(w, http.StatusNotFound, "replay not found")
+			return
+		}
+		if errors.Is(err, core.ErrReplayNotRunning) {
+			problem(w, http.StatusConflict, err.Error())
+			return
+		}
+		s.fail(w, r, err, "")
 		return
 	}
 	s.audit(r, "replay.cancel", "replay", r.PathValue("id"), nil)

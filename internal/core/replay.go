@@ -16,20 +16,24 @@ import (
 // MaxReplayRatePerSecond bounds requested pacing, not guaranteed throughput.
 const MaxReplayRatePerSecond = 10000
 
-// Running replays are limited per process: one per tenant and a few in all,
-// so replays cannot flood the raw queue past what live devices need.
+// Active replays are bounded across all API replicas through the shared
+// repository: one per tenant and a few in all, so replays cannot flood the raw
+// queue past what live devices need.
 const (
 	maxReplaysPerTenant = 1
 	maxReplaysTotal     = 4
 )
 
-// ErrReplayBusy rejects a replay while the tenant or the process already runs
+// ErrReplayBusy rejects a replay while the tenant or platform already runs
 // the maximum number of replays.
-var ErrReplayBusy = errors.New("已有回放任务在运行，请等待其完成或先取消")
+var ErrReplayBusy = model.ErrReplayBusy
 
-// ErrReplayNotRunning rejects cancelling a replay this process is not running.
-var ErrReplayNotRunning = errors.New("回放任务不在本实例运行或已结束")
+// ErrReplayNotRunning rejects cancelling a replay that is not active.
+var ErrReplayNotRunning = model.ErrReplayNotRunning
 
+// replayRegistry keeps local cancel handles for replays running in this
+// process so cancellation landing on the owner stops immediately. Concurrency
+// quotas and cross-replica cancellation live in the shared repository.
 type replayRegistry struct {
 	mu      sync.Mutex
 	running map[string]runningReplay
@@ -40,26 +44,16 @@ type runningReplay struct {
 	cancel context.CancelFunc
 }
 
-func (r *replayRegistry) begin(tenant, id string, cancel context.CancelFunc) bool {
+func (r *replayRegistry) register(tenant, id string, cancel context.CancelFunc) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.running == nil {
 		r.running = map[string]runningReplay{}
 	}
-	sameTenant := 0
-	for _, v := range r.running {
-		if v.tenant == tenant {
-			sameTenant++
-		}
-	}
-	if sameTenant >= maxReplaysPerTenant || len(r.running) >= maxReplaysTotal {
-		return false
-	}
 	r.running[id] = runningReplay{tenant: tenant, cancel: cancel}
-	return true
 }
 
-func (r *replayRegistry) end(id string) {
+func (r *replayRegistry) unregister(id string) {
 	r.mu.Lock()
 	delete(r.running, id)
 	r.mu.Unlock()
@@ -76,12 +70,16 @@ func (r *replayRegistry) cancel(tenant, id string) bool {
 	return true
 }
 
-// CancelReplay stops a replay running in this process; the task is saved as
-// CANCELLED with the counts reached so far.
-func (e *Engine) CancelReplay(tenant, id string) error {
-	if !e.replays.cancel(tenant, id) {
-		return ErrReplayNotRunning
+// CancelReplay records cancellation intent in the shared repository and signals
+// the local goroutine immediately when this instance owns the replay. The task
+// is saved as CANCELLED with the counts reached so far.
+func (e *Engine) CancelReplay(ctx context.Context, tenant, id string) error {
+	now := e.Clock.Now().UnixMilli()
+	staleBefore := now - replayStale.Milliseconds()
+	if err := e.Repo.RequestReplayCancel(ctx, tenant, id, now, staleBefore); err != nil {
+		return err
 	}
+	e.replays.cancel(tenant, id)
 	return nil
 }
 
@@ -102,40 +100,43 @@ func (e *Engine) StartReplay(ctx context.Context, req model.ReplayRequest) (mode
 	}
 	req.ID = id("replay")
 	req.Status = "PENDING"
+	req.Owner = e.Identity()
 	req.CreatedAt = e.Clock.Now().UnixMilli()
+	req.HeartbeatAt = req.CreatedAt
+	staleBefore := req.CreatedAt - replayStale.Milliseconds()
 	// The replay belongs to the engine, not the request, and stops with it.
 	base := e.runCtx
 	if base == nil {
 		base = context.Background()
 	}
 	runCtx, cancel := context.WithCancel(base)
-	if !e.replays.begin(req.TenantID, req.ID, cancel) {
-		cancel()
-		return req, ErrReplayBusy
-	}
-	if err := e.Repo.SaveReplay(ctx, req); err != nil {
-		e.replays.end(req.ID)
+	e.replays.register(req.TenantID, req.ID, cancel)
+	if err := e.Repo.ReserveReplay(ctx, req, maxReplaysPerTenant, maxReplaysTotal, req.CreatedAt, staleBefore); err != nil {
+		e.replays.unregister(req.ID)
 		cancel()
 		return req, err
 	}
 	e.RecordAudit(ctx, model.AuditLog{TenantID: req.TenantID, Actor: req.CreatedBy, Action: "replay.create", TargetType: "replay", TargetID: req.ID, Details: map[string]any{"mode": req.Mode, "start": req.Start, "end": req.End}, CreatedAt: req.CreatedAt})
 	go func() {
 		defer cancel()
-		defer e.replays.end(req.ID)
+		defer e.replays.unregister(req.ID)
 		e.runReplay(runCtx, req)
 	}()
 	return req, nil
 }
 
 // replayHeartbeat is how often a running replay proves it is alive;
-// replayStale is when a silent RUNNING task is reported INTERRUPTED.
+// replayCancelPoll is how often a running replay checks for remote cancellation;
+// replayStale is when a silent RUNNING/PENDING task is expired.
 const (
-	replayHeartbeat = 5 * time.Second
-	replayStale     = 60 * time.Second
+	replayHeartbeat  = 5 * time.Second
+	replayCancelPoll = 250 * time.Millisecond
+	replayStale      = 60 * time.Second
 )
 
 // RefreshReplay reports a RUNNING or PENDING replay whose owner stopped
-// heartbeating (process exit, node loss) as INTERRUPTED and persists it.
+// heartbeating (process exit, node loss) as INTERRUPTED (or CANCELLED when
+// cancellation was requested) and persists it.
 func (e *Engine) RefreshReplay(ctx context.Context, req model.ReplayRequest) model.ReplayRequest {
 	if req.Status != "RUNNING" && req.Status != "PENDING" {
 		return req
@@ -145,9 +146,17 @@ func (e *Engine) RefreshReplay(ctx context.Context, req model.ReplayRequest) mod
 	if now-last <= replayStale.Milliseconds() {
 		return req
 	}
-	req.Status = "INTERRUPTED"
+	staleBefore := now - replayStale.Milliseconds()
+	_ = e.Repo.ExpireStaleReplay(ctx, req.ID, now, staleBefore)
+	if updated, err := e.Repo.GetReplay(ctx, req.ID); err == nil {
+		return updated
+	}
+	if req.CancelRequested {
+		req.Status = "CANCELLED"
+	} else {
+		req.Status = "INTERRUPTED"
+	}
 	req.CompletedAt = now
-	_ = e.Repo.UpdateReplay(ctx, req)
 	return req
 }
 
@@ -157,20 +166,44 @@ func (e *Engine) runReplay(ctx context.Context, req model.ReplayRequest) {
 	req.Status = "RUNNING"
 	req.Owner = e.Identity()
 	req.HeartbeatAt = e.Clock.Now().UnixMilli()
-	_ = e.Repo.UpdateReplay(store, req)
-	beat := func() {
-		if now := e.Clock.Now().UnixMilli(); now-req.HeartbeatAt >= replayHeartbeat.Milliseconds() {
-			req.HeartbeatAt = now
-			_ = e.Repo.UpdateReplay(store, req)
+	req.DiffSummary = map[string]int{"unchanged": 0, "changed": 0, "missing": 0, "errors": 0}
+	if cancelRequested, err := e.Repo.UpdateReplayProgress(store, req); (err == nil && cancelRequested) || ctx.Err() != nil {
+		req.Status = "CANCELLED"
+		req.CompletedAt = e.Clock.Now().UnixMilli()
+		_, _ = e.Repo.UpdateReplayProgress(store, req)
+		return
+	}
+	syncReplay := func(forceWrite bool) bool {
+		if ctx.Err() != nil {
+			return true
 		}
+		now := e.Clock.Now().UnixMilli()
+		if forceWrite || now-req.HeartbeatAt >= replayHeartbeat.Milliseconds() {
+			req.HeartbeatAt = now
+			cancelRequested, err := e.Repo.UpdateReplayProgress(store, req)
+			if err == nil && cancelRequested {
+				return true
+			}
+			return ctx.Err() != nil
+		}
+		stored, err := e.Repo.GetReplay(store, req.ID)
+		if err == nil && (stored.CancelRequested || stored.Status == "CANCELLED" || stored.Status == "INTERRUPTED") {
+			return true
+		}
+		return ctx.Err() != nil
 	}
 	ticker := time.NewTicker(time.Second / time.Duration(req.RatePerSecond))
 	defer ticker.Stop()
+	cancelTicker := time.NewTicker(replayCancelPoll)
+	defer cancelTicker.Stop()
 	offset := 0
-	req.DiffSummary = map[string]int{"unchanged": 0, "changed": 0, "missing": 0, "errors": 0}
 	for {
 		indexes, err := e.Repo.ListRawIndexes(ctx, ports.RawFilter{TenantID: req.TenantID, ProductID: req.ProductID, DeviceID: req.DeviceID, Start: req.Start, End: req.End, Limit: 500, Offset: offset})
 		if err != nil {
+			if ctx.Err() != nil {
+				req.Status = "CANCELLED"
+				break
+			}
 			e.Log.Error("list replay archive indexes", "replayId", req.ID, "error", err)
 			req.Status = "FAILED"
 			req.Failed++
@@ -182,17 +215,44 @@ func (e *Engine) runReplay(ctx context.Context, req model.ReplayRequest) {
 		}
 		cancelled := false
 		for _, idx := range indexes {
-			select {
-			case <-ticker.C:
-			case <-ctx.Done():
+		waitNext:
+			for {
+				select {
+				case <-ticker.C:
+					break waitNext
+				case <-ctx.Done():
+					cancelled = true
+					break waitNext
+				case <-cancelTicker.C:
+					if syncReplay(false) {
+						cancelled = true
+						break waitNext
+					}
+				}
 			}
-			if ctx.Err() != nil {
+			if cancelled || ctx.Err() != nil {
 				cancelled = true
 				break
 			}
-			beat()
+			select {
+			case <-cancelTicker.C:
+				if syncReplay(false) {
+					cancelled = true
+				}
+			default:
+				if e.Clock.Now().UnixMilli()-req.HeartbeatAt >= replayHeartbeat.Milliseconds() && syncReplay(true) {
+					cancelled = true
+				}
+			}
+			if cancelled {
+				break
+			}
 			raw, err := e.GetRaw(ctx, idx)
 			if err != nil {
+				if ctx.Err() != nil {
+					cancelled = true
+					break
+				}
 				e.Log.Error("read replay archive", "replayId", req.ID, "messageId", idx.MessageID, "bucket", idx.ObjectBucket, "key", idx.ObjectKey, "error", err)
 				req.Failed++
 				continue
@@ -201,7 +261,7 @@ func (e *Engine) runReplay(ctx context.Context, req model.ReplayRequest) {
 			case "REINGEST":
 				// Reingested messages join the live raw queue; while ingest is
 				// paused for backpressure the replay waits instead of adding load.
-				if err = e.waitIngestResumed(ctx); err != nil {
+				if err = e.waitIngestResumed(ctx, func() bool { return syncReplay(false) }); err != nil {
 					cancelled = true
 					break
 				}
@@ -259,25 +319,33 @@ func (e *Engine) runReplay(ctx context.Context, req model.ReplayRequest) {
 			break
 		}
 		offset += len(indexes)
-		req.HeartbeatAt = e.Clock.Now().UnixMilli()
-		_ = e.Repo.UpdateReplay(store, req)
+		if syncReplay(true) {
+			req.Status = "CANCELLED"
+			break
+		}
 		if len(indexes) < 500 {
 			req.Status = "COMPLETED"
 			break
 		}
 	}
 	req.CompletedAt = e.Clock.Now().UnixMilli()
-	_ = e.Repo.UpdateReplay(store, req)
+	_, _ = e.Repo.UpdateReplayProgress(store, req)
 }
 
 // waitIngestResumed blocks while raw ingest is paused for backpressure.
-func (e *Engine) waitIngestResumed(ctx context.Context) error {
+func (e *Engine) waitIngestResumed(ctx context.Context, checkCancel func() bool) error {
 	for e.ingestPaused.Load() {
+		if checkCancel != nil && checkCancel() {
+			return context.Canceled
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(time.Second):
+		case <-time.After(replayCancelPoll):
 		}
+	}
+	if checkCancel != nil && checkCancel() {
+		return context.Canceled
 	}
 	return ctx.Err()
 }

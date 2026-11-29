@@ -19,6 +19,7 @@ import (
 	"github.com/segmentio/kafka-go"
 
 	"iot-platform/internal/model"
+	"iot-platform/internal/notify"
 )
 
 func TestDeadLetterPayloadIsDecodableForMalformedSource(t *testing.T) {
@@ -519,5 +520,142 @@ func TestBlockedMessageStopsOnCancellation(t *testing.T) {
 	}, kafka.Message{Key: []byte("d")})
 	if settled || len(*dead) != 0 {
 		t.Fatalf("a stopping consumer must leave the message for redelivery: settled=%v dead=%v", settled, *dead)
+	}
+}
+
+func TestAlarmNotificationGroupsDeadLetterPermanentFailureWithoutBlockingNextMessage(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name        string
+		group       string
+		sourceTopic string
+		wantDLQ     string
+		wantMetric  string
+		wantKind    string
+		validAlarm  model.Alarm
+		handler     func(*notify.Service) func(context.Context, []byte) error
+	}{
+		{
+			name:        "alarm-notifications",
+			group:       model.GroupAlarmNotifications,
+			sourceTopic: model.TopicAlarmReported,
+			wantDLQ:     model.DLQTopic(model.GroupAlarmNotifications),
+			wantMetric:  "dlq_published_alarm_notifications_total",
+			wantKind:    notify.KindTrigger,
+			validAlarm: model.Alarm{
+				ID:           "alarm-trigger-1",
+				TenantID:     "t1",
+				DeviceID:     "dev-1",
+				AlarmType:    "FIRE",
+				AlarmLevel:   "CRITICAL",
+				Status:       "ACTIVE",
+				TriggerCount: 1,
+			},
+			handler: func(s *notify.Service) func(context.Context, []byte) error { return s.HandleReported },
+		},
+		{
+			name:        "alarm-recovery-notifications",
+			group:       model.GroupAlarmRecoveryNotifications,
+			sourceTopic: model.TopicAlarmRecovered,
+			wantDLQ:     model.DLQTopic(model.GroupAlarmRecoveryNotifications),
+			wantMetric:  "dlq_published_alarm_recovery_notifications_total",
+			wantKind:    notify.KindRecovery,
+			validAlarm: model.Alarm{
+				ID:         "alarm-recover-1",
+				TenantID:   "t1",
+				DeviceID:   "dev-1",
+				AlarmType:  "FIRE",
+				AlarmLevel: "CRITICAL",
+				Status:     "RECOVERED",
+			},
+			handler: func(s *notify.Service) func(context.Context, []byte) error { return s.HandleRecovered },
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := notify.NewMemoryStore()
+			if _, err := store.SavePolicy(ctx, notify.Policy{
+				ID:             "pol-1",
+				TenantID:       "t1",
+				Name:           "火警通知",
+				Enabled:        true,
+				NotifyRecovery: true,
+				Stages:         []notify.Stage{{ChannelIDs: []string{"ch-1"}}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			svc := &notify.Service{Store: store, Now: func() time.Time { return time.Unix(1000, 0) }}
+
+			validBody, err := json.Marshal(tc.validAlarm)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Put both messages on the same partition and same key so they share
+			// one consumer lane; the poison message must dead-letter without
+			// blocking the subsequent valid alarm notification.
+			source := &fakeSource{
+				messages: []kafka.Message{
+					{Topic: tc.sourceTopic, Partition: 0, Offset: 0, Key: []byte("same-key"), Value: []byte(`{"broken-json`)},
+					{Topic: tc.sourceTopic, Partition: 0, Offset: 1, Key: []byte("same-key"), Value: validBody},
+				},
+				exhausted: make(chan struct{}, 1),
+			}
+
+			bus, metrics, _ := retryTestBus()
+			var mu sync.Mutex
+			type dlqRecord struct {
+				topic, key string
+				payload    []byte
+			}
+			var dlqs []dlqRecord
+			bus.publishDLQ = func(_ context.Context, topic, key string, payload []byte) error {
+				mu.Lock()
+				dlqs = append(dlqs, dlqRecord{topic: topic, key: key, payload: append([]byte(nil), payload...)})
+				mu.Unlock()
+				return nil
+			}
+
+			consumeCtx, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			go func() {
+				bus.consume(consumeCtx, source, tc.sourceTopic, tc.group, 4, tc.handler(svc))
+				close(done)
+			}()
+			<-source.exhausted
+			deadline := time.Now().Add(3 * time.Second)
+			for source.lastCommit(0) != 1 && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			cancel()
+			<-done
+
+			if got := source.lastCommit(0); got != 1 {
+				t.Fatalf("expected both offsets committed, lastCommit=%d", got)
+			}
+			mu.Lock()
+			if len(dlqs) != 1 || dlqs[0].topic != tc.wantDLQ || dlqs[0].key != "same-key" {
+				t.Fatalf("dlqs=%+v, want topic %q key same-key", dlqs, tc.wantDLQ)
+			}
+			var envelope map[string]any
+			if err := json.Unmarshal(dlqs[0].payload, &envelope); err != nil {
+				t.Fatalf("invalid DLQ payload: %v", err)
+			}
+			if envelope["sourceTopic"] != tc.sourceTopic || envelope["consumerGroup"] != tc.group || envelope["payloadEncoding"] != "base64" {
+				t.Fatalf("unexpected DLQ envelope: %+v", envelope)
+			}
+			mu.Unlock()
+			if metrics.get("dlq_published_total") != 1 || metrics.get(tc.wantMetric) != 1 {
+				t.Fatalf("unexpected DLQ metrics: %+v", metrics.values)
+			}
+
+			tasks, err := store.ListAlarmTasks(ctx, "t1", tc.validAlarm.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(tasks) != 1 || tasks[0].AlarmID != tc.validAlarm.ID || tasks[0].Kind != tc.wantKind {
+				t.Fatalf("next valid message in partition was not processed: tasks=%+v", tasks)
+			}
+		})
 	}
 }

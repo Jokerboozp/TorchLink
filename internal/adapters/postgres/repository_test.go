@@ -89,11 +89,17 @@ func TestComponentAlarmAtomicWatermarkAndRestart(t *testing.T) {
 	if err = repo.pool.QueryRow(ctx, `SELECT count(*) FROM component_alarm_state WHERE tenant_id='cancelled'`).Scan(&count); err != nil || count != 0 {
 		t.Fatal(count, err)
 	}
-	// Only accepted active reports were committed to the outbox: a, b and the
-	// other tenant's a; concurrent duplicates, recovery and stale reports were not.
-	var keys []string
-	if _, err = repo.DrainOutbox(ctx, 10, func(v model.OutboxEvent) error { keys = append(keys, v.Key); return nil }); err != nil || strings.Join(keys, ",") != "a,b,a" {
-		t.Fatal(keys, err)
+	// Accepted active reports and recovery transitions were committed to the
+	// outbox: a reported, b reported, a recovered, and other-tenant's a reported;
+	// concurrent duplicates and stale reports were not.
+	var got []string
+	if _, err = repo.DrainOutbox(ctx, 10, func(v model.OutboxEvent) error { got = append(got, v.Topic+":"+v.Key); return nil }); err != nil || strings.Join(got, ",") != strings.Join([]string{
+		model.TopicAlarmReported + ":a",
+		model.TopicAlarmReported + ":b",
+		model.TopicAlarmRecovered + ":a",
+		model.TopicAlarmReported + ":a",
+	}, ",") {
+		t.Fatal(got, err)
 	}
 }
 
@@ -167,6 +173,7 @@ func TestDeviceOperationsMigrationAndAtomicity(t *testing.T) {
 	verifyOnboardingAndParseMigration(t, r)
 	repositorytest.AccessStatus(t, r)
 	repositorytest.ExecutionLease(t, r)
+	repositorytest.ReplayCoordination(t, r)
 	repositorytest.StandardClaim(t, r)
 	repositorytest.VersionedWrites(t, r)
 	repositorytest.RawReservation(t, r)
@@ -609,6 +616,24 @@ func TestAlarmFilterSQLUsesOnlySetFilters(t *testing.T) {
 	if where, _ = alarmFilterSQL(ports.AlarmFilter{TenantID: "tenant", DeviceIDs: []string{}}); !strings.Contains(where, "device_id=ANY($2)") {
 		t.Fatalf("an empty grant must still restrict: %q", where)
 	}
+	where, args = alarmFilterSQL(ports.AlarmFilter{
+		TenantID:         "tenant",
+		DeviceID:         "dev-1",
+		Status:           "ACTIVE",
+		RuleID:           "rule-1",
+		RuleIDPrefix:     "device-report:",
+		ExcludeComponent: true,
+		ExcludeExternal:  true,
+		AlarmTypes:       []string{"FIRE", "SMOKE_DETECTED"},
+	})
+	wantWhere := " WHERE tenant_id=$1 AND device_id=$2 AND status=$3 AND rule_id=$4 AND starts_with(rule_id,$5) AND COALESCE(body->>'componentId','')='' AND strpos(rule_id,':external:')=0 AND body->>'alarmType'=ANY($6)"
+	if where != wantWhere || len(args) != 6 {
+		t.Fatalf("recovery filter where=%q args=%v", where, args)
+	}
+}
+
+func TestAlarmRecoveryFilterAndOutboxPostgres(t *testing.T) {
+	repositorytest.AlarmRecoveryFilterAndOutbox(t, testRepository(t))
 }
 
 func TestSchedulerProcessHelper(t *testing.T) {

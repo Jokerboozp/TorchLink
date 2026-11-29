@@ -1198,6 +1198,18 @@ func alarmFilterSQL(f ports.AlarmFilter) (string, []any) {
 	if f.Source != "" {
 		add("source=$%d", f.Source)
 	}
+	if f.RuleID != "" {
+		add("rule_id=$%d", f.RuleID)
+	}
+	if f.RuleIDPrefix != "" {
+		add("starts_with(rule_id,$%d)", f.RuleIDPrefix)
+	}
+	if f.ExcludeComponent {
+		conditions = append(conditions, "COALESCE(body->>'componentId','')=''")
+	}
+	if f.ExcludeExternal {
+		conditions = append(conditions, "strpos(rule_id,':external:')=0")
+	}
 	if f.Start != 0 {
 		add("last_triggered_at >= $%d", f.Start)
 	}
@@ -1209,6 +1221,9 @@ func alarmFilterSQL(f ports.AlarmFilter) (string, []any) {
 	}
 	if f.AlarmType != "" {
 		add("body->>'alarmType'=$%d", f.AlarmType)
+	}
+	if len(f.AlarmTypes) > 0 {
+		add("body->>'alarmType'=ANY($%d)", f.AlarmTypes)
 	}
 	if len(conditions) == 0 {
 		return "", args
@@ -1263,16 +1278,52 @@ func (r *Repository) UpdateAlarm(ctx context.Context, v model.Alarm) error {
 
 // UpdateAlarmIf writes only the stored version v.Version.
 func (r *Repository) UpdateAlarmIf(ctx context.Context, v model.Alarm) (bool, error) {
-	b, _ := json.Marshal(v)
-	tag, err := r.pool.Exec(ctx, `UPDATE alarm_record SET status=$3,level=$4,last_triggered_at=$5,body=$6,version=version+1 WHERE tenant_id=$1 AND id=$2 AND version=$7`, v.TenantID, v.ID, v.Status, v.AlarmLevel, v.LastTriggeredAt, b, v.Version)
-	if err != nil || tag.RowsAffected() == 1 {
-		return err == nil, err
+	return r.UpdateAlarmIfWithOutbox(ctx, v)
+}
+
+// UpdateAlarmIfWithOutbox writes only the stored version v.Version and commits
+// any outbox events in the same transaction.
+func (r *Repository) UpdateAlarmIfWithOutbox(ctx context.Context, v model.Alarm, events ...model.OutboxEvent) (bool, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return false, err
 	}
-	var exists bool
-	if err = r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM alarm_record WHERE tenant_id=$1 AND id=$2)`, v.TenantID, v.ID).Scan(&exists); err == nil && !exists {
-		err = ErrNotFound
+	if len(events) == 0 {
+		tag, err := r.pool.Exec(ctx, `UPDATE alarm_record SET status=$3,level=$4,last_triggered_at=$5,body=$6,version=version+1 WHERE tenant_id=$1 AND id=$2 AND version=$7`, v.TenantID, v.ID, v.Status, v.AlarmLevel, v.LastTriggeredAt, b, v.Version)
+		if err != nil || tag.RowsAffected() == 1 {
+			return err == nil, err
+		}
+		var exists bool
+		if err = r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM alarm_record WHERE tenant_id=$1 AND id=$2)`, v.TenantID, v.ID).Scan(&exists); err == nil && !exists {
+			err = ErrNotFound
+		}
+		return false, err
 	}
-	return false, err
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `UPDATE alarm_record SET status=$3,level=$4,last_triggered_at=$5,body=$6,version=version+1 WHERE tenant_id=$1 AND id=$2 AND version=$7`, v.TenantID, v.ID, v.Status, v.AlarmLevel, v.LastTriggeredAt, b, v.Version)
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() == 0 {
+		var exists bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM alarm_record WHERE tenant_id=$1 AND id=$2)`, v.TenantID, v.ID).Scan(&exists); err == nil && !exists {
+			err = ErrNotFound
+		}
+		return false, err
+	}
+	for _, ev := range events {
+		if err = insertOutbox(ctx, tx, ev); err != nil {
+			return false, err
+		}
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 func (r *Repository) SaveVideoEvent(ctx context.Context, v model.VideoAlarmEvent) (bool, error) {
 	b, _ := json.Marshal(v)
@@ -1713,6 +1764,13 @@ func (r *Repository) GetWorkflowKnowledgeBinding(ctx context.Context, tenant, wo
 	}
 	return v, err
 }
+
+const replayQuotaLock int64 = 728194605
+
+func replayActive(status string) bool {
+	return status == "PENDING" || status == "RUNNING"
+}
+
 func (r *Repository) SaveReplay(ctx context.Context, v model.ReplayRequest) error {
 	b, _ := json.Marshal(v)
 	_, err := r.pool.Exec(ctx, `INSERT INTO replay_task(id,tenant_id,status,body) VALUES($1,$2,$3,$4)`, v.ID, v.TenantID, v.Status, b)
@@ -1721,6 +1779,151 @@ func (r *Repository) SaveReplay(ctx context.Context, v model.ReplayRequest) erro
 func (r *Repository) UpdateReplay(ctx context.Context, v model.ReplayRequest) error {
 	b, _ := json.Marshal(v)
 	_, err := r.pool.Exec(ctx, `UPDATE replay_task SET status=$2,body=$3,updated_at=now() WHERE id=$1`, v.ID, v.Status, b)
+	return err
+}
+func (r *Repository) ReserveReplay(ctx context.Context, req model.ReplayRequest, maxPerTenant, maxTotal int, now, staleBefore int64) error {
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, replayQuotaLock); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE replay_task
+SET status = CASE WHEN COALESCE((body->>'cancelRequested')::boolean, false) THEN 'CANCELLED' ELSE 'INTERRUPTED' END,
+    body = jsonb_set(
+      jsonb_set(
+        body,
+        '{status}',
+        to_jsonb(CASE WHEN COALESCE((body->>'cancelRequested')::boolean, false) THEN 'CANCELLED'::text ELSE 'INTERRUPTED'::text END),
+        true
+      ),
+      '{completedAt}',
+      to_jsonb($2::bigint),
+      true
+    ),
+    updated_at = now()
+WHERE status IN ('PENDING', 'RUNNING')
+  AND GREATEST(
+        COALESCE((body->>'heartbeatAt')::bigint, 0),
+        COALESCE((body->>'createdAt')::bigint, (EXTRACT(EPOCH FROM created_at) * 1000)::bigint)
+      ) < $1`, staleBefore, now); err != nil {
+			return err
+		}
+		var totalActive, tenantActive int
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE tenant_id=$1) FROM replay_task WHERE status IN ('PENDING', 'RUNNING')`, req.TenantID).Scan(&totalActive, &tenantActive); err != nil {
+			return err
+		}
+		if (maxPerTenant > 0 && tenantActive >= maxPerTenant) || (maxTotal > 0 && totalActive >= maxTotal) {
+			return model.ErrReplayBusy
+		}
+		b, err := json.Marshal(req)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO replay_task(id,tenant_id,status,body) VALUES($1,$2,$3,$4)`, req.ID, req.TenantID, req.Status, b)
+		return err
+	})
+}
+func (r *Repository) UpdateReplayProgress(ctx context.Context, req model.ReplayRequest) (bool, error) {
+	var cancelRequested bool
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		var existingStatus string
+		var b []byte
+		if err := tx.QueryRow(ctx, `SELECT status, body FROM replay_task WHERE id=$1 FOR UPDATE`, req.ID).Scan(&existingStatus, &b); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		var existing model.ReplayRequest
+		if err := json.Unmarshal(b, &existing); err != nil {
+			return err
+		}
+		if existingStatus == "INTERRUPTED" || existingStatus == "CANCELLED" || existing.Status == "INTERRUPTED" || existing.Status == "CANCELLED" {
+			cancelRequested = true
+			return nil
+		}
+		if existing.CancelRequested {
+			req.CancelRequested = true
+			if req.CancelRequestedAt == 0 {
+				req.CancelRequestedAt = existing.CancelRequestedAt
+			}
+		}
+		cancelRequested = req.CancelRequested
+		out, err := json.Marshal(req)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE replay_task SET status=$2,body=$3,updated_at=now() WHERE id=$1`, req.ID, req.Status, out)
+		return err
+	})
+	return cancelRequested, err
+}
+func (r *Repository) RequestReplayCancel(ctx context.Context, tenant, id string, now, staleBefore int64) error {
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		var rowTenant, rowStatus string
+		var b []byte
+		var createdAt time.Time
+		if err := tx.QueryRow(ctx, `SELECT tenant_id, status, body, created_at FROM replay_task WHERE id=$1 FOR UPDATE`, id).Scan(&rowTenant, &rowStatus, &b, &createdAt); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if rowTenant != tenant {
+			return ErrNotFound
+		}
+		var existing model.ReplayRequest
+		if err := json.Unmarshal(b, &existing); err != nil {
+			return err
+		}
+		if existing.TenantID != "" && existing.TenantID != tenant {
+			return ErrNotFound
+		}
+		if !replayActive(rowStatus) {
+			return model.ErrReplayNotRunning
+		}
+		existing.CancelRequested = true
+		if existing.CancelRequestedAt == 0 {
+			existing.CancelRequestedAt = now
+		}
+		last := max(existing.HeartbeatAt, existing.CreatedAt)
+		if last == 0 {
+			last = createdAt.UnixMilli()
+		}
+		if last < staleBefore {
+			existing.Status = "CANCELLED"
+			existing.CompletedAt = now
+		} else if existing.Status == "" {
+			existing.Status = rowStatus
+		}
+		out, err := json.Marshal(existing)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE replay_task SET status=$2,body=$3,updated_at=now() WHERE id=$1`, id, existing.Status, out)
+		return err
+	})
+}
+func (r *Repository) ExpireStaleReplay(ctx context.Context, id string, now, staleBefore int64) error {
+	_, err := r.pool.Exec(ctx, `UPDATE replay_task
+SET status = CASE WHEN COALESCE((body->>'cancelRequested')::boolean, false) THEN 'CANCELLED' ELSE 'INTERRUPTED' END,
+    body = jsonb_set(
+      jsonb_set(
+        body,
+        '{status}',
+        to_jsonb(CASE WHEN COALESCE((body->>'cancelRequested')::boolean, false) THEN 'CANCELLED'::text ELSE 'INTERRUPTED'::text END),
+        true
+      ),
+      '{completedAt}',
+      to_jsonb($3::bigint),
+      true
+    ),
+    updated_at = now()
+WHERE id = $1
+  AND status IN ('PENDING', 'RUNNING')
+  AND GREATEST(
+        COALESCE((body->>'heartbeatAt')::bigint, 0),
+        COALESCE((body->>'createdAt')::bigint, (EXTRACT(EPOCH FROM created_at) * 1000)::bigint)
+      ) < $2`, id, staleBefore, now)
 	return err
 }
 func (r *Repository) GetReplay(ctx context.Context, id string) (model.ReplayRequest, error) {

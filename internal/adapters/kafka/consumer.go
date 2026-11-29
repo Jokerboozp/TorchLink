@@ -204,7 +204,7 @@ func (b *Bus) handle(ctx context.Context, topic, group string, h ports.Handler, 
 		}
 	}
 	dlq := deadLetterPayload(topic, group, handleErr, m.Value)
-	if retryUntilSuccess(ctx, 250*time.Millisecond, func() error { return b.publishDLQ(ctx, "iot.dlq."+group, string(m.Key), dlq) }) != nil {
+	if retryUntilSuccess(ctx, 250*time.Millisecond, func() error { return b.publishDLQ(ctx, model.DLQTopic(group), string(m.Key), dlq) }) != nil {
 		return false
 	}
 	b.count("dlq_published_total", "dlq_published_"+metricGroup(group)+"_total")

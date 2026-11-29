@@ -424,7 +424,7 @@ func (a *app) watchBacklog() {
 		}
 	}
 	a.every(15*time.Second, func() {
-		parserLag, err := a.kafkaBus.GroupLag(a.ctx, "parser", model.TopicRaw)
+		parserLag, err := a.kafkaBus.GroupLag(a.ctx, model.GroupParser, model.TopicRaw)
 		if err != nil {
 			failed(err)
 			return
@@ -620,8 +620,8 @@ func (a *app) startAPI() {
 		a.api.SetNotifications(notifications)
 		if cfg.Runs(config.ComponentJobs) {
 			// Tasks are leased in the store, so every jobs replica may deliver.
-			fatal(log, "subscribe alarm notifications", a.bus.Subscribe(a.ctx, model.TopicAlarmReported, "alarm-notifications", notifications.HandleReported))
-			fatal(log, "subscribe alarm recovery notifications", a.bus.Subscribe(a.ctx, model.TopicAlarmRecovered, "alarm-recovery-notifications", notifications.HandleRecovered))
+			fatal(log, "subscribe alarm notifications", a.bus.Subscribe(a.ctx, model.TopicAlarmReported, model.GroupAlarmNotifications, notifications.HandleReported))
+			fatal(log, "subscribe alarm recovery notifications", a.bus.Subscribe(a.ctx, model.TopicAlarmRecovered, model.GroupAlarmRecoveryNotifications, notifications.HandleRecovered))
 			go notifications.Run(a.ctx, 2*time.Second)
 		}
 	}

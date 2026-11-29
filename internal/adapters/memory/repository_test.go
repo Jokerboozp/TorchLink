@@ -83,8 +83,12 @@ func TestAccessStatusDoesNotOverwriteConfiguration(t *testing.T) {
 }
 
 func TestExecutionLeaseOwnership(t *testing.T) { repositorytest.ExecutionLease(t, NewRepository()) }
+func TestReplayCoordination(t *testing.T)      { repositorytest.ReplayCoordination(t, NewRepository()) }
 func TestStandardClaimFencing(t *testing.T)    { repositorytest.StandardClaim(t, NewRepository()) }
 func TestVersionedWrites(t *testing.T)         { repositorytest.VersionedWrites(t, NewRepository()) }
+func TestAlarmRecoveryFilterAndOutbox(t *testing.T) {
+	repositorytest.AlarmRecoveryFilterAndOutbox(t, NewRepository())
+}
 
 func TestRawReservationBeforeArchive(t *testing.T) { repositorytest.RawReservation(t, NewRepository()) }
 

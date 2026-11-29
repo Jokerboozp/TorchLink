@@ -5,10 +5,11 @@ defineProps({
   form: { type: Object, required: true },
   productName: { type: Function, required: true },
   deviceRoles: { type: Object, required: true },
-  gateways: { type: Array, default: () => [] }
+  gateways: { type: Array, default: () => [] },
+  gatewaysLoading: { type: Boolean, default: false }
 })
 
-defineEmits(['close', 'save'])
+defineEmits(['close', 'save', 'gateway-search'])
 </script>
 
 <template>
@@ -38,12 +39,18 @@ defineEmits(['close', 'save'])
         >
       </ui-form-item>
       <ui-form-item v-if="form.deviceRole === 'CHILD'" label="所属主设备" required>
-        <ui-select v-model="form.gatewayId" filterable placeholder="选择主设备"
+        <ui-select
+          v-model="form.gatewayId"
+          filterable
+          remote
+          :loading="gatewaysLoading"
+          placeholder="输入主设备名称或编号搜索"
+          @search="$emit('gateway-search', $event)"
           ><ui-option
             v-for="item in gateways"
-            :key="item.device.id"
-            :label="`${item.device.name} · ${item.device.id}`"
-            :value="item.device.id"
+            :key="item.id"
+            :label="item.name && item.name !== item.id ? `${item.name} · ${item.id}` : item.id"
+            :value="item.id"
         /></ui-select>
       </ui-form-item>
       <ui-collapse class="device-advanced">

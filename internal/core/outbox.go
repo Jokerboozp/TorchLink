@@ -13,6 +13,9 @@ const outboxBatch = 100
 // at-least-once; consumers deduplicate by alarm and trigger identity. When a
 // drain is already running, the wake-up makes the relay run again after it.
 func (e *Engine) flushOutbox(ctx context.Context) {
+	if e.Bus == nil {
+		return
+	}
 	if !e.outboxMu.TryLock() {
 		e.wakeOutbox()
 		return
@@ -28,7 +31,13 @@ func (e *Engine) flushOutbox(ctx context.Context) {
 			}
 			return
 		}
-		if n < outboxBatch {
+		if n == outboxBatch {
+			continue
+		}
+		select {
+		case <-e.outboxWake:
+			continue
+		default:
 			return
 		}
 	}

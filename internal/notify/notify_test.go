@@ -358,3 +358,88 @@ func TestValidatePolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestDuplicateRecoveryEventEnqueuesSingleTaskPerChannel(t *testing.T) {
+	f := newFixture(t)
+	hook1, hook2 := &received{}, &received{}
+	srv1 := httptest.NewServer(hook1.handler(`ok`))
+	defer srv1.Close()
+	srv2 := httptest.NewServer(hook2.handler(`ok`))
+	defer srv2.Close()
+
+	f.channel(t, "c1", ChannelWebhook, ChannelConfig{}, ChannelSecret{URL: srv1.URL, SignSecret: "s1"})
+	f.channel(t, "c2", ChannelWebhook, ChannelConfig{}, ChannelSecret{URL: srv2.URL, SignSecret: "s2"})
+	ctx := context.Background()
+	for _, p := range []Policy{
+		{
+			ID: "p1", TenantID: "t", Name: "主策略", Enabled: true, NotifyRecovery: true,
+			Stages: []Stage{
+				{ChannelIDs: []string{"c1", "c2"}},
+				{DelaySeconds: 180, ChannelIDs: []string{"c2"}},
+			},
+		},
+		{
+			ID: "p2", TenantID: "t", Name: "备策略", Enabled: true, NotifyRecovery: true,
+			Stages: []Stage{{ChannelIDs: []string{"c1"}}},
+		},
+		{
+			ID: "p3", TenantID: "t", Name: "不发恢复", Enabled: true, NotifyRecovery: false,
+			Stages: []Stage{{ChannelIDs: []string{"c1"}}},
+		},
+	} {
+		if _, err := f.store.SavePolicy(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	alarm := fireAlarm("rec-dup-1")
+	alarm.Status = "RECOVERED"
+	alarm.RecoveredAt = f.now.UnixMilli()
+	f.dir.mu.Lock()
+	f.dir.alarms[alarm.ID] = alarm
+	f.dir.mu.Unlock()
+	payload, err := json.Marshal(alarm)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Duplicate redelivery before delivery.
+	if err := f.svc.HandleRecovered(ctx, payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.HandleRecovered(ctx, payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.DeliverDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Duplicate redelivery even after the first recovery tasks were sent.
+	if err := f.svc.HandleRecovered(ctx, payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.DeliverDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	tasks, err := f.store.ListAlarmTasks(ctx, "t", alarm.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks) != 3 {
+		t.Fatalf("expected 3 deduplicated recovery tasks (p1/c1, p1/c2, p2/c1), got %d: %+v", len(tasks), tasks)
+	}
+	seen := map[string]bool{}
+	for _, task := range tasks {
+		if task.Kind != KindRecovery || task.Stage != 0 || task.Status != StatusSent {
+			t.Fatalf("unexpected task state: %+v", task)
+		}
+		id := task.PolicyID + ":" + task.ChannelID
+		if seen[id] {
+			t.Fatalf("duplicate task identity %s in %+v", id, tasks)
+		}
+		seen[id] = true
+	}
+	if hook1.count() != 2 || hook2.count() != 1 {
+		t.Fatalf("unexpected delivery counts: c1=%d c2=%d, want 2 and 1", hook1.count(), hook2.count())
+	}
+}

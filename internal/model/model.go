@@ -44,16 +44,66 @@ func DeviceKey(tenant, device string) string {
 // DLQTopic is the dead-letter topic of a consumer group.
 func DLQTopic(group string) string { return "iot.dlq." + group }
 
+// Platform consumer group names (Kafka groups are prefixed with "iot-platform-").
+const (
+	GroupParser                     = "parser"
+	GroupProcessor                  = "processor"
+	GroupExternalDispatch           = "external-dispatch"
+	GroupState                      = "state"
+	GroupDeviceAlarmNotifications   = "device-alarm-notifications"
+	GroupAlarmNotifications         = "alarm-notifications"
+	GroupAlarmRecoveryNotifications = "alarm-recovery-notifications"
+)
+
+// ConsumerGroupSpec defines one platform Kafka consumer group, its source
+// topic, and its dead-letter topic. ConsumerGroups, DeadLetterGroups and
+// AllTopics all derive from ConsumerGroupSpecs so they cannot drift.
+type ConsumerGroupSpec struct {
+	Group       string
+	SourceTopic string
+}
+
+// DLQTopic returns the dead-letter topic of this consumer group.
+func (s ConsumerGroupSpec) DLQTopic() string { return DLQTopic(s.Group) }
+
+// ConsumerGroupSpecs is the single authoritative inventory of platform
+// consumer groups.
+var ConsumerGroupSpecs = []ConsumerGroupSpec{
+	{Group: GroupParser, SourceTopic: TopicRaw},
+	{Group: GroupProcessor, SourceTopic: TopicDeviceBusiness},
+	{Group: GroupExternalDispatch, SourceTopic: TopicDeviceBusiness},
+	{Group: GroupState, SourceTopic: TopicDeviceState},
+	{Group: GroupDeviceAlarmNotifications, SourceTopic: TopicAlarmReported},
+	{Group: GroupAlarmNotifications, SourceTopic: TopicAlarmReported},
+	{Group: GroupAlarmRecoveryNotifications, SourceTopic: TopicAlarmRecovered},
+}
+
 // ConsumerGroups lists every platform consumer group (without the
 // "iot-platform-" prefix); each has a dead-letter topic.
-var ConsumerGroups = []string{"parser", "processor", "state", "device-alarm-notifications"}
+var ConsumerGroups = func() []string {
+	groups := make([]string, len(ConsumerGroupSpecs))
+	for i, spec := range ConsumerGroupSpecs {
+		groups[i] = spec.Group
+	}
+	return groups
+}()
+
+// DeadLetterGroups are the consumer groups whose dead letters can be viewed
+// and replayed, with the only topic each may be replayed to.
+var DeadLetterGroups = func() map[string]string {
+	groups := make(map[string]string, len(ConsumerGroupSpecs))
+	for _, spec := range ConsumerGroupSpecs {
+		groups[spec.Group] = spec.SourceTopic
+	}
+	return groups
+}()
 
 // AllTopics is the formal topic inventory used to pre-create and verify
 // topics, including every dead-letter topic.
 func AllTopics() []string {
 	topics := []string{TopicRaw, TopicParseFailed, TopicParsed, TopicPropertyReport, TopicEventReport, TopicDeviceState, TopicAlarmReported, TopicAlarmRaised, TopicAlarmRecovered, TopicAlarmConfirmed, TopicAlarmAIAnalysis, TopicUIAction, TopicReplayRequest, TopicDeviceBusiness}
-	for _, g := range ConsumerGroups {
-		topics = append(topics, DLQTopic(g))
+	for _, spec := range ConsumerGroupSpecs {
+		topics = append(topics, spec.DLQTopic())
 	}
 	return topics
 }
@@ -775,6 +825,13 @@ func AlarmReportEvent(saved, report Alarm) OutboxEvent {
 	return OutboxEvent{Topic: TopicAlarmReported, Key: saved.ID, Payload: payload}
 }
 
+// AlarmRecoveredEvent snapshots an alarm transitioned to RECOVERED for
+// transactional outbox delivery on TopicAlarmRecovered.
+func AlarmRecoveredEvent(alarm Alarm) OutboxEvent {
+	payload, _ := json.Marshal(alarm)
+	return OutboxEvent{Topic: TopicAlarmRecovered, Key: alarm.ID, Payload: payload}
+}
+
 type VideoAlarmEvent struct {
 	EventID      string         `json:"eventId"`
 	Source       string         `json:"source"`
@@ -904,10 +961,12 @@ type ReplayRequest struct {
 	CompletedAt   int64  `json:"completedAt,omitempty"`
 	// Owner and HeartbeatAt identify the process running the replay; a
 	// RUNNING task whose heartbeat stopped is reported INTERRUPTED.
-	Owner       string         `json:"owner,omitempty"`
-	HeartbeatAt int64          `json:"heartbeatAt,omitempty"`
-	DiffSummary map[string]int `json:"diffSummary,omitempty"`
-	Diffs       []ReplayDiff   `json:"diffs,omitempty"`
+	Owner             string         `json:"owner,omitempty"`
+	HeartbeatAt       int64          `json:"heartbeatAt,omitempty"`
+	CancelRequested   bool           `json:"cancelRequested,omitempty"`
+	CancelRequestedAt int64          `json:"cancelRequestedAt,omitempty"`
+	DiffSummary       map[string]int `json:"diffSummary,omitempty"`
+	Diffs             []ReplayDiff   `json:"diffs,omitempty"`
 }
 
 type ReplayDiff struct {

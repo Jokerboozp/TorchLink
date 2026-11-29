@@ -28,6 +28,62 @@ func TestTopicPlanNeverShrinksOrReplicatesSilently(t *testing.T) {
 	}
 }
 
+func TestTopicPlanFreshAndUpgradeMissingNewDLQTopics(t *testing.T) {
+	newDLQs := []string{
+		model.DLQTopic(model.GroupAlarmNotifications),
+		model.DLQTopic(model.GroupAlarmRecoveryNotifications),
+		model.DLQTopic(model.GroupExternalDispatch),
+	}
+
+	// Fresh deployment: every topic in model.AllTopics() must be planned for creation.
+	freshPlan := planTopics(map[string]topicState{}, model.AllTopics(), 24, 3)
+	if len(freshPlan) != len(model.AllTopics()) {
+		t.Fatalf("fresh plan len=%d, want %d", len(freshPlan), len(model.AllTopics()))
+	}
+	freshActions := make(map[string]string, len(freshPlan))
+	for _, a := range freshPlan {
+		if a.Action != "create" {
+			t.Fatalf("fresh topic %q action=%q, want create", a.Topic, a.Action)
+		}
+		freshActions[a.Topic] = a.Action
+	}
+	for _, dlq := range newDLQs {
+		if freshActions[dlq] != "create" {
+			t.Fatalf("fresh deployment missing DLQ topic %q", dlq)
+		}
+	}
+
+	// Existing deployment upgraded from an earlier release: only the newly added
+	// DLQ topics are missing and planned for creation; existing topics stay ok.
+	missingSet := make(map[string]bool, len(newDLQs))
+	for _, dlq := range newDLQs {
+		missingSet[dlq] = true
+	}
+	existing := make(map[string]topicState, len(model.AllTopics()))
+	for _, topic := range model.AllTopics() {
+		if !missingSet[topic] {
+			existing[topic] = topicState{Partitions: 24, Replication: 3}
+		}
+	}
+	upgradePlan := planTopics(existing, model.AllTopics(), 24, 3)
+	var toCreate []string
+	for _, a := range upgradePlan {
+		if missingSet[a.Topic] {
+			if a.Action != "create" {
+				t.Fatalf("missing DLQ topic %q action=%q, want create", a.Topic, a.Action)
+			}
+			toCreate = append(toCreate, a.Topic)
+			continue
+		}
+		if a.Action != "ok" {
+			t.Fatalf("existing topic %q action=%q, want ok", a.Topic, a.Action)
+		}
+	}
+	if len(toCreate) != len(newDLQs) {
+		t.Fatalf("upgrade create topics=%v, want %v", toCreate, newDLQs)
+	}
+}
+
 func TestClickHouseClusterCheckRequiresEveryNodeLayout(t *testing.T) {
 	body := `{"host":"ch1","name":"iot_telemetry","engine":"Distributed"}
 {"host":"ch1","name":"iot_telemetry_local","engine":"ReplicatedMergeTree"}

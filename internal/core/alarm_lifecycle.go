@@ -26,11 +26,11 @@ func (e *Engine) alarmDeviceName(ctx context.Context, tenantID, deviceID string)
 
 func (e *Engine) SetAlarmStatus(ctx context.Context, tenant, alarmID, status, actor string) (model.Alarm, error) {
 	now := e.Clock.Now().UnixMilli()
-	a, _, err := e.mutateAlarm(ctx, tenant, alarmID, func(a *model.Alarm) (bool, error) {
+	a, _, err := e.mutateAlarmWithOutbox(ctx, tenant, alarmID, func(a *model.Alarm) (bool, []model.OutboxEvent, error) {
 		switch status {
 		case "ACKED":
 			if a.Status != "ACTIVE" {
-				return false, fmt.Errorf("only active alarms can be acknowledged")
+				return false, nil, fmt.Errorf("only active alarms can be acknowledged")
 			}
 			a.Status = status
 			a.AckedAt = now
@@ -38,13 +38,14 @@ func (e *Engine) SetAlarmStatus(ctx context.Context, tenant, alarmID, status, ac
 			// An external system may assert recovery for alarm types that no
 			// clearing property describes.
 			if a.Status != "ACTIVE" && a.Status != "ACKED" {
-				return false, fmt.Errorf("only active or acknowledged alarms can be recovered")
+				return false, nil, fmt.Errorf("only active or acknowledged alarms can be recovered")
 			}
 			a.Status = status
 			a.RecoveredAt = now
+			return true, []model.OutboxEvent{model.AlarmRecoveredEvent(*a)}, nil
 		case "CLOSED":
 			if a.RequiresVerification() && a.Disposition == nil {
-				return false, model.ErrDispositionRequired
+				return false, nil, model.ErrDispositionRequired
 			}
 			a.Status = status
 			a.ClosedAt = now
@@ -52,16 +53,19 @@ func (e *Engine) SetAlarmStatus(ctx context.Context, tenant, alarmID, status, ac
 			// Suppression silences an open alarm; reopening a recovered or
 			// closed one as suppressed would rewrite its outcome.
 			if a.Status != "ACTIVE" && a.Status != "ACKED" {
-				return false, fmt.Errorf("only active or acknowledged alarms can be suppressed")
+				return false, nil, fmt.Errorf("only active or acknowledged alarms can be suppressed")
 			}
 			a.Status = status
 		default:
-			return false, fmt.Errorf("unsupported status %s", status)
+			return false, nil, fmt.Errorf("unsupported status %s", status)
 		}
-		return true, nil
+		return true, nil, nil
 	})
 	if err != nil {
 		return a, err
+	}
+	if status == "RECOVERED" {
+		defer e.flushOutbox(ctx)
 	}
 	if err := e.syncDeviceBusinessStatus(ctx, a.TenantID, "", a.DeviceID); err != nil {
 		return a, err
@@ -69,7 +73,7 @@ func (e *Engine) SetAlarmStatus(ctx context.Context, tenant, alarmID, status, ac
 	e.RecordAudit(ctx, model.AuditLog{TenantID: tenant, Actor: actor, Action: "alarm." + strings.ToLower(status), TargetType: "alarm", TargetID: alarmID, CreatedAt: now})
 	payload := mustJSON(a)
 	if status == "RECOVERED" {
-		e.publishEvent(ctx, model.TopicAlarmRecovered, a.ID, a.MQTTTopic("recovered"), payload)
+		e.publishRealtime(ctx, model.TopicAlarmRecovered, a.MQTTTopic("recovered"), payload)
 		return a, nil
 	}
 	e.publishEvent(ctx, model.TopicAlarmConfirmed, a.ID, a.MQTTTopic("confirmed"), payload)

@@ -75,18 +75,32 @@ func (e *Engine) mutateDeviceState(ctx context.Context, tenant, device string, f
 // mutateAlarm applies fn to the freshest stored alarm under optimistic
 // concurrency. fn reports whether to write.
 func (e *Engine) mutateAlarm(ctx context.Context, tenant, alarmID string, fn func(alarm *model.Alarm) (bool, error)) (model.Alarm, bool, error) {
+	return e.mutateAlarmWithOutbox(ctx, tenant, alarmID, func(alarm *model.Alarm) (bool, []model.OutboxEvent, error) {
+		write, err := fn(alarm)
+		return write, nil, err
+	})
+}
+
+// mutateAlarmWithOutbox applies fn to the freshest stored alarm under
+// optimistic concurrency and commits any returned outbox events atomically.
+func (e *Engine) mutateAlarmWithOutbox(ctx context.Context, tenant, alarmID string, fn func(alarm *model.Alarm) (bool, []model.OutboxEvent, error)) (model.Alarm, bool, error) {
 	for attempt := 0; attempt < casAttempts; attempt++ {
 		current, err := e.Repo.GetAlarm(ctx, tenant, alarmID)
 		if err != nil {
 			return current, false, err
 		}
 		next := current
-		write, err := fn(&next)
+		write, events, err := fn(&next)
 		if err != nil || !write {
 			return current, false, err
 		}
 		next.Version = current.Version
-		ok, err := e.Repo.UpdateAlarmIf(ctx, next)
+		var ok bool
+		if len(events) > 0 {
+			ok, err = e.Repo.UpdateAlarmIfWithOutbox(ctx, next, events...)
+		} else {
+			ok, err = e.Repo.UpdateAlarmIf(ctx, next)
+		}
 		if err != nil {
 			return current, false, err
 		}

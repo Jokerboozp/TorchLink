@@ -911,6 +911,7 @@ func (r *Repository) UpsertAlarm(_ context.Context, v model.Alarm) (model.Alarm,
 func (r *Repository) addOutbox(v model.OutboxEvent) {
 	r.outboxSeq++
 	v.Seq = r.outboxSeq
+	v.Payload = append([]byte(nil), v.Payload...)
 	r.outbox = append(r.outbox, v)
 }
 
@@ -956,7 +957,12 @@ func (r *Repository) ListAlarms(_ context.Context, f ports.AlarmFilter) ([]model
 		}
 		out = append(out, cloneAlarm(v))
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].LastTriggeredAt > out[j].LastTriggeredAt })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].LastTriggeredAt != out[j].LastTriggeredAt {
+			return out[i].LastTriggeredAt > out[j].LastTriggeredAt
+		}
+		return out[i].ID > out[j].ID
+	})
 	return page(out, f.Offset, f.Limit), nil
 }
 func (r *Repository) CountAlarms(_ context.Context, f ports.AlarmFilter) (int, error) {
@@ -972,10 +978,20 @@ func (r *Repository) CountAlarms(_ context.Context, f ports.AlarmFilter) (int, e
 	return count, nil
 }
 func matchesAlarmFilter(v model.Alarm, f ports.AlarmFilter) bool {
-	return (f.TenantID == "" || v.TenantID == f.TenantID) && (f.DeviceID == "" || v.DeviceID == f.DeviceID) && (f.DeviceIDs == nil || slices.Contains(f.DeviceIDs, v.DeviceID)) &&
-		(f.Status == "" || v.Status == f.Status) && (f.Level == "" || v.AlarmLevel == f.Level) && (f.Source == "" || v.Source == f.Source) &&
-		(f.Start <= 0 || v.LastTriggeredAt >= f.Start) && (f.End <= 0 || v.LastTriggeredAt <= f.End) &&
-		(f.AlarmType == "" || v.AlarmType == f.AlarmType)
+	return (f.TenantID == "" || v.TenantID == f.TenantID) &&
+		(f.DeviceID == "" || v.DeviceID == f.DeviceID) &&
+		(f.DeviceIDs == nil || slices.Contains(f.DeviceIDs, v.DeviceID)) &&
+		(f.Status == "" || v.Status == f.Status) &&
+		(f.Level == "" || v.AlarmLevel == f.Level) &&
+		(f.Source == "" || v.Source == f.Source) &&
+		(f.RuleID == "" || v.RuleID == f.RuleID) &&
+		(f.RuleIDPrefix == "" || strings.HasPrefix(v.RuleID, f.RuleIDPrefix)) &&
+		(!f.ExcludeComponent || v.ComponentID == "") &&
+		(!f.ExcludeExternal || !strings.Contains(v.RuleID, ":external:")) &&
+		(f.Start <= 0 || v.LastTriggeredAt >= f.Start) &&
+		(f.End <= 0 || v.LastTriggeredAt <= f.End) &&
+		(f.AlarmType == "" || v.AlarmType == f.AlarmType) &&
+		(len(f.AlarmTypes) == 0 || slices.Contains(f.AlarmTypes, v.AlarmType))
 }
 func (r *Repository) UpdateAlarm(_ context.Context, v model.Alarm) error {
 	r.mu.Lock()
@@ -988,7 +1004,10 @@ func (r *Repository) UpdateAlarm(_ context.Context, v model.Alarm) error {
 	r.alarms[key(v.TenantID, v.ID)] = cloneAlarm(v)
 	return nil
 }
-func (r *Repository) UpdateAlarmIf(_ context.Context, v model.Alarm) (bool, error) {
+func (r *Repository) UpdateAlarmIf(ctx context.Context, v model.Alarm) (bool, error) {
+	return r.UpdateAlarmIfWithOutbox(ctx, v)
+}
+func (r *Repository) UpdateAlarmIfWithOutbox(_ context.Context, v model.Alarm, events ...model.OutboxEvent) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	old, ok := r.alarms[key(v.TenantID, v.ID)]
@@ -1000,6 +1019,9 @@ func (r *Repository) UpdateAlarmIf(_ context.Context, v model.Alarm) (bool, erro
 	}
 	v.Version++
 	r.alarms[key(v.TenantID, v.ID)] = cloneAlarm(v)
+	for _, ev := range events {
+		r.addOutbox(ev)
+	}
 	return true, nil
 }
 func (r *Repository) SaveVideoEvent(_ context.Context, v model.VideoAlarmEvent) (bool, error) {
@@ -1374,14 +1396,106 @@ func (r *Repository) GetWorkflowKnowledgeBinding(_ context.Context, tenant, work
 	}
 	return clone(v), nil
 }
+func replayActive(status string) bool {
+	return status == "PENDING" || status == "RUNNING"
+}
+
 func (r *Repository) SaveReplay(_ context.Context, v model.ReplayRequest) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.replays[v.ID] = v
+	r.replays[v.ID] = clone(v)
 	return nil
 }
 func (r *Repository) UpdateReplay(ctx context.Context, v model.ReplayRequest) error {
 	return r.SaveReplay(ctx, v)
+}
+func (r *Repository) ReserveReplay(_ context.Context, req model.ReplayRequest, maxPerTenant, maxTotal int, now, staleBefore int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	totalActive, tenantActive := 0, 0
+	for id, existing := range r.replays {
+		if !replayActive(existing.Status) {
+			continue
+		}
+		if max(existing.HeartbeatAt, existing.CreatedAt) < staleBefore {
+			if existing.CancelRequested {
+				existing.Status = "CANCELLED"
+			} else {
+				existing.Status = "INTERRUPTED"
+			}
+			existing.CompletedAt = now
+			r.replays[id] = existing
+			continue
+		}
+		totalActive++
+		if existing.TenantID == req.TenantID {
+			tenantActive++
+		}
+	}
+	if (maxPerTenant > 0 && tenantActive >= maxPerTenant) || (maxTotal > 0 && totalActive >= maxTotal) {
+		return model.ErrReplayBusy
+	}
+	r.replays[req.ID] = clone(req)
+	return nil
+}
+func (r *Repository) UpdateReplayProgress(_ context.Context, req model.ReplayRequest) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	existing, ok := r.replays[req.ID]
+	if !ok {
+		return false, ErrNotFound
+	}
+	if existing.Status == "INTERRUPTED" || existing.Status == "CANCELLED" {
+		return true, nil
+	}
+	next := clone(req)
+	if existing.CancelRequested {
+		next.CancelRequested = true
+		if next.CancelRequestedAt == 0 {
+			next.CancelRequestedAt = existing.CancelRequestedAt
+		}
+	}
+	r.replays[req.ID] = next
+	return next.CancelRequested, nil
+}
+func (r *Repository) RequestReplayCancel(_ context.Context, tenant, id string, now, staleBefore int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	existing, ok := r.replays[id]
+	if !ok || existing.TenantID != tenant {
+		return ErrNotFound
+	}
+	if !replayActive(existing.Status) {
+		return model.ErrReplayNotRunning
+	}
+	existing.CancelRequested = true
+	if existing.CancelRequestedAt == 0 {
+		existing.CancelRequestedAt = now
+	}
+	if max(existing.HeartbeatAt, existing.CreatedAt) < staleBefore {
+		existing.Status = "CANCELLED"
+		existing.CompletedAt = now
+	}
+	r.replays[id] = existing
+	return nil
+}
+func (r *Repository) ExpireStaleReplay(_ context.Context, id string, now, staleBefore int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	existing, ok := r.replays[id]
+	if !ok || !replayActive(existing.Status) {
+		return nil
+	}
+	if max(existing.HeartbeatAt, existing.CreatedAt) < staleBefore {
+		if existing.CancelRequested {
+			existing.Status = "CANCELLED"
+		} else {
+			existing.Status = "INTERRUPTED"
+		}
+		existing.CompletedAt = now
+		r.replays[id] = existing
+	}
+	return nil
 }
 func (r *Repository) GetReplay(_ context.Context, id string) (model.ReplayRequest, error) {
 	r.mu.RLock()
@@ -1390,7 +1504,7 @@ func (r *Repository) GetReplay(_ context.Context, id string) (model.ReplayReques
 	if !ok {
 		return v, ErrNotFound
 	}
-	return v, nil
+	return clone(v), nil
 }
 func (r *Repository) SaveAudit(_ context.Context, v model.AuditLog) error {
 	r.mu.Lock()
