@@ -151,7 +151,12 @@ defineExpose({ load })
       </ui-table-column>
     </ui-table>
   </DataTableCard>
-  <ui-dialog :model-value="Boolean(detail)" title="审计记录详情" width="min(640px, 92vw)" @update:model-value="(v: boolean) => v || (detail = null)">
+  <ui-dialog
+    :model-value="Boolean(detail)"
+    title="审计记录详情"
+    width="min(640px, 92vw)"
+    @update:model-value="(v: boolean) => v || (detail = null)"
+  >
     <div v-if="detail" class="audit-detail">
       <ui-descriptions :column="2" border>
         <ui-descriptions-item label="时间">{{ formatTime(detail.createdAt) }}</ui-descriptions-item>
