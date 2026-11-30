@@ -132,3 +132,6 @@ func (f *failoverMedia) CloseRTPServer(ctx context.Context, app, stream string) 
 func (f *failoverMedia) ListRTPServers(ctx context.Context) ([]string, error) {
 	return f.current().server.ListRTPServers(ctx)
 }
+func (f *failoverMedia) GetSnap(ctx context.Context, sourceURL string, cred Credentials, timeout time.Duration) ([]byte, string, error) {
+	return f.current().server.GetSnap(ctx, sourceURL, cred, timeout)
+}

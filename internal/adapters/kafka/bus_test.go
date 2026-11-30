@@ -18,6 +18,7 @@ import (
 
 	"github.com/segmentio/kafka-go"
 
+	"iot-platform/internal/adapters/buscommon"
 	"iot-platform/internal/model"
 	"iot-platform/internal/notify"
 )
@@ -466,11 +467,11 @@ func TestFailingMessageIsDeadLetteredWhileOthersSucceed(t *testing.T) {
 		calls++
 		if calls == 2 {
 			// Another lane completes a message: dependencies are healthy.
-			bus.succeeded("processor")
+			bus.tracker.Succeeded("processor", bus.now())
 		}
 		return errors.New("bad content")
 	}, kafka.Message{Key: []byte("poison")})
-	if !settled || len(*dead) != 1 || calls != initialAttempts {
+	if !settled || len(*dead) != 1 || calls != buscommon.InitialAttempts {
 		t.Fatalf("settled=%v calls=%d dead=%v", settled, calls, *dead)
 	}
 }

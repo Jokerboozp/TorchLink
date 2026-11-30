@@ -70,6 +70,9 @@ func TestLocalObjectStoreRoundTripAndSafety(t *testing.T) {
 	if _, err := store.StatObject(ctx, "iot-backups", "backup/b1/sample.bin"); err == nil {
 		t.Fatal("b1 artifact remained after DeletePrefix")
 	}
+	if _, err := os.Stat(filepath.Join(root, "iot-backups", "backup", "b1")); !os.IsNotExist(err) {
+		t.Fatalf("expected empty b1 directory to be pruned, stat err=%v", err)
+	}
 	if _, err := store.StatObject(ctx, "iot-backups", "backup/b2/sample.bin"); err != nil {
 		t.Fatalf("b2 artifact unexpectedly deleted: %v", err)
 	}

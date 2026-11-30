@@ -33,6 +33,7 @@ type mediaServer interface {
 	UpdateRTPServerSSRC(ctx context.Context, app, stream, ssrc string) error
 	CloseRTPServer(ctx context.Context, app, stream string) error
 	ListRTPServers(ctx context.Context) ([]string, error)
+	GetSnap(ctx context.Context, sourceURL string, cred Credentials, timeout time.Duration) ([]byte, string, error)
 }
 
 type proxyOptions struct {
@@ -414,4 +415,63 @@ func redactText(s string) string {
 		}
 	}
 	return s
+}
+
+const maxSnapshotBytes = 4 << 20
+
+// GetSnap asks ZLMediaKit's /index/api/getSnap to capture a single still JPEG
+// frame from sourceURL. Credentials stay on the server-to-media link and are
+// redacted from any returned error.
+func (z *zlmClient) GetSnap(ctx context.Context, sourceURL string, cred Credentials, timeout time.Duration) ([]byte, string, error) {
+	snapURL := sourceURL
+	if cred.Username != "" {
+		if parsed, err := url.Parse(sourceURL); err == nil {
+			parsed.User = url.UserPassword(cred.Username, cred.Password)
+			snapURL = parsed.String()
+		}
+	}
+	timeoutSec := int(timeout.Seconds())
+	if timeoutSec <= 0 {
+		timeoutSec = 8
+	}
+	args := url.Values{
+		"secret":      {z.secret},
+		"url":         {snapURL},
+		"timeout_sec": {strconv.Itoa(timeoutSec)},
+		"expire_sec":  {"1"},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, z.base+"/index/api/getSnap", strings.NewReader(args.Encode()))
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := z.http.Do(req)
+	if err != nil {
+		return nil, "", errors.New("媒体服务抓拍不可用")
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSnapshotBytes+1))
+	if err != nil {
+		return nil, "", errors.New("抓拍图像读取失败")
+	}
+	if len(body) > maxSnapshotBytes {
+		return nil, "", errors.New("抓拍图像超过大小限制")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("媒体服务抓拍异常（HTTP %d）", resp.StatusCode)
+	}
+	if len(body) >= 3 && body[0] == 0xff && body[1] == 0xd8 && body[2] == 0xff {
+		return body, "image/jpeg", nil
+	}
+	if len(body) >= 8 && string(body[:8]) == "\x89PNG\r\n\x1a\n" {
+		return body, "image/png", nil
+	}
+	var envelope struct {
+		Code int    `json:"code"`
+		Msg  string `json:"msg"`
+	}
+	if json.Unmarshal(body, &envelope) == nil && envelope.Code != 0 {
+		return nil, "", &errMediaAPI{Code: envelope.Code, Msg: envelope.Msg}
+	}
+	return nil, "", errors.New("媒体服务未返回有效图像")
 }

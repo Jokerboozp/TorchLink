@@ -220,3 +220,71 @@ func TestPostgresBusPreservesPerKeyOrderCommitsContiguouslyAndHandlesDLQ(t *test
 		t.Fatalf("expected replayed bad message to produce 2nd DLQ, got %d", totalDLQ)
 	}
 }
+
+func TestPostgresBusWakesAllConsumerGroupsOnSameTopicAndClosesCleanly(t *testing.T) {
+	store := newMemoryBusStore()
+	bus := newBusWithStore(store)
+	// Use a very long poll interval so delivery can only succeed quickly if
+	// Publish wakes every consumer group subscribed to the same topic.
+	bus.pollInterval = 10 * time.Second
+	bus.SetConsumerConcurrency(2)
+
+	ctx := context.Background()
+	gotA := make(chan string, 1)
+	gotB := make(chan string, 1)
+	if err := bus.Subscribe(ctx, model.TopicDeviceBusiness, model.GroupProcessor, func(_ context.Context, payload []byte) error {
+		gotA <- string(payload)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := bus.Subscribe(ctx, model.TopicDeviceBusiness, model.GroupExternalDispatch, func(_ context.Context, payload []byte) error {
+		gotB <- string(payload)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Give consumers a brief moment to enter the idle wait before publishing.
+	time.Sleep(30 * time.Millisecond)
+	if err := bus.Publish(ctx, model.TopicDeviceBusiness, "dev-1", []byte(`{"ok":true}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	timeout := time.After(time.Second)
+	for _, tc := range []struct {
+		name string
+		ch   <-chan string
+	}{
+		{"processor", gotA},
+		{"external-dispatch", gotB},
+	} {
+		select {
+		case body := <-tc.ch:
+			if body != `{"ok":true}` {
+				t.Fatalf("%s got unexpected payload %q", tc.name, body)
+			}
+		case <-timeout:
+			t.Fatalf("%s was not woken promptly on shared topic publish", tc.name)
+		}
+	}
+
+	// Close must stop all subscribers cleanly even when their parent ctx is not cancelled,
+	// and flush final offsets before returning.
+	closed := make(chan error, 1)
+	go func() { closed <- bus.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatalf("Close returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close hung waiting for idle subscribers")
+	}
+	for _, group := range []string{model.GroupProcessor, model.GroupExternalDispatch} {
+		lag, err := bus.GroupLag(ctx, group, model.TopicDeviceBusiness)
+		if err != nil || lag != 0 {
+			t.Fatalf("group %s lag=%d err=%v after Close", group, lag, err)
+		}
+	}
+}

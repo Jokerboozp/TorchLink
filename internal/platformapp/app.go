@@ -1,7 +1,10 @@
 package platformapp
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -830,6 +833,9 @@ func (a *app) startVideo() {
 		liveVideo := newVideo()
 		api.SetVideo(liveVideo)
 		liveVideo.Start(a.ctx)
+		if cfg.Video.Deployed() {
+			a.startAlarmSnapshots(a.ctx, liveVideo)
+		}
 	} else {
 		// Several API instances: one holds video/control and runs the
 		// module; the others forward live routes to it.
@@ -840,11 +846,71 @@ func (a *app) startVideo() {
 			live := newVideo()
 			api.SetVideo(live)
 			live.Start(leaderCtx)
+			if cfg.Video.Deployed() {
+				a.startAlarmSnapshots(leaderCtx, live)
+			}
 		}, func() { api.SetVideo(newVideo()) }, log, videoControlRenew)
 	}
 	if cfg.Video.Deployed() {
 		log.Info("camera live module configured", "mediaApi", cfg.Video.MediaAPIURL, "transcode", cfg.Video.Transcode)
 	}
+}
+
+func (a *app) startAlarmSnapshots(ctx context.Context, live *video.Service) {
+	if a.bus == nil || a.archive == nil {
+		return
+	}
+	handler := video.AlarmSnapshotHandler(
+		func() *video.Service { return live },
+		func(c context.Context, tenant, deviceID string) ([]model.VideoCameraMapping, error) {
+			byDevice, err := a.repo.ListVideoCameraMappingsByDeviceIDs(c, tenant, []string{deviceID})
+			if err != nil {
+				return nil, err
+			}
+			return byDevice[deviceID], nil
+		},
+		a.attachAlarmSnapshot,
+		a.log,
+	)
+	if err := a.bus.Subscribe(ctx, model.TopicAlarmReported, "alarm-snapshots", handler); err != nil && a.log != nil {
+		a.log.Warn("subscribe alarm camera snapshots failed", "error", err)
+	}
+}
+
+func (a *app) attachAlarmSnapshot(ctx context.Context, alarm model.Alarm, snap video.CapturedSnapshot) error {
+	if a.archive == nil {
+		return nil
+	}
+	current, err := a.repo.GetAlarm(ctx, alarm.TenantID, alarm.ID)
+	if err != nil || current.Status == "CLOSED" || len(current.Attachments) >= model.MaxAlarmAttachments {
+		return nil
+	}
+	name := video.SnapshotAttachmentName(snap.CameraID, snap.CameraName, snap.ContentType)
+	for _, existing := range current.Attachments {
+		if existing.Name == name {
+			return nil
+		}
+	}
+	digest := sha256.Sum256(snap.Data)
+	att := model.AlarmAttachment{
+		ID:          core.NewAlarmAttachmentID(),
+		Name:        name,
+		ContentType: snap.ContentType,
+		Size:        int64(len(snap.Data)),
+		SHA256:      hex.EncodeToString(digest[:]),
+	}
+	key := model.AlarmAttachmentKey(alarm.TenantID, alarm.ID, att.ID)
+	if _, err = a.archive.PutObject(ctx, model.AlarmAttachmentBucket, key, bytes.NewReader(snap.Data), att.Size, snap.ContentType); err != nil {
+		return err
+	}
+	if _, err = a.engine.AddAlarmAttachment(ctx, alarm.TenantID, alarm.ID, att, "video-snapshot"); err != nil {
+		a.engine.DeleteObjectLater(ctx, model.AlarmAttachmentBucket, key)
+		if errors.Is(err, model.ErrAlarmClosed) || errors.Is(err, model.ErrTooManyAttachments) {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 // serve answers HTTP until a shutdown signal or a listener failure, then

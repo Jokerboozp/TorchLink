@@ -75,7 +75,7 @@ Go 协议源码与制品上传属于平台级操作，规则见 [上传与发布
 
 事件轮询为每个授权视图缓存 2 秒、最多 100 条活动告警和 100 条设备状态，先按设备范围过滤再分页。`truncated=true` 表示通知窗口不完整；告警页和总览刷新列表。设备页保留手动刷新，仍只按已知的运行状态变化或新增设备提示，不把窗口轮转或窗口不完整误认为新数据。总览按租户、用户、权限版本和日期区间缓存 2 秒，权限更新会换用新缓存键。
 
-用户、角色、开放密钥与设备授权分别存于 `platform_user`、`platform_role`、`platform_api_key`、`access_device_grant`，每次变更在一个事务内校验并递增租户的 `platform_access_revision`（迁移 0005/0006 自原 `platform_access` 文档转换，旧表保留为 `platform_access_legacy`）。请求鉴权先读取版本号，版本未变时复用进程内缓存，变更后下一次请求即重新加载。请求范围写入上下文，不修改共享仓库全局状态；内置管理员也绑定当前登录租户。入口：`internal/httpapi/access_control.go`、`device_scope.go`、`user_events.go`、`internal/devicescope/`（范围类型与按范围过滤的仓储）、`internal/auth/`。开放密钥与绑定用户权限交集见 [开放接口](INTEGRATION.md#开放接口)。
+用户、角色、开放密钥与设备授权分别存于 `platform_user`、`platform_role`、`platform_api_key`、`access_device_grant`，每次变更在一个事务内校验并递增租户的 `platform_access_revision`（迁移 0005/0006 自原 `platform_access` 文档转换，旧表保留为 `platform_access_legacy`）。请求鉴权先读取版本号，版本未变时复用进程内缓存，变更后下一次请求即重新加载。请求范围写入上下文，不修改共享仓库全局状态；内置管理员也绑定当前登录租户。入口：`internal/httpapi/access_control.go`、`device_scope.go`、`user_events.go`、`internal/devicescope/`（范围类型与按范围过滤的仓储）、`internal/auth/`。开放密钥与绑定用户权限交集见 [开放接口](INTEGRATION.md#开放接口)。管理员可在“用户与权限 → 审计日志”（`GET /api/v1/access/audits`）按操作人、动作、目标类型和目标编号分页检索当前租户的审计记录。
 
 ### EMQX 授权
 
@@ -244,7 +244,7 @@ H.264 通常只需转协议；H.265 是否支持由浏览器能力探测，不�
 
 播放需单独“观看摄像头直播”权限及关联设备范围；未关联摄像头只有全部设备范围且有摄像头菜单的用户可看。HLS 列表/分片逐请求鉴权，WebRTC 信令和媒体 Hook 再校验。权限变化、删除或重新关联摄像头、停用都会撤销会话。
 
-同摄像头首播共享拉流，会话用心跳租约，最后观看者离开后宽限期释放。API 重启对账并清理孤儿，媒体重启由心跳恢复；不能靠无限拉流掩盖播放器失联。参数以 `internal/config/video.go` 为准。
+同摄像头首播共享拉流，会话用心跳租约，最后观看者离开后宽限期释放。API 重启对账并清理孤儿，媒体重启由心跳恢复；不能靠无限拉流掩盖播放器失联。参数以 `internal/config/video.go` 为准。当直播模块已启用且健康时，设备触发告警会异步经 ZLMediaKit `/index/api/getSnap` 抓取关联 RTSP/ONVIF 摄像头的单帧静态图（每条告警最多 2 台摄像头、自动去重）存入告警附件；模块关闭、摄像头未配置或媒体异常时静默跳过，不影响告警主链路。
 
 ### 目标与凭据边界
 

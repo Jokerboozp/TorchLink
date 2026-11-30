@@ -140,7 +140,7 @@ IOT_EMQX_API_KEY	平台专用 EMQX 管理 API Key，首次部署自动生成，�
 IOT_EMQX_API_SECRET	平台专用 EMQX 管理 API Secret，仅后端读取，不发送给浏览器
 IOT_EMBEDDING_DIMENSIONS	向量输出维度，默认1024；切换后重建知识索引
 IOT_EMBEDDING_BATCH_SIZE	向量服务单次文本数量，默认10
-IOT_RERANK_URL	检索结果重排服务地址；默认随平台部署的 reranker 服务，置空则不重排
+IOT_RERANK_URL	检索结果重排服务地址；默认空（不重排），启用 --reranker on 时指向 reranker 服务
 IOT_LOCAL_AI_HOSTS	随平台部署的模型服务主机名、IP 或网段；仅这些地址允许 HTTP 且无需密钥
 IOT_LOCAL_AI_THREADS	本地向量/重排服务推理线程数，-1 为全部 CPU 核
 IOT_HF_ENDPOINT	构建模型镜像时的模型下载地址，默认 https://huggingface.co，可改用 https://hf-mirror.com

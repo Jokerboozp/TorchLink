@@ -2,8 +2,6 @@ package kafkaadapter
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,11 +11,9 @@ import (
 	"github.com/segmentio/kafka-go"
 	"github.com/segmentio/kafka-go/protocol"
 
+	"iot-platform/internal/adapters/buscommon"
 	"iot-platform/internal/model"
 )
-
-// maxDeadLetterPreview bounds the payload text returned by DeadLetters.
-const maxDeadLetterPreview = 4096
 
 type partitionRange struct {
 	partition   int
@@ -123,28 +119,7 @@ func (b *Bus) readPartition(ctx context.Context, topic string, partition int, fr
 }
 
 func decodeDeadLetter(group string, m kafka.Message) model.DeadLetter {
-	var body struct {
-		SourceTopic     string          `json:"sourceTopic"`
-		Error           string          `json:"error"`
-		RetryCount      int             `json:"retryCount"`
-		Payload         json.RawMessage `json:"payload"`
-		PayloadEncoding string          `json:"payloadEncoding"`
-	}
-	item := model.DeadLetter{Group: group, Partition: m.Partition, Offset: m.Offset, Time: m.Time, Key: string(m.Key)}
-	if json.Unmarshal(m.Value, &body) != nil {
-		item.Error = "死信内容无法解析"
-		return item
-	}
-	item.SourceTopic, item.Error, item.RetryCount, item.PayloadEncoding = body.SourceTopic, body.Error, body.RetryCount, body.PayloadEncoding
-	payload := string(body.Payload)
-	if body.PayloadEncoding == "base64" {
-		_ = json.Unmarshal(body.Payload, &payload)
-	}
-	if len(payload) > maxDeadLetterPreview {
-		payload, item.Truncated = payload[:maxDeadLetterPreview], true
-	}
-	item.Payload = payload
-	return item
+	return buscommon.DecodeDeadLetter(group, m.Partition, m.Offset, m.Time, string(m.Key), m.Value)
 }
 
 // DeadLetters returns how many dead letters the group's topic retains and
@@ -199,23 +174,9 @@ func (b *Bus) replay(ctx context.Context, group, topic, target string, partition
 		return model.DeadLetter{}, fmt.Errorf("dead letter %d/%d not found: %w", partition, offset, errors.Join(err, model.ErrNotFound))
 	}
 	m := messages[0]
-	var body struct {
-		SourceTopic     string          `json:"sourceTopic"`
-		Payload         json.RawMessage `json:"payload"`
-		PayloadEncoding string          `json:"payloadEncoding"`
-	}
-	if err = json.Unmarshal(m.Value, &body); err != nil || body.SourceTopic != target {
-		return model.DeadLetter{}, fmt.Errorf("dead letter %d/%d does not belong to %s", partition, offset, target)
-	}
-	payload := []byte(body.Payload)
-	if body.PayloadEncoding == "base64" {
-		var encoded string
-		if err = json.Unmarshal(body.Payload, &encoded); err != nil {
-			return model.DeadLetter{}, err
-		}
-		if payload, err = base64.StdEncoding.DecodeString(encoded); err != nil {
-			return model.DeadLetter{}, err
-		}
+	payload, err := buscommon.ExtractReplayPayload(m.Value, target, partition, offset)
+	if err != nil {
+		return model.DeadLetter{}, err
 	}
 	if err = b.Publish(ctx, target, string(m.Key), payload); err != nil {
 		return model.DeadLetter{}, err

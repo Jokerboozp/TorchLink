@@ -22,9 +22,10 @@ type routeParam struct {
 }
 
 type registeredRoute struct {
-	method   string
-	pattern  string
-	handlers []routerHandler
+	method     string
+	pattern    string
+	paramNames []string
+	handlers   []routerHandler
 }
 
 type routeNode struct {
@@ -43,7 +44,6 @@ func newRouteNode() *routeNode {
 
 type routerEngine struct {
 	HandleMethodNotAllowed bool
-	RedirectTrailingSlash  bool
 
 	middlewares []routerHandler
 	noRoute     []routerHandler
@@ -51,6 +51,10 @@ type routerEngine struct {
 	root        *routeNode
 	entries     []routeEntry
 }
+
+var defaultNotFoundHandlers = []routerHandler{func(ctx *routerContext) {
+	http.NotFound(ctx.Writer, ctx.Request)
+}}
 
 func newRouter() *routerEngine {
 	return &routerEngine{root: newRouteNode()}
@@ -90,9 +94,11 @@ func (e *routerEngine) Handle(method, pattern string, handlers ...routerHandler)
 		panic("invalid route pattern: " + pattern)
 	}
 	node := e.root
+	var paramNames []string
 	for _, seg := range segments {
 		if strings.HasPrefix(seg, ":") {
 			name := seg[1:]
+			paramNames = append(paramNames, name)
 			if node.paramChild == nil {
 				node.paramChild = newRouteNode()
 				node.paramChild.paramName = name
@@ -108,9 +114,10 @@ func (e *routerEngine) Handle(method, pattern string, handlers ...routerHandler)
 		}
 	}
 	node.methods[method] = &registeredRoute{
-		method:   method,
-		pattern:  pattern,
-		handlers: append([]routerHandler(nil), handlers...),
+		method:     method,
+		pattern:    pattern,
+		paramNames: paramNames,
+		handlers:   append([]routerHandler(nil), handlers...),
 	}
 	e.entries = append(e.entries, routeEntry{Method: method, Path: pattern})
 }
@@ -122,52 +129,32 @@ func (e *routerEngine) Routes() []routeEntry {
 func (e *routerEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rw := &routerResponseWriter{ResponseWriter: w, status: http.StatusOK}
 	c := &routerContext{
-		Writer:  rw,
-		Request: r,
-		index:   -1,
+		Writer:      rw,
+		Request:     r,
+		middlewares: e.middlewares,
+		index:       -1,
 	}
 	route, params, pathMatched := e.match(r.Method, r.URL.Path)
 	switch {
 	case route != nil:
 		c.fullPath = route.pattern
-		c.params = params
 		// Align param names with the matched route's own :param names in case
 		// sibling routes share a param node with different parameter names.
-		if len(params) > 0 {
-			alignParamNames(route.pattern, c.params)
+		for i, name := range route.paramNames {
+			if i < len(params) {
+				params[i].key = name
+			}
 		}
-		c.handlers = combineHandlers(e.middlewares, route.handlers)
+		c.params = params
+		c.handlers = route.handlers
 	case pathMatched && e.HandleMethodNotAllowed && len(e.noMethod) > 0:
-		c.handlers = combineHandlers(e.middlewares, e.noMethod)
+		c.handlers = e.noMethod
 	case len(e.noRoute) > 0:
-		c.handlers = combineHandlers(e.middlewares, e.noRoute)
+		c.handlers = e.noRoute
 	default:
-		c.handlers = combineHandlers(e.middlewares, []routerHandler{func(ctx *routerContext) {
-			http.NotFound(ctx.Writer, ctx.Request)
-		}})
+		c.handlers = defaultNotFoundHandlers
 	}
 	c.Next()
-}
-
-func combineHandlers(a, b []routerHandler) []routerHandler {
-	out := make([]routerHandler, 0, len(a)+len(b))
-	out = append(out, a...)
-	out = append(out, b...)
-	return out
-}
-
-func alignParamNames(pattern string, params []routeParam) {
-	segs, ok := splitPathSegments(pattern)
-	if !ok {
-		return
-	}
-	idx := 0
-	for _, seg := range segs {
-		if strings.HasPrefix(seg, ":") && idx < len(params) {
-			params[idx].key = seg[1:]
-			idx++
-		}
-	}
 }
 
 func (e *routerEngine) match(method, path string) (*registeredRoute, []routeParam, bool) {
@@ -239,24 +226,30 @@ func wrapHTTPHandler(h http.Handler) routerHandler {
 }
 
 type routerContext struct {
-	Writer   *routerResponseWriter
-	Request  *http.Request
-	params   []routeParam
-	fullPath string
-	handlers []routerHandler
-	index    int
+	Writer      *routerResponseWriter
+	Request     *http.Request
+	params      []routeParam
+	fullPath    string
+	middlewares []routerHandler
+	handlers    []routerHandler
+	index       int
 }
 
 func (c *routerContext) Next() {
+	total := len(c.middlewares) + len(c.handlers)
 	c.index++
-	for c.index < len(c.handlers) {
-		c.handlers[c.index](c)
+	for c.index < total {
+		if c.index < len(c.middlewares) {
+			c.middlewares[c.index](c)
+		} else {
+			c.handlers[c.index-len(c.middlewares)](c)
+		}
 		c.index++
 	}
 }
 
 func (c *routerContext) Abort() {
-	c.index = len(c.handlers)
+	c.index = len(c.middlewares) + len(c.handlers)
 }
 
 func (c *routerContext) FullPath() string {

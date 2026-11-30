@@ -324,6 +324,9 @@ func (c Config) Validate() error {
 	if c.AccessCoordination && (c.PostgresDSN == "" || c.AccessNodeURL == "") {
 		return fmt.Errorf("access coordination requires PostgreSQL and IOT_ACCESS_NODE_URL")
 	}
+	if c.AccessCoordination && len(c.KafkaBrokers) == 0 {
+		return fmt.Errorf("access coordination (multi-replica mode) requires IOT_KAFKA_BROKERS")
+	}
 	if err := c.validateRole(); err != nil {
 		return err
 	}

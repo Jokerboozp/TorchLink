@@ -34,6 +34,7 @@
 | `PUT` | `/api/v1/access/api-keys/:id` | 用户与权限 | 编辑开放接口密钥 |
 | `GET` | `/api/v1/access/api-keys` | 用户与权限 | — |
 | `POST` | `/api/v1/access/api-keys` | 用户与权限 | 添加开放接口密钥 |
+| `GET` | `/api/v1/access/audits` | 用户与权限 | — |
 | `GET` | `/api/v1/access/device-options` | 用户与权限 | — |
 | `GET` | `/api/v1/access/permissions` | 用户与权限 | — |
 | `DELETE` | `/api/v1/access/roles/:id` | 用户与权限 | 删除角色 |

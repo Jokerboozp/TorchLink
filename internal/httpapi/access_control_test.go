@@ -1286,3 +1286,41 @@ func carriesDeviceID(t reflect.Type, seen map[reflect.Type]bool) bool {
 	}
 	return false
 }
+
+func TestAccessAuditsFilterPaginationAndTenantIsolation(t *testing.T) {
+	repo := memory.NewRepository()
+	api := newTestAPI(t, repo, nil)
+	server := httptest.NewServer(api.Handler())
+	defer server.Close()
+	ctx := context.Background()
+	now := time.Now().UnixMilli()
+	_ = repo.SaveAudit(ctx, model.AuditLog{ID: "aud_1", TenantID: "tenant_a", Actor: "alice", Action: "alarm.confirm", TargetType: "alarm", TargetID: "al_1", Details: map[string]any{"note": "ok"}, CreatedAt: now - 2000})
+	_ = repo.SaveAudit(ctx, model.AuditLog{ID: "aud_2", TenantID: "tenant_a", Actor: "bob", Action: "rule.save", TargetType: "rule", TargetID: "rl_1", CreatedAt: now - 1000})
+	_ = repo.SaveAudit(ctx, model.AuditLog{ID: "aud_3", TenantID: "tenant_b", Actor: "alice", Action: "alarm.confirm", TargetType: "alarm", TargetID: "al_9", CreatedAt: now})
+
+	adminA, _ := api.auth.Issue("admin", "tenant_a", "admin", nil, time.Hour)
+	viewerA, _ := api.auth.Issue("viewer", "tenant_a", "viewer", nil, time.Hour)
+
+	// Non-admin cannot read audit logs.
+	requestJSON(t, server.Client(), http.MethodGet, server.URL+"/api/v1/access/audits", viewerA, nil, 403)
+
+	// Admin only sees own tenant's logs, newest first.
+	body := requestJSON(t, server.Client(), http.MethodGet, server.URL+"/api/v1/access/audits?page=1&pageSize=1", adminA, nil, 200)
+	if int(body["total"].(float64)) != 2 {
+		t.Fatalf("expected total=2 for tenant_a, got %v", body["total"])
+	}
+	items := body["items"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["id"] != "aud_2" {
+		t.Fatalf("expected newest audit aud_2 first, got %#v", items)
+	}
+
+	// Filtering by actor and targetType narrows results accurately.
+	filtered := requestJSON(t, server.Client(), http.MethodGet, server.URL+"/api/v1/access/audits?actor=alice&targetType=alarm", adminA, nil, 200)
+	if int(filtered["total"].(float64)) != 1 {
+		t.Fatalf("expected total=1 after filter, got %v", filtered["total"])
+	}
+	fItems := filtered["items"].([]any)
+	if len(fItems) != 1 || fItems[0].(map[string]any)["id"] != "aud_1" {
+		t.Fatalf("unexpected filtered audit items: %#v", fItems)
+	}
+}

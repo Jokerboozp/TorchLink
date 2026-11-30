@@ -1943,6 +1943,66 @@ func (r *Repository) SaveAudit(ctx context.Context, v model.AuditLog) error {
 	_, err := r.pool.Exec(ctx, `INSERT INTO audit_log(id,tenant_id,actor,action,target_type,target_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, v.ID, v.TenantID, v.Actor, v.Action, v.TargetType, v.TargetID, b, v.CreatedAt)
 	return err
 }
+func (r *Repository) ListAudits(ctx context.Context, f ports.AuditFilter) ([]model.AuditLog, int, error) {
+	where := []string{"tenant_id=$1"}
+	args := []any{f.TenantID}
+	add := func(expr string, v any) {
+		args = append(args, v)
+		where = append(where, fmt.Sprintf(expr, len(args)))
+	}
+	if f.Actor != "" {
+		add("actor=$%d", f.Actor)
+	}
+	if f.Action != "" {
+		add("action=$%d", f.Action)
+	}
+	if f.TargetType != "" {
+		add("target_type=$%d", f.TargetType)
+	}
+	if f.TargetID != "" {
+		add("target_id=$%d", f.TargetID)
+	}
+	if f.Start > 0 {
+		add("created_at>=$%d", f.Start)
+	}
+	if f.End > 0 {
+		add("created_at<=$%d", f.End)
+	}
+	cond := strings.Join(where, " AND ")
+	var total int
+	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE `+cond, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	offset := max(f.Offset, 0)
+	args = append(args, limit, offset)
+	rows, err := r.pool.Query(ctx, fmt.Sprintf(`SELECT id,tenant_id,actor,action,target_type,target_id,details,created_at FROM audit_log WHERE %s ORDER BY created_at DESC, id DESC LIMIT $%d OFFSET $%d`, cond, len(args)-1, len(args)), args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []model.AuditLog{}
+	for rows.Next() {
+		var (
+			v   model.AuditLog
+			raw []byte
+		)
+		if err = rows.Scan(&v.ID, &v.TenantID, &v.Actor, &v.Action, &v.TargetType, &v.TargetID, &raw, &v.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		if len(raw) > 0 {
+			_ = json.Unmarshal(raw, &v.Details)
+		}
+		out = append(out, v)
+	}
+	return out, total, rows.Err()
+}
 func (r *Repository) SaveAIToolCall(ctx context.Context, v model.AIToolCallLog) error {
 	in, _ := json.Marshal(v.Input)
 	out, _ := json.Marshal(v.Output)

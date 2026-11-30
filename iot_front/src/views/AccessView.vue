@@ -9,6 +9,7 @@ import { roleDeviceScope } from '../permissionPresets'
 import { createClientId } from '../clientId'
 import PermissionPicker from '../components/PermissionPicker.vue'
 import ApiKeysPanel from '../components/ApiKeysPanel.vue'
+import AuditLogsPanel from '../components/AuditLogsPanel.vue'
 import { Plus, RefreshCw } from '@lucide/vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
@@ -73,9 +74,11 @@ async function closePassword() {
   password.value = ''
 }
 const apiKeys = ref(null)
+const auditLogs = ref(null)
 function refresh() {
   void load()
   if (tab.value === 'apiKeys') void apiKeys.value?.load()
+  if (tab.value === 'audits') void auditLogs.value?.load()
 }
 const loader = useListLoader(loading)
 const canViewDevices = computed(
@@ -222,7 +225,7 @@ function roleActions(row) {
   <ui-tabs v-model="tab"
     ><ui-tab-pane label="角色管理" name="roles" /><ui-tab-pane label="用户管理" name="users" /><ui-tab-pane
       label="开放接口"
-      name="apiKeys" /><ui-tab-pane label="权限说明" name="permissions"
+      name="apiKeys" /><ui-tab-pane label="审计日志" name="audits" /><ui-tab-pane label="权限说明" name="permissions"
   /></ui-tabs>
   <FilterBar>
     <p class="access-tenant">当前租户：{{ tenantId }}。先为角色配置功能和设备，再给用户分配角色。</p>
@@ -290,6 +293,7 @@ function roleActions(row) {
         ><template #default="{ row }"><RowActions :actions="roleActions(row)" /></template></ui-table-column></ui-table
   ></DataTableCard>
   <ApiKeysPanel v-if="tab === 'apiKeys'" ref="apiKeys" :users="users" />
+  <AuditLogsPanel v-if="tab === 'audits'" ref="auditLogs" />
   <ui-card v-if="tab === 'permissions'" class="top-gap"
     ><h3>通过角色统一授权</h3>
     <p>角色同时配置可用功能和可见设备。用户默认继承角色的设备范围，多个角色取并集；功能选择“查看 / 问答”或“管理”，仅特殊需要才展开细项。</p>

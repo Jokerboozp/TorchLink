@@ -2,8 +2,6 @@ package kafkaadapter
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -12,6 +10,8 @@ import (
 	"time"
 
 	"github.com/segmentio/kafka-go"
+
+	"iot-platform/internal/adapters/buscommon"
 	"iot-platform/internal/ports"
 )
 
@@ -19,6 +19,7 @@ type Bus struct {
 	brokers   []string
 	dialer    *kafka.Dialer
 	transport *kafka.Transport
+	tracker   *buscommon.Tracker
 	mu        sync.Mutex
 	writers   map[string]*kafka.Writer
 	// readers holds the live reader of each running subscription.
@@ -41,123 +42,21 @@ type Bus struct {
 	// noAutoCreate makes publishing to a missing topic fail instead of
 	// creating it with the broker defaults (for example one replica).
 	noAutoCreate bool
-	// metrics receives consumer counters; nil disables them.
-	metrics Metrics
-	// maxBlock bounds how long a transient failure may hold a message
-	// before it is dead-lettered; 0 uses defaultMaxBlock.
-	maxBlock time.Duration
 	// retryDelay and publishDLQ are replaced by tests.
 	retryDelay func(attempt int) time.Duration
 	publishDLQ func(ctx context.Context, topic, key string, payload []byte) error
-	// lastSuccess is the latest handler success per consumer group; blocked
-	// lists the first-failure times of messages held by a transient failure.
-	lastSuccess map[string]time.Time
-	blocked     map[string]map[uint64]time.Time
-	blockSeq    uint64
 }
 
 // SetMaxBlock sets how long a dependency outage may hold a message before
 // it is moved to the dead-letter topic.
-func (b *Bus) SetMaxBlock(d time.Duration) {
-	b.mu.Lock()
-	b.maxBlock = d
-	b.mu.Unlock()
-}
-
-func (b *Bus) maxBlockDuration() time.Duration {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.maxBlock <= 0 {
-		return defaultMaxBlock
-	}
-	return b.maxBlock
-}
-
-func (b *Bus) succeeded(group string) {
-	b.mu.Lock()
-	b.lastSuccess[group] = b.now()
-	b.mu.Unlock()
-}
-
-func (b *Bus) succeededSince(group string, since time.Time) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.lastSuccess[group].After(since)
-}
-
-// block records a message held by a transient failure; the gauge
-// consumer_blocked_seconds_<group> reports the longest current hold.
-func (b *Bus) block(group string, since time.Time) uint64 {
-	b.mu.Lock()
-	b.blockSeq++
-	id := b.blockSeq
-	if b.blocked[group] == nil {
-		b.blocked[group] = map[uint64]time.Time{}
-	}
-	b.blocked[group][id] = since
-	b.mu.Unlock()
-	b.updateBlockedGauge(group)
-	return id
-}
-
-func (b *Bus) unblock(group string, id uint64) {
-	b.mu.Lock()
-	delete(b.blocked[group], id)
-	b.mu.Unlock()
-	b.updateBlockedGauge(group)
-}
-
-func (b *Bus) updateBlockedGauge(group string) {
-	b.mu.Lock()
-	m := b.metrics
-	oldest := time.Time{}
-	for _, since := range b.blocked[group] {
-		if oldest.IsZero() || since.Before(oldest) {
-			oldest = since
-		}
-	}
-	now := b.now()
-	b.mu.Unlock()
-	if m == nil {
-		return
-	}
-	seconds := 0.0
-	if !oldest.IsZero() {
-		seconds = now.Sub(oldest).Seconds()
-	}
-	m.Set("consumer_blocked_seconds_"+metricGroup(group), seconds)
-}
+func (b *Bus) SetMaxBlock(d time.Duration) { b.tracker.SetMaxBlock(d) }
 
 // Metrics receives the consumer's counters and gauges; *metrics.Registry
 // implements it.
-type Metrics interface {
-	Inc(string)
-	Set(string, float64)
-}
+type Metrics = buscommon.Metrics
 
 // SetMetrics enables consumer counters such as dlq_published_total.
-func (b *Bus) SetMetrics(m Metrics) {
-	b.mu.Lock()
-	b.metrics = m
-	b.mu.Unlock()
-}
-
-func (b *Bus) count(names ...string) {
-	b.mu.Lock()
-	m := b.metrics
-	b.mu.Unlock()
-	if m != nil {
-		for _, name := range names {
-			m.Inc(name)
-		}
-	}
-}
-
-// metricGroup turns a consumer group into a metric name segment, matching
-// the kafka_lag_<group> gauges.
-func metricGroup(group string) string {
-	return strings.NewReplacer("iot-platform-", "", "-", "_", ".", "_").Replace(group)
-}
+func (b *Bus) SetMetrics(m Metrics) { b.tracker.SetMetrics(m) }
 
 // SetAutoCreateTopics controls whether publishing may create a missing topic.
 // Clusters disable it and create topics from model.AllTopics (cluster-init).
@@ -181,7 +80,7 @@ func NewWithSecurity(brokers []string, security SecurityConfig) (*Bus, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &Bus{brokers: append([]string(nil), brokers...), dialer: dialer, transport: transport, writers: map[string]*kafka.Writer{}, readers: map[messageSource]struct{}{}, consumerErrors: map[string]error{}, progress: map[string]*groupProgress{}, now: time.Now, retryDelay: backoff, lastSuccess: map[string]time.Time{}, blocked: map[string]map[uint64]time.Time{}}
+	b := &Bus{brokers: append([]string(nil), brokers...), dialer: dialer, transport: transport, tracker: buscommon.NewTracker(), writers: map[string]*kafka.Writer{}, readers: map[messageSource]struct{}{}, consumerErrors: map[string]error{}, progress: map[string]*groupProgress{}, now: time.Now, retryDelay: buscommon.Backoff}
 	b.publishDLQ = b.Publish
 	b.newSource = func(topic, group string) messageSource {
 		return kafka.NewReader(kafka.ReaderConfig{Brokers: b.brokers, Dialer: b.dialer, Topic: topic, GroupID: "iot-platform-" + group, MinBytes: 1, MaxBytes: 10e6, CommitInterval: 0})
@@ -279,39 +178,10 @@ func (b *Bus) Publish(ctx context.Context, topic, key string, payload []byte) er
 	return b.writer(topic).WriteMessages(ctx, kafka.Message{Key: []byte(key), Value: payload})
 }
 func deadLetterPayload(topic, group string, cause error, payload []byte) []byte {
-	message := struct {
-		SourceTopic     string          `json:"sourceTopic"`
-		ConsumerGroup   string          `json:"consumerGroup"`
-		RetryCount      int             `json:"retryCount"`
-		Error           string          `json:"error"`
-		Payload         json.RawMessage `json:"payload"`
-		PayloadEncoding string          `json:"payloadEncoding,omitempty"`
-	}{SourceTopic: topic, ConsumerGroup: group, RetryCount: 3, Error: cause.Error()}
-	if json.Valid(payload) {
-		message.Payload = json.RawMessage(payload)
-	} else {
-		message.Payload, _ = json.Marshal(base64.StdEncoding.EncodeToString(payload))
-		message.PayloadEncoding = "base64"
-	}
-	body, _ := json.Marshal(message)
-	return body
+	return buscommon.EncodeDeadLetter(topic, group, cause, payload)
 }
 func retryUntilSuccess(ctx context.Context, delay time.Duration, operation func() error) error {
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := operation(); err == nil {
-			return nil
-		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-	}
+	return buscommon.RetryUntilSuccess(ctx, delay, operation)
 }
 func (b *Bus) Subscribe(ctx context.Context, topic, group string, h ports.Handler) error {
 	b.mu.Lock()

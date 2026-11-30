@@ -408,9 +408,42 @@ func TestGengineFieldNamesAndStringLiterals(t *testing.T) {
 			}
 		})
 	}
-	for _, expression := range []string{`system("x")`, `true { MarkMatched() } end`, `true; false`, `"unterminated`, `Contains("escaped\" end", "end") { MarkMatched() }`} {
+	for _, expression := range []string{
+		`system("x")`,
+		`true { MarkMatched() } end`,
+		`true; false`,
+		`"unterminated`,
+		`Contains("escaped\" end", "end") { MarkMatched() }`,
+		`Properties["a-b"] + 10`,
+		`42`,
+		`"hello"`,
+		`Properties["a-b"] > 80 && 1`,
+		`!(1 + 2)`,
+	} {
 		if err := ValidateGengineExpression(expression); err == nil {
 			t.Errorf("invalid expression accepted: %s", expression)
+		}
+	}
+
+	// Missing fields must not default to 0 and trigger false alarms on low-threshold
+	// or inequality rules when partial payloads (such as heartbeats) arrive.
+	heartbeat := model.StandardMessage{TenantID: "t", Properties: map[string]any{"battery": 95.0}, Tags: map[string]string{}, Event: map[string]any{}}
+	for _, tc := range []struct {
+		expression string
+		want       bool
+	}{
+		{`Properties["waterPressure"] < 0.2`, false},
+		{`Properties["waterPressure"] == 0`, false},
+		{`Properties["status"] != "ok"`, false},
+		{`(Properties["waterPressure"] + 1) < 5`, false},
+		{`!Properties["online"]`, false},
+		{`Contains(Properties["smokeText"], "smoke")`, false},
+		{`Properties["waterPressure"] < 0.2 || Properties["battery"] > 90`, true},
+		{`!Exists("properties.waterPressure") && Properties["battery"] > 90`, true},
+	} {
+		got, err := EvaluateGengineExpression(tc.expression, heartbeat)
+		if err != nil || got != tc.want {
+			t.Errorf("missing-field expression %q: got=%v want=%v err=%v", tc.expression, got, tc.want, err)
 		}
 	}
 }

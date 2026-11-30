@@ -19,8 +19,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
 type Config struct {
@@ -86,7 +84,7 @@ type Service struct {
 	pool           *pgxpool.Pool
 	store          objectStore
 	knowledgeStore objectStore
-	offsite        *minio.Client
+	offsite        objectStore
 	mu             sync.Mutex
 	success        atomic.Uint64
 	failed         atomic.Uint64
@@ -149,7 +147,7 @@ func New(ctx context.Context, cfg Config) (*Service, error) {
 			cfg.OffsiteBucket = "iot-backups"
 			service.cfg.OffsiteBucket = cfg.OffsiteBucket
 		}
-		if service.offsite, err = minio.New(cfg.OffsiteEndpoint, &minio.Options{Creds: credentials.NewStaticV4(cfg.OffsiteAccessKey, cfg.OffsiteSecretKey, ""), Secure: cfg.OffsiteUseTLS, Region: cfg.OffsiteRegion}); err != nil {
+		if service.offsite, err = newMinioObjectStoreWithRegion(cfg.OffsiteEndpoint, cfg.OffsiteAccessKey, cfg.OffsiteSecretKey, cfg.OffsiteUseTLS, cfg.OffsiteRegion); err != nil {
 			pool.Close()
 			return nil, fmt.Errorf("off-site object store: %w", err)
 		}
@@ -462,17 +460,6 @@ func (s *Service) uploadAndVerify(ctx context.Context, id, path string) (Artifac
 		return Artifact{}, fmt.Errorf("uploaded object verification failed: %s", filename)
 	}
 	return Artifact{Component: componentName(filename), Filename: filename, ObjectKey: key, SHA256: checksum, Size: size}, nil
-}
-
-func (s *Service) ensureBucket(ctx context.Context, client *minio.Client, bucket string) error {
-	exists, err := client.BucketExists(ctx, bucket)
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return client.MakeBucket(ctx, bucket, minio.MakeBucketOptions{})
-	}
-	return nil
 }
 
 func writeJSON(path string, value any) error {

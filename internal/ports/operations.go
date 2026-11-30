@@ -7,6 +7,19 @@ import (
 	"iot-platform/internal/model"
 )
 
+// AuditFilter constrains audit log queries within one tenant.
+type AuditFilter struct {
+	TenantID   string
+	Actor      string
+	Action     string
+	TargetType string
+	TargetID   string
+	Start      int64
+	End        int64
+	Limit      int
+	Offset     int
+}
+
 // OperationsStore keeps replays, audit logs, execution leases and dashboard
 // counts.
 type OperationsStore interface {
@@ -23,4 +36,5 @@ type OperationsStore interface {
 	ExpireStaleReplay(context.Context, string, int64, int64) error
 	GetReplay(context.Context, string) (model.ReplayRequest, error)
 	SaveAudit(context.Context, model.AuditLog) error
+	ListAudits(context.Context, AuditFilter) ([]model.AuditLog, int, error)
 }

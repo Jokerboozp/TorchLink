@@ -2,7 +2,6 @@ package parser
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,7 +46,7 @@ func NewRegistry(parsers ...Parser) *Registry { return &Registry{parsers: parser
 // failure instead of being guessed from its payload format.
 func NewPlatformRegistry(root string) *Registry {
 	r := NewRegistry(StandardParser{})
-	r.parsers = append(r.parsers, ConfigurableJSONParser{}, ConfigurableHexParser{}, ExternalParser{Root: root}, JSONParser{}, PollResponseParser{}, GB26875Parser{}, ModbusTCPParser{}, ModbusRTUParser{}, ModbusCoilParser{}, FireSmokeHexParser{}, ModbusParser{})
+	r.parsers = append(r.parsers, ConfigurableJSONParser{}, ConfigurableHexParser{}, ExternalParser{Root: root}, JSONParser{}, PollResponseParser{}, GB26875Parser{}, ModbusTCPParser{}, ModbusRTUParser{}, ModbusCoilParser{})
 	return r
 }
 
@@ -176,58 +175,6 @@ func (JSONParser) Parse(raw model.RawMessage) (*model.StandardMessage, error) {
 	return &model.StandardMessage{MessageID: "msg_" + strings.TrimPrefix(raw.MessageID, "raw_"), RawMessageID: raw.MessageID, TenantID: raw.TenantID, ProductID: raw.ProductID, DeviceID: raw.DeviceID, MessageType: messageType, Timestamp: ts, Properties: props, Event: event, Tags: tags, Raw: map[string]any{"payloadFormat": raw.PayloadFormat, "payload": json.RawMessage(raw.Payload)}}, nil
 }
 
-type FireSmokeHexParser struct{}
-
-func (FireSmokeHexParser) Name() string    { return "fire_smoke_parser" }
-func (FireSmokeHexParser) Version() string { return "1.0.0" }
-func (FireSmokeHexParser) Match(m Meta) bool {
-	return strings.Contains(strings.ToLower(m.ProductID), "smoke") && strings.EqualFold(m.PayloadFormat, "hex")
-}
-func (FireSmokeHexParser) Parse(raw model.RawMessage) (*model.StandardMessage, error) {
-	s := strings.Trim(string(raw.Payload), "\"")
-	data, err := hex.DecodeString(strings.ReplaceAll(s, " ", ""))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) < 4 {
-		return nil, errors.New("smoke payload requires at least 4 bytes")
-	}
-	smoke := data[0]&1 == 1
-	temperature := float64(int16(uint16(data[1])<<8|uint16(data[2]))) / 10
-	battery := int(data[3])
-	kind := model.PropertyReport
-	if smoke {
-		kind = model.AlarmReport
-	}
-	return &model.StandardMessage{MessageID: "msg_" + strings.TrimPrefix(raw.MessageID, "raw_"), RawMessageID: raw.MessageID, TenantID: raw.TenantID, ProductID: raw.ProductID, DeviceID: raw.DeviceID, MessageType: kind, Timestamp: raw.ReceivedAt, Properties: map[string]any{"smoke": smoke, "temperature": temperature, "battery": battery}, Tags: map[string]string{}, Raw: map[string]any{"payloadFormat": "hex", "payload": s}}, nil
-}
-
-type ModbusParser struct{}
-
-func (ModbusParser) Name() string    { return "modbus_parser" }
-func (ModbusParser) Version() string { return "1.0.0" }
-func (ModbusParser) Match(m Meta) bool {
-	return strings.Contains(strings.ToLower(m.Protocol), "modbus") && strings.EqualFold(m.PayloadFormat, "hex")
-}
-func (ModbusParser) Parse(raw model.RawMessage) (*model.StandardMessage, error) {
-	s := strings.Trim(string(raw.Payload), "\"")
-	data, err := hex.DecodeString(strings.ReplaceAll(s, " ", ""))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) < 5 {
-		return nil, errors.New("modbus payload too short")
-	}
-	byteCount := int(data[2])
-	if len(data) < 3+byteCount {
-		return nil, errors.New("modbus byte count exceeds payload")
-	}
-	props := map[string]any{}
-	for i := 0; i+1 < byteCount; i += 2 {
-		props["register_"+strconv.Itoa(i/2)] = int(uint16(data[3+i])<<8 | uint16(data[4+i]))
-	}
-	return &model.StandardMessage{MessageID: "msg_" + strings.TrimPrefix(raw.MessageID, "raw_"), RawMessageID: raw.MessageID, TenantID: raw.TenantID, ProductID: raw.ProductID, DeviceID: raw.DeviceID, MessageType: model.PropertyReport, Timestamp: raw.ReceivedAt, Properties: props, Tags: map[string]string{}, Raw: map[string]any{"payloadFormat": "hex", "payload": s}}, nil
-}
 func number(v any) (float64, bool) {
 	switch x := v.(type) {
 	case float64:

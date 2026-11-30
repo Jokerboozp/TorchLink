@@ -284,6 +284,16 @@ func (f *Fake) handle(w http.ResponseWriter, r *http.Request) {
 	case "delete_webrtc":
 		f.Deleted = append(f.Deleted, r.URL.RawQuery)
 		w.WriteHeader(http.StatusOK)
+	case "getSnap":
+		rawURL := args.Get("url")
+		if f.FailURL[rawURL] {
+			f.reply(w, map[string]any{"code": -1, "msg": "snap failed for " + rawURL})
+			return
+		}
+		// Minimal valid JPEG SOI + APP0 + EOI bytes for snapshot assertions.
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9})
 	default:
 		f.reply(w, map[string]any{"code": -1, "msg": "unknown api " + name})
 	}

@@ -69,6 +69,9 @@ func evaluateGengine(expression string, msg model.StandardMessage, execute bool)
 	if err != nil {
 		return false, fmt.Errorf("execute rule expression: %w", err)
 	}
+	if _, missing := val.(missingField); missing {
+		return false, nil
+	}
 	matched, ok := val.(bool)
 	if !ok {
 		return false, fmt.Errorf("rule expression must evaluate to a boolean, got %T", val)
@@ -79,10 +82,9 @@ func evaluateGengine(expression string, msg model.StandardMessage, execute bool)
 // compiledExpression is an expression parsed once: the AST is read-only and
 // shared across concurrent message evaluations.
 type compiledExpression struct {
-	bindings []expressionBinding
-	byName   map[string]expressionBinding
-	expr     ast.Expr
-	err      error
+	byName map[string]expressionBinding
+	expr   ast.Expr
+	err    error
 }
 
 type expressionBinding struct{ name, kind, field string }
@@ -150,7 +152,32 @@ func buildExpression(expression string) *compiledExpression {
 	if err := validateExpr(expr, byName); err != nil {
 		return &compiledExpression{err: fmt.Errorf("compile rule expression: %w", err)}
 	}
-	return &compiledExpression{bindings: bindings, byName: byName, expr: expr}
+	if !canEvaluateToBool(expr) {
+		return &compiledExpression{err: fmt.Errorf("compile rule expression: expression must evaluate to a boolean")}
+	}
+	return &compiledExpression{byName: byName, expr: expr}
+}
+
+func canEvaluateToBool(expr ast.Expr) bool {
+	switch e := expr.(type) {
+	case *ast.ParenExpr:
+		return canEvaluateToBool(e.X)
+	case *ast.Ident:
+		return true
+	case *ast.UnaryExpr:
+		return e.Op == token.NOT
+	case *ast.BinaryExpr:
+		switch e.Op {
+		case token.LAND, token.LOR, token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
+			return true
+		default:
+			return false
+		}
+	case *ast.CallExpr:
+		return true
+	default:
+		return false
+	}
 }
 
 func validateExpr(expr ast.Expr, byName map[string]expressionBinding) error {
@@ -177,14 +204,33 @@ func validateExpr(expr ast.Expr, byName map[string]expressionBinding) error {
 		}
 	case *ast.UnaryExpr:
 		switch e.Op {
-		case token.NOT, token.SUB, token.ADD:
+		case token.NOT:
+			if err := validateExpr(e.X, byName); err != nil {
+				return err
+			}
+			if !canEvaluateToBool(e.X) {
+				return fmt.Errorf("logical ! requires boolean operand")
+			}
+			return nil
+		case token.SUB, token.ADD:
 			return validateExpr(e.X, byName)
 		default:
 			return fmt.Errorf("unsupported unary operator %s", e.Op)
 		}
 	case *ast.BinaryExpr:
 		switch e.Op {
-		case token.LAND, token.LOR, token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ, token.ADD, token.SUB, token.MUL, token.QUO, token.REM:
+		case token.LAND, token.LOR:
+			if err := validateExpr(e.X, byName); err != nil {
+				return err
+			}
+			if err := validateExpr(e.Y, byName); err != nil {
+				return err
+			}
+			if !canEvaluateToBool(e.X) || !canEvaluateToBool(e.Y) {
+				return fmt.Errorf("%s requires boolean operands", e.Op)
+			}
+			return nil
+		case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ, token.ADD, token.SUB, token.MUL, token.QUO, token.REM:
 			if err := validateExpr(e.X, byName); err != nil {
 				return err
 			}
@@ -252,6 +298,12 @@ func evalExpr(expr ast.Expr, byName map[string]expressionBinding, msg model.Stan
 		if err != nil {
 			return nil, err
 		}
+		if _, missing := v.(missingField); missing {
+			if e.Op == token.NOT {
+				return false, nil
+			}
+			return missingField{}, nil
+		}
 		switch e.Op {
 		case token.NOT:
 			b, ok := v.(bool)
@@ -278,6 +330,9 @@ func evalExpr(expr ast.Expr, byName map[string]expressionBinding, msg model.Stan
 			if err != nil {
 				return nil, err
 			}
+			if _, missing := lv.(missingField); missing {
+				return false, nil
+			}
 			lb, ok := lv.(bool)
 			if !ok {
 				return nil, fmt.Errorf("&& requires boolean operands")
@@ -288,6 +343,9 @@ func evalExpr(expr ast.Expr, byName map[string]expressionBinding, msg model.Stan
 			rv, err := evalExpr(e.Y, byName, msg)
 			if err != nil {
 				return nil, err
+			}
+			if _, missing := rv.(missingField); missing {
+				return false, nil
 			}
 			rb, ok := rv.(bool)
 			if !ok {
@@ -300,9 +358,13 @@ func evalExpr(expr ast.Expr, byName map[string]expressionBinding, msg model.Stan
 			if err != nil {
 				return nil, err
 			}
-			lb, ok := lv.(bool)
-			if !ok {
-				return nil, fmt.Errorf("|| requires boolean operands")
+			var lb bool
+			if _, missing := lv.(missingField); !missing {
+				var ok bool
+				lb, ok = lv.(bool)
+				if !ok {
+					return nil, fmt.Errorf("|| requires boolean operands")
+				}
 			}
 			if lb {
 				return true, nil
@@ -310,6 +372,9 @@ func evalExpr(expr ast.Expr, byName map[string]expressionBinding, msg model.Stan
 			rv, err := evalExpr(e.Y, byName, msg)
 			if err != nil {
 				return nil, err
+			}
+			if _, missing := rv.(missingField); missing {
+				return false, nil
 			}
 			rb, ok := rv.(bool)
 			if !ok {
@@ -338,17 +403,33 @@ func evalExpr(expr ast.Expr, byName map[string]expressionBinding, msg model.Stan
 			if err != nil {
 				return nil, err
 			}
+			if isMissing(v0) || isMissing(v1) {
+				return false, nil
+			}
 			return strings.Contains(fmt.Sprint(v0), fmt.Sprint(v1)), nil
 		case "Exists":
 			v0, err := evalExpr(e.Args[0], byName, msg)
 			if err != nil {
 				return nil, err
 			}
+			if isMissing(v0) {
+				return false, nil
+			}
 			_, ok := fieldValue(msg, fmt.Sprint(v0))
 			return ok, nil
 		}
 	}
 	return nil, fmt.Errorf("unsupported expression")
+}
+
+// missingField distinguishes an absent telemetry field from a reported zero
+// value so low-threshold or inequality rules do not false-alarm on partial
+// payloads (such as heartbeats).
+type missingField struct{}
+
+func isMissing(v any) bool {
+	_, ok := v.(missingField)
+	return ok
 }
 
 func lookupBinding(binding expressionBinding, msg model.StandardMessage) any {
@@ -366,7 +447,7 @@ func lookupBinding(binding expressionBinding, msg model.StandardMessage) any {
 			return v
 		}
 	}
-	return float64(0)
+	return missingField{}
 }
 
 func exprNumber(v any) (float64, bool) {
@@ -404,6 +485,14 @@ func exprNumber(v any) (float64, bool) {
 }
 
 func evalBinaryOp(op token.Token, lv, rv any) (any, error) {
+	if isMissing(lv) || isMissing(rv) {
+		switch op {
+		case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
+			return false, nil
+		case token.ADD, token.SUB, token.MUL, token.QUO, token.REM:
+			return missingField{}, nil
+		}
+	}
 	lf, lok := exprNumber(lv)
 	rf, rok := exprNumber(rv)
 	switch op {

@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/minio/minio-go/v7"
 )
 
 // DATABASE backups dump the whole platform PostgreSQL database with pg_dump
@@ -238,7 +237,7 @@ func (s *Service) copyOffsite(ctx context.Context, id string, paths []string) er
 	if s.offsite == nil {
 		return nil
 	}
-	if err := s.ensureBucket(ctx, s.offsite, s.cfg.OffsiteBucket); err != nil {
+	if err := s.offsite.EnsureBucket(ctx, s.cfg.OffsiteBucket); err != nil {
 		return err
 	}
 	for _, path := range paths {
@@ -247,11 +246,11 @@ func (s *Service) copyOffsite(ctx context.Context, id string, paths []string) er
 			return err
 		}
 		key := "backup/" + id + "/" + filepath.Base(path)
-		if _, err = s.offsite.FPutObject(ctx, s.cfg.OffsiteBucket, key, path, minio.PutObjectOptions{ContentType: "application/octet-stream", UserMetadata: map[string]string{"sha256": checksum}}); err != nil {
+		if err = s.offsite.PutFile(ctx, s.cfg.OffsiteBucket, key, path, "application/octet-stream", checksum); err != nil {
 			return err
 		}
-		stat, err := s.offsite.StatObject(ctx, s.cfg.OffsiteBucket, key, minio.StatObjectOptions{})
-		if err != nil || stat.Size != size || stat.UserMetadata["Sha256"] != checksum {
+		stat, err := s.offsite.StatObject(ctx, s.cfg.OffsiteBucket, key)
+		if err != nil || stat.Size != size || stat.SHA256 != checksum {
 			return fmt.Errorf("verify %s", filepath.Base(path))
 		}
 	}

@@ -2,8 +2,6 @@ package postgres
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -16,26 +14,20 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"iot-platform/internal/adapters/buscommon"
 	"iot-platform/internal/model"
 	"iot-platform/internal/ports"
 )
 
 const (
-	busPollInterval        = 200 * time.Millisecond
-	busCommitInterval      = 100 * time.Millisecond
-	busCompactInterval     = time.Minute
-	busConsumerStallAfter  = 2 * time.Minute
-	busInitialAttempts     = 3
-	busDefaultMaxBlock     = 30 * time.Minute
-	busMaxRestartDelay     = 30 * time.Second
-	busMaxDeadLetterLength = 4096
+	busPollInterval    = 200 * time.Millisecond
+	busCommitInterval  = 100 * time.Millisecond
+	busCompactInterval = time.Minute
+	busMaxRestartDelay = 30 * time.Second
 )
 
 // BusMetrics receives consumer counters and gauges; *metrics.Registry implements it.
-type BusMetrics interface {
-	Inc(string)
-	Set(string, float64)
-}
+type BusMetrics = buscommon.Metrics
 
 type busRecord struct {
 	ID        int64
@@ -174,34 +166,45 @@ func (s *pgBusStore) getDeadLetter(ctx context.Context, topic string, id int64) 
 func (s *pgBusStore) compact(ctx context.Context) error {
 	// Delete non-DLQ messages already committed by every registered consumer group
 	// (with a 5-minute grace window so all startup subscribers register first).
+	// Join pre-aggregated per-topic minimum committed IDs so PostgreSQL uses the
+	// (topic, id) index instead of scanning old DLQ rows from the front of the table.
 	_, err := s.pool.Exec(ctx, `
-		DELETE FROM event_bus_message
-		WHERE id IN (
+		WITH min_offsets AS (
+			SELECT topic, MIN(committed_id) AS min_id
+			FROM event_bus_offset
+			WHERE topic NOT LIKE '%.dlq'
+			GROUP BY topic
+		),
+		victim AS (
 			SELECT m.id
 			FROM event_bus_message m
-			WHERE m.topic NOT LIKE '%.dlq'
-			  AND m.created_at < now() - interval '5 minutes'
-			  AND EXISTS (SELECT 1 FROM event_bus_offset o WHERE o.topic = m.topic)
-			  AND m.id <= (SELECT MIN(o.committed_id) FROM event_bus_offset o WHERE o.topic = m.topic)
-			ORDER BY m.id ASC
+			JOIN min_offsets o ON m.topic = o.topic AND m.id <= o.min_id
+			WHERE m.created_at < now() - interval '5 minutes'
+			ORDER BY m.topic, m.id ASC
 			LIMIT 5000
 		)
+		DELETE FROM event_bus_message
+		WHERE id IN (SELECT id FROM victim)
 	`)
 	if err != nil {
 		return err
 	}
 	// Delete unsubscribed non-DLQ event notifications older than 1 hour.
 	_, err = s.pool.Exec(ctx, `
-		DELETE FROM event_bus_message
-		WHERE id IN (
+		WITH subscribed AS (
+			SELECT DISTINCT topic FROM event_bus_offset
+		),
+		victim AS (
 			SELECT m.id
 			FROM event_bus_message m
 			WHERE m.topic NOT LIKE '%.dlq'
 			  AND m.created_at < now() - interval '1 hour'
-			  AND NOT EXISTS (SELECT 1 FROM event_bus_offset o WHERE o.topic = m.topic)
-			ORDER BY m.id ASC
+			  AND m.topic NOT IN (SELECT topic FROM subscribed)
+			ORDER BY m.topic, m.id ASC
 			LIMIT 5000
 		)
+		DELETE FROM event_bus_message
+		WHERE id IN (SELECT id FROM victim)
 	`)
 	return err
 }
@@ -225,14 +228,14 @@ type busGroupProgress struct {
 // topics, and lag metrics.
 type Bus struct {
 	store          busStore
+	tracker        *buscommon.Tracker
 	mu             sync.Mutex
 	closed         bool
 	stopBg         context.CancelFunc
+	subCancels     []context.CancelFunc
 	wg             sync.WaitGroup
 	log            *slog.Logger
-	metrics        BusMetrics
 	lanes          int
-	maxBlock       time.Duration
 	pollInterval   time.Duration
 	now            func() time.Time
 	retryDelay     func(attempt int) time.Duration
@@ -240,10 +243,7 @@ type Bus struct {
 	consumerErrors map[string]error
 	progress       map[string]*busGroupProgress
 	subscriptions  []busSubscription
-	lastSuccess    map[string]time.Time
-	blocked        map[string]map[uint64]time.Time
-	blockSeq       uint64
-	wake           map[string]chan struct{}
+	wake           map[string]map[string]chan struct{}
 }
 
 // NewBus constructs a durable PostgreSQL-backed EventBus sharing pool.
@@ -275,15 +275,14 @@ func NewBus(pool *pgxpool.Pool) *Bus {
 func newBusWithStore(store busStore) *Bus {
 	b := &Bus{
 		store:          store,
+		tracker:        buscommon.NewTracker(),
 		lanes:          16,
 		pollInterval:   busPollInterval,
 		now:            time.Now,
-		retryDelay:     busBackoff,
+		retryDelay:     buscommon.Backoff,
 		consumerErrors: map[string]error{},
 		progress:       map[string]*busGroupProgress{},
-		lastSuccess:    map[string]time.Time{},
-		blocked:        map[string]map[uint64]time.Time{},
-		wake:           map[string]chan struct{}{},
+		wake:           map[string]map[string]chan struct{}{},
 	}
 	b.publishDLQ = b.Publish
 	return b
@@ -296,9 +295,7 @@ func (b *Bus) SetLogger(log *slog.Logger) {
 }
 
 func (b *Bus) SetMetrics(m BusMetrics) {
-	b.mu.Lock()
-	b.metrics = m
-	b.mu.Unlock()
+	b.tracker.SetMetrics(m)
 }
 
 func (b *Bus) SetConsumerConcurrency(lanes int) {
@@ -308,9 +305,7 @@ func (b *Bus) SetConsumerConcurrency(lanes int) {
 }
 
 func (b *Bus) SetMaxBlock(d time.Duration) {
-	b.mu.Lock()
-	b.maxBlock = d
-	b.mu.Unlock()
+	b.tracker.SetMaxBlock(d)
 }
 
 func (b *Bus) logger() *slog.Logger {
@@ -322,31 +317,47 @@ func (b *Bus) logger() *slog.Logger {
 	return slog.Default()
 }
 
-func (b *Bus) maxBlockDuration() time.Duration {
+func (b *Bus) wakeTopic(topic, group string) <-chan struct{} {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.maxBlock <= 0 {
-		return busDefaultMaxBlock
+	groups := b.wake[topic]
+	if groups == nil {
+		groups = map[string]chan struct{}{}
+		b.wake[topic] = groups
 	}
-	return b.maxBlock
-}
-
-func (b *Bus) wakeTopic(topic string) <-chan struct{} {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	ch := b.wake[topic]
+	ch := groups[group]
 	if ch == nil {
 		ch = make(chan struct{}, 1)
-		b.wake[topic] = ch
+		groups[group] = ch
 	}
 	return ch
 }
 
 func (b *Bus) notifyTopic(topic string) {
 	b.mu.Lock()
-	ch := b.wake[topic]
+	var channels []chan struct{}
+	for _, ch := range b.wake[topic] {
+		channels = append(channels, ch)
+	}
 	b.mu.Unlock()
-	if ch != nil {
+	for _, ch := range channels {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (b *Bus) notifyAll() {
+	b.mu.Lock()
+	var channels []chan struct{}
+	for _, groups := range b.wake {
+		for _, ch := range groups {
+			channels = append(channels, ch)
+		}
+	}
+	b.mu.Unlock()
+	for _, ch := range channels {
 		select {
 		case ch <- struct{}{}:
 		default:
@@ -368,13 +379,20 @@ func (b *Bus) Subscribe(ctx context.Context, topic, group string, h ports.Handle
 		b.logger().Warn("initialize postgres event bus offset", "topic", topic, "group", group, "error", err)
 	}
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return errors.New("postgres event bus is closed")
+	}
+	subCtx, subCancel := context.WithCancel(ctx)
+	b.subCancels = append(b.subCancels, subCancel)
 	b.subscriptions = append(b.subscriptions, busSubscription{topic: topic, group: fullGroup})
 	lanes := max(b.lanes, 1)
-	b.mu.Unlock()
 	b.wg.Add(1)
+	b.mu.Unlock()
 	go func() {
 		defer b.wg.Done()
-		b.supervise(ctx, topic, group, fullGroup, lanes, h)
+		defer subCancel()
+		b.supervise(subCtx, topic, group, fullGroup, lanes, h)
 	}()
 	return nil
 }
@@ -445,7 +463,7 @@ func (b *Bus) consume(ctx context.Context, topic, group, fullGroup string, lanes
 		}
 	}()
 
-	wakeCh := b.wakeTopic(topic)
+	wakeCh := b.wakeTopic(topic, fullGroup)
 	cursor := committed
 	var fetchErr error
 	for ctx.Err() == nil && !b.isClosed() {
@@ -498,7 +516,7 @@ func (b *Bus) commitReady(ctx context.Context, fullGroup, topic string, tracker 
 	if !ok {
 		return
 	}
-	if err := busRetryUntilSuccess(ctx, 250*time.Millisecond, func() error {
+	if err := buscommon.RetryUntilSuccess(ctx, 250*time.Millisecond, func() error {
 		return b.store.saveOffset(ctx, fullGroup, topic, ready)
 	}); err == nil {
 		tracker.markCommitted(ready)
@@ -506,58 +524,12 @@ func (b *Bus) commitReady(ctx context.Context, fullGroup, topic string, tracker 
 }
 
 func (b *Bus) handle(ctx context.Context, topic, group string, h ports.Handler, rec busRecord) bool {
-	var handleErr error
-	firstFailure := time.Time{}
-	blockID := uint64(0)
-	defer func() {
-		if blockID != 0 {
-			b.unblock(group, blockID)
-		}
-	}()
-	for attempt := 1; ; attempt++ {
-		handleErr = h(ctx, rec.Payload)
-		if handleErr == nil {
-			b.succeeded(group)
-			return true
-		}
-		if ctx.Err() != nil {
-			return false
-		}
-		if errors.Is(handleErr, model.ErrPermanent) {
-			break
-		}
-		now := b.now()
-		if firstFailure.IsZero() {
-			firstFailure = now
-		}
-		if attempt >= busInitialAttempts {
-			if b.succeededSince(group, firstFailure) || now.Sub(firstFailure) >= b.maxBlockDuration() {
-				break
-			}
-			if blockID == 0 {
-				blockID = b.block(group, firstFailure)
-				b.logger().Warn("message processing blocked by a transient failure; retrying until dependencies recover", "topic", topic, "group", group, "error", handleErr)
-			}
-			b.count("consumer_retry_total")
-			b.updateBlockedGauge(group)
-		}
-		timer := time.NewTimer(b.retryDelay(attempt))
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return false
-		case <-timer.C:
-		}
-	}
-	dlq := encodeBusDeadLetter(topic, group, handleErr, rec.Payload)
-	if busRetryUntilSuccess(ctx, 250*time.Millisecond, func() error {
-		return b.publishDLQ(ctx, model.DLQTopic(group), rec.Key, dlq)
-	}) != nil {
-		return false
-	}
-	b.count("dlq_published_total", "dlq_published_"+busMetricGroup(group)+"_total")
-	b.logger().Error("message moved to dead-letter topic", "topic", topic, "group", group, "error", handleErr)
-	return true
+	return b.tracker.HandleMessage(ctx, buscommon.HandleOptions{
+		Now:        b.now,
+		RetryDelay: b.retryDelay,
+		PublishDLQ: b.publishDLQ,
+		Logger:     b.logger,
+	}, topic, group, rec.Key, rec.Payload, h)
 }
 
 func (b *Bus) Health(ctx context.Context) error {
@@ -568,7 +540,7 @@ func (b *Bus) Health(ctx context.Context) error {
 	}
 	now := b.now()
 	for group, p := range b.progress {
-		if p.inFlight > 0 && now.Sub(p.lastDone) > busConsumerStallAfter {
+		if p.inFlight > 0 && now.Sub(p.lastDone) > buscommon.ConsumerStallAfter {
 			failed = append(failed, fmt.Sprintf("%s: %d messages without progress for %s", group, p.inFlight, now.Sub(p.lastDone).Round(time.Second)))
 		}
 	}
@@ -584,10 +556,17 @@ func (b *Bus) Close() error {
 	b.mu.Lock()
 	b.closed = true
 	stopBg := b.stopBg
+	cancels := append([]context.CancelFunc(nil), b.subCancels...)
+	b.subCancels = nil
 	b.mu.Unlock()
 	if stopBg != nil {
 		stopBg()
 	}
+	for _, cancel := range cancels {
+		cancel()
+	}
+	b.notifyAll()
+	b.wg.Wait()
 	return nil
 }
 
@@ -633,7 +612,7 @@ func (b *Bus) DeadLetters(ctx context.Context, group string, limit int) (int64, 
 	}
 	items := make([]model.DeadLetter, 0, len(records))
 	for _, r := range records {
-		items = append(items, decodeBusDeadLetter(group, r))
+		items = append(items, buscommon.DecodeDeadLetter(group, 0, r.ID, r.CreatedAt, r.Key, r.Payload))
 	}
 	return total, items, nil
 }
@@ -651,28 +630,14 @@ func (b *Bus) ReplayDeadLetter(ctx context.Context, group string, partition int,
 	if err != nil {
 		return model.DeadLetter{}, fmt.Errorf("dead letter %d/%d not found: %w", partition, offset, err)
 	}
-	var body struct {
-		SourceTopic     string          `json:"sourceTopic"`
-		Payload         json.RawMessage `json:"payload"`
-		PayloadEncoding string          `json:"payloadEncoding"`
-	}
-	if err = json.Unmarshal(rec.Payload, &body); err != nil || body.SourceTopic != target {
-		return model.DeadLetter{}, fmt.Errorf("dead letter %d/%d does not belong to %s", partition, offset, target)
-	}
-	payload := []byte(body.Payload)
-	if body.PayloadEncoding == "base64" {
-		var encoded string
-		if err = json.Unmarshal(body.Payload, &encoded); err != nil {
-			return model.DeadLetter{}, err
-		}
-		if payload, err = base64.StdEncoding.DecodeString(encoded); err != nil {
-			return model.DeadLetter{}, err
-		}
+	payload, err := buscommon.ExtractReplayPayload(rec.Payload, target, partition, offset)
+	if err != nil {
+		return model.DeadLetter{}, err
 	}
 	if err = b.Publish(ctx, target, rec.Key, payload); err != nil {
 		return model.DeadLetter{}, err
 	}
-	return decodeBusDeadLetter(group, rec), nil
+	return buscommon.DecodeDeadLetter(group, 0, rec.ID, rec.CreatedAt, rec.Key, rec.Payload), nil
 }
 
 func (b *Bus) isClosed() bool {
@@ -716,78 +681,6 @@ func (b *Bus) finishedMessage(group string) {
 	}
 }
 
-func (b *Bus) succeeded(group string) {
-	b.mu.Lock()
-	b.lastSuccess[group] = b.now()
-	b.mu.Unlock()
-}
-
-func (b *Bus) succeededSince(group string, since time.Time) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.lastSuccess[group].After(since)
-}
-
-func (b *Bus) block(group string, since time.Time) uint64 {
-	b.mu.Lock()
-	b.blockSeq++
-	id := b.blockSeq
-	if b.blocked[group] == nil {
-		b.blocked[group] = map[uint64]time.Time{}
-	}
-	b.blocked[group][id] = since
-	b.mu.Unlock()
-	b.updateBlockedGauge(group)
-	return id
-}
-
-func (b *Bus) unblock(group string, id uint64) {
-	b.mu.Lock()
-	delete(b.blocked[group], id)
-	b.mu.Unlock()
-	b.updateBlockedGauge(group)
-}
-
-func (b *Bus) updateBlockedGauge(group string) {
-	b.mu.Lock()
-	m := b.metrics
-	oldest := time.Time{}
-	for _, since := range b.blocked[group] {
-		if oldest.IsZero() || since.Before(oldest) {
-			oldest = since
-		}
-	}
-	now := b.now()
-	b.mu.Unlock()
-	if m == nil {
-		return
-	}
-	seconds := 0.0
-	if !oldest.IsZero() {
-		seconds = now.Sub(oldest).Seconds()
-	}
-	m.Set("consumer_blocked_seconds_"+busMetricGroup(group), seconds)
-}
-
-func (b *Bus) count(names ...string) {
-	b.mu.Lock()
-	m := b.metrics
-	b.mu.Unlock()
-	if m != nil {
-		for _, name := range names {
-			m.Inc(name)
-		}
-	}
-}
-
-func busMetricGroup(group string) string {
-	return strings.NewReplacer("iot-platform-", "", "-", "_", ".", "_").Replace(group)
-}
-
-func busBackoff(attempt int) time.Duration {
-	return min(time.Duration(attempt*attempt)*250*time.Millisecond, 30*time.Second)
-}
-
 func busLaneFor(rec busRecord, lanes int) int {
 	if lanes <= 1 {
 		return 0
@@ -798,68 +691,6 @@ func busLaneFor(rec busRecord, lanes int) int {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(rec.Key))
 	return int(h.Sum32() % uint32(lanes))
-}
-
-func busRetryUntilSuccess(ctx context.Context, delay time.Duration, op func() error) error {
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := op(); err == nil {
-			return nil
-		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-	}
-}
-
-func encodeBusDeadLetter(topic, group string, cause error, payload []byte) []byte {
-	message := struct {
-		SourceTopic     string          `json:"sourceTopic"`
-		ConsumerGroup   string          `json:"consumerGroup"`
-		RetryCount      int             `json:"retryCount"`
-		Error           string          `json:"error"`
-		Payload         json.RawMessage `json:"payload"`
-		PayloadEncoding string          `json:"payloadEncoding,omitempty"`
-	}{SourceTopic: topic, ConsumerGroup: group, RetryCount: busInitialAttempts, Error: cause.Error()}
-	if json.Valid(payload) {
-		message.Payload = json.RawMessage(payload)
-	} else {
-		message.Payload, _ = json.Marshal(base64.StdEncoding.EncodeToString(payload))
-		message.PayloadEncoding = "base64"
-	}
-	body, _ := json.Marshal(message)
-	return body
-}
-
-func decodeBusDeadLetter(group string, rec busRecord) model.DeadLetter {
-	var body struct {
-		SourceTopic     string          `json:"sourceTopic"`
-		Error           string          `json:"error"`
-		RetryCount      int             `json:"retryCount"`
-		Payload         json.RawMessage `json:"payload"`
-		PayloadEncoding string          `json:"payloadEncoding"`
-	}
-	item := model.DeadLetter{Group: group, Partition: 0, Offset: rec.ID, Time: rec.CreatedAt, Key: rec.Key}
-	if json.Unmarshal(rec.Payload, &body) != nil {
-		item.Error = "死信内容无法解析"
-		return item
-	}
-	item.SourceTopic, item.Error, item.RetryCount, item.PayloadEncoding = body.SourceTopic, body.Error, body.RetryCount, body.PayloadEncoding
-	payload := string(body.Payload)
-	if body.PayloadEncoding == "base64" {
-		_ = json.Unmarshal(body.Payload, &payload)
-	}
-	if len(payload) > busMaxDeadLetterLength {
-		payload, item.Truncated = payload[:busMaxDeadLetterLength], true
-	}
-	item.Payload = payload
-	return item
 }
 
 type seqTracker struct {

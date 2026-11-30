@@ -159,6 +159,7 @@ var exactRouteActions = map[string]string{
 	"DELETE /api/v1/message-topics/:id":                                 "删除消息主题",
 	"POST /api/v1/message-topics/query/preview":                         "预览主题数据查询",
 	"POST /api/v1/access/api-keys/:id/rotate":                           "轮换开放接口密钥",
+	"GET /api/v1/access/audits":                                         "查看审计日志",
 	"GET /api/v1/ai/runs":                                               "查看运行中的 AI 工作流",
 	"GET /api/v1/ai/runs/history":                                       "查看 AI 运行记录",
 	"GET /api/v1/ai/runs/usage":                                         "查看 AI 用量统计",

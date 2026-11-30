@@ -1509,8 +1509,57 @@ func (r *Repository) GetReplay(_ context.Context, id string) (model.ReplayReques
 func (r *Repository) SaveAudit(_ context.Context, v model.AuditLog) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.audits = append(r.audits, v)
+	r.audits = append(r.audits, clone(v))
 	return nil
+}
+func (r *Repository) ListAudits(_ context.Context, f ports.AuditFilter) ([]model.AuditLog, int, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var matched []model.AuditLog
+	for _, v := range r.audits {
+		if v.TenantID != f.TenantID {
+			continue
+		}
+		if f.Actor != "" && v.Actor != f.Actor {
+			continue
+		}
+		if f.Action != "" && v.Action != f.Action {
+			continue
+		}
+		if f.TargetType != "" && v.TargetType != f.TargetType {
+			continue
+		}
+		if f.TargetID != "" && v.TargetID != f.TargetID {
+			continue
+		}
+		if f.Start > 0 && v.CreatedAt < f.Start {
+			continue
+		}
+		if f.End > 0 && v.CreatedAt > f.End {
+			continue
+		}
+		matched = append(matched, clone(v))
+	}
+	sort.Slice(matched, func(i, j int) bool {
+		if matched[i].CreatedAt != matched[j].CreatedAt {
+			return matched[i].CreatedAt > matched[j].CreatedAt
+		}
+		return matched[i].ID > matched[j].ID
+	})
+	total := len(matched)
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	offset := max(f.Offset, 0)
+	if offset >= total {
+		return []model.AuditLog{}, total, nil
+	}
+	end := min(offset+limit, total)
+	return matched[offset:end], total, nil
 }
 func (r *Repository) SaveAIToolCall(_ context.Context, v model.AIToolCallLog) error {
 	r.mu.Lock()

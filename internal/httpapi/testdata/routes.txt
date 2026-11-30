@@ -53,6 +53,7 @@ GET /api/open/v1/devices/:deviceId/latest
 GET /api/open/v1/devices/:deviceId/properties/history
 GET /api/open/v1/me
 GET /api/v1/access/api-keys
+GET /api/v1/access/audits
 GET /api/v1/access/device-options
 GET /api/v1/access/permissions
 GET /api/v1/access/roles

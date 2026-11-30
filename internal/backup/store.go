@@ -16,6 +16,7 @@ import (
 type storedObjectInfo struct {
 	Size        int64
 	ContentType string
+	SHA256      string
 }
 
 type storedObject interface {
@@ -49,9 +50,14 @@ func (o *minioStoredObject) Stat() (storedObjectInfo, error) {
 }
 
 func newMinioObjectStore(endpoint, accessKey, secretKey string, useTLS bool) (*minioObjectStore, error) {
+	return newMinioObjectStoreWithRegion(endpoint, accessKey, secretKey, useTLS, "")
+}
+
+func newMinioObjectStoreWithRegion(endpoint, accessKey, secretKey string, useTLS bool, region string) (*minioObjectStore, error) {
 	client, err := minio.New(endpoint, &minio.Options{
 		Creds:  credentials.NewStaticV4(accessKey, secretKey, ""),
 		Secure: useTLS,
+		Region: region,
 	})
 	if err != nil {
 		return nil, err
@@ -97,7 +103,7 @@ func (m *minioObjectStore) StatObject(ctx context.Context, bucket, key string) (
 	if err != nil {
 		return storedObjectInfo{}, err
 	}
-	return storedObjectInfo{Size: info.Size, ContentType: info.ContentType}, nil
+	return storedObjectInfo{Size: info.Size, ContentType: info.ContentType, SHA256: info.UserMetadata["Sha256"]}, nil
 }
 
 func (m *minioObjectStore) DeletePrefix(ctx context.Context, bucket, prefix string) error {
@@ -286,7 +292,8 @@ func (l *localObjectStore) DeletePrefix(ctx context.Context, bucket, prefix stri
 	if cleanPrefix == "" {
 		return errors.New("refusing empty delete prefix")
 	}
-	return filepath.WalkDir(base, func(p string, d os.DirEntry, walkErr error) error {
+	var dirs []string
+	err = filepath.WalkDir(base, func(p string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -304,7 +311,20 @@ func (l *localObjectStore) DeletePrefix(ctx context.Context, bucket, prefix stri
 			if rmErr := os.Remove(p); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 				return rmErr
 			}
+			dirs = append(dirs, filepath.Dir(p))
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	for _, dir := range dirs {
+		for dir != base && strings.HasPrefix(dir, base+string(filepath.Separator)) {
+			if os.Remove(dir) != nil {
+				break
+			}
+			dir = filepath.Dir(dir)
+		}
+	}
+	return nil
 }

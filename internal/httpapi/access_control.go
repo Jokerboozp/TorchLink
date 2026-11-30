@@ -202,6 +202,7 @@ func (s *Server) accessRoutes() {
 	s.router.POST("/api/v1/access/roles", s.authorize("admin"), s.endpoint(s.accessSaveRole))
 	s.router.PUT("/api/v1/access/roles/:id", s.authorize("admin"), s.endpoint(s.accessSaveRole, "id"))
 	s.router.DELETE("/api/v1/access/roles/:id", s.authorize("admin"), s.endpoint(s.accessDeleteRole, "id"))
+	s.router.GET("/api/v1/access/audits", s.authorize("admin"), s.endpoint(s.accessAudits))
 }
 func (s *Server) currentIdentity(w http.ResponseWriter, r *http.Request) {
 	c := claims(r)
@@ -633,4 +634,27 @@ func grantsWithinCaller(r *http.Request, state model.AccessState, permissions, r
 		}
 	}
 	return true
+}
+
+func (s *Server) accessAudits(w http.ResponseWriter, r *http.Request) {
+	c := claims(r)
+	q := r.URL.Query()
+	pagination := parseListPagination(r)
+	filter := ports.AuditFilter{
+		TenantID:   c.TenantID,
+		Actor:      strings.TrimSpace(q.Get("actor")),
+		Action:     strings.TrimSpace(q.Get("action")),
+		TargetType: strings.TrimSpace(q.Get("targetType")),
+		TargetID:   strings.TrimSpace(q.Get("targetId")),
+		Start:      queryInt64(r, "start"),
+		End:        queryInt64(r, "end"),
+		Limit:      pagination.PageSize,
+		Offset:     pagination.Offset,
+	}
+	items, total, err := s.unscopedRepo().ListAudits(r.Context(), filter)
+	if err != nil {
+		s.fail(w, r, err, "")
+		return
+	}
+	writeList(w, 200, items, total, pagination, nil)
 }

@@ -2,13 +2,13 @@ package kafkaadapter
 
 import (
 	"context"
-	"errors"
 	"hash/fnv"
 	"sync"
 	"time"
 
 	"github.com/segmentio/kafka-go"
-	"iot-platform/internal/model"
+
+	"iot-platform/internal/adapters/buscommon"
 	"iot-platform/internal/ports"
 )
 
@@ -162,65 +162,12 @@ func (s *healthySource) FetchMessage(ctx context.Context) (kafka.Message, error)
 //
 // It returns false only when the context ends before the message is settled.
 func (b *Bus) handle(ctx context.Context, topic, group string, h ports.Handler, m kafka.Message) bool {
-	var handleErr error
-	firstFailure := time.Time{}
-	blockID := uint64(0)
-	defer func() {
-		if blockID != 0 {
-			b.unblock(group, blockID)
-		}
-	}()
-	for attempt := 1; ; attempt++ {
-		handleErr = h(ctx, m.Value)
-		if handleErr == nil {
-			b.succeeded(group)
-			return true
-		}
-		if ctx.Err() != nil {
-			return false
-		}
-		if errors.Is(handleErr, model.ErrPermanent) {
-			break
-		}
-		now := b.now()
-		if firstFailure.IsZero() {
-			firstFailure = now
-		}
-		if attempt >= initialAttempts {
-			if b.succeededSince(group, firstFailure) || now.Sub(firstFailure) >= b.maxBlockDuration() {
-				break
-			}
-			if blockID == 0 {
-				blockID = b.block(group, firstFailure)
-				b.logger().Warn("message processing blocked by a transient failure; retrying until dependencies recover", "topic", topic, "group", group, "error", handleErr)
-			}
-			b.count("consumer_retry_total")
-			b.updateBlockedGauge(group)
-		}
-		select {
-		case <-ctx.Done():
-			return false
-		case <-time.After(b.retryDelay(attempt)):
-		}
-	}
-	dlq := deadLetterPayload(topic, group, handleErr, m.Value)
-	if retryUntilSuccess(ctx, 250*time.Millisecond, func() error { return b.publishDLQ(ctx, model.DLQTopic(group), string(m.Key), dlq) }) != nil {
-		return false
-	}
-	b.count("dlq_published_total", "dlq_published_"+metricGroup(group)+"_total")
-	b.logger().Error("message moved to dead-letter topic", "topic", topic, "group", group, "error", handleErr)
-	return true
-}
-
-// initialAttempts run before a failure is judged as message-specific or as
-// a dependency outage.
-const initialAttempts = 3
-
-const defaultMaxBlock = 30 * time.Minute
-
-// backoff grows quadratically from 250ms and is capped at 30s.
-func backoff(attempt int) time.Duration {
-	return min(time.Duration(attempt*attempt)*250*time.Millisecond, 30*time.Second)
+	return b.tracker.HandleMessage(ctx, buscommon.HandleOptions{
+		Now:        b.now,
+		RetryDelay: b.retryDelay,
+		PublishDLQ: b.publishDLQ,
+		Logger:     b.logger,
+	}, topic, group, string(m.Key), m.Value, h)
 }
 
 // commitReady commits every partition whose contiguous finished offset moved.

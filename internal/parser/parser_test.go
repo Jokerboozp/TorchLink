@@ -119,17 +119,6 @@ func TestConfigurableHexParser(t *testing.T) {
 	}
 }
 
-func TestSmokeHexParser(t *testing.T) {
-	r := NewRegistry(FireSmokeHexParser{})
-	m, err := r.Parse(model.RawMessage{MessageID: "raw_2", TenantID: "t", ProductID: "fire_smoke", DeviceID: "d", PayloadFormat: "hex", Payload: json.RawMessage(`"0102D050"`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m.MessageType != model.AlarmReport || m.Properties["temperature"].(float64) != 72 {
-		t.Fatalf("unexpected message: %#v", m)
-	}
-}
-
 func TestPlatformRegistryRequiresExplicitLegacyBinding(t *testing.T) {
 	r := NewPlatformRegistry(t.TempDir())
 	raw := model.RawMessage{Protocol: "gb26875-dahua-v1.03", PayloadFormat: "hex", Payload: json.RawMessage(`"4040"`)}

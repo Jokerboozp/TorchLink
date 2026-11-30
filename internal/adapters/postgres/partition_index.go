@@ -86,3 +86,10 @@ func init() {
 		return createPartitionedIndex(ctx, conn, "raw_archive_index", "raw_archive_index_listing_idx", "(tenant_id, received_at DESC, message_id DESC)")
 	})
 }
+
+// Audit log queries page newest first within a tenant.
+func init() {
+	registerConnMigration(25, "audit_log_listing_index", func(ctx context.Context, conn *pgx.Conn) error {
+		return createPartitionedIndex(ctx, conn, "audit_log", "audit_log_tenant_created_idx", "(tenant_id, created_at DESC, id DESC)")
+	})
+}

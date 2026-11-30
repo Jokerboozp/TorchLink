@@ -94,7 +94,6 @@ func New(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.
 	}
 	router := newRouter()
 	router.HandleMethodNotAllowed = true
-	router.RedirectTrailingSlash = false
 	if cfg.IsWorkerRole() {
 		return newWorkerServer(cfg, engine, m, log, router)
 	}

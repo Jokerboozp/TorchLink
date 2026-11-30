@@ -396,7 +396,7 @@ PostgreSQL 17 镜像包含固定版本 pgvector 0.8.1，沿用原 PostgreSQL 数
 | `IOT_LOCAL_OPS_DIR` | 本地运维组件共享配置目录，默认 ./data/ops；Compose 挂载与本机 API 使用同一目录 |
 | `IOT_LOCAL_RERANKER_IMAGE` | 可选知识库重排服务（reranker）镜像名称 |
 | `IOT_RERANK_TIMEOUT` | 检索重排服务单次请求超时，默认 8s |
-| `IOT_RERANK_URL` | 检索结果重排服务地址；默认随平台部署的 reranker 服务，置空则不重排 |
+| `IOT_RERANK_URL` | 检索结果重排服务地址；默认空（不重排），启用 --reranker on 时指向 reranker 服务 |
 
 #### 摄像头直播
 

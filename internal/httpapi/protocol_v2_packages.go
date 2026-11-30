@@ -20,7 +20,7 @@ import (
 	"iot-platform/internal/parser"
 	"iot-platform/internal/protocolworker"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 type protocolPackageManifestV2 struct {

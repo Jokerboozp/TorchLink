@@ -94,7 +94,7 @@ function apiStartupGate(apiTarget, timeoutMs = 90000) {
 const vendorGroups = [
   [
     'naive-base',
-    /[\\/]naive-ui[\\/](es|lib)[\\/](_internal|_styles|_mixins|_utils|config-provider|styles|locales|themes)[\\/]|[\\/]node_modules[\\/](vueuc|vooks|vdirs|css-render|@css-render|seemly|evtd|treemate|async-validator|lodash-es|@juggle|date-fns|date-fns-tz|highlight\.js)[\\/]/
+    /[\\/]naive-ui[\\/](es|lib)[\\/](_internal|_styles|_mixins|_utils|config-provider|styles|locales|themes)[\\/]|[\\/]node_modules[\\/](vueuc|vooks|vdirs|css-render|@css-render|seemly|evtd|treemate|async-validator|lodash-es|@juggle|highlight\.js)[\\/]/
   ],
   ['naive-table', /[\\/]naive-ui[\\/](es|lib)[\\/](data-table|pagination|ellipsis)[\\/]/],
   ['naive', /[\\/]node_modules[\\/]naive-ui[\\/]/],
@@ -102,7 +102,8 @@ const vendorGroups = [
   ['icons', /[\\/]node_modules[\\/]@lucide[\\/]/]
 ]
 // 日期、时间与上传控件及其日期库只随异步的 heavy-controls 块加载，不并入组件库公共块。
-const lazyVendor = /[\\/]node_modules[\\/](mqtt|hls\.js|uplot)[\\/]|[\\/]naive-ui[\\/](es|lib)[\\/](date-picker|time-picker|upload)[\\/]/
+const lazyVendor =
+  /[\\/]node_modules[\\/](mqtt|hls\.js|uplot|date-fns|date-fns-tz)[\\/]|[\\/]naive-ui[\\/](es|lib)[\\/](date-picker|time-picker|upload)[\\/]/
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
