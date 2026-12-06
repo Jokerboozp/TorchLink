@@ -90,13 +90,14 @@ function apiStartupGate(apiTarget, timeoutMs = 90000) {
   }
 }
 
+// 表格主题随全局主题同步加载，表格实现单独按需加载；分页和文本省略属于公共控件。
 // 依赖按优先级从高到低分组（先匹配到的组优先）：组件库公共内核、数据表格、其余组件、框架、图标。
 const vendorGroups = [
   [
     'naive-base',
-    /[\\/]naive-ui[\\/](es|lib)[\\/](_internal|_styles|_mixins|_utils|config-provider|styles|locales|themes)[\\/]|[\\/]node_modules[\\/](vueuc|vooks|vdirs|css-render|@css-render|seemly|evtd|treemate|async-validator|lodash-es|@juggle|highlight\.js)[\\/]/
+    /[\\/]naive-ui[\\/](es|lib)[\\/](_internal|_styles|_mixins|_utils|config-provider|styles|locales|themes)[\\/]|[\\/]naive-ui[\\/](es|lib)[\\/]data-table[\\/]styles[\\/]|[\\/]node_modules[\\/](vueuc|vooks|vdirs|css-render|@css-render|seemly|evtd|treemate|async-validator|lodash-es|@juggle|highlight\.js)[\\/]/
   ],
-  ['naive-table', /[\\/]naive-ui[\\/](es|lib)[\\/](data-table|pagination|ellipsis)[\\/]/],
+  ['naive-table', /[\\/]naive-ui[\\/](es|lib)[\\/]data-table[\\/]/],
   ['naive', /[\\/]node_modules[\\/]naive-ui[\\/]/],
   ['vue', /[\\/]node_modules[\\/](vue|@vue|vue-router|pinia)[\\/]/],
   ['icons', /[\\/]node_modules[\\/]@lucide[\\/]/]
@@ -147,6 +148,8 @@ export default defineConfig(({ mode }) => {
               .map(([name, test], index) => ({
                 name,
                 test: id => !lazyVendor.test(id) && test.test(id),
+                // 表格依赖的输入、分页等公共控件不能被递归收入异步表格包。
+                includeDependenciesRecursively: name !== 'naive-table',
                 priority: vendorGroups.length - index
               }))
               .concat({

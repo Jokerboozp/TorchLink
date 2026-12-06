@@ -44,6 +44,9 @@ func (s *Server) uploadProtocolPackageV2(w http.ResponseWriter, r *http.Request)
 		problem(w, 403, "Go 协议源码与制品仅限平台管理员上传；业务租户请使用已发布协议")
 		return
 	}
+	ctx, cancel := responseContext(w, r, 15*time.Minute)
+	defer cancel()
+	r = r.WithContext(ctx)
 	r.Body = http.MaxBytesReader(w, r.Body, maxProtocolPackageV2+(1<<20))
 	if err := r.ParseMultipartForm(maxProtocolPackageV2 + 1<<20); err != nil {
 		problem(w, 400, "invalid protocol package upload")

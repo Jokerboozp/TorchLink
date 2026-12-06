@@ -1,3 +1,4 @@
+import { usePanelQueryQueue } from '../src/composables/usePanelQueryQueue.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { entryLevel, formatElapsed, formatKpi, formatValue, parseLogFields, seriesName } from '../src/ops/format.js'
@@ -1012,3 +1013,52 @@ test('日志查询只由最新请求更新状态，加载更早日志后标记�
   assert.equal(p.error.value, '查询已取消')
   assert.equal(p.loading.value, false)
 })
+
+for (const abortImmediately of [true, false]) {
+  test(`仪表盘连续刷新保留未结束请求的并发名额并忽略旧结果（立即响应取消：${abortImmediately}）`, async () => {
+    const requests = []
+    const tick = () => new Promise(resolve => setImmediate(resolve))
+    const queue = usePanelQueryQueue({
+      maxParallel: 2,
+      getPanels: () => Array.from({ length: 6 }, (_, id) => ({ id })),
+      formatError: String,
+      fetchPanelData: (panel, signal) =>
+        new Promise((resolve, reject) => {
+          requests.push({ panel, signal, resolve, reject, settled: false })
+          if (abortImmediately) signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })))
+        })
+    })
+    queue.loadPanels()
+    assert.equal(requests.length, 2)
+    queue.loadPanels()
+    if (!abortImmediately) {
+      assert.equal(requests.length, 2, 'canceled promises still occupy their slots')
+      requests.slice(0, 2).forEach(request => request.resolve('stale'))
+    }
+    await tick()
+    assert.equal(requests.filter(request => !request.signal.aborted).length, 2)
+    assert.equal(queue.panelState[0].data, undefined)
+    let completed = 0
+    while (completed < 6) {
+      const active = requests.filter(request => !request.signal.aborted && !request.settled)
+      assert.ok(active.length > 0 && active.length <= 2)
+      for (const request of active) {
+        request.settled = true
+        request.resolve(`fresh-${request.panel.id}`)
+        completed++
+      }
+      await tick()
+    }
+    for (let id = 0; id < 6; id++) {
+      assert.equal(queue.panelState[id].data, `fresh-${id}`)
+      assert.equal(queue.panelState[id].loading, false)
+    }
+    queue.loadPanels()
+    queue.cancelAll()
+    queue.clearState()
+    requests.filter(request => !request.settled).forEach(request => request.resolve('after-unmount'))
+    await tick()
+    assert.deepEqual(Object.keys(queue.panelState), [])
+    assert.equal(requests.filter(request => !request.signal.aborted && !request.settled).length, 0)
+  })
+}

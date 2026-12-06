@@ -6,46 +6,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 
 	"iot-platform/internal/model"
 	"iot-platform/internal/ports"
 )
-
-// durationCleanCache remembers (tenant, rule, device) keys that are known to
-// have no pending row in alarm_rule_pending on this replica, avoiding a DELETE
-// query on every normal telemetry message while still deleting once after
-// restart or rebalance.
-type durationCleanCache struct {
-	mu    sync.RWMutex
-	clean map[string]struct{}
-}
-
-func durationKey(tenantID, ruleID, deviceID string) string {
-	return tenantID + "\x00" + ruleID + "\x00" + deviceID
-}
-
-func (c *durationCleanCache) isClean(key string) bool {
-	c.mu.RLock()
-	_, ok := c.clean[key]
-	c.mu.RUnlock()
-	return ok
-}
-
-func (c *durationCleanCache) markClean(key string) {
-	c.mu.Lock()
-	if c.clean == nil || len(c.clean) > 65536 {
-		c.clean = map[string]struct{}{}
-	}
-	c.clean[key] = struct{}{}
-	c.mu.Unlock()
-}
-
-func (c *durationCleanCache) markDirty(key string) {
-	c.mu.Lock()
-	delete(c.clean, key)
-	c.mu.Unlock()
-}
 
 // clearDuration forgets a duration rule's first match; rules without a
 // duration never store one, so they cost no query per message.
@@ -53,20 +17,10 @@ func (e *Engine) clearDuration(ctx context.Context, rule model.AlarmRule, msg mo
 	if rule.DurationSeconds <= 0 {
 		return nil
 	}
-	key := durationKey(rule.TenantID, rule.ID, msg.DeviceID)
-	if e.durationClean.isClean(key) {
-		return nil
-	}
-	if err := e.Repo.DeleteRulePending(ctx, rule.TenantID, rule.ID, msg.DeviceID); err != nil {
-		return err
-	}
-	e.durationClean.markClean(key)
-	return nil
+	return e.Repo.DeleteRulePending(ctx, rule.TenantID, rule.ID, msg.DeviceID)
 }
 
 func (e *Engine) durationSatisfied(ctx context.Context, rule model.AlarmRule, msg model.StandardMessage) (bool, error) {
-	key := durationKey(rule.TenantID, rule.ID, msg.DeviceID)
-	e.durationClean.markDirty(key)
 	now := e.Clock.Now().Unix()
 	since, found, err := e.Repo.GetRulePending(ctx, rule.TenantID, rule.ID, msg.DeviceID)
 	if err != nil {

@@ -340,7 +340,7 @@ func (s *Server) testAIProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	traceID := "ai_trace_" + randomHex(10)
 	started := time.Now()
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	ctx, cancel := responseContext(w, r, 90*time.Second)
 	defer cancel()
 	answer, callErr := client.Chat(ctx, claims(r).TenantID, in.Question)
 	latency := time.Since(started).Milliseconds()

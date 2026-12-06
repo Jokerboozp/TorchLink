@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"iot-platform/internal/metrics"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -115,8 +117,8 @@ func (m *memoryBusStore) getDeadLetter(_ context.Context, topic string, id int64
 	return busRecord{}, model.ErrNotFound
 }
 
-func (m *memoryBusStore) compact(context.Context) error { return nil }
-func (m *memoryBusStore) ping(context.Context) error    { return nil }
+func (m *memoryBusStore) compact(context.Context) (int64, error) { return 0, nil }
+func (m *memoryBusStore) ping(context.Context) error             { return nil }
 
 func TestPostgresBusPreservesPerKeyOrderCommitsContiguouslyAndHandlesDLQ(t *testing.T) {
 	store := newMemoryBusStore()
@@ -286,5 +288,130 @@ func TestPostgresBusWakesAllConsumerGroupsOnSameTopicAndClosesCleanly(t *testing
 		if err != nil || lag != 0 {
 			t.Fatalf("group %s lag=%d err=%v after Close", group, lag, err)
 		}
+	}
+}
+
+// Use the real database here: the in-memory store publishes atomically and
+// cannot reproduce sequence allocation preceding transaction commit.
+func TestPostgresBusPublicationCommitOrder(t *testing.T) {
+	pool := testPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	schema, err := migrationFiles.ReadFile("migrations/0024_event_bus.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, string(schema)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(ctx, `CREATE FUNCTION delay_publication() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN IF NEW.message_key = 'slow' THEN PERFORM pg_advisory_xact_lock(789123); END IF; RETURN NEW; END $$;
+ CREATE TRIGGER delay_publication BEFORE INSERT ON event_bus_message FOR EACH ROW EXECUTE FUNCTION delay_publication();`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	if _, err = lock.Exec(ctx, `SELECT pg_advisory_lock(789123)`); err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Exec(context.Background(), `SELECT pg_advisory_unlock_all()`)
+	store := &pgBusStore{pool: pool}
+	slow := make(chan error, 1)
+	go func() { slow <- store.insertMessage(ctx, "ordered", "slow", []byte("first")) }()
+	for {
+		var allocated bool
+		if err = pool.QueryRow(ctx, `SELECT is_called FROM event_bus_message_id_seq`).Scan(&allocated); err != nil {
+			t.Fatal(err)
+		}
+		if allocated {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	// A different topic can still publish while the first one waits.
+	if err = store.insertMessage(ctx, "other", "fast", []byte("independent")); err != nil {
+		t.Fatal(err)
+	}
+	// A canceled publisher must not allocate a later ID and overtake the first.
+	waitCtx, stop := context.WithTimeout(ctx, 100*time.Millisecond)
+	err = store.insertMessage(waitCtx, "ordered", "fast", []byte("canceled"))
+	stop()
+	if err == nil {
+		t.Fatal("same-topic publication overtook the uncommitted first message")
+	}
+	batch, err := store.fetchBatch(ctx, "ordered", 0, 256)
+	if err != nil || len(batch) != 0 {
+		t.Fatalf("uncommitted topic visible: %v %v", batch, err)
+	}
+	if _, err = lock.Exec(ctx, `SELECT pg_advisory_unlock(789123)`); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-slow; err != nil {
+		t.Fatal(err)
+	}
+	if err = store.insertMessage(ctx, "ordered", "fast", []byte("second")); err != nil {
+		t.Fatal(err)
+	}
+	batch, err = store.fetchBatch(ctx, "ordered", 0, 256)
+	if err != nil || len(batch) != 2 || string(batch[0].Payload) != "first" || string(batch[1].Payload) != "second" {
+		t.Fatalf("ordered committed publications: %v %v", batch, err)
+	}
+	if err = store.saveOffset(ctx, "review", "ordered", batch[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if lag, err := store.countLag(ctx, "ordered", "review"); err != nil || lag != 1 {
+		t.Fatalf("lag=%d err=%v", lag, err)
+	}
+	rest, err := store.fetchBatch(ctx, "ordered", batch[0].ID, 256)
+	if err != nil || len(rest) != 1 || string(rest[0].Payload) != "second" {
+		t.Fatalf("next batch=%v err=%v", rest, err)
+	}
+}
+
+func TestPostgresBusCompactionDrainsMultipleBatchesAndPreservesUnread(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	schema, err := migrationFiles.ReadFile("migrations/0024_event_bus.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, string(schema)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(ctx, `
+ INSERT INTO event_bus_message(topic, payload, created_at)
+ SELECT topic, ''::bytea, now() - interval '2 hours'
+ FROM unnest(ARRAY['subscribed','unsubscribed','test.dlq','unread']) topic, generate_series(1, 6001);
+ INSERT INTO event_bus_offset VALUES ('fast','subscribed',100000,now()), ('slow','subscribed',100000,now()), ('slow','unread',0,now()), ('fast','unread',100000,now());
+ INSERT INTO event_bus_message(topic,payload) VALUES ('subscribed',''), ('unsubscribed','');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus := newBusWithStore(&pgBusStore{pool: pool})
+	registry := metrics.New()
+	bus.SetMetrics(registry)
+	if err = bus.compact(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for topic, want := range map[string]int{"subscribed": 1, "unsubscribed": 1, "test.dlq": 6001, "unread": 6001} {
+		var count int
+		if err = pool.QueryRow(ctx, `SELECT count(*) FROM event_bus_message WHERE topic=$1`, topic).Scan(&count); err != nil || count != want {
+			t.Fatalf("topic %s remaining=%d want=%d err=%v", topic, count, want, err)
+		}
+	}
+	if !strings.Contains(registry.Prometheus(), "postgres_bus_compaction_pending 0") {
+		t.Fatal("missing compaction backlog metric")
+	}
+	canceled, stop := context.WithCancel(ctx)
+	stop()
+	if err = bus.compact(canceled); err == nil {
+		t.Fatal("canceled compaction succeeded")
+	}
+	if !strings.Contains(registry.Prometheus(), "postgres_bus_compaction_pending NaN") {
+		t.Fatal("failed observation retained a stale backlog")
 	}
 }

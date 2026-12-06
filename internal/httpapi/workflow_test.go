@@ -1432,3 +1432,34 @@ func TestDashboardCacheSharesOnlyTheSameAuthorizedView(t *testing.T) {
 		t.Fatal("users, tenants or permission versions shared data", calls.Load())
 	}
 }
+
+func TestBackupExceedsDefaultWriteTimeout(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(150 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"id":"backup-completed"}`)
+	}))
+	defer upstream.Close()
+	cfg := config.Config{BackupURL: upstream.URL, BackupToken: "synthetic-test-token", JWTSecret: "synthetic-test-secret-at-least-32-characters"}
+	api := New(cfg, &core.Engine{Repo: devicescope.Wrap(memory.NewRepository())}, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	server := httptest.NewUnstartedServer(api.Handler())
+	// Scale the production 60-second server deadline down, retaining a longer successful upstream.
+	server.Config.WriteTimeout = 50 * time.Millisecond
+	server.Start()
+	defer server.Close()
+	token, err := api.auth.IssueWithVersion("admin", "tenant_001", "admin", api.adminSessionVersion(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/backups", bytes.NewBufferString(`{"type":"FULL"}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatalf("backup upstream completed but API response was lost: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+}

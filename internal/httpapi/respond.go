@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -252,4 +253,21 @@ func abs(v int64) int64 {
 		return -v
 	}
 	return v
+}
+
+// Long operations keep their own execution limit, with a short extra window
+// to deliver the result or timeout error. Ordinary routes retain the server's
+// 60-second write deadline; streaming handlers manage their own deadlines.
+func extendWriteDeadline(w http.ResponseWriter, r *http.Request, budget time.Duration) {
+	deadline := time.Now().Add(budget)
+	if parent, ok := r.Context().Deadline(); ok && parent.Before(deadline) {
+		deadline = parent
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(deadline.Add(30 * time.Second))
+}
+
+func responseContext(w http.ResponseWriter, r *http.Request, budget time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(r.Context(), budget)
+	extendWriteDeadline(w, r.WithContext(ctx), budget)
+	return ctx, cancel
 }

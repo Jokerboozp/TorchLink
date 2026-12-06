@@ -28,7 +28,6 @@ type Engine struct {
 	stateLocks    [64]sync.Mutex
 	rules         ruleCache
 	protocols     protocolCache
-	durationClean durationCleanCache
 	ingestLocks   [256]sync.Mutex
 	outboxMu      sync.Mutex
 	outboxWake    chan struct{}

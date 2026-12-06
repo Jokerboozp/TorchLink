@@ -12,12 +12,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"iot-platform/internal/model"
 	"iot-platform/internal/protocolbuild"
 )
 
 func (s *Server) downloadProtocolPackageV2(w http.ResponseWriter, r *http.Request) {
+	extendWriteDeadline(w, r, 15*time.Minute)
 	release, data, ok := s.readProtocolDownloadV2(w, r)
 	if !ok {
 		return
@@ -28,6 +30,7 @@ func (s *Server) downloadProtocolPackageV2(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) downloadProtocolSourceV2(w http.ResponseWriter, r *http.Request) {
+	extendWriteDeadline(w, r, 15*time.Minute)
 	release, content, extension, ok := s.readProtocolSourceV2(w, r)
 	if !ok {
 		return

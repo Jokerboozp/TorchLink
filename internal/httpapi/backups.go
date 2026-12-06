@@ -208,6 +208,7 @@ func (s *Server) callBackup(w http.ResponseWriter, r *http.Request, method, path
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
+	extendWriteDeadline(w, r, timeout)
 	client := &http.Client{Timeout: timeout, Transport: netguard.Direct()}
 	response, err := client.Do(request)
 	if err != nil {
