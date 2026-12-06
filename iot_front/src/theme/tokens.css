@@ -1,0 +1,180 @@
+/*
+ * 炬联前端唯一的设计变量来源。
+ * - 页面样式只引用这里的变量，不直接写十六进制颜色。
+ * - src/theme/naive.js 在构建时读取本文件，生成 Naive UI 主题，保证组件与页面同色。
+ * - 本文件只允许出现 :root 中的变量声明，便于上述解析。
+ * - 深色主题在 tokens-dark.css 中只覆盖颜色变量；新增颜色变量时同时给出深色取值。
+ */
+:root {
+  /* 品牌色：参考 Claude 的暖色体系，陶土橙用于主操作和选中，火焰橙保留给 Logo 和高等级告警。 */
+  --brand-clay: #b8573a;
+  --brand-flame: #e07a3f;
+
+  /* 暖灰中性色阶（米白纸感，而不是冷蓝灰）。 */
+  --gray-0: #ffffff;
+  --gray-25: #fcfbf8;
+  --gray-50: #faf9f5;
+  --gray-75: #f5f4ed;
+  --gray-100: #f0eee6;
+  --gray-150: #e8e6dc;
+  --gray-200: #dedcd1;
+  --gray-300: #c2c0b6;
+  --gray-400: #9c9a92;
+  --gray-500: #73726c;
+  --gray-600: #5e5d59;
+  --gray-700: #3d3d3a;
+  --gray-800: #262624;
+  --gray-900: #141413;
+
+  /* 表面与分隔线。 */
+  --bg: var(--gray-50);
+  --surface: var(--gray-0);
+  --surface-muted: var(--gray-25);
+  --surface-sunken: var(--gray-75);
+  --surface-hover: var(--gray-100);
+  --border: var(--gray-150);
+  --border-strong: var(--gray-200);
+  --border-hover: var(--gray-300);
+
+  /* 文字层级：正文、标题、次要、辅助、禁用。 */
+  --text: var(--gray-800);
+  --text-strong: var(--gray-900);
+  --text-secondary: var(--gray-600);
+  --text-muted: var(--gray-500);
+  --text-disabled: var(--gray-400);
+  --text-inverse: var(--gray-0);
+
+  /* 主色（陶土橙）。 */
+  --primary: var(--brand-clay);
+  --primary-hover: #a64d33;
+  --primary-pressed: #8f4029;
+  --primary-soft: #fbf1ec;
+  --primary-soft-hover: #f6e3d9;
+  --primary-border: #ebc4b3;
+  --primary-text: #9a4a2c;
+
+  /* 强调色（火焰橙）。 */
+  --flame: var(--brand-flame);
+  --flame-soft: #fcefe4;
+  --flame-text: #9c4f1e;
+
+  /* 状态色：低饱和的自然色，solid 用于图标和圆点，text 用于浅底上的文字，soft/border 用于提示底色。 */
+  --success: #2f7d4f;
+  --success-hover: #286c44;
+  --success-pressed: #215a38;
+  --success-text: #2f6b43;
+  --success-soft: #edf5ef;
+  --success-border: #c3dcca;
+  --warning: #a8650f;
+  --warning-hover: #93580d;
+  --warning-pressed: #7c4a0b;
+  --warning-text: #9a5b0b;
+  --warning-soft: #fbf3e3;
+  --warning-border: #ecd6aa;
+  --danger: #b53333;
+  --danger-hover: #9f2c2c;
+  --danger-pressed: #862525;
+  --danger-text: #a62d2d;
+  --danger-soft: #fbeeec;
+  --danger-border: #efc6c1;
+  --info: #3d6d9e;
+  --info-hover: #355f8a;
+  --info-pressed: #2d5075;
+  --info-text: #325f8c;
+  --info-soft: #edf3f9;
+  --info-border: #c6d7e9;
+  --neutral-dot: var(--gray-400);
+
+  /* 运维中心图表序列色：低饱和的暖色体系，保证相邻序列可区分。 */
+  --chart-1: #b8573a;
+  --chart-2: #3d6d9e;
+  --chart-3: #2f7d4f;
+  --chart-4: #a8650f;
+  --chart-5: #7b5ea7;
+  --chart-6: #2a8583;
+  --chart-7: #a8456a;
+  --chart-8: #6b6a64;
+  --chart-9: #7d7a2c;
+  --chart-10: #c27a4a;
+  --chart-grid: var(--gray-150);
+  --chart-axis: var(--gray-500);
+
+  /* 代码与报文：暖炭黑底。 */
+  --code-bg: #262624;
+  --code-text: #ece9df;
+  --code-border: #33322f;
+  --code-inline-bg: var(--gray-100);
+  --code-inline-text: var(--primary-text);
+
+  /* 浅色侧栏：比内容区略深的米色，选中项用暖灰胶囊。 */
+  --sidebar-bg: var(--gray-75);
+  --sidebar-border: var(--gray-150);
+  --sidebar-text: var(--gray-700);
+  --sidebar-text-active: var(--gray-900);
+  --sidebar-label: #6b6a64;
+  --sidebar-hover: var(--gray-100);
+  --sidebar-active: var(--gray-150);
+  --sidebar-divider: var(--gray-150);
+
+  /* 登录页品牌区。 */
+  --login-panel-bg: var(--gray-100);
+  --login-panel-text: var(--gray-600);
+  --login-panel-muted: #6b6a64;
+  --login-panel-line: var(--gray-200);
+  --login-highlight: var(--brand-clay);
+
+  /* 遮罩、阴影与焦点：阴影使用暖黑，保持轻薄。 */
+  --mask: rgba(20, 20, 19, 0.32);
+  --loading-veil: rgba(250, 249, 245, 0.7);
+  --shadow-xs: 0 1px 2px rgba(20, 20, 19, 0.03);
+  --shadow-sm: 0 1px 3px rgba(20, 20, 19, 0.05), 0 4px 12px rgba(20, 20, 19, 0.03);
+  --shadow-lg: 0 12px 36px rgba(20, 20, 19, 0.12), 0 2px 6px rgba(20, 20, 19, 0.04);
+  --focus-ring: 0 0 0 3px rgba(184, 87, 58, 0.18);
+
+  /* 字体与字号：正文 14，表格 13，辅助 12。 */
+  /* 标题使用衬线字体（Claude 的编辑感来源），正文与控件保持无衬线。 */
+  --font-serif:
+    'Tiempos Headline', 'Source Serif 4', 'Noto Serif SC', 'Noto Serif CJK SC', 'Source Han Serif SC', 'Songti SC', 'STSong', Georgia, serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
+  --font-size-xs: 12px;
+  --font-size-sm: 13px;
+  --font-size-md: 14px;
+  --font-size-lg: 16px;
+  --font-size-xl: 20px;
+  --font-size-2xl: 24px;
+  --line-height-tight: 1.35;
+  --line-height-normal: 1.6;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  /* 间距（4 的倍数）。 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* 圆角：标签 6、控件 8、卡片 12、弹窗 16。 */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 999px;
+
+  /* 布局。 */
+  --sidebar-width: 232px;
+  --sidebar-width-collapsed: 64px;
+  --topbar-height: 56px;
+  --page-padding: 24px;
+  --page-padding-mobile: 16px;
+
+  /* 直播播放器：画面区域固定为深色，与主题无关。 */
+  --media-stage-bg: #000000;
+  --media-overlay-bg: rgba(0, 0, 0, 0.55);
+  --media-overlay-text: #e5e7eb;
+  --media-spinner-track: rgba(255, 255, 255, 0.3);
+  --media-spinner-head: #ffffff;
+}

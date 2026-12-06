@@ -1,0 +1,88 @@
+package aiadapter
+
+import (
+	"context"
+	"strings"
+	"sync"
+
+	"iot-platform/internal/ports"
+)
+
+// RuntimeProvider is a small atomic switch in front of a concrete provider.
+// Model management uses it for connection tests and health checks; business
+// workflows use the selected configuration through Harness.
+type RuntimeProvider struct {
+	mu       sync.RWMutex
+	registry ports.AIPluginRegistry
+	client   ports.AIClient
+	config   ports.AIPluginConfig
+}
+
+func NewRuntimeProvider(registry ports.AIPluginRegistry, config ports.AIPluginConfig) (*RuntimeProvider, error) {
+	// First installation must remain usable so an administrator can enter the key.
+	// Configure and registry.Create still require a valid key before activation.
+	if normalizeProvider(config.Provider) == "deepseek" && strings.TrimSpace(config.APIKey) == "" {
+		return &RuntimeProvider{registry: registry, client: unconfiguredDeepSeek{}, config: normalizeConfig(config)}, nil
+	}
+	client, err := registry.Create(config)
+	if err != nil {
+		return nil, err
+	}
+	return &RuntimeProvider{registry: registry, client: client, config: normalizeConfig(config)}, nil
+}
+
+func normalizeConfig(config ports.AIPluginConfig) ports.AIPluginConfig {
+	config.Provider = normalizeProvider(config.Provider)
+	return config
+}
+
+func normalizeProvider(provider string) string {
+	return strings.ToLower(strings.TrimSpace(provider))
+}
+
+func (r *RuntimeProvider) current() ports.AIClient {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.client
+}
+
+func (r *RuntimeProvider) CurrentConfig() ports.AIPluginConfig {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.config
+}
+
+// Configure validates and installs the client without contacting the provider.
+// Connection tests and health checks are explicit operations, so an unavailable
+// model endpoint does not prevent saving its configuration.
+func (r *RuntimeProvider) Configure(_ context.Context, config ports.AIPluginConfig) error {
+	config = normalizeConfig(config)
+	client, err := r.registry.Create(config)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.client = client
+	r.config = config
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *RuntimeProvider) Chat(ctx context.Context, tenant, question string) (string, error) {
+	return r.current().Chat(ctx, tenant, question)
+}
+
+func (r *RuntimeProvider) Health(ctx context.Context) error {
+	return r.current().Health(ctx)
+}
+
+func (r *RuntimeProvider) ProviderInfo() ports.AIPluginInfo {
+	if provider, ok := r.current().(ports.AIInspectable); ok {
+		return provider.ProviderInfo()
+	}
+	return ports.AIPluginInfo{ID: r.CurrentConfig().Provider, Name: r.CurrentConfig().Provider, Enabled: true}
+}
+
+var _ ports.AIClient = (*RuntimeProvider)(nil)
+var _ ports.AIInspectable = (*RuntimeProvider)(nil)
+var _ ports.AIProviderRuntime = (*RuntimeProvider)(nil)

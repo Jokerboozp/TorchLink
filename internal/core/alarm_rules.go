@@ -1,0 +1,274 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+
+	"iot-platform/internal/model"
+	"iot-platform/internal/ports"
+)
+
+// durationCleanCache remembers (tenant, rule, device) keys that are known to
+// have no pending row in alarm_rule_pending on this replica, avoiding a DELETE
+// query on every normal telemetry message while still deleting once after
+// restart or rebalance.
+type durationCleanCache struct {
+	mu    sync.RWMutex
+	clean map[string]struct{}
+}
+
+func durationKey(tenantID, ruleID, deviceID string) string {
+	return tenantID + "\x00" + ruleID + "\x00" + deviceID
+}
+
+func (c *durationCleanCache) isClean(key string) bool {
+	c.mu.RLock()
+	_, ok := c.clean[key]
+	c.mu.RUnlock()
+	return ok
+}
+
+func (c *durationCleanCache) markClean(key string) {
+	c.mu.Lock()
+	if c.clean == nil || len(c.clean) > 65536 {
+		c.clean = map[string]struct{}{}
+	}
+	c.clean[key] = struct{}{}
+	c.mu.Unlock()
+}
+
+func (c *durationCleanCache) markDirty(key string) {
+	c.mu.Lock()
+	delete(c.clean, key)
+	c.mu.Unlock()
+}
+
+// clearDuration forgets a duration rule's first match; rules without a
+// duration never store one, so they cost no query per message.
+func (e *Engine) clearDuration(ctx context.Context, rule model.AlarmRule, msg model.StandardMessage) error {
+	if rule.DurationSeconds <= 0 {
+		return nil
+	}
+	key := durationKey(rule.TenantID, rule.ID, msg.DeviceID)
+	if e.durationClean.isClean(key) {
+		return nil
+	}
+	if err := e.Repo.DeleteRulePending(ctx, rule.TenantID, rule.ID, msg.DeviceID); err != nil {
+		return err
+	}
+	e.durationClean.markClean(key)
+	return nil
+}
+
+func (e *Engine) durationSatisfied(ctx context.Context, rule model.AlarmRule, msg model.StandardMessage) (bool, error) {
+	key := durationKey(rule.TenantID, rule.ID, msg.DeviceID)
+	e.durationClean.markDirty(key)
+	now := e.Clock.Now().Unix()
+	since, found, err := e.Repo.GetRulePending(ctx, rule.TenantID, rule.ID, msg.DeviceID)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, e.Repo.SaveRulePending(ctx, rule.TenantID, rule.ID, msg.DeviceID, now)
+	}
+	return now-since >= rule.DurationSeconds, nil
+}
+
+func (e *Engine) raiseRuleAlarm(ctx context.Context, rule model.AlarmRule, msg model.StandardMessage) (model.Alarm, bool, error) {
+	now := e.Clock.Now().UnixMilli()
+	a := model.Alarm{ID: id("alarm"), TenantID: msg.TenantID, RuleID: rule.ID, TriggerID: msg.MessageID, DeviceID: msg.DeviceID, DeviceName: e.alarmDeviceName(ctx, msg.TenantID, msg.DeviceID), AlarmType: rule.AlarmType, AlarmLevel: rule.Level, Status: "ACTIVE", Source: "device", CityCode: tag(msg, "cityCode", "unknown"), DistrictCode: tag(msg, "districtCode", "unknown"), BuildingID: tag(msg, "buildingId", "unknown"), DeviceType: tag(msg, "deviceType", msg.ProductID), AreaID: tag(msg, "areaId", ""), FirstTriggeredAt: now, LastTriggeredAt: now, TriggerCount: 1, Content: alarmContent(msg, rule.Description, rule.Name), Details: map[string]any{"message": msg, "ruleName": rule.Name}}
+	a.Cameras, _ = e.ListCameraSummaries(ctx, msg.TenantID, msg.DeviceID)
+	a.Location = e.alarmLocation(ctx, msg.TenantID, msg.DeviceID, "")
+	saved, created, reportChanged, err := e.upsertReportedAlarm(ctx, a, msg)
+	if err != nil {
+		return saved, false, err
+	}
+	if created {
+		if e.Metrics != nil {
+			e.Metrics.Inc("alarm_trigger_total")
+		}
+		payload, _ := json.Marshal(saved)
+		e.publishEvent(ctx, model.TopicAlarmRaised, saved.ID, saved.MQTTTopic("raised"), payload)
+	}
+	e.flushOutbox(ctx)
+	// Alarm records are deduplicated while ACTIVE/ACKED, but a new matching
+	// message must still execute the rule actions. Exact duplicate messages
+	// keep the original trigger ID and must not execute actions twice.
+	if reportChanged {
+		for _, action := range rule.Actions {
+			event := model.UIActionEvent{ID: id("ui_action"), TenantID: msg.TenantID, RuleID: rule.ID, AlarmID: saved.ID, DeviceID: msg.DeviceID, Action: action, TriggeredAt: now}
+			actionPayload, _ := json.Marshal(event)
+			e.publishEvent(ctx, model.TopicUIAction, event.ID, fmt.Sprintf("/iot/ui-action/%s", msg.TenantID), actionPayload)
+		}
+	}
+	return saved, created, nil
+}
+
+const alarmRecoveryBatchSize = 200
+
+func (e *Engine) recoverAlarm(ctx context.Context, tenant, alarmID string) (model.Alarm, bool, error) {
+	a, written, err := e.mutateAlarmWithOutbox(ctx, tenant, alarmID, func(a *model.Alarm) (bool, []model.OutboxEvent, error) {
+		if a.Status != "ACTIVE" && a.Status != "ACKED" {
+			return false, nil, nil
+		}
+		a.Status = "RECOVERED"
+		a.RecoveredAt = e.Clock.Now().UnixMilli()
+		return true, []model.OutboxEvent{model.AlarmRecoveredEvent(*a)}, nil
+	})
+	if err != nil || !written {
+		return a, false, err
+	}
+	e.publishRealtime(ctx, model.TopicAlarmRecovered, a.MQTTTopic("recovered"), mustJSON(a))
+	return a, true, nil
+}
+
+func (e *Engine) recoverMatchingAlarms(ctx context.Context, filter ports.AlarmFilter, match func(model.Alarm) bool, onRecovered func(model.Alarm)) error {
+	if filter.Limit <= 0 {
+		filter.Limit = alarmRecoveryBatchSize
+	}
+	offset := 0
+	for {
+		page := filter
+		page.Offset = offset
+		alarms, err := e.Repo.ListAlarms(ctx, page)
+		if err != nil {
+			return err
+		}
+		if len(alarms) == 0 {
+			return nil
+		}
+		removed := false
+		for _, listed := range alarms {
+			if match != nil && !match(listed) {
+				continue
+			}
+			alarm, written, err := e.recoverAlarm(ctx, listed.TenantID, listed.ID)
+			if err != nil {
+				return err
+			}
+			// Once recoverAlarm succeeds, the alarm is no longer ACTIVE/ACKED
+			// (either we recovered it or a concurrent writer already closed/recovered it).
+			removed = true
+			if written && onRecovered != nil {
+				onRecovered(alarm)
+			}
+		}
+		if !removed {
+			if len(alarms) < filter.Limit {
+				return nil
+			}
+			offset += len(alarms)
+			continue
+		}
+		if offset == 0 && len(alarms) < filter.Limit {
+			return nil
+		}
+		offset = 0
+	}
+}
+
+func (e *Engine) recoverRuleAlarm(ctx context.Context, rule model.AlarmRule, msg model.StandardMessage) error {
+	recovered := false
+	defer func() {
+		if recovered {
+			e.flushOutbox(ctx)
+		}
+	}()
+	// Acknowledged alarms are still open: a recovery report must close them
+	// the same way as direct and component alarms, or the device stays ALARM.
+	for _, status := range []string{"ACTIVE", "ACKED"} {
+		err := e.recoverMatchingAlarms(ctx, ports.AlarmFilter{
+			TenantID: msg.TenantID,
+			DeviceID: msg.DeviceID,
+			Status:   status,
+			RuleID:   rule.ID,
+			Summary:  true,
+			Limit:    alarmRecoveryBatchSize,
+		}, func(listed model.Alarm) bool {
+			return listed.RuleID == rule.ID
+		}, func(model.Alarm) {
+			recovered = true
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeleteRule removes a rule and closes any alarms that can no longer be
+// recovered by the deleted rule. Historical alarm rows are retained.
+//
+// Every step leaves a state that a retried delete completes: the rule is
+// switched off first so it raises nothing new, its alarms are recovered while
+// the rule still exists, and only then the rule and its duration timers are
+// removed together.
+func (e *Engine) DeleteRule(ctx context.Context, tenant, ruleID string) error {
+	rules, err := e.Repo.ListRules(ctx, tenant)
+	if err != nil {
+		return err
+	}
+	index := slices.IndexFunc(rules, func(r model.AlarmRule) bool { return r.ID == ruleID })
+	if index < 0 {
+		return model.ErrNotFound
+	}
+	if rule := rules[index]; rule.Enabled {
+		rule.Enabled = false
+		if err = e.Repo.SaveRule(ctx, rule); err != nil {
+			return err
+		}
+	}
+	e.RulesChanged(tenant)
+	if err = e.closeRuleAlarms(ctx, tenant, ruleID); err != nil {
+		return err
+	}
+	defer e.RulesChanged(tenant)
+	return e.Repo.DeleteRule(ctx, tenant, ruleID)
+}
+
+// DisableRule clears duration state and closes active/acknowledged alarms
+// before a rule is switched off. Historical alarm rows remain available.
+func (e *Engine) DisableRule(ctx context.Context, tenant, ruleID string) error {
+	defer e.RulesChanged(tenant)
+	if err := e.Repo.DeleteRulePendings(ctx, tenant, ruleID); err != nil {
+		return err
+	}
+	return e.closeRuleAlarms(ctx, tenant, ruleID)
+}
+
+func (e *Engine) closeRuleAlarms(ctx context.Context, tenant, ruleID string) error {
+	const batchSize = 1000
+	affectedDevices := make(map[string]struct{})
+	defer func() {
+		if len(affectedDevices) > 0 {
+			e.flushOutbox(ctx)
+		}
+	}()
+	externalPrefix := ruleID + ":external:"
+	for _, status := range []string{"ACTIVE", "ACKED"} {
+		filters := []ports.AlarmFilter{
+			{TenantID: tenant, Status: status, RuleID: ruleID, Summary: true, Limit: batchSize},
+			{TenantID: tenant, Status: status, RuleIDPrefix: externalPrefix, Summary: true, Limit: batchSize},
+		}
+		for _, filter := range filters {
+			err := e.recoverMatchingAlarms(ctx, filter, func(listed model.Alarm) bool {
+				return listed.RuleID == ruleID || strings.HasPrefix(listed.RuleID, externalPrefix)
+			}, func(alarm model.Alarm) {
+				affectedDevices[alarm.DeviceID] = struct{}{}
+			})
+			if err != nil {
+				return err
+			}
+		}
+	}
+	for deviceID := range affectedDevices {
+		if err := e.syncDeviceBusinessStatus(ctx, tenant, "", deviceID); err != nil {
+			return err
+		}
+	}
+	return nil
+}

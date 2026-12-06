@@ -1,0 +1,952 @@
+name: iot-platform
+
+# 在线部署入口：scripts/deploy-online.ps1 / scripts/deploy-online.sh。
+# 本地源码调试使用独立 compose.local.yaml，离线使用 compose.offline.yaml 覆盖层。
+# 知识库使用现有 PostgreSQL + pgvector；向量计算与重排由随平台部署的 embedding / reranker
+# 服务（llama.cpp，amd64 / arm64，仅 CPU）完成；对话推理调用外部 API。
+# 所有 ${VAR:-default} 均可由 shell 环境变量或可选 .env 覆盖。
+
+x-service-defaults: &service-defaults
+  restart: unless-stopped
+  networks: [iot]
+  # Rotate container stdout so it cannot fill the disk; Alloy forwards it to Loki.
+  logging: &container-logging
+    driver: json-file
+    options:
+      max-size: ${IOT_CONTAINER_LOG_MAX_SIZE:-50m}
+      max-file: "${IOT_CONTAINER_LOG_MAX_FILE:-5}"
+
+services:
+  platform-api:
+    <<: *service-defaults
+    # One file descriptor per TCP device session (IOT_PROTOCOL_LISTENER_MAX_SESSIONS).
+    ulimits:
+      nofile: {soft: 1048576, hard: 1048576}
+    image: ${IOT_PLATFORM_API_IMAGE:-iot-platform-api:local}
+    mem_limit: ${IOT_PLATFORM_API_MEMORY:-4g}
+    cpus: ${IOT_PLATFORM_API_CPUS:-0}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        IOT_VERSION: ${IOT_VERSION:-dev}
+        IOT_REVISION: ${IOT_REVISION:-}
+    environment:
+      IOT_PROCESS_ROLE: ${IOT_PROCESS_ROLE:-combined}
+      IOT_ACCESS_GATEWAY_URL: ${IOT_ACCESS_GATEWAY_URL:-}
+      IOT_ACCESS_COORDINATION: ${IOT_ACCESS_COORDINATION:-false}
+      IOT_ACCESS_NODE_URL: ${IOT_ACCESS_NODE_URL:-}
+      IOT_HTTP_ADDR: :8080
+      IOT_CORS_ALLOWED_ORIGINS: ${IOT_CORS_ALLOWED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
+      IOT_DEV_MODE: "false"
+      IOT_DATA_DIR: /app/data
+      # Secrets are files under /run/secrets (see the secrets section), not
+      # variables visible in docker inspect.
+      IOT_JWT_SECRET_FILE: /run/secrets/iot_jwt_secret
+      IOT_HARNESS_JWT_SECRET: ${IOT_HARNESS_JWT_SECRET:-}
+      IOT_METRICS_TOKEN: ${IOT_METRICS_TOKEN:-}
+      IOT_ADMIN_USER: ${IOT_ADMIN_USER:-admin}
+      IOT_ADMIN_PASSWORD: ${IOT_ADMIN_PASSWORD:?IOT_ADMIN_PASSWORD must be set}
+      IOT_ADMIN_TENANTS: ${IOT_ADMIN_TENANTS:-tenant_001}
+      IOT_POSTGRES_DSN: postgres://iot@postgres:5432/iot?sslmode=disable
+      IOT_POSTGRES_PASSWORD_FILE: /run/secrets/iot_postgres_password
+      IOT_REDIS_ADDR: ${IOT_REDIS_ADDR-}
+      IOT_REDIS_PASSWORD: ${REDIS_PASSWORD:-admin123}
+      IOT_CLICKHOUSE_URL: ${IOT_CLICKHOUSE_URL-http://iot:${CLICKHOUSE_PASSWORD:-admin123}@clickhouse:8123?database=iot}
+      IOT_RAW_HIGH_FREQUENCY_INTERVAL_SEC: ${IOT_RAW_HIGH_FREQUENCY_INTERVAL_SEC:-60}
+      IOT_KAFKA_CONSUMER_CONCURRENCY: ${IOT_KAFKA_CONSUMER_CONCURRENCY:-64}
+      IOT_POSTGRES_MAX_CONNS: ${IOT_POSTGRES_MAX_CONNS:-64}
+      IOT_PROTOCOL_LISTENER_MAX_SESSIONS: ${IOT_PROTOCOL_LISTENER_MAX_SESSIONS:-1024}
+      IOT_MQTT_DEVICE_TOKEN_TTL: ${IOT_MQTT_DEVICE_TOKEN_TTL:-24h}
+      IOT_INGEST_MAX_BACKLOG: ${IOT_INGEST_MAX_BACKLOG:-50000}
+      # Uploaded protocol code is compiled and executed only by protocol-runner.
+      IOT_PROTOCOL_SANDBOX: runner
+      IOT_PROTOCOL_RUNNER_SOCKET: /run/torchlink/runner.sock
+      IOT_CONSUMER_MAX_BLOCK: ${IOT_CONSUMER_MAX_BLOCK:-30m}
+      IOT_NOTIFY_ENABLED: ${IOT_NOTIFY_ENABLED:-true}
+      IOT_NOTIFY_ALLOWED_CIDRS: ${IOT_NOTIFY_ALLOWED_CIDRS:-}
+      IOT_EXTERNAL_DATA_ALLOWED_CIDRS: ${IOT_EXTERNAL_DATA_ALLOWED_CIDRS:-}
+      IOT_AI_RUNS_PER_MINUTE: ${IOT_AI_RUNS_PER_MINUTE:-0}
+      IOT_AI_DAILY_TOKEN_BUDGET: ${IOT_AI_DAILY_TOKEN_BUDGET:-0}
+      IOT_PUBLIC_WEB_URL: ${IOT_PUBLIC_WEB_URL:-}
+      IOT_RETENTION_ENABLED: ${IOT_RETENTION_ENABLED:-true}
+      IOT_RETENTION_TIME: ${IOT_RETENTION_TIME:-03:30}
+      IOT_RETENTION_TIMEZONE: ${IOT_RETENTION_TIMEZONE:-${IOT_BACKUP_TIMEZONE:-Asia/Shanghai}}
+      IOT_RETENTION_REQUIRE_BACKUP: ${IOT_RETENTION_REQUIRE_BACKUP:-false}
+      IOT_RETENTION_ALARM_DAYS: ${IOT_RETENTION_ALARM_DAYS:-}
+      IOT_RETENTION_AUDIT_DAYS: ${IOT_RETENTION_AUDIT_DAYS:-}
+      IOT_RETENTION_STANDARD_DAYS: ${IOT_RETENTION_STANDARD_DAYS:-}
+      IOT_RETENTION_RAW_DAYS: ${IOT_RETENTION_RAW_DAYS:-}
+      IOT_RETENTION_STATE_EVENT_DAYS: ${IOT_RETENTION_STATE_EVENT_DAYS:-}
+      IOT_RETENTION_AI_LOG_DAYS: ${IOT_RETENTION_AI_LOG_DAYS:-}
+      IOT_RETENTION_VIDEO_EVENT_DAYS: ${IOT_RETENTION_VIDEO_EVENT_DAYS:-}
+      IOT_RETENTION_TASK_DAYS: ${IOT_RETENTION_TASK_DAYS:-}
+      IOT_RETENTION_RESERVATION_DAYS: ${IOT_RETENTION_RESERVATION_DAYS:-}
+      IOT_RETENTION_TELEMETRY_DAYS: ${IOT_RETENTION_TELEMETRY_DAYS:-}
+      IOT_RETENTION_CLICKHOUSE_RAW_DAYS: ${IOT_RETENTION_CLICKHOUSE_RAW_DAYS:-}
+      IOT_MODBUS_ALLOWED_CIDRS: ${IOT_MODBUS_ALLOWED_CIDRS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,fc00::/7,::1/128}
+      IOT_MINIO_ENDPOINT: ${IOT_MINIO_ENDPOINT-rustfs:9000}
+      IOT_MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-admin}
+      IOT_MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-admin123}
+      IOT_KAFKA_BROKERS: ${IOT_KAFKA_BROKERS-redpanda:9092}
+      IOT_KAFKA_PUBLIC_BROKERS: ${IOT_KAFKA_PUBLIC_BROKERS:-${IOT_KAFKA_ADVERTISED_HOST:-127.0.0.1}:${KAFKA_PORT:-19092}}
+      IOT_KAFKA_SASL_USERNAME: ${IOT_KAFKA_SASL_USERNAME:-admin}
+      IOT_KAFKA_SASL_PASSWORD: ${IOT_KAFKA_SASL_PASSWORD:-admin123}
+      IOT_KAFKA_SASL_MECHANISM: ${IOT_KAFKA_SASL_MECHANISM:-SCRAM-SHA-256}
+      IOT_KAFKA_TLS: ${IOT_KAFKA_TLS:-false}
+      IOT_KAFKA_TLS_CA_FILE: ${IOT_KAFKA_TLS_CA_FILE:-}
+      IOT_KAFKA_ADMIN_URL: ${IOT_KAFKA_ADMIN_URL-http://redpanda:9644}
+      IOT_KAFKA_ADMIN_USERNAME: ${IOT_KAFKA_ADMIN_USERNAME:-admin}
+      IOT_KAFKA_ADMIN_PASSWORD: ${IOT_KAFKA_ADMIN_PASSWORD:-admin123}
+      IOT_MQTT_TOOL_USERNAME: ${IOT_MQTT_TOOL_USERNAME:-admin}
+      IOT_MQTT_TOOL_PASSWORD: ${IOT_MQTT_TOOL_PASSWORD:-admin123}
+      IOT_MQTT_BROKER: tcp://emqx:1883
+      IOT_EMQX_API_URL: ${IOT_EMQX_API_URL:-}
+      IOT_EMQX_API_KEY: ${IOT_EMQX_API_KEY:-}
+      IOT_EMQX_API_SECRET: ${IOT_EMQX_API_SECRET:-}
+      IOT_DEVICE_HTTP_PUBLIC_URL: ${IOT_DEVICE_HTTP_PUBLIC_URL:-}
+      IOT_DEVICE_MQTT_PUBLIC_URL: ${IOT_DEVICE_MQTT_PUBLIC_URL:-}
+      IOT_MQTT_WEBSOCKET_PUBLIC_URL: ${IOT_MQTT_WEBSOCKET_PUBLIC_URL:-}
+      IOT_AI_PROVIDER: ${IOT_AI_PROVIDER:-deepseek}
+      IOT_AI_BASE_URL: ${IOT_AI_BASE_URL:-https://api.deepseek.com}
+      IOT_AI_MODEL: ${IOT_AI_MODEL:-deepseek-flash}
+      IOT_AI_API_KEY: ${IOT_AI_API_KEY:-}
+      DEEPSEEK_API_KEY_FILE: /run/secrets/deepseek_api_key
+      # AI 工作流服务（Harness）为必装组件，业务智能功能都通过它运行。
+      IOT_AI_HARNESS_URL: ${IOT_AI_HARNESS_URL:-http://deepseek-harness:8091}
+      IOT_AI_HARNESS_TOKEN: ${IOT_AI_HARNESS_TOKEN:?IOT_AI_HARNESS_TOKEN is generated by the setup and deploy scripts}
+      IOT_AI_HARNESS_MCP_URL: ${IOT_AI_HARNESS_MCP_URL:-http://platform-api:8080/mcp/harness}
+      IOT_AI_HARNESS_MODEL: ${IOT_AI_HARNESS_MODEL:-deepseek-flash}
+      IOT_AI_HARNESS_TIMEOUT: ${IOT_AI_HARNESS_TIMEOUT:-90s}
+      IOT_AI_HARNESS_BUSINESS_TIMEOUT: ${IOT_AI_HARNESS_BUSINESS_TIMEOUT:-4m}
+      # 文档与向量保存在 PostgreSQL；向量计算默认使用随平台部署的 embedding 服务（bge-m3）。
+      IOT_EMBEDDING_URL: ${IOT_EMBEDDING_URL:-http://embedding:8080/v1}
+      IOT_EMBEDDING_MODEL: ${IOT_EMBEDDING_MODEL:-bge-m3}
+      IOT_EMBEDDING_API_KEY: ${IOT_EMBEDDING_API_KEY:-}
+      IOT_EMBEDDING_DIMENSIONS: ${IOT_EMBEDDING_DIMENSIONS:-1024}
+      IOT_EMBEDDING_BATCH_SIZE: ${IOT_EMBEDDING_BATCH_SIZE:-10}
+      IOT_EMBEDDING_QUERY_INSTRUCTION: ${IOT_EMBEDDING_QUERY_INSTRUCTION:-}
+      # 检索结果重排（可选，profile "reranker"）；默认置空不启动 reranker。
+      IOT_RERANK_URL: ${IOT_RERANK_URL-}
+      IOT_LOCAL_AI_HOSTS: ${IOT_LOCAL_AI_HOSTS:-embedding,reranker}
+      IOT_BACKUP_URL: ${IOT_BACKUP_URL:-http://backup-service:8090}
+      IOT_BACKUP_ADMIN_TOKEN: ${IOT_BACKUP_ADMIN_TOKEN:?IOT_BACKUP_ADMIN_TOKEN is generated by the setup and deploy scripts}
+      # 运维中心：组件地址和凭据只在服务端使用；规则与通知配置通过共享卷交给组件加载。
+      IOT_OPS_PROMETHEUS_URL: ${IOT_OPS_PROMETHEUS_URL-http://prometheus:9090}
+      IOT_OPS_LOKI_URL: ${IOT_OPS_LOKI_URL-http://loki:3100}
+      IOT_OPS_GRAFANA_URL: ${IOT_OPS_GRAFANA_URL-http://grafana:3000}
+      IOT_OPS_GRAFANA_TOKEN: ${IOT_OPS_GRAFANA_TOKEN:-}
+      IOT_OPS_GRAFANA_USER: ${GRAFANA_ADMIN_USER:-admin}
+      IOT_OPS_GRAFANA_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin123}
+      IOT_OPS_ALERTMANAGER_URL: ${IOT_OPS_ALERTMANAGER_URL-http://alertmanager:9093}
+      IOT_OPS_PROMETHEUS_RULES_DIR: /app/ops/prometheus-rules
+      IOT_OPS_LOKI_RULES_DIR: /app/ops/loki/rules/fake
+      IOT_OPS_LOKI_RUNTIME_FILE: /app/ops/loki/runtime.yaml
+      IOT_OPS_ALERTMANAGER_CONFIG_FILE: /app/ops/alertmanager/alertmanager.yml
+      IOT_OPS_TENANTS: ${IOT_OPS_TENANTS:-}
+      # 容量测试页：指向控制机上的 capacity-test serve；为空时页面提示未配置。
+      IOT_OPS_CAPACITY_URL: ${IOT_OPS_CAPACITY_URL:-}
+      IOT_OPS_CAPACITY_TOKEN: ${IOT_OPS_CAPACITY_TOKEN:-}
+      # 摄像头直播：部署脚本默认启用；IOT_VIDEO_MEDIA_API_URL 为空表示未部署，其余业务不受影响。
+      # 开关见 scripts/video-module.sh / video-module.ps1 与 docs/PLATFORM.md。
+      IOT_VIDEO_MEDIA_API_URL: ${IOT_VIDEO_MEDIA_API_URL:-}
+      IOT_VIDEO_MEDIA_SECRET: ${IOT_VIDEO_MEDIA_SECRET:-}
+      IOT_VIDEO_HOOK_SECRET: ${IOT_VIDEO_HOOK_SECRET:-}
+      IOT_VIDEO_CREDENTIAL_KEY_FILE: /run/secrets/iot_video_credential_key
+      IOT_VIDEO_MEDIA_SERVER_ID: ${IOT_VIDEO_MEDIA_SERVER_ID:-torchlink-media-1}
+      IOT_VIDEO_ALLOWED_CIDRS: ${IOT_VIDEO_ALLOWED_CIDRS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      IOT_VIDEO_DENIED_CIDRS: ${IOT_VIDEO_DENIED_CIDRS:-}
+      IOT_VIDEO_ALLOWED_PORTS: ${IOT_VIDEO_ALLOWED_PORTS:-80,443,554,8000,8080,8554,8899,10554,2020,5000,37777}
+      IOT_VIDEO_TRANSCODE_ENABLED: ${IOT_VIDEO_TRANSCODE_ENABLED:-false}
+      IOT_VIDEO_TRANSCODE_MAX: ${IOT_VIDEO_TRANSCODE_MAX:-2}
+      IOT_VIDEO_MAX_SESSIONS: ${IOT_VIDEO_MAX_SESSIONS:-64}
+      IOT_VIDEO_MAX_SOURCE_STREAMS: ${IOT_VIDEO_MAX_SOURCE_STREAMS:-32}
+      IOT_VIDEO_SESSION_LEASE: ${IOT_VIDEO_SESSION_LEASE:-45s}
+      IOT_VIDEO_IDLE_GRACE: ${IOT_VIDEO_IDLE_GRACE:-20s}
+      # GB28181 信令：设备向平台注册的 SIP 端口；媒体经 ZLMediaKit 的 RTP 端口范围接收。
+      IOT_GB28181_ENABLED: ${IOT_GB28181_ENABLED:-true}
+      IOT_GB28181_SERVER_ID: ${IOT_GB28181_SERVER_ID:-34020000002000000001}
+      IOT_GB28181_DOMAIN: ${IOT_GB28181_DOMAIN:-}
+      IOT_GB28181_SIP_PORT: ${IOT_GB28181_SIP_PORT:-5060}
+      IOT_GB28181_SIP_HOST: ${IOT_GB28181_SIP_HOST:-${IOT_VIDEO_RTC_EXTERN_IP:-}}
+      IOT_GB28181_MEDIA_IP: ${IOT_GB28181_MEDIA_IP:-${IOT_VIDEO_RTC_EXTERN_IP:-}}
+    ports:
+      - "${IOT_API_PORT:-8081}:8080"
+      - "${IOT_PROTOCOL_PORTS:-26875}:${IOT_PROTOCOL_PORTS:-26875}/tcp"
+      - "${IOT_PROTOCOL_PORTS:-26875}:${IOT_PROTOCOL_PORTS:-26875}/udp"
+      - "${IOT_GB28181_SIP_PORT:-5060}:${IOT_GB28181_SIP_PORT:-5060}/udp"
+      - "${IOT_GB28181_SIP_PORT:-5060}:${IOT_GB28181_SIP_PORT:-5060}/tcp"
+    volumes: ["platform-data:/app/data", "prometheus-rules:/app/ops/prometheus-rules", "loki-ops:/app/ops/loki", "alertmanager-config:/app/ops/alertmanager", "protocol-runner-socket:/run/torchlink"]
+    secrets: [iot_jwt_secret, iot_postgres_password, deepseek_api_key, iot_video_credential_key]
+    # The distroless image has no shell or HTTP client; the binary probes its own /health/live.
+    healthcheck:
+      test: ["CMD", "/app/iot-platform", "healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 60s
+    depends_on:
+      protocol-runner: {condition: service_healthy}
+      ops-init: {condition: service_completed_successfully, required: false}
+      postgres: {condition: service_healthy}
+      postgres-tool-admin: {condition: service_completed_successfully}
+      redis: {condition: service_healthy, required: false}
+      rustfs: {condition: service_healthy, required: false}
+      redpanda: {condition: service_healthy, required: false}
+      redpanda-init: {condition: service_completed_successfully, required: false}
+      # ClickHouse is optional (profile "clickhouse"); without it the platform
+      # keeps raw messages and telemetry in PostgreSQL.
+      clickhouse: {condition: service_healthy, required: false}
+      clickhouse-tool-admin: {condition: service_completed_successfully, required: false}
+      emqx: {condition: service_healthy}
+
+  # Compiles and runs uploaded Go protocol code apart from the platform: no
+  # network, no platform data or secrets, read-only root, no capabilities.
+  # The platform reaches it through the Unix socket in protocol-runner-socket.
+  protocol-runner:
+    image: ${IOT_PLATFORM_API_IMAGE:-iot-platform-api:local}
+    restart: unless-stopped
+    logging: *container-logging
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: ${IOT_PROTOCOL_RUNNER_PIDS:-512}
+    mem_limit: ${IOT_PROTOCOL_RUNNER_MEMORY:-2g}
+    cpus: ${IOT_PROTOCOL_RUNNER_CPUS:-2}
+    tmpfs: ["/tmp:size=2g,mode=1777,exec"]
+    environment:
+      IOT_PROCESS_ROLE: protocol-runner
+      IOT_PROTOCOL_RUNNER_SOCKET: /run/torchlink/runner.sock
+      IOT_PROTOCOL_RUNNER_DIR: /tmp/protocol-runner
+    volumes: ["protocol-runner-socket:/run/torchlink"]
+    # The runner has no network; the binary asks its own socket for /health.
+    healthcheck:
+      test: ["CMD", "/app/iot-platform", "runner-healthcheck"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+
+  platform-web:
+    <<: *service-defaults
+    image: ${IOT_PLATFORM_WEB_IMAGE:-iot-platform-web:local}
+    mem_limit: ${IOT_PLATFORM_WEB_MEMORY:-256m}
+    build:
+      context: ./iot_front
+      dockerfile: Dockerfile
+    ports: ["${IOT_WEB_PORT:-8080}:8080", "${IOT_WEB_HTTPS_PORT:-8443}:8443"]
+    environment:
+      IOT_WEB_HTTPS_PORT: ${IOT_WEB_HTTPS_PORT:-8443}
+      IOT_WEB_TLS_REDIRECT: ${IOT_WEB_TLS_REDIRECT:-true}
+    # HTTPS is enabled when tls.crt and tls.key exist here (scripts/generate-tls-cert.sh).
+    volumes: ["${IOT_TLS_DIR:-./tls}:/etc/torchlink/tls:ro"]
+    depends_on:
+      platform-api: {condition: service_healthy}
+
+  deepseek-harness:
+    <<: *service-defaults
+    image: ${IOT_DEEPSEEK_HARNESS_IMAGE:-iot-deepseek-harness:local}
+    mem_limit: ${IOT_HARNESS_MEMORY:-2g}
+    build:
+      context: .
+      dockerfile: deploy/deepseek-harness/Dockerfile
+    environment:
+      IOT_HARNESS_HOST: 0.0.0.0
+      IOT_HARNESS_PORT: "8091"
+      IOT_HARNESS_GATEWAY_TOKEN: ${IOT_AI_HARNESS_TOKEN:?IOT_AI_HARNESS_TOKEN is generated by the setup and deploy scripts}
+      IOT_HARNESS_SESSION_ROOT: /data/sessions
+      IOT_HARNESS_HOME: /data/runtime-home
+      IOT_HARNESS_WORKSPACE: /data/workspace
+      IOT_HARNESS_PLUGIN_DIR: /data/plugins
+      IOT_HARNESS_PLUGIN_SEED_DIR: /harness/examples/iot-ops-agent/plugins
+      IOT_HARNESS_MCP_ALLOWED_ORIGINS: http://platform-api:8080
+      IOT_HARNESS_MAX_CONCURRENCY: ${IOT_HARNESS_MAX_CONCURRENCY:-2}
+      IOT_HARNESS_MAX_CACHED_CONVERSATIONS: ${IOT_HARNESS_MAX_CACHED_CONVERSATIONS:-4}
+      IOT_HARNESS_CONVERSATION_TTL_MS: ${IOT_HARNESS_CONVERSATION_TTL_MS:-600000}
+      IOT_HARNESS_RUN_TIMEOUT_MS: ${IOT_HARNESS_RUN_TIMEOUT_MS:-300000}
+      IOT_HARNESS_RPC_TIMEOUT_MS: ${IOT_HARNESS_RPC_TIMEOUT_MS:-240000}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      IOT_HARNESS_PROVIDER: ${IOT_AI_HARNESS_PROVIDER:-deepseek-official}
+      IOT_HARNESS_MODEL: ${IOT_AI_HARNESS_MODEL:-deepseek-flash}
+    ports: ["127.0.0.1:${IOT_AI_HARNESS_PORT:-8091}:8091"]
+    volumes: ["deepseek-harness-data:/data"]
+    depends_on:
+      platform-api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8091/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # 知识库向量计算（bge-m3 Q4_K_M）随平台常驻；重排（reranker）拆分为按需可选 profile。
+  embedding:
+    <<: *service-defaults
+    image: ${IOT_LOCAL_AI_IMAGE:-iot-local-ai:local}
+    mem_limit: ${IOT_EMBEDDING_MEMORY:-2g}
+    build:
+      context: ./deploy/local-ai
+      args:
+        HF_ENDPOINT: ${IOT_HF_ENDPOINT:-https://huggingface.co}
+        LLAMA_CPP_IMAGE: ${IOT_LLAMA_CPP_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-b11382@sha256:559ac229adefe0f7e2d4e32f5222f26927b6bb8ba44b9db08e2544afebf41984}
+    environment:
+      LLAMA_ARG_MODEL: /models/bge-m3-Q4_K_M.gguf
+      LLAMA_ARG_EMBEDDINGS: "true"
+      LLAMA_ARG_POOLING: cls
+      LLAMA_ARG_THREADS: ${IOT_LOCAL_AI_THREADS:--1}
+    healthcheck: &local-ai-health
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  reranker:
+    <<: *service-defaults
+    profiles: [reranker]
+    image: ${IOT_LOCAL_RERANKER_IMAGE:-iot-local-reranker:local}
+    mem_limit: ${IOT_RERANKER_MEMORY:-2g}
+    build:
+      context: ./deploy/local-reranker
+      args:
+        HF_ENDPOINT: ${IOT_HF_ENDPOINT:-https://huggingface.co}
+        LLAMA_CPP_IMAGE: ${IOT_LLAMA_CPP_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-b11382@sha256:559ac229adefe0f7e2d4e32f5222f26927b6bb8ba44b9db08e2544afebf41984}
+    environment:
+      LLAMA_ARG_MODEL: /models/bge-reranker-v2-m3-Q8_0.gguf
+      LLAMA_ARG_RERANKING: "true"
+      LLAMA_ARG_THREADS: ${IOT_LOCAL_AI_THREADS:--1}
+    healthcheck: *local-ai-health
+
+  postgres:
+    <<: *service-defaults
+    image: ${IOT_POSTGRES_IMAGE:-iot-platform-postgres:17-pgvector-0.8.1}
+    mem_limit: ${IOT_POSTGRES_MEMORY:-4g}
+    cpus: ${IOT_POSTGRES_CPUS:-0}
+    build:
+      context: ./deploy/postgres
+      args:
+        ALPINE_MIRROR: ${IOT_ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
+    # Parallel queries and cumulative statistics use dynamic shared memory in
+    # /dev/shm; Docker's 64 MB default fails queries with SQLSTATE 53100.
+    shm_size: ${IOT_POSTGRES_SHM_SIZE:-1g}
+    # Each API/gateway process keeps up to IOT_POSTGRES_MAX_CONNS (default 64).
+    command: ["postgres", "-c", "max_connections=${POSTGRES_MAX_CONNECTIONS:-300}", "-c", "wal_level=replica", "-c", "archive_mode=on", "-c", "archive_timeout=300s", "-c", "archive_command=test ! -f /wal-archive/%f && cp %p /wal-archive/%f"]
+    environment:
+      POSTGRES_DB: iot
+      POSTGRES_USER: iot
+      POSTGRES_PASSWORD_FILE: /run/secrets/iot_postgres_password
+    secrets: [iot_postgres_password]
+    volumes: ["postgres-data:/var/lib/postgresql/data", "postgres-wal:/wal-archive"]
+    depends_on:
+      postgres-wal-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U iot -d iot"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  postgres-tool-admin:
+    image: ${IOT_POSTGRES_IMAGE:-iot-platform-postgres:17-pgvector-0.8.1}
+    restart: "no"
+    entrypoint: ["/bin/sh", "/init/postgres.sh"]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: iot
+      PGUSER: iot
+      PGPASSWORD: ${POSTGRES_PASSWORD:-admin123}
+      SERVICE_ADMIN_USER: ${SERVICE_ADMIN_USER:-admin}
+      SERVICE_ADMIN_PASSWORD: ${SERVICE_ADMIN_PASSWORD:-admin123}
+    volumes: ["./deploy/toolaccounts/postgres.sh:/init/postgres.sh:ro"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [iot]
+
+  clickhouse-tool-admin:
+    profiles: [clickhouse]
+    image: clickhouse/clickhouse-server:25.7-alpine
+    restart: "no"
+    entrypoint: ["/bin/sh", "/init/clickhouse.sh"]
+    environment:
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: "9000"
+      CLICKHOUSE_USER: iot
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-admin123}
+      SERVICE_ADMIN_USER: ${SERVICE_ADMIN_USER:-admin}
+      SERVICE_ADMIN_PASSWORD: ${SERVICE_ADMIN_PASSWORD:-admin123}
+    volumes: ["./deploy/toolaccounts/clickhouse.sh:/init/clickhouse.sh:ro"]
+    depends_on:
+      clickhouse: {condition: service_healthy}
+    networks: [iot]
+
+  postgres-wal-init:
+    image: ${IOT_POSTGRES_IMAGE:-iot-platform-postgres:17-pgvector-0.8.1}
+    user: "0:0"
+    restart: "no"
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["chown -R 70:70 /wal-archive && chmod 750 /wal-archive"]
+    volumes: ["postgres-wal:/wal-archive"]
+    networks: [iot]
+
+  redis:
+    <<: *service-defaults
+    profiles: [redis]
+    image: redis:7.4-alpine
+    mem_limit: ${IOT_REDIS_MEMORY:-2g}
+    cpus: ${IOT_REDIS_CPUS:-0}
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-admin123}", "--user", "${SERVICE_ADMIN_USER:-admin}", "on", ">${SERVICE_ADMIN_PASSWORD:-admin123}", "~*", "&*", "+@all"]
+    volumes: ["redis-data:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-admin123}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # S3 兼容对象存储 RustFS（profile "rustfs"）：备份制品、知识原件、平面图、告警附件。
+  # 关闭时自动回退到本地数据卷归档与本地备份存储。
+  rustfs:
+    <<: *service-defaults
+    profiles: [rustfs]
+    image: ${IOT_RUSTFS_IMAGE:-rustfs/rustfs:1.0.1}
+    mem_limit: ${IOT_RUSTFS_MEMORY:-2g}
+    environment:
+      RUSTFS_ACCESS_KEY: ${MINIO_ROOT_USER:-admin}
+      RUSTFS_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-admin123}
+      RUSTFS_ADDRESS: :9000
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CONSOLE_ADDRESS: :9001
+    ports: ["${MINIO_CONSOLE_BIND_ADDRESS:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001"]
+    volumes: ["rustfs-data:/data"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redpanda:
+    <<: *service-defaults
+    profiles: [kafka]
+    image: redpandadata/redpanda:v25.2.11
+    mem_limit: ${IOT_REDPANDA_MEMORY:-2g}
+    cpus: ${IOT_REDPANDA_CPUS:-0}
+    ports:
+      - "${KAFKA_BIND_ADDRESS:-127.0.0.1}:${KAFKA_PORT:-19092}:19092"
+    command: ["redpanda", "start", "--overprovisioned", "--smp", "1", "--memory", "1G", "--reserve-memory", "0M", "--node-id", "0", "--check=false", "--kafka-addr", "internal://0.0.0.0:9092,external://0.0.0.0:19092", "--advertise-kafka-addr", "internal://redpanda:9092,external://${IOT_KAFKA_ADVERTISED_HOST:-127.0.0.1}:${KAFKA_PORT:-19092}", "--set", "redpanda.enable_sasl=true", "--set", "redpanda.admin_api_require_auth=true", "--set", 'redpanda.superusers=["${IOT_KAFKA_ADMIN_USERNAME:-admin}"]']
+    environment:
+      RP_BOOTSTRAP_USER: "${IOT_KAFKA_ADMIN_USERNAME:-admin}:${IOT_KAFKA_ADMIN_PASSWORD:-admin123}:${IOT_KAFKA_SASL_MECHANISM:-SCRAM-SHA-256}"
+      RPK_USER: ${IOT_KAFKA_ADMIN_USERNAME:-admin}
+      RPK_PASS: ${IOT_KAFKA_ADMIN_PASSWORD:-admin123}
+      RPK_SASL_MECHANISM: ${IOT_KAFKA_SASL_MECHANISM:-SCRAM-SHA-256}
+    volumes: ["redpanda-data:/var/lib/redpanda/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health --exit-when-healthy >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  redpanda-init:
+    profiles: [kafka]
+    image: redpandadata/redpanda:v25.2.11
+    restart: "no"
+    depends_on: {redpanda: {condition: service_healthy}}
+    environment:
+      RPK_USER: ${IOT_KAFKA_ADMIN_USERNAME:-admin}
+      RPK_PASS: ${IOT_KAFKA_ADMIN_PASSWORD:-admin123}
+      RPK_SASL_MECHANISM: ${IOT_KAFKA_SASL_MECHANISM:-SCRAM-SHA-256}
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        for topic in iot.raw.message iot.parse.failed iot.parsed.message iot.property.report iot.event.report iot.device.state iot.alarm.raised iot.alarm.reported iot.alarm.recovered iot.alarm.confirmed iot.alarm.ai-analysis iot.ui-action iot.replay.request iot.device.business iot.dlq.parser iot.dlq.processor iot.dlq.external-dispatch iot.dlq.state iot.dlq.device-alarm-notifications iot.dlq.alarm-notifications iot.dlq.alarm-recovery-notifications; do
+          # Describe succeeds only with a live authenticated broker. Existing
+          # topics retain partitions, replicas and log data on repeated startup.
+          if ! rpk -X brokers=redpanda:9092 topic describe "$$topic" >/dev/null 2>&1; then
+            rpk -X brokers=redpanda:9092 topic create "$$topic" --partitions 12 --replicas 1
+          fi
+        done
+    networks: [iot]
+
+  # 高频原文与遥测存储（profile "clickhouse"，部署脚本默认启用；--clickhouse off 关闭后
+  # 原文与遥测全部写 PostgreSQL）。
+  clickhouse:
+    <<: *service-defaults
+    profiles: [clickhouse]
+    image: clickhouse/clickhouse-server:25.7-alpine
+    mem_limit: ${IOT_CLICKHOUSE_MEMORY:-4g}
+    cpus: ${IOT_CLICKHOUSE_CPUS:-0}
+    environment:
+      CLICKHOUSE_DB: iot
+      CLICKHOUSE_USER: iot
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-admin123}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes: ["clickhouse-data:/var/lib/clickhouse"]
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --user iot --password \"$$CLICKHOUSE_PASSWORD\" --query 'SELECT 1'"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  emqx:
+    <<: *service-defaults
+    # One file descriptor per MQTT connection; the default 20480 crashes the
+    # broker at about 20,000 devices (emfile). See docs/DEVELOPMENT.md.
+    ulimits:
+      nofile: {soft: 1048576, hard: 1048576}
+    image: emqx/emqx:5.8.8
+    mem_limit: ${IOT_EMQX_MEMORY:-2g}
+    cpus: ${IOT_EMQX_CPUS:-0}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        jwt_secret_b64="$$(printf '%s' "$$IOT_JWT_SECRET" | base64 | tr -d '\n')"
+        tool_user_json="$$(printf '%s' "$$IOT_MQTT_TOOL_USERNAME" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+        tool_password_json="$$(printf '%s' "$$IOT_MQTT_TOOL_PASSWORD" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+        printf '[{"user_id":"%s","password":"%s","is_superuser":true}]\n' "$$tool_user_json" "$$tool_password_json" > /opt/emqx/etc/tool-users.json
+        printf 'authentication = [{mechanism = password_based, backend = built_in_database, user_id_type = username, password_hash_algorithm = {name = sha256, salt_position = suffix}, bootstrap_file = "/opt/emqx/etc/tool-users.json", bootstrap_type = plain}, {mechanism = jwt, from = password, algorithm = "hmac-based", use_jwks = false, secret = "%s", secret_base64_encoded = true, acl_claim_name = "acl", verify_claims = [{name = "username", value = "$${username}"}], disconnect_after_expire = true}]\n' "$$jwt_secret_b64" > /opt/emqx/etc/base.hocon
+        if [ -n "$$IOT_EMQX_API_KEY" ] && [ -n "$$IOT_EMQX_API_SECRET" ]; then
+          printf '%s:%s:administrator\n' "$$IOT_EMQX_API_KEY" "$$IOT_EMQX_API_SECRET" > /opt/emqx/etc/platform-api-keys
+          printf '\napi_key.bootstrap_file = "/opt/emqx/etc/platform-api-keys"\n' >> /opt/emqx/etc/base.hocon
+        fi
+        sed -i 's/{allow, all}\./{deny, all}./' /opt/emqx/etc/acl.conf
+        # MQTTS (8883) and WSS (8084) use the platform certificate when present
+        # and stay off otherwise, instead of the broker's built-in demo certificate.
+        tls=/opt/emqx/etc/torchlink-tls
+        if [ -s "$$tls/tls.crt" ] && [ -s "$$tls/tls.key" ]; then
+          for listener in SSL WSS; do
+            export "EMQX_LISTENERS__$${listener}__DEFAULT__ENABLE=true"
+            export "EMQX_LISTENERS__$${listener}__DEFAULT__SSL_OPTIONS__CERTFILE=$$tls/tls.crt"
+            export "EMQX_LISTENERS__$${listener}__DEFAULT__SSL_OPTIONS__KEYFILE=$$tls/tls.key"
+            export "EMQX_LISTENERS__$${listener}__DEFAULT__SSL_OPTIONS__CACERTFILE=$$tls/tls.crt"
+          done
+        else
+          export EMQX_LISTENERS__SSL__DEFAULT__ENABLE=false EMQX_LISTENERS__WSS__DEFAULT__ENABLE=false
+        fi
+        exec /usr/bin/docker-entrypoint.sh /opt/emqx/bin/emqx foreground
+    environment:
+      EMQX_NODE__NAME: iot-emqx@127.0.0.1
+      IOT_MQTT_TOOL_USERNAME: ${IOT_MQTT_TOOL_USERNAME:-admin}
+      IOT_MQTT_TOOL_PASSWORD: ${IOT_MQTT_TOOL_PASSWORD:-admin123}
+      IOT_EMQX_API_KEY: ${IOT_EMQX_API_KEY:-}
+      IOT_EMQX_API_SECRET: ${IOT_EMQX_API_SECRET:-}
+      # Optional Erlang JIT compatibility flags for x86 emulation; native hosts use defaults.
+      ERL_FLAGS: ${IOT_EMQX_ERL_FLAGS:-}
+      IOT_JWT_SECRET: ${IOT_JWT_SECRET:?IOT_JWT_SECRET must be set}
+      EMQX_AUTHORIZATION__NO_MATCH: deny
+      # The platform's persistent inbox session buffers deliveries here while it
+      # catches up; at the default of 1000 the broker silently drops the rest
+      # although devices already received PUBACK.
+      EMQX_MQTT__MAX_MQUEUE_LEN: ${IOT_EMQX_MAX_MQUEUE_LEN:-100000}
+      EMQX_MQTT__MAX_INFLIGHT: ${IOT_EMQX_MAX_INFLIGHT:-128}
+      EMQX_AUTHORIZATION__DENY_ACTION: ignore
+      EMQX_DASHBOARD__DEFAULT_USERNAME: ${EMQX_DASHBOARD_USER:-admin}
+      EMQX_DASHBOARD__DEFAULT_PASSWORD: ${EMQX_DASHBOARD_PASSWORD:-admin123}
+    ports:
+      - "${MQTT_PORT:-1883}:1883"
+      - "${MQTT_WS_PORT:-8083}:8083"
+      - "${MQTTS_PORT:-8883}:8883"
+      - "${MQTT_WSS_PORT:-8084}:8084"
+      - "${EMQX_DASHBOARD_BIND_ADDRESS:-127.0.0.1}:${EMQX_DASHBOARD_PORT:-18083}:18083"
+    volumes: ["emqx-data:/opt/emqx/data", "emqx-log:/opt/emqx/log", "${IOT_TLS_DIR:-./tls}:/opt/emqx/etc/torchlink-tls:ro"]
+    healthcheck:
+      test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  # 运维中心写入的规则、Loki 运行时配置和 Alertmanager 配置所在共享卷的初始化。
+  ops-init:
+    profiles: [ops]
+    image: ${IOT_BACKUP_IMAGE:-iot-platform-backup:local}
+    user: "0:0"
+    restart: "no"
+    networks: [iot]
+    volumes: ["prometheus-rules:/ops/prometheus-rules", "loki-ops:/ops/loki", "alertmanager-config:/ops/alertmanager"]
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mkdir -p /ops/prometheus-rules /ops/loki/rules/fake /ops/alertmanager
+        [ -f /ops/loki/runtime.yaml ] || printf 'overrides: {}\n' > /ops/loki/runtime.yaml
+        if [ ! -f /ops/alertmanager/alertmanager.yml ]; then
+          printf '%s\n' 'route:' '  receiver: platform-null' '  group_by: [alertname, severity]' '  group_wait: 30s' '  group_interval: 5m' '  repeat_interval: 4h' '  routes:' '    - receiver: torchlink-heartbeat' "      matchers: ['alertname=\"Watchdog\"']" '      group_by: [alertname]' '      repeat_interval: 24h' 'receivers:' '  - name: platform-null' '  - name: torchlink-heartbeat' > /ops/alertmanager/alertmanager.yml
+        fi
+        chown -R 65532:65532 /ops/prometheus-rules /ops/loki
+        chmod 0755 /ops/prometheus-rules /ops/loki /ops/loki/rules /ops/loki/rules/fake
+        chown -R 65532:65534 /ops/alertmanager
+        chmod 2750 /ops/alertmanager
+        chmod 0640 /ops/alertmanager/alertmanager.yml
+
+  prometheus:
+    profiles: [ops]
+    <<: *service-defaults
+    image: prom/prometheus:v3.5.0
+    mem_limit: ${IOT_PROMETHEUS_MEMORY:-2g}
+    # 抓取平台 /metrics 的令牌只放在环境变量里，启动时写入数据卷内的私有文件。
+    entrypoint: ["/bin/sh", "-c", "umask 077 && printf '%s' \"$$IOT_METRICS_TOKEN\" > /prometheus/.metrics-token && exec /bin/prometheus \"$$@\"", "prometheus"]
+    environment:
+      IOT_METRICS_TOKEN: ${IOT_METRICS_TOKEN:-}
+    # 规则目录变化由 auto-reload-config 自动加载，不开放 /-/reload 与 /-/quit 管理接口。
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-30d}", "--enable-feature=auto-reload-config", "--config.auto-reload-interval=5s"]
+    configs:
+      - {source: prometheus-main, target: /etc/prometheus/prometheus.yml}
+      - {source: prometheus-alerts, target: /etc/prometheus/alerts.yml}
+    volumes: ["prometheus-data:/prometheus", "prometheus-rules:/etc/prometheus/rules:ro"]
+    ports: ["${PROMETHEUS_BIND_ADDRESS:-127.0.0.1}:${PROMETHEUS_PORT:-9090}:9090"]
+    depends_on:
+      ops-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  grafana:
+    profiles: [ops]
+    <<: *service-defaults
+    image: grafana/grafana:12.1.0
+    mem_limit: ${IOT_GRAFANA_MEMORY:-512m}
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin123}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # 基础设施告警只由 Prometheus / Loki ruler 评估、Alertmanager 通知，避免重复。
+      GF_UNIFIED_ALERTING_ENABLED: "false"
+    configs:
+      - {source: grafana-datasources, target: /etc/grafana/provisioning/datasources/iot.yml}
+    volumes: ["grafana-data:/var/lib/grafana"]
+    ports: ["${GRAFANA_BIND_ADDRESS:-127.0.0.1}:${GRAFANA_PORT:-3000}:3000"]
+    depends_on:
+      prometheus: {condition: service_started}
+      loki: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  loki:
+    profiles: [ops]
+    <<: *service-defaults
+    image: grafana/loki:3.5.3
+    mem_limit: ${IOT_LOKI_MEMORY:-1g}
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    configs:
+      - {source: loki-main, target: /etc/loki/local-config.yaml}
+    volumes: ["loki-data:/loki", "loki-ops:/etc/loki/ops:ro"]
+    depends_on:
+      ops-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3100/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  alertmanager:
+    profiles: [ops]
+    <<: *service-defaults
+    image: prom/alertmanager:v0.34.1
+    mem_limit: ${IOT_ALERTMANAGER_MEMORY:-256m}
+    command: ["--config.file=/etc/alertmanager/ops/alertmanager.yml", "--storage.path=/alertmanager", "--cluster.listen-address="]
+    volumes: ["alertmanager-config:/etc/alertmanager/ops:ro", "alertmanager-data:/alertmanager"]
+    depends_on:
+      ops-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9093/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # 采集本 Compose 项目所有容器的标准输出日志并写入 Loki。docker.sock 只读挂载，
+  # 但 Docker API 本身不区分读写，Alloy 不发布端口，仅在内部网络运行。
+  alloy:
+    profiles: [ops]
+    <<: *service-defaults
+    image: grafana/alloy:v1.20.0
+    mem_limit: ${IOT_ALLOY_MEMORY:-512m}
+    command: ["run", "--server.http.listen-addr=0.0.0.0:12345", "--storage.path=/var/lib/alloy/data", "/etc/alloy/config.alloy"]
+    configs:
+      - {source: alloy-main, target: /etc/alloy/config.alloy}
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro", "alloy-data:/var/lib/alloy/data"]
+    depends_on:
+      loki: {condition: service_started}
+    # The image has no HTTP client; bash reads /-/ready over /dev/tcp.
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/12345 && printf 'GET /-/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q ' 200 ' <&3"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  node-exporter:
+    profiles: [ops]
+    <<: *service-defaults
+    image: prom/node-exporter:v1.12.1
+    mem_limit: ${IOT_NODE_EXPORTER_MEMORY:-128m}
+    command: ["--path.rootfs=/host"]
+    pid: host
+    # 不使用 rslave 传播，兼容根挂载非 shared 的主机；容器启动后新增的挂载点不会被发现。
+    volumes: ["/:/host:ro"]
+
+  backup-service:
+    <<: *service-defaults
+    restart: unless-stopped
+    image: ${IOT_BACKUP_IMAGE:-iot-platform-backup:local}
+    mem_limit: ${IOT_BACKUP_MEMORY:-2g}
+    build:
+      context: .
+      dockerfile: deploy/backup/Dockerfile
+      args:
+        ALPINE_MIRROR: ${IOT_ALPINE_MIRROR:-https://dl-cdn.alpinelinux.org/alpine}
+    environment:
+      IOT_BACKUP_HTTP_ADDR: :8090
+      IOT_BACKUP_DIR: /app/data/backups
+      IOT_BACKUP_OBJECTS_DIR: /app/platform-data/objects
+      IOT_POSTGRES_DSN: postgres://iot:${POSTGRES_PASSWORD:-admin123}@postgres:5432/iot?sslmode=disable
+      IOT_MINIO_ENDPOINT: ${IOT_MINIO_ENDPOINT-rustfs:9000}
+      IOT_MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-admin}
+      IOT_MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-admin123}
+      IOT_CLICKHOUSE_URL: ${IOT_CLICKHOUSE_URL-http://iot:${CLICKHOUSE_PASSWORD:-admin123}@clickhouse:8123?database=iot}
+      IOT_BACKUP_ENABLED: ${IOT_BACKUP_ENABLED:-true}
+      IOT_BACKUP_TIME: ${IOT_BACKUP_TIME:-00:05}
+      IOT_BACKUP_TIMEZONE: ${IOT_BACKUP_TIMEZONE:-Asia/Shanghai}
+      IOT_BACKUP_ADMIN_TOKEN: ${IOT_BACKUP_ADMIN_TOKEN:?IOT_BACKUP_ADMIN_TOKEN is generated by the setup and deploy scripts}
+      IOT_BACKUP_RESTORE_TARGET_DSN: ${IOT_BACKUP_RESTORE_TARGET_DSN:-}
+      IOT_BACKUP_RESTORE_DATABASE_DSN: ${IOT_BACKUP_RESTORE_DATABASE_DSN:-}
+      IOT_BACKUP_DATABASE_TIME: ${IOT_BACKUP_DATABASE_TIME-01:30}
+      IOT_BACKUP_DATABASE_KEEP: ${IOT_BACKUP_DATABASE_KEEP:-7}
+      IOT_BACKUP_OFFSITE_ENDPOINT: ${IOT_BACKUP_OFFSITE_ENDPOINT:-}
+      IOT_BACKUP_OFFSITE_BUCKET: ${IOT_BACKUP_OFFSITE_BUCKET:-iot-backups}
+      IOT_BACKUP_OFFSITE_ACCESS_KEY: ${IOT_BACKUP_OFFSITE_ACCESS_KEY:-}
+      IOT_BACKUP_OFFSITE_SECRET_KEY: ${IOT_BACKUP_OFFSITE_SECRET_KEY:-}
+      IOT_BACKUP_OFFSITE_REGION: ${IOT_BACKUP_OFFSITE_REGION:-}
+      IOT_BACKUP_OFFSITE_USE_TLS: ${IOT_BACKUP_OFFSITE_USE_TLS:-true}
+      IOT_BACKUP_HARNESS_DATA_DIR: /app/harness
+      IOT_BACKUP_HARNESS_SNAPSHOT_URLS: http://deepseek-harness:8091/v1/backup/snapshot
+      IOT_AI_HARNESS_TOKEN: ${IOT_AI_HARNESS_TOKEN:?IOT_AI_HARNESS_TOKEN is generated by the setup and deploy scripts}
+      IOT_BACKUP_RESTORE_HARNESS_DIR: /app/data/backups/restored-harness
+      IOT_BACKUP_RESTORE_OBJECTS_DIR: /app/data/backups/restored-objects
+      IOT_BACKUP_RESTORE_MINIO_ENDPOINT: ${IOT_BACKUP_RESTORE_MINIO_ENDPOINT:-}
+      IOT_BACKUP_RESTORE_MINIO_ACCESS_KEY: ${MINIO_DR_ROOT_USER:-admin}
+      IOT_BACKUP_RESTORE_MINIO_SECRET_KEY: ${MINIO_DR_ROOT_PASSWORD:-admin123}
+    ports: ["127.0.0.1:${IOT_BACKUP_HTTP_PORT:-8092}:8090"]
+    volumes:
+      - backup-staging:/app/data/backups
+      - deepseek-harness-data:/app/harness:ro
+      - platform-data:/app/platform-data:ro
+    depends_on:
+      platform-api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8090/health/ready >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 10s
+
+  # 摄像头直播媒体服务（可选，profile "video"）。HTTP API、Hook 与 HLS 只在内部网络使用，
+  # 容量测试模块（profile capacity，部署脚本默认启用）：与平台同一镜像，只在内部网络监听。
+  # 开关与令牌由 scripts/capacity-module.sh（.ps1）或部署脚本的 --capacity on|off 管理。
+  capacity:
+    <<: *service-defaults
+    profiles: [capacity]
+    image: ${IOT_PLATFORM_API_IMAGE:-iot-platform-api:local}
+    mem_limit: ${IOT_CAPACITY_MEMORY:-2g}
+    entrypoint: ["/app/capacity-test"]
+    command: ["serve", "--self", "--listen", ":7080", "--results", "/app/data/capacity-results"]
+    environment:
+      IOT_CAPACITY_API_URL: http://platform-api:8080
+      IOT_CAPACITY_MQTT_URL: tcp://emqx:1883
+      IOT_CAPACITY_WEB_URL: http://platform-web:8080
+      IOT_CAPACITY_METRICS: combined@platform-api=http://platform-api:8080/metrics
+      IOT_CAPACITY_NODES: host=http://node-exporter:9100/metrics
+      IOT_CAPACITY_POSTGRES_DSN: postgres://iot:${POSTGRES_PASSWORD:-admin123}@postgres:5432/iot?sslmode=disable
+      IOT_CAPACITY_CLICKHOUSE_URL: ${IOT_CLICKHOUSE_URL-http://iot:${CLICKHOUSE_PASSWORD:-admin123}@clickhouse:8123?database=iot}
+      IOT_CAPACITY_SERVICE_TOKEN: ${IOT_OPS_CAPACITY_TOKEN:-}
+      IOT_METRICS_TOKEN: ${IOT_METRICS_TOKEN:-}
+    volumes: ["capacity-data:/app/data"]
+    depends_on:
+      platform-api: {condition: service_healthy}
+
+  # 浏览器经 platform-web 的 /media/hls/ 鉴权代理取 HLS；WebRTC 媒体端口需对浏览器开放。
+  zlmediakit:
+    <<: *service-defaults
+    profiles: [video]
+    image: ${IOT_ZLMEDIAKIT_IMAGE:-iot-zlmediakit:local}
+    build:
+      context: ./deploy/zlmediakit
+    environment:
+      IOT_VIDEO_MEDIA_SECRET: ${IOT_VIDEO_MEDIA_SECRET:-}
+      IOT_VIDEO_HOOK_SECRET: ${IOT_VIDEO_HOOK_SECRET:-}
+      IOT_VIDEO_MEDIA_SERVER_ID: ${IOT_VIDEO_MEDIA_SERVER_ID:-torchlink-media-1}
+      IOT_VIDEO_HOOK_BASE: http://platform-api:8080/api/v1/video/hooks
+      IOT_VIDEO_RTC_PORT: ${IOT_VIDEO_RTC_PORT:-8000}
+      IOT_VIDEO_RTC_EXTERN_IP: ${IOT_VIDEO_RTC_EXTERN_IP:-}
+      IOT_VIDEO_TRANSCODE_THREADS: ${IOT_VIDEO_TRANSCODE_THREADS:-2}
+      IOT_VIDEO_RTP_PORT_MIN: ${IOT_VIDEO_RTP_PORT_MIN:-30000}
+      IOT_VIDEO_RTP_PORT_MAX: ${IOT_VIDEO_RTP_PORT_MAX:-30063}
+    ports:
+      - "${IOT_VIDEO_RTC_BIND_ADDRESS:-0.0.0.0}:${IOT_VIDEO_RTC_PORT:-8000}:${IOT_VIDEO_RTC_PORT:-8000}/udp"
+      - "${IOT_VIDEO_RTC_BIND_ADDRESS:-0.0.0.0}:${IOT_VIDEO_RTC_PORT:-8000}:${IOT_VIDEO_RTC_PORT:-8000}/tcp"
+      # GB28181 RTP receive ports (UDP and TCP), reachable from camera networks.
+      - "${IOT_VIDEO_RTP_BIND_ADDRESS:-0.0.0.0}:${IOT_VIDEO_RTP_PORT_MIN:-30000}-${IOT_VIDEO_RTP_PORT_MAX:-30063}:${IOT_VIDEO_RTP_PORT_MIN:-30000}-${IOT_VIDEO_RTP_PORT_MAX:-30063}/udp"
+      - "${IOT_VIDEO_RTP_BIND_ADDRESS:-0.0.0.0}:${IOT_VIDEO_RTP_PORT_MIN:-30000}-${IOT_VIDEO_RTP_PORT_MAX:-30063}:${IOT_VIDEO_RTP_PORT_MIN:-30000}-${IOT_VIDEO_RTP_PORT_MAX:-30063}/tcp"
+    tmpfs: ["/opt/media/hls:size=${IOT_VIDEO_HLS_TMPFS_SIZE:-512m}"]
+    cpus: ${IOT_VIDEO_MEDIA_CPUS:-2}
+    mem_limit: ${IOT_VIDEO_MEDIA_MEMORY:-2g}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1/index/api/version"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+# Filled from the environment file at deploy time and mounted under
+# /run/secrets, so the values do not show in docker inspect. The deploy
+# scripts add a missing variable with its previous default.
+secrets:
+  iot_jwt_secret: {environment: IOT_JWT_SECRET}
+  iot_postgres_password: {environment: POSTGRES_PASSWORD}
+  deepseek_api_key: {environment: DEEPSEEK_API_KEY}
+  iot_video_credential_key: {environment: IOT_VIDEO_CREDENTIAL_KEY}
+
+configs:
+  prometheus-main:
+    file: ./ops/prometheus/prometheus.yml
+  prometheus-alerts:
+    file: ./ops/prometheus/alerts.yml
+  grafana-datasources:
+    file: ./ops/grafana/provisioning/datasources/datasources.yml
+  loki-main:
+    content: |
+      auth_enabled: false
+      server:
+        http_listen_port: 3100
+        # Loki 在 info 级别为每次查询及其拆分的子查询写多行日志，这些日志又被 Alloy 采回 Loki，
+        # 查询越多日志越多；只保留 warn 及以上。
+        log_level: warn
+      common:
+        path_prefix: /loki
+        storage:
+          filesystem:
+            chunks_directory: /loki/chunks
+            rules_directory: /loki/rules
+        replication_factor: 1
+        ring:
+          kvstore:
+            store: inmemory
+      schema_config:
+        configs:
+          - from: "2024-01-01"
+            store: tsdb
+            object_store: filesystem
+            schema: v13
+            index:
+              prefix: index_
+              period: 24h
+      # 日志告警规则由运维中心写入 /etc/loki/ops/rules/fake，ruler 每 10 秒加载一次。
+      ruler:
+        storage:
+          type: local
+          local:
+            directory: /etc/loki/ops/rules
+        rule_path: /loki/rules-temp
+        alertmanager_url: http://alertmanager:9093
+        enable_api: true
+        poll_interval: 10s
+        ring:
+          kvstore:
+            store: inmemory
+      # 保留与删除由 compactor 执行；按租户覆盖的保留设置在运行时配置中维护。
+      compactor:
+        working_directory: /loki/compactor
+        retention_enabled: true
+        delete_request_store: filesystem
+      limits_config:
+        retention_period: ${LOKI_RETENTION:-744h}
+      runtime_config:
+        file: /etc/loki/ops/runtime.yaml
+        period: 10s
+  alloy-main:
+    content: |
+      // Alloy 自身只记录 warn 及以上，避免采集器日志占用日志量。
+      logging {
+        level = "warn"
+      }
+
+      discovery.docker "compose" {
+        host = "unix:///var/run/docker.sock"
+        filter {
+          name   = "label"
+          values = ["com.docker.compose.project=${COMPOSE_PROJECT_NAME:-iot-platform}"]
+        }
+      }
+
+      discovery.relabel "compose" {
+        targets = discovery.docker.compose.targets
+        rule {
+          source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+          target_label  = "service_name"
+        }
+        rule {
+          source_labels = ["__meta_docker_container_name"]
+          regex         = "/(.*)"
+          target_label  = "container"
+        }
+      }
+
+      loki.source.docker "compose" {
+        host       = "unix:///var/run/docker.sock"
+        targets    = discovery.relabel.compose.output
+        forward_to = [loki.process.levels.receiver]
+      }
+
+      // 统一 JSON 与 logfmt 日志的级别，作为低基数的 level 标签。
+      loki.process "levels" {
+        stage.regex {
+          expression = "(?i)(?:\"level\"\\s*:\\s*\"|\\blevel=\"?)(?P<level>[a-z]+)"
+        }
+        stage.template {
+          source   = "level"
+          template = "{{ $$l := ToLower .Value }}{{ if or (eq $$l \"warn\") (eq $$l \"warning\") }}warn{{ else if or (eq $$l \"error\") (eq $$l \"err\") }}error{{ else if or (eq $$l \"fatal\") (eq $$l \"panic\") (eq $$l \"crit\") (eq $$l \"critical\") }}fatal{{ else if or (eq $$l \"debug\") (eq $$l \"trace\") }}debug{{ else if or (eq $$l \"info\") (eq $$l \"notice\") }}info{{ else }}unknown{{ end }}"
+        }
+        stage.labels {
+          values = { level = "" }
+        }
+        forward_to = [loki.write.default.receiver]
+      }
+
+      loki.write "default" {
+        endpoint {
+          url = "http://loki:3100/loki/api/v1/push"
+        }
+      }
+
+networks:
+  iot:
+    driver: bridge
+
+volumes:
+  platform-data: {}
+  protocol-runner-socket: {}
+  postgres-data: {}
+  redis-data: {}
+  rustfs-data: {}
+  postgres-wal: {}
+  redpanda-data: {}
+  clickhouse-data: {}
+  emqx-data: {}
+  emqx-log: {}
+  prometheus-data: {}
+  grafana-data: {}
+  loki-data: {}
+  loki-ops: {}
+  prometheus-rules: {}
+  alertmanager-config: {}
+  alertmanager-data: {}
+  alloy-data: {}
+  backup-staging: {}
+  deepseek-harness-data: {}
+  capacity-data: {}

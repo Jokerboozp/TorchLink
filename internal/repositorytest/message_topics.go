@@ -1,0 +1,221 @@
+package repositorytest
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"slices"
+	"sync"
+	"testing"
+
+	"iot-platform/internal/model"
+	"iot-platform/internal/ports"
+)
+
+func MessageTopicDevices(t *testing.T, repo ports.Repository) {
+	t.Helper()
+	ctx := context.Background()
+	const tenant = "topic-snapshot"
+	for i := 0; i < 205; i++ {
+		id := fmt.Sprintf("device-%03d", i)
+		if err := repo.SaveManagedDevice(ctx, model.ManagedDevice{TenantID: tenant, ID: id, Name: id, ProductID: "product", AccessKey: "snapshot_" + id, UpdatedAt: int64(205 - i), Tags: map[string]string{"site": "original"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.SaveManagedDevice(ctx, model.ManagedDevice{TenantID: "topic-other", ID: "device-000", AccessKey: "snapshot_other"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []model.DeviceState{{TenantID: tenant, DeviceID: "device-000", ConnectionStatus: "CONNECTED", LastSeenAt: 42}, {TenantID: "topic-other", DeviceID: "device-000", ConnectionStatus: "DISCONNECTED", LastSeenAt: 99}} {
+		if err := repo.UpsertDeviceState(ctx, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := repo.ListMessageTopicDevices(ctx, tenant, nil, 10001)
+	if err != nil || len(rows) != 205 {
+		t.Fatalf("bounded query must bypass UI paging caps: count=%d error=%v", len(rows), err)
+	}
+	for i, row := range rows {
+		if row.Device.TenantID != tenant || row.Device.ID != fmt.Sprintf("device-%03d", i) {
+			t.Fatalf("unstable ordering or tenant scope at %d: %+v", i, row.Device)
+		}
+	}
+	if rows[0].State == nil || rows[0].State.TenantID != tenant || rows[0].State.LastSeenAt != 42 || rows[1].State != nil {
+		t.Fatal("device/state join lost tenant or optional-state semantics")
+	}
+	rows[0].Device.Tags["site"] = "mutated"
+	rows[0].State.LastSeenAt = -1
+	one, err := repo.ListMessageTopicDevices(ctx, tenant, []string{"device-000", "missing"}, 10001)
+	if err != nil || len(one) != 1 || one[0].Device.Tags["site"] != "original" || one[0].State == nil || one[0].State.LastSeenAt != 42 {
+		t.Fatal("selected query mutated storage or ignored IDs", one, err)
+	}
+	empty, err := repo.ListMessageTopicDevices(ctx, tenant, []string{}, 10001)
+	if err != nil || len(empty) != 0 {
+		t.Fatal("empty device selection expanded to all", len(empty), err)
+	}
+	limited, err := repo.ListMessageTopicDevices(ctx, tenant, nil, 201)
+	if err != nil || len(limited) != 201 {
+		t.Fatal("explicit query limit was clamped or ignored", len(limited), err)
+	}
+	for _, limit := range []int{0, -1, 10002} {
+		if _, err := repo.ListMessageTopicDevices(ctx, tenant, nil, limit); err == nil {
+			t.Fatal("invalid query limit accepted", limit)
+		}
+	}
+}
+
+// MessageTopics exercises the same tenant, snapshot and revision guarantees on
+// both repository implementations.
+func MessageTopics(t *testing.T, store ports.MessageTopicStore) {
+	t.Helper()
+	ctx := context.Background()
+	load := func(t *testing.T, tenant string) model.MessageTopicConfig {
+		t.Helper()
+		config, err := store.LoadMessageTopicConfig(ctx, tenant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return config
+	}
+	save := func(t *testing.T, tenant string, config model.MessageTopicConfig, expected bool) {
+		t.Helper()
+		ok, err := store.SaveMessageTopicConfig(ctx, tenant, config)
+		if err != nil || ok != expected {
+			t.Fatalf("save %s at revision %d: accepted=%t, want=%t, error=%v", tenant, config.Revision, ok, expected, err)
+		}
+	}
+	t.Run("query nested filters survive persistence without numeric rounding", func(t *testing.T) {
+		query := &model.MessageTopicQuery{Dataset: "device_reports", Mode: "realtime", DeviceScope: "selected", DeviceIDs: []string{"device"}, Fields: map[string]string{"count": "properties.count"}, Filter: &model.MessageTopicFilter{Logic: "and", Children: []model.MessageTopicFilter{{Field: "properties.count", Operator: "gte", Value: json.Number("9007199254740993")}, {Field: "deviceId", Operator: "in", Value: []any{"device"}}}}}
+		config := model.MessageTopicConfig{Topics: []model.MessageTopicRoute{{ID: "query", Protocol: "mqtt", Topic: "query", Query: query}}}
+		save(t, "query-persistent", config, true)
+		expected := load(t, "query-persistent")
+		if !reflect.DeepEqual(expected.Topics[0].Query, query) {
+			t.Fatal("query changed during round trip", expected.Topics[0].Query)
+		}
+		query.Filter.Children[0].Value = json.Number("1")
+		query.Fields["count"] = "deviceId"
+		query.DeviceIDs[0] = "other"
+		if got := load(t, "query-persistent"); !reflect.DeepEqual(got, expected) {
+			t.Fatal("query input mutation reached storage")
+		}
+		loaded := load(t, "query-persistent")
+		loaded.Topics[0].Query.Filter.Children[1].Value.([]any)[0] = "changed"
+		if got := load(t, "query-persistent"); !reflect.DeepEqual(got, expected) {
+			t.Fatal("query output mutation reached storage")
+		}
+	})
+	route := func(name string) []model.MessageTopicRoute {
+		return []model.MessageTopicRoute{{ID: "topic", Name: name, Protocol: "mqtt", Topic: "/" + name, Enabled: true}}
+	}
+	t.Run("tenant isolation and stale revisions", func(t *testing.T) {
+		config := load(t, "one")
+		if config.Revision != 0 || len(config.Topics) != 0 {
+			t.Fatalf("unexpected initial configuration: %+v", config)
+		}
+		save(t, "one", model.MessageTopicConfig{Revision: 1}, false)
+		config.Topics = route("one")
+		save(t, "one", config, true)
+		save(t, "one", config, false)
+		other := model.MessageTopicConfig{Topics: route("two")}
+		save(t, "two", other, true)
+		if missing := load(t, "missing"); missing.Revision != 0 || len(missing.Topics) != 0 {
+			t.Fatalf("another tenant's configuration leaked: %+v", missing)
+		}
+		updated := load(t, "one")
+		if updated.Revision != 1 || !reflect.DeepEqual(updated.Topics, config.Topics) {
+			t.Fatalf("saved configuration not retained: %+v", updated)
+		}
+		updated.Topics = route("next")
+		save(t, "one", updated, true)
+		save(t, "one", updated, false)
+		latest := load(t, "one")
+		if latest.Revision != 2 || !reflect.DeepEqual(latest.Topics, updated.Topics) {
+			t.Fatalf("latest configuration overwritten by stale revision: %+v", latest)
+		}
+		if got := load(t, "two"); got.Revision != 1 || !reflect.DeepEqual(got.Topics, other.Topics) {
+			t.Fatalf("another tenant changed: %+v", got)
+		}
+		latest.Topics = nil
+		save(t, "one", latest, true)
+		if cleared := load(t, "one"); cleared.Revision != 3 || len(cleared.Topics) != 0 {
+			t.Fatalf("topic removal not persisted: %+v", cleared)
+		}
+	})
+	t.Run("concurrent writers have one winner", func(t *testing.T) {
+		for revision := int64(0); revision < 2; revision++ {
+			type result struct {
+				name string
+				ok   bool
+				err  error
+			}
+			results := make(chan result, 12)
+			var wg sync.WaitGroup
+			for i := 0; i < cap(results); i++ {
+				wg.Add(1)
+				go func(i int) {
+					defer wg.Done()
+					name := fmt.Sprintf("parsed-%d-%d", revision, i)
+					ok, err := store.SaveMessageTopicConfig(ctx, "concurrent", model.MessageTopicConfig{Revision: revision, Topics: route(name)})
+					results <- result{name: name, ok: ok, err: err}
+				}(i)
+			}
+			wg.Wait()
+			close(results)
+			winner := ""
+			for result := range results {
+				if result.err != nil {
+					t.Fatal(result.err)
+				}
+				if result.ok {
+					if winner != "" {
+						t.Fatal("multiple writes accepted with the same revision")
+					}
+					winner = result.name
+				}
+			}
+			got := load(t, "concurrent")
+			if winner == "" || got.Revision != revision+1 || got.Topics[0].Name != winner {
+				t.Fatalf("winning configuration was not retained: %+v, winner=%s", got, winner)
+			}
+		}
+	})
+	t.Run("topics keys and durable revocations", func(t *testing.T) {
+		config := model.MessageTopicConfig{
+			Topics:        []model.MessageTopicRoute{{ID: "managed", Name: "对接消息", Protocol: "mqtt", Topic: "parsed", Enabled: true, Exposure: []model.MessageTopicExposure{{SourceID: "mqtt.parsed", DeviceScope: "selected", DeviceIDs: []string{"device"}}}, KeyIDs: []string{"partner"}}},
+			RetiredTopics: []string{"mqtt:/previous/topic"},
+			Credentials:   []model.MessageTopicCredential{{ID: "old-credential", KeyID: "partner", Protocol: "mqtt", Username: "mqtt-user", Topics: []string{"/isolated/destination"}, Provisioning: true, AccessVersion: "version", Status: "revoking", ExpiresAt: 200}},
+		}
+		save(t, "managed-persistent", config, true)
+		expected := load(t, "managed-persistent")
+		if expected.Revision != 1 || !reflect.DeepEqual(expected.Topics, config.Topics) || !reflect.DeepEqual(expected.Credentials, config.Credentials) || !reflect.DeepEqual(expected.RetiredTopics, config.RetiredTopics) {
+			t.Fatal("managed configuration was not retained")
+		}
+		config.Topics[0].Name = "input mutation"
+		config.Topics[0].Exposure[0].DeviceIDs[0] = "input mutation"
+		config.Topics[0].KeyIDs[0] = "input mutation"
+		config.RetiredTopics[0] = "input mutation"
+		config.Credentials[0].Topics[0] = "input mutation"
+		loaded := load(t, "managed-persistent")
+		if !reflect.DeepEqual(loaded, expected) {
+			t.Fatal("managed input mutation reached repository")
+		}
+		loaded.Topics[0].Exposure[0].DeviceIDs[0] = "output mutation"
+		loaded.Topics[0].KeyIDs[0] = "output mutation"
+		loaded.RetiredTopics[0] = "output mutation"
+		loaded.Credentials[0].Topics[0] = "output mutation"
+		if !reflect.DeepEqual(load(t, "managed-persistent"), expected) {
+			t.Fatal("managed output mutation reached repository")
+		}
+		// Pending revocations must remain discoverable after topic deletion.
+		expected.Topics = nil
+		save(t, "managed-persistent", expected, true)
+		pending := load(t, "managed-persistent")
+		if len(pending.Credentials) != 1 || pending.Credentials[0].Status != "revoking" {
+			t.Fatal("pending broker revocation was lost")
+		}
+		tenants, err := store.ListMessageTopicTenants(ctx)
+		if err != nil || !slices.Contains(tenants, "managed-persistent") || slices.Contains(tenants, "missing") || !slices.IsSorted(tenants) {
+			t.Fatalf("revocation tenants not discoverable: %v %v", tenants, err)
+		}
+	})
+}

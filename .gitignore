@@ -1,0 +1,38 @@
+.env
+.env.*
+!.env.example
+data/
+.e2e/
+*.exe
+*.log
+coverage.out
+__debug_bin*
+dev/dist/
+dev/verification-*.json
+iot_front/node_modules/
+iot_front/dist/
+upstream/deepseek-harness/
+upstream/deepseek-harness.revision
+# Previous Harness sources kept by scripts/fetch-deepseek-harness.sh when refreshing.
+upstream/deepseek-harness.backup-*/
+offline-bundles/
+.vscode/
+.tools/
+.idea/
+.DS_Store
+
+# capacity-test run evidence, fixture credentials and agent ledgers
+/capacity-results/
+/capacity-agent/
+/dist/
+# Cluster state from scripts/cluster-up.*: generated secrets and renderings.
+/.cluster/
+/tls/
+
+# Claude Code local worktrees and helpers
+.claude/worktrees/
+
+# go build ./cmd/<name> outputs in the repository root
+/backup-service
+/iot-platform
+/iot-access-gateway
