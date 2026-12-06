@@ -1,0 +1,21 @@
+--- a/scripts/tests/nginx-protocol-routing-smoke.mjs
++++ b/scripts/tests/nginx-protocol-routing-smoke.mjs
+@@ -29,8 +29,16 @@
+   await mkdir(join(directory,'logs'))
+   await mkdir(join(directory,'temp'))
+   const original=await readFile(new URL('../../iot_front/nginx.conf',import.meta.url),'utf8')
+-  const server=original.replace('listen 8080;',`listen 127.0.0.1:${port};`).replaceAll('platform-api:8080',`127.0.0.1:${fixture.address().port}`)
+-  await writeFile(join(directory,'nginx.conf'),`worker_processes 1;\ndaemon off;\npid nginx.pid;\nevents { worker_connections 64; }\nhttp { access_log off; ${server} }`)
++  const security=await readFile(new URL('../../iot_front/docker/security-headers.conf',import.meta.url),'utf8')
++  const server=original
++    .replace('include /etc/nginx/torchlink/maps.conf;', 'map $https $torchlink_hsts { default ""; }')
++    .replace('include /etc/nginx/torchlink/listen.conf;', `listen 127.0.0.1:${port};`)
++    .replace('include /etc/nginx/torchlink/redirect.conf;', '')
++    .replaceAll('include /etc/nginx/snippets/torchlink-security.conf;', security)
++    .replace('access_log /var/log/nginx/access.log combined if=$iot_access_loggable;', 'access_log off;')
++    .replaceAll('${IOT_API_UPSTREAM}', `127.0.0.1:${fixture.address().port}`)
++    .replaceAll('${IOT_VIDEO_UPSTREAM}', `127.0.0.1:${fixture.address().port}`)
++  await writeFile(join(directory,'nginx.conf'),`worker_processes 1;\ndaemon off;\npid nginx.pid;\nevents { worker_connections 64; }\nhttp { access_log off; client_body_temp_path ${prefix}temp; proxy_temp_path ${prefix}temp; ${server} }`)
+   const syntax=spawnSync(executable,['-p',prefix,'-c','nginx.conf','-t'],{encoding:'utf8',windowsHide:true})
+   assert.equal(syntax.status,0,syntax.stderr)
+   child=spawn(executable,['-p',prefix,'-c','nginx.conf'],{stdio:'ignore',windowsHide:true})

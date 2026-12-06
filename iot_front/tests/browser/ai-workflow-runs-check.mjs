@@ -86,10 +86,20 @@ try {
   await call('Page.navigate', { url: origin })
   await until(() => evaluate(`Boolean(document.querySelector('.login-form input[type=password]'))`))
   await evaluate(
+    `(()=>{const input=document.querySelector('.login-form input[autocomplete=username]');input.value='admin';input.dispatchEvent(new Event('input',{bubbles:true}))})()`
+  )
+  await evaluate(
     `(()=>{const input=document.querySelector('.login-form input[type=password]');input.value='fixture';input.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('.login-form button[type=submit]').click()})()`
   )
   await until(() => evaluate(`Boolean(document.querySelector('.nav-item[aria-label="模型管理"]'))`))
   await evaluate(`document.querySelector('.nav-item[aria-label="模型管理"]').click()`)
+  await until(
+    () =>
+      evaluate(
+        `(()=>{const tab=[...document.querySelectorAll('.n-tabs-tab')].find(e=>e.textContent.trim()==='运行监控');if(!tab)return false;tab.click();return true})()`
+      ),
+    '运行监控'
+  )
   await until(() => evaluate(`document.querySelector('.workflow-runs')?.innerText.includes('ai_run_demo_01')`)).catch(async error => {
     throw new Error(`${error.message}: ${await evaluate('document.querySelector(".app-content")?.innerText')} ${errors.join(';')}`)
   })
@@ -111,14 +121,19 @@ try {
   await until(() => evaluate(`document.querySelector('.workflow-runs')?.innerText.includes('正在停止')`))
   assert.equal(stopRequests, 1)
   await until(() => run === null)
+  await until(
+    () => evaluate(`document.querySelector('.workflow-runs')?.innerText.includes('当前没有运行中的 AI 工作流')`),
+    '停止后自动确认完成'
+  )
   const requestsBeforeWait = listRequests
   await delay(3500)
-  assert.equal(listRequests, requestsBeforeWait, 'run list must not poll automatically')
-  assert.equal(await evaluate(`document.querySelector('.workflow-runs')?.innerText.includes('正在停止')`), true)
+  assert.equal(listRequests, requestsBeforeWait, 'stop watcher must stop polling after completion')
   await evaluate(`[...document.querySelectorAll('.workflow-runs button')].find(b=>b.innerText.trim()==='刷新列表').click()`)
-  await until(() => evaluate(`document.querySelector('.workflow-runs')?.innerText.includes('当前没有运行中的 AI 工作流')`))
+  await until(() => listRequests > requestsBeforeWait, '手动刷新')
   assert.deepEqual(errors, [])
-  console.log(`PASS: list, confirmation cancel, forced stop, stopping state, no polling, manual refresh. Screenshot: ${screenshotPath}`)
+  console.log(
+    `PASS: list, confirmation cancel, forced stop, stopping state, bounded stop polling, manual refresh. Screenshot: ${screenshotPath}`
+  )
 } finally {
   try {
     await browser?.close()

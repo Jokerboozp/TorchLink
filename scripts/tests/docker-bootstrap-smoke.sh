@@ -19,7 +19,7 @@ printf 'test compose' > "$test_root/runtime/docker-compose"
 printf x86_64 > "$test_root/runtime/architecture"
 for file in "$test_root/runtime/"docker-*; do docker_runtime_hash "$file" > "$file.sha256"; done
 calls="$test_root/calls"
-cli=0; daemon=0; compose_version=''; downloads=0
+cli=0; daemon=0; compose_version=''; downloads=0; existing_service=0
 kernel=3.10.0
 machine_arch=x86_64
 command() {
@@ -39,6 +39,7 @@ docker() {
   esac
 }
 docker_runtime_prerequisites() { printf 'prerequisites %s\n' "$1" >> "$calls"; }
+docker_runtime_service_exists() { [ "$existing_service" = 1 ]; }
 docker_runtime_root() {
   printf '%s\n' "$*" >> "$calls"
   case "$*" in
@@ -48,7 +49,20 @@ docker_runtime_root() {
   esac
 }
 docker_runtime_download() { downloads=$((downloads+1)); return 91; }
-reset_case() { cli=0; daemon=0; compose_version=''; downloads=0; : > "$calls"; }
+reset_case() { cli=0; daemon=0; compose_version=''; downloads=0; existing_service=0; : > "$calls"; }
+
+for compose_version in 2.24.4 2.40.3 v2.40.3+ds1-0ubuntu1~24.04.1 2.27.3-desktop.1; do
+  docker_compose_ready || { echo "Supported Compose rejected: $compose_version"; exit 1; }
+done
+for compose_version in 2.24.3 1.29.2 invalid; do
+  if docker_compose_ready; then echo "Unsupported Compose accepted: $compose_version"; exit 1; fi
+done
+echo 'PASS Compose versions: minimum version and distribution suffixes'
+
+reset_case; existing_service=1
+if ensure_deployment_docker offline "$test_root/runtime"; then echo 'Existing daemon without CLI was replaced'; exit 1; fi
+[ ! -s "$calls" ]
+echo 'PASS missing CLI: preserve an existing Docker service'
 
 reset_case
 ensure_deployment_docker offline "$test_root/runtime"

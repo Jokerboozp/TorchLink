@@ -322,7 +322,7 @@ func TestOnboardingBrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	token, _ := api.auth.Issue("browser-test", "tenant", "admin", nil, time.Hour)
+	token, _ := api.auth.IssueWithVersion("browser-test", "tenant", "admin", api.adminSessionVersion(), time.Hour)
 	assets := http.FileServer(http.Dir(filepath.Join("..", "..", "iot_front", "dist")))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
@@ -418,7 +418,7 @@ func TestDeviceOnboardingBrowser(t *testing.T) {
 	cfg.MQTTPublicURL = "mqtts://devices.example.test:8883"
 	api := New(cfg, engine, metrics.New(), log)
 	go api.RunOnboardingTasks(ctx)
-	token, _ := api.auth.Issue("browser-test", "tenant", "admin", nil, time.Hour)
+	token, _ := api.auth.IssueWithVersion("browser-test", "tenant", "admin", api.adminSessionVersion(), time.Hour)
 	assets := http.FileServer(http.Dir(filepath.Join("..", "..", "iot_front", "dist")))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
@@ -488,7 +488,11 @@ func TestDeviceConnectionBrowser(t *testing.T) {
 	}))
 	defer server.Close()
 	token, _ := api.auth.Issue("browser-test", "tenant", "admin", nil, time.Minute)
-	viewer, _ := api.auth.Issue("reader", "tenant", "viewer", nil, time.Minute)
+	state := model.AccessState{Users: []model.PlatformUser{{Username: "reader", Enabled: true, SessionVersion: 1, Permissions: []string{"menu:devices"}, DeviceScope: "selected", DeviceIDs: []string{"local-check-1788991005167"}}}}
+	if saved, err := repo.SaveAccessState(ctx, "tenant", state); err != nil || !saved {
+		t.Fatalf("save viewer: %v", err)
+	}
+	viewer, _ := api.auth.IssueUser("reader", "tenant", 1, time.Minute)
 	cmd := exec.CommandContext(ctx, "node", filepath.Join("..", "..", "iot_front", "tests", "browser", "device-connection-check.mjs"))
 	cmd.Env = append(os.Environ(), "IOT_TEST_ORIGIN="+server.URL, "IOT_TEST_TOKEN="+token, "IOT_TEST_VIEWER_TOKEN="+viewer)
 	if out, err := cmd.CombinedOutput(); err != nil {

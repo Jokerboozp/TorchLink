@@ -26,7 +26,9 @@ func (c Config) validateKafkaSecurity() error {
 	if c.KafkaTLSCAFile != "" && !c.KafkaTLS {
 		return errors.New("IOT_KAFKA_TLS_CA_FILE requires IOT_KAFKA_TLS=true")
 	}
-	if c.KafkaAdminURL != "" || c.KafkaAdminUsername != "" || c.KafkaAdminPassword != "" {
+	// A disabled module retains credentials in its env file for re-enabling
+	// the existing broker. Validate them once either Kafka endpoint is active.
+	if c.KafkaAdminURL != "" || len(c.KafkaBrokers) > 0 && (c.KafkaAdminUsername != "" || c.KafkaAdminPassword != "") {
 		if c.KafkaAdminURL == "" || c.KafkaAdminUsername == "" || c.KafkaAdminPassword == "" {
 			return errors.New("IOT_KAFKA_ADMIN_URL, IOT_KAFKA_ADMIN_USERNAME and IOT_KAFKA_ADMIN_PASSWORD must be configured together")
 		}

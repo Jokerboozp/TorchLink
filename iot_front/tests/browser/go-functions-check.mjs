@@ -11,10 +11,12 @@ try {
   })
   await call('Page.navigate', { url: process.env.IOT_TEST_ORIGIN })
   const click = async text =>
-    until(() =>
-      evaluate(
-        `(()=>{const e=[...document.querySelectorAll('button')].find(e=>e.textContent.trim()===${JSON.stringify(text)}&&e.getClientRects().length&&!e.disabled);if(!e)return false;e.click();return true})()`
-      )
+    until(
+      () =>
+        evaluate(
+          `(()=>{const e=[...document.querySelectorAll('button')].find(e=>e.textContent.trim()===${JSON.stringify(text)}&&e.getClientRects().length&&!e.disabled);if(!e)return false;e.click();return true})()`
+        ),
+      text
     )
   const fill = async (label, value) =>
     evaluate(
@@ -98,7 +100,7 @@ try {
   await until(() => evaluate(`document.body.textContent.includes('用于设备模板')`))
   await closeDialog()
   await click('模拟设备测试')
-  await until(() => evaluate(`document.querySelector('.protocol-preview-panel')`))
+  await until(() => evaluate(`document.querySelector('.test-device-view')`))
   await delay(300)
   assert.equal(await evaluate('window.__provisions'), 0)
   console.log(

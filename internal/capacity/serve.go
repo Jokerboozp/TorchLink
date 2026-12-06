@@ -55,6 +55,9 @@ type Service struct {
 	cleaning    string
 	cleaningRun string
 	cleanupErr  map[string]string
+	// runRevision changes with every run/cleanup lifecycle transition.
+	// It protects list snapshots even when state changes back to its old value.
+	runRevision uint64
 }
 
 func NewService(opt ServeOptions) *Service {
@@ -247,6 +250,7 @@ func (s *Service) Start(req planRequest) (string, PlanCheck, error) {
 		return "", chk, ErrRunActive
 	}
 	s.active = "starting"
+	s.runRevision++
 	s.mu.Unlock()
 	sum := sha256.Sum256([]byte(req.Plan))
 	planDir := filepath.Join(s.opt.ResultsDir, ".plans")
@@ -271,6 +275,7 @@ func (s *Service) Start(req planRequest) (string, PlanCheck, error) {
 			_ = writeJSONAtomic(filepath.Join(s.opt.ResultsDir, id, "cleanup-context.json"), cleanupContext{Environment: req.Environment, APIHash: apiHash(inv.API), PlanFile: filepath.Base(planPath)})
 			s.mu.Lock()
 			s.active = id
+			s.runRevision++
 			s.mu.Unlock()
 			started <- id
 		}}
@@ -300,6 +305,7 @@ func (s *Service) finish(id string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.active, s.last = "", err
+	s.runRevision++
 	if err != nil {
 		fmt.Fprintf(s.opt.Log, "capacity run %s ended with error: %v\n", id, err)
 	}
@@ -532,10 +538,25 @@ func (s *Service) Handler() http.Handler {
 			size = 20
 		}
 		page, size = max(page, 1), min(size, 100)
-		items, total := s.runs(page, size)
-		s.mu.Lock()
-		active, cleaning, cleaningRun := s.active, s.cleaning, s.cleaningRun
-		s.mu.Unlock()
+		var items []RunInfo
+		var total int
+		var active, cleaning, cleaningRun string
+		for {
+			if r.Context().Err() != nil {
+				return
+			}
+			s.mu.Lock()
+			revision := s.runRevision
+			active, cleaning, cleaningRun = s.active, s.cleaning, s.cleaningRun
+			s.mu.Unlock()
+			items, total = s.runs(page, size)
+			s.mu.Lock()
+			stable := revision == s.runRevision
+			s.mu.Unlock()
+			if stable {
+				break
+			}
+		}
 		if !runIDPattern.MatchString(active) {
 			active = ""
 		}

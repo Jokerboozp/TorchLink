@@ -145,7 +145,7 @@ try {
   }
 
   // 向导第三步刷新后确认已收到并解析上报。
-  await until(() => button('我已保存', '.onboarding'), '我已保存')
+  await until(() => button('我已保存，隐藏密钥', '.onboarding'), '我已保存')
   await until(() => button('刷新结果', '.onboarding'), '立即刷新')
   const latest = process.env.IOT_TEST_MQTT_WEBSOCKET ? '27' : '26.5'
   await until(

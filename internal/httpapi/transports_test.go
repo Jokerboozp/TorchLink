@@ -634,6 +634,7 @@ func TestTCPParentChildSourceChain(t *testing.T) {
 	}
 	cfg := config.Load()
 	cfg.DataDir = root
+	cfg.AdminUser, cfg.AdminTenants = "tester", []string{"tenant"}
 	api := New(cfg, engine, metrics.New(), log)
 	ingested := make(chan model.RawMessage, 64)
 	listeners := protocolruntime.NewListeners(repo, root, func(ctx context.Context, raw model.RawMessage) error {
@@ -645,8 +646,8 @@ func TestTCPParentChildSourceChain(t *testing.T) {
 	}, log)
 	listeners.SetConnectionReporter(engine.ReportConnection)
 	api.SetProtocolListeners(listeners)
-	token, _ := api.auth.Issue("tester", "tenant", "admin", nil, time.Hour)
-	other, _ := api.auth.Issue("tester", "other", "operator", nil, time.Hour)
+	token, _ := api.auth.IssueWithVersion("tester", "tenant", "admin", api.adminSessionVersion(), time.Hour)
+	other, _ := api.auth.Issue("other-tester", "other", "operator", nil, time.Hour)
 	request := func(method, path, auth string, body any, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		data, _ := json.Marshal(body)

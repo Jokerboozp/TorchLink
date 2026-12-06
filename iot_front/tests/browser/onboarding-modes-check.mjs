@@ -201,7 +201,7 @@ try {
       '密钥不应在配置列表中重复显示'
     )
     await fits(`${size}-standard-verify`)
-    await until(() => button('我已保存'), '我已保存')
+    await until(() => button('我已保存，隐藏密钥'), '我已保存')
     await until(
       () =>
         evaluate(

@@ -343,6 +343,23 @@ bash "$scripts/setup-local.sh" --env-file "$test_root/.env.local" --skip-code-de
 cmp "$test_root/local-original" "$test_root/.env.local"
 echo 'PASS local: dependency preparation and unchanged configuration on rerun'
 
+(
+  source "$scripts/lib/deployment.sh"
+  local_minimal="$test_root/.env.local-minimal"
+  cp "$test_root/.env.local" "$local_minimal"
+  set_deployment_env_value "$local_minimal" IOT_KAFKA_ADMIN_USERNAME saved-manager
+  set_deployment_env_value "$local_minimal" IOT_KAFKA_ADMIN_PASSWORD saved-manager-password
+  bash "$scripts/setup-local.sh" --env-file "$local_minimal" --minimal --skip-code-deps
+  [ -z "$(get_deployment_env_value "$local_minimal" IOT_KAFKA_BROKERS)" ]
+  [ -z "$(get_deployment_env_value "$local_minimal" IOT_KAFKA_ADMIN_URL)" ]
+  [ "$(get_deployment_env_value "$local_minimal" IOT_KAFKA_ADMIN_USERNAME)" = saved-manager ]
+  [ "$(get_deployment_env_value "$local_minimal" IOT_KAFKA_ADMIN_PASSWORD)" = saved-manager-password ]
+  bash "$scripts/setup-local.sh" --env-file "$local_minimal" --kafka on --skip-code-deps
+  [ -n "$(get_deployment_env_value "$local_minimal" IOT_KAFKA_ADMIN_URL)" ]
+  [ "$(get_deployment_env_value "$local_minimal" IOT_KAFKA_ADMIN_PASSWORD)" = saved-manager-password ]
+)
+echo 'PASS local minimal: disable endpoints and retain credentials for re-enabling Kafka'
+
 local_broker_env="$test_root/.env.local-broker"
 awk '!/^[[:space:]]*(export[[:space:]]+)?IOT_(KAFKA_(SASL_(USERNAME|PASSWORD|MECHANISM)|ADMIN_(USERNAME|PASSWORD|URL)|ADVERTISED_HOST|PUBLIC_BROKERS)|MQTT_TOOL_(USERNAME|PASSWORD))[[:space:]]*=/' "$test_root/.env.local" > "$local_broker_env"
 cat >> "$local_broker_env" <<'EOF'

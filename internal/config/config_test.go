@@ -31,6 +31,23 @@ func TestKafkaSecurityConfiguration(t *testing.T) {
 	}
 }
 
+func TestKafkaDisabledKeepsSavedAdminCredentials(t *testing.T) {
+	// setup-local --minimal clears both endpoints but retains credentials so
+	// re-enabling Kafka can connect to an already initialized broker.
+	cfg := Config{DevMode: true, AIHarnessURL: "http://harness:8091", KafkaAdminUsername: "saved-admin", KafkaAdminPassword: "saved-password"}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("disabled Kafka rejected saved credentials: %v", err)
+	}
+	cfg.KafkaBrokers = []string{"broker:9092"}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("enabled Kafka accepted admin credentials without an endpoint")
+	}
+	cfg.KafkaAdminURL = "http://broker:9644"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("re-enabled Kafka rejected saved credentials: %v", err)
+	}
+}
+
 func TestKafkaSecurityConfigurationRejectsPartialCredentials(t *testing.T) {
 	for _, cfg := range []Config{
 		{KafkaPublicBrokers: []string{"https://broker:9093"}}, {KafkaPublicBrokers: []string{"broker:0"}}, {KafkaPublicBrokers: []string{"private-password@broker:9093"}},
