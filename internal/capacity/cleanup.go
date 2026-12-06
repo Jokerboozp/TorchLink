@@ -465,6 +465,7 @@ func (s *Service) beginCleanup(job *CleanupJob) error {
 		return ErrRunActive
 	}
 	s.active, s.cleaning = "cleaning", job.ID
+	s.runRevision++
 	if job.RunID != "" {
 		s.cleaningRun = job.RunID
 		delete(s.cleanupErr, job.RunID)
@@ -492,6 +493,7 @@ func (s *Service) endCleanup(job *CleanupJob, failure error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.active, s.cleaning, s.cleaningRun = "", "", ""
+	s.runRevision++
 	if failure != nil {
 		if job.RunID != "" {
 			s.cleanupErr[job.RunID] = clip(failure.Error(), 400)
@@ -509,6 +511,7 @@ func (s *Service) startJob(job *CleanupJob, work func(context.Context) error) (*
 	if err := s.saveJob(job); err != nil {
 		s.mu.Lock()
 		s.active, s.cleaning, s.cleaningRun = "", "", ""
+		s.runRevision++
 		s.mu.Unlock()
 		return nil, err
 	}

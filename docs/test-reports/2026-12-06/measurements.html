@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{margin:0;color:var(--foreground);font-family:var(--font-sans);font-size:14px}h3{font-size:16px;margin:8px 0 12px}p{color:var(--muted-foreground);line-height:1.6;margin:8px 0 16px}.chart{height:175px;width:100%;display:block}svg text{font-family:var(--font-sans);fill:var(--foreground);font-size:13px}.bar{fill:var(--chart-1)}.latency{fill:var(--chart-2)}.track{fill:var(--secondary)}.rule{stroke:var(--border)}.note{font-size:12px}.coverage{display:flex;gap:16px;flex-wrap:wrap;padding-top:12px;border-top:1px solid var(--border)}.coverage strong{font-size:22px;color:var(--foreground)}
+</style>
+<h3>短时 HTTP 上报测试 · 每档 10 台设备、100 条报文</h3>
+<p>共 300 条全部解析、序号核对通过；API 重启后 300 条仍可读取。测试地点：新建 OrbStack VM。</p>
+<svg class="chart" viewBox="0 0 680 175" role="img" aria-label="并发1、10、25的接收速率分别为145.52、284.35、267.11条每秒">
+<text x="0" y="18">接收速率（条/秒）</text>
+<text x="0" y="58">并发 1</text><rect class="track" x="75" y="38" width="495" height="27" rx="3"/><rect class="bar" x="75" y="38" width="240.1" height="27" rx="3"/><text x="582" y="58">145.52</text>
+<text x="0" y="103">并发 10</text><rect class="track" x="75" y="83" width="495" height="27" rx="3"/><rect class="bar" x="75" y="83" width="469.2" height="27" rx="3"/><text x="582" y="103">284.35</text>
+<text x="0" y="148">并发 25</text><rect class="track" x="75" y="128" width="495" height="27" rx="3"/><rect class="bar" x="75" y="128" width="440.7" height="27" rx="3"/><text x="582" y="148">267.11</text>
+</svg>
+<svg class="chart" viewBox="0 0 680 175" role="img" aria-label="并发1、10、25的HTTP P95延迟分别为12.752、45.281、121毫秒">
+<text x="0" y="18">HTTP 接收响应 P95（毫秒）</text>
+<text x="0" y="58">并发 1</text><rect class="track" x="75" y="38" width="495" height="27" rx="3"/><rect class="latency" x="75" y="38" width="48.6" height="27" rx="3"/><text x="582" y="58">12.752</text>
+<text x="0" y="103">并发 10</text><rect class="track" x="75" y="83" width="495" height="27" rx="3"/><rect class="latency" x="75" y="83" width="172.4" height="27" rx="3"/><text x="582" y="103">45.281</text>
+<text x="0" y="148">并发 25</text><rect class="track" x="75" y="128" width="495" height="27" rx="3"/><rect class="latency" x="75" y="128" width="460.7" height="27" rx="3"/><text x="582" y="148">121.000</text>
+</svg>
+<p class="note">每档一次短样本、无预热，当时有后台镜像下载；HTTP 响应不等于解析完成，本次另外逐条核对 PARSED。数据不代表持续吞吐或生产容量上限。</p>
+<div class="coverage"><div><strong>1,413</strong><br>最终后端叶用例通过</div><div><strong>21</strong><br>最终轮跳过，名单见报告</div><div><strong>61.6%</strong><br>最终语句覆盖率</div></div>
+<p class="note">最终后端轮未启用 race；容量逻辑时序问题仍可在专项 race 测试复现。浏览器及完整部署尚有未通过项。</p>
+</html>

@@ -1,0 +1,11 @@
+--- a/scripts/lib/docker-bootstrap.sh
++++ b/scripts/lib/docker-bootstrap.sh
+@@ -14,7 +14,7 @@
+   value="${value#v}"
+   IFS=. read -r major minor patch <<< "$value"
+   [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || return 1
+-  patch="${patch%%-*}"
++  patch="${patch%%[-+]*}"
+   [[ "$patch" =~ ^[0-9]+$ ]] || return 1
+   [ "$major" -gt 2 ] || { [ "$major" -eq 2 ] && { [ "$minor" -gt 24 ] || { [ "$minor" -eq 24 ] && [ "$patch" -ge 4 ]; }; }; }
+ }

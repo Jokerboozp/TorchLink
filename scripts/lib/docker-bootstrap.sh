@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Linux runtime bootstrap. Offline mode never downloads anything.
+docker_runtime_service_exists() {
+  command -v dockerd >/dev/null 2>&1 || [ -f /etc/systemd/system/docker.service ] || [ -f /usr/lib/systemd/system/docker.service ]
+}
+
 docker_runtime_arch() {
   case "${1:-$(uname -m)}" in
     x86_64|amd64) printf x86_64;;
@@ -14,7 +18,7 @@ docker_compose_ready() {
   value="${value#v}"
   IFS=. read -r major minor patch <<< "$value"
   [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || return 1
-  patch="${patch%%-*}"
+  patch="${patch%%[-+]*}"
   [[ "$patch" =~ ^[0-9]+$ ]] || return 1
   [ "$major" -gt 2 ] || { [ "$major" -eq 2 ] && { [ "$minor" -gt 24 ] || { [ "$minor" -eq 24 ] && [ "$patch" -ge 4 ]; }; }; }
 }
@@ -334,7 +338,7 @@ ensure_deployment_docker() {
   if [ "$need_engine" -eq 1 ]; then
     command -v systemctl >/dev/null 2>&1 || { echo '自动安装 Docker 需要 systemd。' >&2; return 1; }
     # Avoid replacing a daemon when only its CLI is missing from PATH.
-    if command -v dockerd >/dev/null 2>&1 || [ -f /etc/systemd/system/docker.service ] || [ -f /usr/lib/systemd/system/docker.service ]; then
+    if docker_runtime_service_exists; then
       echo '检测到已有 Docker 服务但找不到 CLI，请修复 PATH/已有安装后重试；不会覆盖它。' >&2; return 1
     fi
     docker_runtime_prerequisites "$mode" "$directory" || return 1

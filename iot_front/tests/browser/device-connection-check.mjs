@@ -9,7 +9,7 @@ try {
   const { call, evaluate, until } = browser
   snapshot = () => evaluate('document.body.innerText.slice(0,7000)')
   await call('Page.enable')
-  await call('Page.addScriptToEvaluateOnNewDocument', {
+  const adminHook = await call('Page.addScriptToEvaluateOnNewDocument', {
     source: `localStorage.setItem('iot_token',${JSON.stringify(process.env.IOT_TEST_TOKEN)});localStorage.setItem('iot_tenant','tenant');localStorage.setItem('iot_role','admin');localStorage.setItem('iot_user','browser-test');`
   })
   await call('Page.navigate', { url: process.env.IOT_TEST_ORIGIN })
@@ -101,10 +101,11 @@ try {
   await evaluate(
     `localStorage.setItem('iot_token',${JSON.stringify(process.env.IOT_TEST_VIEWER_TOKEN)});localStorage.setItem('iot_role','viewer')`
   )
-  // Remove the startup admin token hook before reload.
+  // Remove the startup admin token hook and cached permissions before switching identities.
+  await call('Page.removeScriptToEvaluateOnNewDocument', { identifier: adminHook.identifier })
   await call('Page.navigate', { url: 'about:blank' })
   await call('Page.addScriptToEvaluateOnNewDocument', {
-    source: `localStorage.setItem('iot_token',${JSON.stringify(process.env.IOT_TEST_VIEWER_TOKEN)});localStorage.setItem('iot_role','viewer')`
+    source: `localStorage.clear();localStorage.setItem('iot_token',${JSON.stringify(process.env.IOT_TEST_VIEWER_TOKEN)});localStorage.setItem('iot_tenant','tenant');localStorage.setItem('iot_user','reader');localStorage.setItem('iot_role','viewer')`
   })
   await call('Page.navigate', { url: process.env.IOT_TEST_ORIGIN })
   await click('设备管理')

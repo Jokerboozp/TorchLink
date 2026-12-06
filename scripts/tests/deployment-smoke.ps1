@@ -117,6 +117,19 @@ try {
     Assert ((Get-FileHash $localEnv).Hash -eq $localHash) 'Local rerun changed configuration'
     Write-Host 'PASS local: code dependencies, isolated services, Kafka listener, stable credentials'
 
+    $minimalLocalEnv = Join-Path $testRoot '.env.local-minimal'
+    Copy-Item -LiteralPath $localEnv -Destination $minimalLocalEnv
+    Set-DeploymentEnvValue -Path $minimalLocalEnv -Key IOT_KAFKA_ADMIN_USERNAME -Value 'saved-manager'
+    Set-DeploymentEnvValue -Path $minimalLocalEnv -Key IOT_KAFKA_ADMIN_PASSWORD -Value 'saved-manager-password'
+    & (Join-Path $scripts 'setup-local.ps1') -EnvFile $minimalLocalEnv -Minimal -SkipCodeDeps
+    Assert ((Get-DeploymentEnvValue -Path $minimalLocalEnv -Key IOT_KAFKA_BROKERS) -eq '') 'Minimal local Kafka brokers remain enabled'
+    Assert ((Get-DeploymentEnvValue -Path $minimalLocalEnv -Key IOT_KAFKA_ADMIN_URL) -eq '') 'Minimal local Kafka admin endpoint remains enabled'
+    Assert ((Get-DeploymentEnvValue -Path $minimalLocalEnv -Key IOT_KAFKA_ADMIN_USERNAME) -eq 'saved-manager') 'Minimal local setup lost the saved Kafka admin user'
+    & (Join-Path $scripts 'setup-local.ps1') -EnvFile $minimalLocalEnv -Kafka on -SkipCodeDeps
+    Assert ((Get-DeploymentEnvValue -Path $minimalLocalEnv -Key IOT_KAFKA_ADMIN_PASSWORD) -eq 'saved-manager-password') 'Re-enabling Kafka lost the saved password'
+    Assert ((Get-DeploymentEnvValue -Path $minimalLocalEnv -Key IOT_KAFKA_ADMIN_URL) -ne '') 'Re-enabling Kafka omitted the admin endpoint'
+    Write-Host 'PASS local minimal: retained Kafka credentials across disable/enable'
+
     $brokerDefaults = [ordered]@{
         IOT_KAFKA_SASL_USERNAME = 'admin'
         IOT_KAFKA_SASL_PASSWORD = 'admin123'

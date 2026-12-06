@@ -139,7 +139,7 @@ try {
   await capture('first-device-evidence')
   await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
   await capture('mobile-first-device')
-  await click('我已保存', '.onboarding')
+  await click('我已保存，隐藏密钥', '.onboarding')
   await call('Page.navigate', { url: origin })
   await page('设备模板')
   await until(
@@ -179,7 +179,7 @@ try {
   await until(
     () =>
       evaluate(
-        "(()=>{const row=[...document.querySelectorAll('.n-modal .n-data-table-tr')].find(e=>e.textContent.includes('同模板第二台设备'));const b=row?.querySelector('button');if(!b)return false;b.click();return true})()"
+        "(()=>{const row=[...document.querySelectorAll('.n-modal .n-data-table-tr, .n-modal .ui-table-card')].find(e=>e.textContent.includes('同模板第二台设备'));const b=row?.querySelector('button');if(!b)return false;b.click();return true})()"
       ),
     'resume instance draft'
   )
@@ -190,7 +190,7 @@ try {
   await capture('mobile-instance-draft')
   await click('保存并生成接入信息', '.onboarding')
   await waitText('设备密钥只显示这一次', '.onboarding')
-  await click('我已保存', '.onboarding')
+  await click('我已保存，隐藏密钥', '.onboarding')
   await click('保存并退出', '.onboarding')
 
   // 批量任务保留逐台结果，领取密钥不会写入浏览器存储。
@@ -209,6 +209,11 @@ try {
   await waitText('设备密钥只在领取时显示', '.batch-onboarding')
   assert.equal(await evaluate("Object.values(localStorage).some(v=>String(v).includes('ds_'))"), false)
   await click('我已保存，清除显示', '.batch-onboarding')
+  await click('已保存，清除', '.n-dialog')
+  await until(
+    () => evaluate(`!document.querySelector('.batch-onboarding .batch-secrets') && !document.querySelector('.n-dialog')`),
+    '确认清除密钥'
+  )
   await click('返回设备列表', '.batch-onboarding')
   await click('批量记录')
   await waitText('批量登记记录', '.n-modal')
@@ -221,7 +226,10 @@ try {
 } catch (error) {
   if (browser) {
     try {
-      console.error('PAGE:', (await browser.evaluate('document.body.innerText')).slice(-4500))
+      console.error(
+        'PAGE:',
+        (await browser.evaluate('document.body.innerText')).replace(/\b(?:ds_|dk_)[A-Za-z0-9]+/g, '<REDACTED>').slice(-4500)
+      )
       console.error('ERRORS:', browser.errors)
     } catch {
       /* 诊断输出失败不掩盖原始错误。 */

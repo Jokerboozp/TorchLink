@@ -1,0 +1,33 @@
+--- a/internal/capacity/serve.go
++++ b/internal/capacity/serve.go
+@@ -532,10 +532,26 @@
+ 			size = 20
+ 		}
+ 		page, size = max(page, 1), min(size, 100)
+-		items, total := s.runs(page, size)
+-		s.mu.Lock()
+-		active, cleaning, cleaningRun := s.active, s.cleaning, s.cleaningRun
+-		s.mu.Unlock()
++		var items []RunInfo
++		var total int
++		var active, cleaning, cleaningRun string
++		// Retry if cleanup/start changes while the filesystem list is read.
++		// Rows and top-level status must describe the same lifecycle state.
++		for {
++			s.mu.Lock()
++			active, cleaning, cleaningRun = s.active, s.cleaning, s.cleaningRun
++			s.mu.Unlock()
++			items, total = s.runs(page, size)
++			s.mu.Lock()
++			stable := active == s.active && cleaning == s.cleaning && cleaningRun == s.cleaningRun
++			s.mu.Unlock()
++			if stable {
++				break
++			}
++			if r.Context().Err() != nil {
++				return
++			}
++		}
+ 		if !runIDPattern.MatchString(active) {
+ 			active = ""
+ 		}

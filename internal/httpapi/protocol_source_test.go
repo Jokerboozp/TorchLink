@@ -323,6 +323,7 @@ func TestGoFunctionsUploadAndListener(t *testing.T) {
 	}
 	cfg := config.Load()
 	cfg.DataDir = root
+	cfg.AdminUser, cfg.AdminTenants = "operator", []string{"tenant"}
 	api := New(cfg, engine, metrics.New(), log)
 	ingested := make(chan model.RawMessage, 16)
 	listeners := protocolruntime.NewListeners(repo, root, func(ctx context.Context, raw model.RawMessage) error {
@@ -342,7 +343,7 @@ func TestGoFunctionsUploadAndListener(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	token, _ := api.auth.Issue("operator", "tenant", "admin", nil, time.Hour)
+	token, _ := api.auth.IssueWithVersion("operator", "tenant", "admin", api.adminSessionVersion(), time.Hour)
 	viewer, _ := api.auth.Issue("viewer", "tenant", "viewer", nil, time.Hour)
 	if err := repo.SaveProduct(ctx, model.Product{TenantID: "tenant", ID: "product", Name: "Go 函数产品", Status: "ENABLED"}); err != nil {
 		t.Fatal(err)
@@ -409,7 +410,7 @@ func TestGoFunctionsUploadAndListener(t *testing.T) {
 		t.Fatal(previewResult)
 	}
 	requestJSON(t, server.Client(), "POST", previewPath, viewer, map[string]any{"payload": "AA012A"}, 403)
-	other, _ := api.auth.Issue("operator", "other", "operator", nil, time.Hour)
+	other, _ := api.auth.Issue("other-operator", "other", "operator", nil, time.Hour)
 	requestJSON(t, server.Client(), "POST", previewPath, other, map[string]any{"payload": "AA012A"}, 404)
 	requestJSON(t, server.Client(), "POST", previewPath, token, map[string]any{"payload": "broken"}, 422)
 	indexes, _ := repo.ListRawIndexes(ctx, ports.RawFilter{TenantID: "tenant"})

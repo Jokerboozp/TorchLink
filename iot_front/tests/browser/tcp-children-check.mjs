@@ -12,13 +12,14 @@ try {
   })
   await call('Page.navigate', { url: process.env.IOT_TEST_ORIGIN })
   const click = async text =>
-    until(() =>
-      evaluate(
-        `(()=>{const e=[...document.querySelectorAll('button')].find(e=>e.textContent.trim()===${JSON.stringify(text)}&&e.getClientRects().length&&!e.disabled);if(!e)return false;e.click();return true})()`
-      )
+    until(
+      () =>
+        evaluate(
+          `(()=>{const e=[...document.querySelectorAll('button')].find(e=>e.textContent.trim()===${JSON.stringify(text)}&&e.getClientRects().length&&!e.disabled);if(!e)return false;e.click();return true})()`
+        ),
+      text
     )
   const drawer = "[...document.querySelectorAll('.n-drawer')].find(e=>e.getClientRects().length)"
-  const modal = "[...document.querySelectorAll('.n-modal')].find(e=>e.getClientRects().length)"
   await click('设备管理')
   // 主设备行：按设备编号定位，打开连接详情。
   await until(() =>
@@ -38,46 +39,61 @@ try {
   await evaluate(`${drawer}.querySelector('.n-base-close').click()`)
   await until(() => evaluate(`!${drawer}`))
   await call('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false })
-  // 接入点在设备模板详情中维护：新建时可设置子设备映射，并显示子设备模板绑定的协议。
+  // 当前模板入口保存候选配置；已有主设备的正式连接须经隔离验证后才能切换。
+  await click('设备模板')
+  await until(
+    () =>
+      evaluate(
+        `(()=>{const row=[...document.querySelectorAll('.n-data-table-tbody .n-data-table-tr')].find(e=>e.querySelector('td')?.textContent.trim().startsWith('parent'));const button=[...(row?.querySelectorAll('button')||[])].find(e=>e.textContent.trim()==='连接与验收');if(!button)return false;button.click();return true})()`
+      ),
+    '模板公共连接'
+  )
+  await until(
+    () => evaluate(`document.querySelector('.preparation-profile input[aria-label="子设备类型"]')?.value==='smoke'`),
+    '保留现有子设备映射'
+  )
+  await until(
+    () => evaluate(`document.querySelector('.preparation-profile .access-binding')?.textContent.includes('已绑定协议：sensor ·')`),
+    '子设备协议绑定'
+  )
+  await evaluate(
+    `(()=>{const e=document.querySelector('.preparation-profile input[aria-label="子设备类型"]');e.value='heat';e.dispatchEvent(new Event('input',{bubbles:true}))})()`
+  )
+  await click('保存草稿')
+  const api = path =>
+    fetch(process.env.IOT_TEST_ORIGIN + path, { headers: { Authorization: 'Bearer ' + process.env.IOT_TEST_TOKEN } }).then(
+      async response => {
+        assert.equal(response.status, 200)
+        return response.json()
+      }
+    )
+  await until(
+    async () =>
+      (await api('/api/v1/products/parent/preparation')).candidate.profiles.some(p =>
+        p.childProducts?.some(c => c.type === 'heat' && c.productId === 'sensor')
+      ),
+    '候选映射持久化'
+  )
+  const profiles = await api('/api/v2/device-access-profiles')
+  assert.equal(
+    profiles.items.find(p => p.id === 'listen').childProducts[0].type,
+    'smoke',
+    'saving a candidate must not switch the running listener'
+  )
+  await call('Page.navigate', { url: process.env.IOT_TEST_ORIGIN })
   await click('设备模板')
   await until(() =>
     evaluate(
-      `(()=>{const row=[...document.querySelectorAll('.n-data-table-tbody .n-data-table-tr')].find(e=>e.querySelector('td')?.textContent.trim().startsWith('parent'));const button=[...(row?.querySelectorAll('button')||[])].find(e=>e.textContent.trim()==='接入点');if(!button)return false;button.click();return true})()`
+      `(()=>{const row=[...document.querySelectorAll('.n-data-table-tr')].find(e=>e.querySelector('td')?.textContent.trim().startsWith('parent'));const b=[...(row?.querySelectorAll('button')||[])].find(e=>e.textContent.trim()==='连接与验收');if(!b)return false;b.click();return true})()`
     )
   )
-  await click('新建接入点')
-  await until(() => evaluate(`${modal}?.textContent.includes('连接方向')`))
-  await evaluate(`${modal}.querySelector('.profile-advanced .n-collapse-item__header-main').click()`)
-  await until(() => evaluate(`${modal}.textContent.includes('子设备类型映射')`))
-  await click('添加子设备产品')
-  await until(() => evaluate(`${modal}.querySelector('input[aria-label="子设备类型"]')`))
-  await evaluate(
-    `(()=>{const e=${modal}.querySelector('input[aria-label="子设备类型"]');e.value='smoke';e.dispatchEvent(new Event('input',{bubbles:true}))})()`
+  await until(
+    () => evaluate(`document.querySelector('.preparation-profile input[aria-label="子设备类型"]')?.value==='heat'`),
+    '刷新后恢复候选映射'
   )
-  await evaluate(
-    `(()=>{const e=${modal}.querySelector('[aria-label="子设备产品"]');(e.closest('.n-base-selection')||e.querySelector('.n-base-selection')||e.closest('.ui-select')?.querySelector('.n-base-selection')).click()})()`
+  console.log(
+    'PASS parent/child navigation, narrow drawer, bound child protocol, saved candidate mapping, unchanged live listener and reload persistence'
   )
-  await until(() =>
-    evaluate(
-      `(()=>{const e=[...document.querySelectorAll('.n-base-select-option')].find(e=>e.textContent.trim()==='sensor'&&e.getClientRects().length);if(!e)return false;e.click();return true})()`
-    )
-  )
-  await until(() => evaluate(`${modal}.querySelector('.protocol-access-settings')?.textContent.includes('已绑定协议：sensor ·')`))
-  await evaluate(`${modal}.querySelector('.n-base-close').click()`)
-  await until(() => evaluate(`!${modal}`))
-  // 编辑已有的监听接入点：保留子设备映射并保存。
-  await until(() =>
-    evaluate(
-      `(()=>{const row=[...${drawer}.querySelectorAll('.n-data-table-tbody .n-data-table-tr')].find(e=>e.querySelector('td b')?.textContent.trim()==='listen'&&e.getClientRects().length);const button=[...(row?.querySelectorAll('.row-actions button')||[])].find(e=>e.textContent.trim()==='编辑');if(!button)return false;button.click();return true})()`
-    )
-  )
-  await until(() => evaluate(`${modal}?.querySelector('.profile-advanced .n-collapse-item__header-main')`))
-  await evaluate(`${modal}.querySelector('.profile-advanced .n-collapse-item__header-main').click()`)
-  await until(() => evaluate(`${modal}.querySelector('input[aria-label="子设备类型"]')?.value==='smoke'`))
-  await click('保存接入点')
-  const saved = await until(() => evaluate(`[...document.querySelectorAll('.n-message')].map(e=>e.textContent.trim()).find(Boolean)`))
-  assert.equal(saved, '接入点已保存')
-  console.log('PASS parent child detail, return navigation, narrow drawer, access point child mapping with bound protocol, edit and save')
 } catch (e) {
   if (snapshot) console.error(await snapshot())
   throw e

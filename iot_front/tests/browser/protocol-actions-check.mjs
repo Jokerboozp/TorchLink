@@ -61,6 +61,9 @@ try {
   await call('Page.navigate', { url: origin })
   await until(() => evaluate("Boolean(document.querySelector('.login-form button[type=submit]'))"))
   await evaluate(
+    `(()=>{const input=document.querySelector('.login-form input[autocomplete=username]');input.value='admin';input.dispatchEvent(new Event('input',{bubbles:true}))})()`
+  )
+  await evaluate(
     "(() => { const input = document.querySelector('.login-form input[type=password]'); input.value = 'fixture'; input.dispatchEvent(new Event('input', { bubbles: true })) })()"
   )
   await evaluate("document.querySelector('.login-form button[type=submit]').click()")

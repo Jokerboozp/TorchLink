@@ -1,0 +1,918 @@
+{
+  "backend-baseline": {
+    "name": "backend-baseline",
+    "command": "GOMAXPROCS=4 go test -p 2 -count=1 -json -coverprofile=/opt/torchlink-audit/results/backend-coverage.out ./cmd/... ./internal/... ./deploy/toolaccounts",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T07:31:14.678781+00:00",
+    "exit_code": 0,
+    "seconds": 146.562,
+    "leaf_tests": {
+      "pass": 1285,
+      "skip": 111
+    },
+    "skipped_tests": [
+      "iot-platform/internal/adapters/clickhouse/TestDevicePropertyStatsInClickHouse",
+      "iot-platform/internal/adapters/clickhouse/TestTelemetryPropertiesRestoredFromClickHouse",
+      "iot-platform/internal/adapters/clickhouse/TestTableTTLIsAppliedOnceAndRemovable",
+      "iot-platform/internal/adapters/kafka/TestConsumerLagCountsUncommittedMessages",
+      "iot-platform/internal/adapters/kafka/TestConsumerAdminDisposableSecuredBroker",
+      "iot-platform/internal/adapters/kafka/TestConsumerAdminSecuredPublicListeners",
+      "iot-platform/internal/adapters/kafka/TestDeadLettersListAndReplay",
+      "iot-platform/internal/adapters/knowledge/TestPostgresKnowledgePersistenceScopesAndAtomicRebuild",
+      "iot-platform/internal/adapters/minio/TestArchiveRoundTrip",
+      "iot-platform/internal/adapters/mqtt/TestDurableMQTTRealBrokerAuthenticationRestartAndOfflineDelivery",
+      "iot-platform/internal/adapters/mqtt/TestExistingBrokerDisconnectDuringDurableCallback",
+      "iot-platform/internal/adapters/mqtt/TestExistingMQTTToolCredentials",
+      "iot-platform/internal/adapters/mqtt/TestExistingMQTTTopicClientPublishSubscribe",
+      "iot-platform/internal/adapters/mqtt/TestExistingMQTTTopicConsumerAuthorization",
+      "iot-platform/internal/adapters/postgres/TestRelationalAccessStateRoundTrip",
+      "iot-platform/internal/adapters/postgres/TestLegacyAccessDocumentMigration",
+      "iot-platform/internal/adapters/postgres/TestFireSafetyRecordsMigrationAndPartialWrites",
+      "iot-platform/internal/adapters/postgres/TestPostgresBusPublicationCommitOrder",
+      "iot-platform/internal/adapters/postgres/TestPostgresBusCompactionDrainsMultipleBatchesAndPreservesUnread",
+      "iot-platform/internal/adapters/postgres/TestDutyOverlapIsRejectedByTheDatabase",
+      "iot-platform/internal/adapters/postgres/TestExternalAlarm",
+      "iot-platform/internal/adapters/postgres/TestExternalAlarmOutboxFailureRollsBack",
+      "iot-platform/internal/adapters/postgres/TestExternalDataStore",
+      "iot-platform/internal/adapters/postgres/TestExternalDataStoreReopen",
+      "iot-platform/internal/adapters/postgres/TestFireSafetyStore",
+      "iot-platform/internal/adapters/postgres/TestFireSafetyMigrationPreservesRecords",
+      "iot-platform/internal/adapters/postgres/TestMessageTopics",
+      "iot-platform/internal/adapters/postgres/TestMessageTopicDevices",
+      "iot-platform/internal/adapters/postgres/TestMessageTopicsReopen",
+      "iot-platform/internal/adapters/postgres/TestVersionedMigrationsRunOnceInOrder",
+      "iot-platform/internal/adapters/postgres/TestInvalidConcurrentIndexIsRebuilt",
+      "iot-platform/internal/adapters/postgres/TestMigrateLegacyAIAnalysisTenantOwnership",
+      "iot-platform/internal/adapters/postgres/TestMigrateDeviceSystemTagsToFields",
+      "iot-platform/internal/adapters/postgres/TestOnboardingRecordCAS",
+      "iot-platform/internal/adapters/postgres/TestStandardCompletion",
+      "iot-platform/internal/adapters/postgres/TestAlarmReports",
+      "iot-platform/internal/adapters/postgres/TestDeviceOverview",
+      "iot-platform/internal/adapters/postgres/TestOpenAlarmCounterFollowsEveryWrite",
+      "iot-platform/internal/adapters/postgres/TestExternalTelemetryProperties",
+      "iot-platform/internal/adapters/postgres/TestAIRuns",
+      "iot-platform/internal/adapters/postgres/TestAIConversations",
+      "iot-platform/internal/adapters/postgres/TestAIAnalysisOutcomes",
+      "iot-platform/internal/adapters/postgres/TestDeviceSignals",
+      "iot-platform/internal/adapters/postgres/TestPartitionUpgradeKeepsRowsAndIDs",
+      "iot-platform/internal/adapters/postgres/TestPendingPublishIndexCoversEveryPartition",
+      "iot-platform/internal/adapters/postgres/TestComponentAlarmAtomicWatermarkAndRestart",
+      "iot-platform/internal/adapters/postgres/TestAlarmOutboxAndDeviceSetFilter",
+      "iot-platform/internal/adapters/postgres/TestDeviceOperationsMigrationAndAtomicity",
+      "iot-platform/internal/adapters/postgres/TestAlarmAnalysisJobStore",
+      "iot-platform/internal/adapters/postgres/TestHealthInspectionJobStore",
+      "iot-platform/internal/adapters/postgres/TestInspectionPagesAndLegacyMigration",
+      "iot-platform/internal/adapters/postgres/TestScopedChildCountsInPostgres",
+      "iot-platform/internal/adapters/postgres/TestOnboardingParallelEnrollmentAndExclusivePort",
+      "iot-platform/internal/adapters/postgres/TestTemplateSwitch",
+      "iot-platform/internal/adapters/postgres/TestPreparedEnrollment",
+      "iot-platform/internal/adapters/postgres/TestSwitchProductProtocolDetectsChangedBinding",
+      "iot-platform/internal/adapters/postgres/TestRawFiltersPostgres",
+      "iot-platform/internal/adapters/postgres/TestRawCursorPaging",
+      "iot-platform/internal/adapters/postgres/TestRawIndexLookupByReceiveTime",
+      "iot-platform/internal/adapters/postgres/TestAlarmRecoveryFilterAndOutboxPostgres",
+      "iot-platform/internal/adapters/postgres/TestSchedulerProcessHelper",
+      "iot-platform/internal/adapters/postgres/TestDistributedCollectionProcessFailover",
+      "iot-platform/internal/adapters/postgres/TestCapacityFixtureRecognition",
+      "iot-platform/internal/adapters/postgres/TestCapacityFixtureCleanup",
+      "iot-platform/internal/adapters/postgres/TestCapacityProductKeptWhileShared",
+      "iot-platform/internal/adapters/postgres/TestCapacityCleanupRemovesReservationsAndComponentStates",
+      "iot-platform/internal/adapters/postgres/TestAIWorkflowManifestStoreKeepsTombstones",
+      "iot-platform/internal/adapters/postgres/TestPurgeRangeKeepsGuardedRows",
+      "iot-platform/internal/adapters/postgres/TestBackupWindows",
+      "iot-platform/internal/adapters/postgres/TestNotificationStoreContract",
+      "iot-platform/internal/adapters/postgres/TestOfflineDueFollowsDeviceStateWrites",
+      "iot-platform/internal/adapters/postgres/TestBatchedRawMarks",
+      "iot-platform/internal/adapters/postgres/TestPurgeRangeKeepsUnfinishedTasks",
+      "iot-platform/internal/adapters/postgres/TestSiteStore",
+      "iot-platform/internal/adapters/postgres/TestVideoMediaRetries",
+      "iot-platform/internal/adapters/postgres/TestDevicePagesAndPlaySessions",
+      "iot-platform/internal/adapters/postgres/TestRawPublishRetriesStopAtTheLimit",
+      "iot-platform/internal/adapters/postgres/TestRuleDeleteRemovesDurationTimers",
+      "iot-platform/internal/adapters/postgres/TestKnowledgeDocLookupStaysInTenant",
+      "iot-platform/internal/adapters/postgres/TestListContract",
+      "iot-platform/internal/adapters/postgres/TestDeleteResourceBlocksReferences",
+      "iot-platform/internal/adapters/postgres/TestDeleteProtocolReleaseKeepsOtherVersions",
+      "iot-platform/internal/adapters/postgres/TestDeleteAlarmRemovesEveryAnalysisScope",
+      "iot-platform/internal/adapters/redis/TestRedisRateLimiterSharesOneBudget",
+      "iot-platform/internal/adapters/redis/TestDeviceStateCacheExpiresAndFollowsDeletion",
+      "iot-platform/internal/backup/TestDatabaseBackupAndDrillRestore",
+      "iot-platform/internal/backup/TestExternalDataBackupRestorePostgres",
+      "iot-platform/internal/backup/TestFullKnowledgeAndAgentRestoreIntegration",
+      "iot-platform/internal/backup/TestLiveHarnessSnapshotRestoreIntegration",
+      "iot-platform/internal/capacity/TestPGStoreQueriesAgainstMigratedSchema",
+      "iot-platform/internal/core/TestKnowledgeRuntimePostgresHTTPJobsRecoveryAndModelSwitch",
+      "iot-platform/internal/httpapi/TestDeviceScopeHTTPIsolation/postgres",
+      "iot-platform/internal/httpapi/TestDeviceRegistryFiltersBeforePagination/postgres",
+      "iot-platform/internal/httpapi/TestExternalDataBrowserFixture",
+      "iot-platform/internal/httpapi/TestOnboardingBrowser",
+      "iot-platform/internal/httpapi/TestDeviceOnboardingBrowser",
+      "iot-platform/internal/httpapi/TestDeviceConnectionBrowser",
+      "iot-platform/internal/messagetopics/TestMessageTopicsExistingMQTTBroker",
+      "iot-platform/internal/messagetopics/TestMessageTopicsExistingKafkaBroker",
+      "iot-platform/internal/opscenter/TestDeviceMailIntegration",
+      "iot-platform/internal/platformapp/TestSplitProcessesPostgresKafkaRecovery",
+      "iot-platform/internal/httpapi/TestGoFunctionsUploadAndListener/browser",
+      "iot-platform/internal/protocolrunner/TestContainerRunnerIsolatesHostileWorkers",
+      "iot-platform/internal/protocolrunner/TestContainerRunnerCompilesTemplates",
+      "iot-platform/internal/httpapi/TestStandardMQTTLiveBroker",
+      "iot-platform/internal/httpapi/TestMQTTSharedGatewaySubscription",
+      "iot-platform/internal/httpapi/TestMQTTBrokerRejectsInvalidJWT",
+      "iot-platform/internal/httpapi/TestMQTTBrokerBindsJWTUsername",
+      "iot-platform/internal/httpapi/TestTCPParentChildSourceChain/browser",
+      "iot-platform/internal/httpapi/TestComponentAlarmAPIAndBrowser/browser",
+      "iot-platform/internal/httpapi/TestDashboard/postgres"
+    ]
+  },
+  "backend-build": {
+    "name": "backend-build",
+    "command": "GOMAXPROCS=2 go build -p 1 -o /opt/torchlink-audit/bin/iot-platform ./cmd/iot-platform && GOMAXPROCS=2 go build -p 1 -o /opt/torchlink-audit/bin/backup-service ./cmd/backup-service",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:17:09.311160+00:00",
+    "exit_code": 0,
+    "seconds": 28.075
+  },
+  "backend-race": {
+    "name": "backend-race",
+    "command": "GOMAXPROCS=4 go test -race -p 2 -count=1 -json ./internal/core/... ./internal/httpapi/... ./internal/adapters/postgres/... ./internal/protocolruntime/... ./internal/durablequeue/... ./internal/adapters/mqtt/... ./internal/adapters/kafka/... ./internal/externaldata/... ./internal/adapters/memory/... ./internal/video/... ./internal/opscenter/... ./internal/platformapp/... ./internal/notify/... ./internal/messagetopics/... ./internal/sites/... ./internal/onboarding/... ./internal/devicescope/... ./internal/auth/... ./internal/ratelimit/... ./internal/aiworkflow/... ./internal/adapters/ai/... ./internal/adapters/clickhouse/... ./internal/adapters/redis/... ./internal/protocolbuild/... ./internal/protocolrunner/... ./internal/firesafety/... ./internal/retention/... ./internal/backup/...",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:13:38.857961+00:00",
+    "exit_code": 1,
+    "seconds": 200.826,
+    "leaf_tests": {
+      "pass": 968,
+      "skip": 108,
+      "fail": 1
+    },
+    "skipped_tests": [
+      "iot-platform/internal/core/TestKnowledgeRuntimePostgresHTTPJobsRecoveryAndModelSwitch",
+      "iot-platform/internal/adapters/postgres/TestRelationalAccessStateRoundTrip",
+      "iot-platform/internal/adapters/postgres/TestLegacyAccessDocumentMigration",
+      "iot-platform/internal/adapters/postgres/TestFireSafetyRecordsMigrationAndPartialWrites",
+      "iot-platform/internal/adapters/postgres/TestPostgresBusPublicationCommitOrder",
+      "iot-platform/internal/adapters/postgres/TestPostgresBusCompactionDrainsMultipleBatchesAndPreservesUnread",
+      "iot-platform/internal/adapters/postgres/TestDutyOverlapIsRejectedByTheDatabase",
+      "iot-platform/internal/adapters/postgres/TestExternalAlarm",
+      "iot-platform/internal/adapters/postgres/TestExternalAlarmOutboxFailureRollsBack",
+      "iot-platform/internal/adapters/postgres/TestExternalDataStore",
+      "iot-platform/internal/adapters/postgres/TestExternalDataStoreReopen",
+      "iot-platform/internal/adapters/postgres/TestFireSafetyStore",
+      "iot-platform/internal/adapters/postgres/TestFireSafetyMigrationPreservesRecords",
+      "iot-platform/internal/adapters/postgres/TestMessageTopics",
+      "iot-platform/internal/adapters/postgres/TestMessageTopicDevices",
+      "iot-platform/internal/adapters/postgres/TestMessageTopicsReopen",
+      "iot-platform/internal/adapters/postgres/TestVersionedMigrationsRunOnceInOrder",
+      "iot-platform/internal/adapters/postgres/TestInvalidConcurrentIndexIsRebuilt",
+      "iot-platform/internal/adapters/postgres/TestMigrateLegacyAIAnalysisTenantOwnership",
+      "iot-platform/internal/adapters/postgres/TestMigrateDeviceSystemTagsToFields",
+      "iot-platform/internal/adapters/postgres/TestOnboardingRecordCAS",
+      "iot-platform/internal/adapters/postgres/TestStandardCompletion",
+      "iot-platform/internal/adapters/postgres/TestAlarmReports",
+      "iot-platform/internal/adapters/postgres/TestDeviceOverview",
+      "iot-platform/internal/adapters/postgres/TestOpenAlarmCounterFollowsEveryWrite",
+      "iot-platform/internal/adapters/postgres/TestExternalTelemetryProperties",
+      "iot-platform/internal/adapters/postgres/TestAIRuns",
+      "iot-platform/internal/adapters/postgres/TestAIConversations",
+      "iot-platform/internal/adapters/postgres/TestAIAnalysisOutcomes",
+      "iot-platform/internal/adapters/postgres/TestDeviceSignals",
+      "iot-platform/internal/adapters/postgres/TestPartitionUpgradeKeepsRowsAndIDs",
+      "iot-platform/internal/adapters/postgres/TestPendingPublishIndexCoversEveryPartition",
+      "iot-platform/internal/adapters/postgres/TestComponentAlarmAtomicWatermarkAndRestart",
+      "iot-platform/internal/adapters/postgres/TestAlarmOutboxAndDeviceSetFilter",
+      "iot-platform/internal/adapters/postgres/TestDeviceOperationsMigrationAndAtomicity",
+      "iot-platform/internal/adapters/postgres/TestAlarmAnalysisJobStore",
+      "iot-platform/internal/adapters/postgres/TestHealthInspectionJobStore",
+      "iot-platform/internal/adapters/postgres/TestInspectionPagesAndLegacyMigration",
+      "iot-platform/internal/adapters/postgres/TestScopedChildCountsInPostgres",
+      "iot-platform/internal/adapters/postgres/TestOnboardingParallelEnrollmentAndExclusivePort",
+      "iot-platform/internal/adapters/postgres/TestTemplateSwitch",
+      "iot-platform/internal/adapters/postgres/TestPreparedEnrollment",
+      "iot-platform/internal/adapters/postgres/TestSwitchProductProtocolDetectsChangedBinding",
+      "iot-platform/internal/adapters/postgres/TestRawFiltersPostgres",
+      "iot-platform/internal/adapters/postgres/TestRawCursorPaging",
+      "iot-platform/internal/adapters/postgres/TestRawIndexLookupByReceiveTime",
+      "iot-platform/internal/adapters/postgres/TestAlarmRecoveryFilterAndOutboxPostgres",
+      "iot-platform/internal/adapters/postgres/TestSchedulerProcessHelper",
+      "iot-platform/internal/adapters/postgres/TestDistributedCollectionProcessFailover",
+      "iot-platform/internal/adapters/postgres/TestCapacityFixtureRecognition",
+      "iot-platform/internal/adapters/postgres/TestCapacityFixtureCleanup",
+      "iot-platform/internal/adapters/postgres/TestCapacityProductKeptWhileShared",
+      "iot-platform/internal/adapters/postgres/TestCapacityCleanupRemovesReservationsAndComponentStates",
+      "iot-platform/internal/adapters/postgres/TestAIWorkflowManifestStoreKeepsTombstones",
+      "iot-platform/internal/adapters/postgres/TestPurgeRangeKeepsGuardedRows",
+      "iot-platform/internal/adapters/postgres/TestBackupWindows",
+      "iot-platform/internal/adapters/postgres/TestNotificationStoreContract",
+      "iot-platform/internal/adapters/postgres/TestOfflineDueFollowsDeviceStateWrites",
+      "iot-platform/internal/adapters/postgres/TestBatchedRawMarks",
+      "iot-platform/internal/adapters/postgres/TestPurgeRangeKeepsUnfinishedTasks",
+      "iot-platform/internal/adapters/postgres/TestSiteStore",
+      "iot-platform/internal/adapters/postgres/TestVideoMediaRetries",
+      "iot-platform/internal/adapters/postgres/TestDevicePagesAndPlaySessions",
+      "iot-platform/internal/adapters/postgres/TestRawPublishRetriesStopAtTheLimit",
+      "iot-platform/internal/adapters/postgres/TestRuleDeleteRemovesDurationTimers",
+      "iot-platform/internal/adapters/postgres/TestKnowledgeDocLookupStaysInTenant",
+      "iot-platform/internal/adapters/postgres/TestListContract",
+      "iot-platform/internal/adapters/postgres/TestDeleteResourceBlocksReferences",
+      "iot-platform/internal/adapters/postgres/TestDeleteProtocolReleaseKeepsOtherVersions",
+      "iot-platform/internal/adapters/postgres/TestDeleteAlarmRemovesEveryAnalysisScope",
+      "iot-platform/internal/httpapi/TestDeviceScopeHTTPIsolation/postgres",
+      "iot-platform/internal/adapters/mqtt/TestDurableMQTTRealBrokerAuthenticationRestartAndOfflineDelivery",
+      "iot-platform/internal/adapters/mqtt/TestExistingBrokerDisconnectDuringDurableCallback",
+      "iot-platform/internal/adapters/mqtt/TestExistingMQTTToolCredentials",
+      "iot-platform/internal/adapters/mqtt/TestExistingMQTTTopicClientPublishSubscribe",
+      "iot-platform/internal/adapters/mqtt/TestExistingMQTTTopicConsumerAuthorization",
+      "iot-platform/internal/adapters/kafka/TestConsumerLagCountsUncommittedMessages",
+      "iot-platform/internal/adapters/kafka/TestConsumerAdminDisposableSecuredBroker",
+      "iot-platform/internal/adapters/kafka/TestConsumerAdminSecuredPublicListeners",
+      "iot-platform/internal/adapters/kafka/TestDeadLettersListAndReplay",
+      "iot-platform/internal/opscenter/TestDeviceMailIntegration",
+      "iot-platform/internal/httpapi/TestDeviceRegistryFiltersBeforePagination/postgres",
+      "iot-platform/internal/platformapp/TestSplitProcessesPostgresKafkaRecovery",
+      "iot-platform/internal/httpapi/TestExternalDataBrowserFixture",
+      "iot-platform/internal/messagetopics/TestMessageTopicsExistingMQTTBroker",
+      "iot-platform/internal/messagetopics/TestMessageTopicsExistingKafkaBroker",
+      "iot-platform/internal/httpapi/TestOnboardingBrowser",
+      "iot-platform/internal/httpapi/TestDeviceOnboardingBrowser",
+      "iot-platform/internal/httpapi/TestDeviceConnectionBrowser",
+      "iot-platform/internal/adapters/clickhouse/TestDevicePropertyStatsInClickHouse",
+      "iot-platform/internal/adapters/clickhouse/TestTelemetryPropertiesRestoredFromClickHouse",
+      "iot-platform/internal/adapters/clickhouse/TestTableTTLIsAppliedOnceAndRemovable",
+      "iot-platform/internal/adapters/redis/TestRedisRateLimiterSharesOneBudget",
+      "iot-platform/internal/adapters/redis/TestDeviceStateCacheExpiresAndFollowsDeletion",
+      "iot-platform/internal/protocolrunner/TestContainerRunnerIsolatesHostileWorkers",
+      "iot-platform/internal/protocolrunner/TestContainerRunnerCompilesTemplates",
+      "iot-platform/internal/backup/TestDatabaseBackupAndDrillRestore",
+      "iot-platform/internal/backup/TestExternalDataBackupRestorePostgres",
+      "iot-platform/internal/backup/TestFullKnowledgeAndAgentRestoreIntegration",
+      "iot-platform/internal/backup/TestLiveHarnessSnapshotRestoreIntegration",
+      "iot-platform/internal/httpapi/TestGoFunctionsUploadAndListener/browser",
+      "iot-platform/internal/httpapi/TestStandardMQTTLiveBroker",
+      "iot-platform/internal/httpapi/TestMQTTSharedGatewaySubscription",
+      "iot-platform/internal/httpapi/TestMQTTBrokerRejectsInvalidJWT",
+      "iot-platform/internal/httpapi/TestMQTTBrokerBindsJWTUsername",
+      "iot-platform/internal/httpapi/TestTCPParentChildSourceChain/browser",
+      "iot-platform/internal/httpapi/TestComponentAlarmAPIAndBrowser/browser",
+      "iot-platform/internal/httpapi/TestDashboard/postgres"
+    ]
+  },
+  "backend-real-final": {
+    "name": "backend-real-final",
+    "command": "set -a; source /opt/torchlink-audit/ci.env; source /opt/torchlink-audit/mqtt-ci.env; source /opt/torchlink-audit/backup-ci.env; IOT_BACKUP_FULL_RESTORE_TEST=0; IOT_TEST_PG_TOOLS_DIR=/opt/torchlink-audit/pg-tools; set +a; GOMAXPROCS=4 go test -p 2 -count=1 -json -coverprofile=/opt/torchlink-audit/results/backend-real-final-coverage.out ./cmd/... ./internal/... ./deploy/toolaccounts",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T13:05:28.430948+00:00",
+    "exit_code": 0,
+    "seconds": 139.915,
+    "leaf_tests": {
+      "pass": 1413,
+      "skip": 21
+    },
+    "skipped_tests": [
+      "iot-platform/internal/adapters/kafka/TestConsumerLagCountsUncommittedMessages",
+      "iot-platform/internal/adapters/kafka/TestConsumerAdminDisposableSecuredBroker",
+      "iot-platform/internal/adapters/kafka/TestConsumerAdminSecuredPublicListeners",
+      "iot-platform/internal/adapters/kafka/TestDeadLettersListAndReplay",
+      "iot-platform/internal/adapters/mqtt/TestDurableMQTTRealBrokerAuthenticationRestartAndOfflineDelivery",
+      "iot-platform/internal/adapters/mqtt/TestExistingBrokerDisconnectDuringDurableCallback",
+      "iot-platform/internal/backup/TestFullKnowledgeAndAgentRestoreIntegration",
+      "iot-platform/internal/backup/TestLiveHarnessSnapshotRestoreIntegration",
+      "iot-platform/internal/adapters/postgres/TestSchedulerProcessHelper",
+      "iot-platform/internal/messagetopics/TestMessageTopicsExistingKafkaBroker",
+      "iot-platform/internal/httpapi/TestExternalDataBrowserFixture",
+      "iot-platform/internal/opscenter/TestDeviceMailIntegration",
+      "iot-platform/internal/httpapi/TestOnboardingBrowser",
+      "iot-platform/internal/httpapi/TestDeviceOnboardingBrowser",
+      "iot-platform/internal/httpapi/TestDeviceConnectionBrowser",
+      "iot-platform/internal/platformapp/TestSplitProcessesPostgresKafkaRecovery",
+      "iot-platform/internal/protocolrunner/TestContainerRunnerIsolatesHostileWorkers",
+      "iot-platform/internal/protocolrunner/TestContainerRunnerCompilesTemplates",
+      "iot-platform/internal/httpapi/TestGoFunctionsUploadAndListener/browser",
+      "iot-platform/internal/httpapi/TestTCPParentChildSourceChain/browser",
+      "iot-platform/internal/httpapi/TestComponentAlarmAPIAndBrowser/browser"
+    ],
+    "coverage": {
+      "statements": 59440,
+      "covered": 36630,
+      "percent": 61.6
+    },
+    "source": "e48470f8; capacity production source restored; browser-only fixtures remain diagnostic and are skipped in this run"
+  },
+  "backend-real-storage": {
+    "name": "backend-real-storage",
+    "command": "set -a; source /opt/torchlink-audit/ci.env; set +a; GOMAXPROCS=4 go test -p 2 -count=1 -json -coverprofile=/opt/torchlink-audit/results/backend-real-storage-coverage.out ./cmd/... ./internal/... ./deploy/toolaccounts",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:47:05.930873+00:00",
+    "exit_code": 0,
+    "seconds": 143.036,
+    "leaf_tests": {
+      "pass": 1402,
+      "skip": 31
+    },
+    "skipped_tests": [
+      "iot-platform/internal/adapters/kafka/TestConsumerLagCountsUncommittedMessages",
+      "iot-platform/internal/adapters/kafka/TestConsumerAdminDisposableSecuredBroker",
+      "iot-platform/internal/adapters/kafka/TestConsumerAdminSecuredPublicListeners",
+      "iot-platform/internal/adapters/kafka/TestDeadLettersListAndReplay",
+      "iot-platform/internal/adapters/minio/TestArchiveRoundTrip",
+      "iot-platform/internal/adapters/mqtt/TestDurableMQTTRealBrokerAuthenticationRestartAndOfflineDelivery",
+      "iot-platform/internal/adapters/mqtt/TestExistingBrokerDisconnectDuringDurableCallback",
+      "iot-platform/internal/adapters/mqtt/TestExistingMQTTToolCredentials",
+      "iot-platform/internal/adapters/mqtt/TestExistingMQTTTopicClientPublishSubscribe",
+      "iot-platform/internal/adapters/mqtt/TestExistingMQTTTopicConsumerAuthorization",
+      "iot-platform/internal/backup/TestDatabaseBackupAndDrillRestore",
+      "iot-platform/internal/backup/TestFullKnowledgeAndAgentRestoreIntegration",
+      "iot-platform/internal/backup/TestLiveHarnessSnapshotRestoreIntegration",
+      "iot-platform/internal/adapters/postgres/TestSchedulerProcessHelper",
+      "iot-platform/internal/httpapi/TestExternalDataBrowserFixture",
+      "iot-platform/internal/httpapi/TestOnboardingBrowser",
+      "iot-platform/internal/httpapi/TestDeviceOnboardingBrowser",
+      "iot-platform/internal/httpapi/TestDeviceConnectionBrowser",
+      "iot-platform/internal/messagetopics/TestMessageTopicsExistingMQTTBroker",
+      "iot-platform/internal/messagetopics/TestMessageTopicsExistingKafkaBroker",
+      "iot-platform/internal/opscenter/TestDeviceMailIntegration",
+      "iot-platform/internal/platformapp/TestSplitProcessesPostgresKafkaRecovery",
+      "iot-platform/internal/protocolrunner/TestContainerRunnerIsolatesHostileWorkers",
+      "iot-platform/internal/protocolrunner/TestContainerRunnerCompilesTemplates",
+      "iot-platform/internal/httpapi/TestGoFunctionsUploadAndListener/browser",
+      "iot-platform/internal/httpapi/TestStandardMQTTLiveBroker",
+      "iot-platform/internal/httpapi/TestMQTTSharedGatewaySubscription",
+      "iot-platform/internal/httpapi/TestMQTTBrokerRejectsInvalidJWT",
+      "iot-platform/internal/httpapi/TestMQTTBrokerBindsJWTUsername",
+      "iot-platform/internal/httpapi/TestTCPParentChildSourceChain/browser",
+      "iot-platform/internal/httpapi/TestComponentAlarmAPIAndBrowser/browser"
+    ]
+  },
+  "backup-real-restore": {
+    "name": "backup-real-restore",
+    "command": "set -a; source /opt/torchlink-audit/ci.env; source /opt/torchlink-audit/backup-ci.env; IOT_TEST_POSTGRES_DSN=\"${IOT_TEST_POSTGRES_DSN%/audit*}/platform?sslmode=disable\"; IOT_TEST_PG_TOOLS_DIR=/opt/torchlink-audit/pg-tools; set +a; GOMAXPROCS=4 go test -count=1 -json -run \"TestFullKnowledgeAndAgentRestoreIntegration|TestDatabaseBackupAndDrillRestore\" ./internal/backup",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T13:00:45.290192+00:00",
+    "exit_code": 0,
+    "seconds": 2.246,
+    "leaf_tests": {
+      "pass": 2
+    },
+    "skipped_tests": []
+  },
+  "bootstrap-fixed": {
+    "name": "bootstrap-fixed",
+    "command": "bash scripts/tests/docker-bootstrap-smoke.sh",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:17:37.235897+00:00",
+    "exit_code": 1,
+    "seconds": 0.016
+  },
+  "browser-ai-login-fixed": {
+    "name": "browser-ai-login-fixed",
+    "command": "IOT_TEST_BROWSER=/home/jokerboozp/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome node iot_front/tests/browser/ai-workflow-runs-check.mjs",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:29:47.697244+00:00",
+    "exit_code": 1,
+    "seconds": 15.678
+  },
+  "browser-ai": {
+    "name": "browser-ai",
+    "command": "IOT_TEST_BROWSER=/home/jokerboozp/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome node iot_front/tests/browser/alarm-http-check.mjs && IOT_TEST_BROWSER=/home/jokerboozp/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome node iot_front/tests/browser/ai-workflow-runs-check.mjs",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:26:38.790438+00:00",
+    "exit_code": 1,
+    "seconds": 28.793
+  },
+  "browser-api": {
+    "name": "browser-api",
+    "command": "IOT_TEST_BROWSER=/home/jokerboozp/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome GOMAXPROCS=4 go test -p 1 -count=1 -json ./internal/httpapi -run \"Test(OnboardingBrowser|DeviceOnboardingBrowser|DeviceConnectionBrowser|GoFunctionsUploadAndListener|TCPParentChildSourceChain|ComponentAlarmAPIAndBrowser)$\"",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:25:28.760324+00:00",
+    "exit_code": 1,
+    "seconds": 137.847,
+    "leaf_tests": {
+      "fail": 5,
+      "pass": 2
+    },
+    "skipped_tests": []
+  },
+  "browser-device-label-fixed": {
+    "name": "browser-device-label-fixed",
+    "command": "IOT_TEST_BROWSER=/home/jokerboozp/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome GOMAXPROCS=4 go test -count=1 -json ./internal/httpapi -run \"^TestDeviceOnboardingBrowser$\"",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T13:02:44.100124+00:00",
+    "exit_code": 1,
+    "seconds": 20.668,
+    "leaf_tests": {
+      "fail": 1
+    },
+    "skipped_tests": []
+  },
+  "browser-onboarding-label-fixed": {
+    "name": "browser-onboarding-label-fixed",
+    "command": "IOT_TEST_BROWSER=/home/jokerboozp/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome GOMAXPROCS=4 go test -p 1 -count=1 -json ./internal/httpapi -run \"^Test(OnboardingBrowser|DeviceOnboardingBrowser)$\"",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T13:01:59.569957+00:00",
+    "exit_code": 1,
+    "seconds": 23.408,
+    "leaf_tests": {
+      "pass": 1,
+      "fail": 1
+    },
+    "skipped_tests": []
+  },
+  "browser-onboarding-session-fixed": {
+    "name": "browser-onboarding-session-fixed",
+    "command": "IOT_TEST_BROWSER=/home/jokerboozp/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome GOMAXPROCS=4 go test -p 1 -count=1 -json ./internal/httpapi -run \"^Test(OnboardingBrowser|DeviceOnboardingBrowser)$\"",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:29:58.581796+00:00",
+    "exit_code": 1,
+    "seconds": 36.335,
+    "leaf_tests": {
+      "fail": 2
+    },
+    "skipped_tests": []
+  },
+  "browser-protocol-login-fixed-ready": {
+    "name": "browser-protocol-login-fixed-ready",
+    "command": "IOT_TEST_BROWSER=/home/jokerboozp/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome node tests/browser/protocol-actions-check.mjs",
+    "cwd": "/opt/torchlink-audit/repo/iot_front",
+    "started_at": "2026-12-06T12:30:29.947240+00:00",
+    "exit_code": 0,
+    "seconds": 3.687
+  },
+  "browser-protocol-login-fixed": {
+    "name": "browser-protocol-login-fixed",
+    "command": "IOT_TEST_BROWSER=/home/jokerboozp/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome node tests/browser/protocol-actions-check.mjs",
+    "cwd": "/opt/torchlink-audit/repo/iot_front",
+    "started_at": "2026-12-06T12:30:03.396360+00:00",
+    "exit_code": 1,
+    "seconds": 10.462
+  },
+  "browser-ui-special": {
+    "name": "browser-ui-special",
+    "command": "IOT_TEST_BROWSER=/home/jokerboozp/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome node tests/browser/onboarding-modes-check.mjs; IOT_TEST_BROWSER=/home/jokerboozp/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome node tests/browser/protocol-actions-check.mjs",
+    "cwd": "/opt/torchlink-audit/repo/iot_front",
+    "started_at": "2026-12-06T12:28:38.913220+00:00",
+    "exit_code": 1,
+    "seconds": 21.971
+  },
+  "browser-ui": {
+    "name": "browser-ui",
+    "command": "IOT_TEST_BROWSER=/home/jokerboozp/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome node tests/browser/naive-pages-check.mjs",
+    "cwd": "/opt/torchlink-audit/repo/iot_front",
+    "started_at": "2026-12-06T12:19:55.595023+00:00",
+    "exit_code": 0,
+    "seconds": 82.375
+  },
+  "business-http": {
+    "name": "business-http",
+    "command": "IOT_TEST_ENV_FILE=/opt/torchlink-audit/runtime.env node scripts/tests/local-business-smoke.mjs",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:55:30.554847+00:00",
+    "exit_code": 0,
+    "seconds": 2.362
+  },
+  "capacity-cleanup-fixed": {
+    "name": "capacity-cleanup-fixed",
+    "command": "GOMAXPROCS=4 go test -race -count=20 -run ^TestCapacityCleanupThroughPlatformAndController$ -v ./internal/httpapi",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:26:23.648654+00:00",
+    "exit_code": 0,
+    "seconds": 11.473
+  },
+  "capacity-cleanup-repro": {
+    "name": "capacity-cleanup-repro",
+    "command": "GOMAXPROCS=4 go test -race -count=20 -run ^TestCapacityCleanupThroughPlatformAndController$ -v ./internal/httpapi",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:19:54.503849+00:00",
+    "exit_code": 1,
+    "seconds": 1.627
+  },
+  "capacity-package-fixed": {
+    "name": "capacity-package-fixed",
+    "command": "GOMAXPROCS=4 go test -race -p 2 -count=1 -json ./internal/capacity ./internal/httpapi",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:28:40.072225+00:00",
+    "exit_code": 0,
+    "seconds": 153.874,
+    "leaf_tests": {
+      "pass": 294,
+      "skip": 15
+    },
+    "skipped_tests": [
+      "iot-platform/internal/capacity/TestPGStoreQueriesAgainstMigratedSchema",
+      "iot-platform/internal/httpapi/TestDeviceScopeHTTPIsolation/postgres",
+      "iot-platform/internal/httpapi/TestDeviceRegistryFiltersBeforePagination/postgres",
+      "iot-platform/internal/httpapi/TestExternalDataBrowserFixture",
+      "iot-platform/internal/httpapi/TestOnboardingBrowser",
+      "iot-platform/internal/httpapi/TestDeviceOnboardingBrowser",
+      "iot-platform/internal/httpapi/TestDeviceConnectionBrowser",
+      "iot-platform/internal/httpapi/TestGoFunctionsUploadAndListener/browser",
+      "iot-platform/internal/httpapi/TestStandardMQTTLiveBroker",
+      "iot-platform/internal/httpapi/TestMQTTSharedGatewaySubscription",
+      "iot-platform/internal/httpapi/TestMQTTBrokerRejectsInvalidJWT",
+      "iot-platform/internal/httpapi/TestMQTTBrokerBindsJWTUsername",
+      "iot-platform/internal/httpapi/TestTCPParentChildSourceChain/browser",
+      "iot-platform/internal/httpapi/TestComponentAlarmAPIAndBrowser/browser",
+      "iot-platform/internal/httpapi/TestDashboard/postgres"
+    ]
+  },
+  "clickhouse-integration": {
+    "name": "clickhouse-integration",
+    "command": "set -a; source /opt/torchlink-audit/ci.env; set +a; GOMAXPROCS=4 go test -race -count=1 -json ./internal/adapters/clickhouse",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:35:49.221635+00:00",
+    "exit_code": 1,
+    "seconds": 0.549,
+    "leaf_tests": {
+      "fail": 3,
+      "pass": 15
+    },
+    "skipped_tests": []
+  },
+  "compose-versions-after": {
+    "name": "compose-versions-after",
+    "command": "bash /opt/torchlink-audit/diagnostics/compose-versions.sh scripts/lib/docker-bootstrap.sh",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:31:07.740368+00:00",
+    "exit_code": 0,
+    "seconds": 0.006
+  },
+  "compose-versions-before": {
+    "name": "compose-versions-before",
+    "command": "bash /opt/torchlink-audit/diagnostics/compose-versions.sh /opt/torchlink-audit/docker-bootstrap.original.sh",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:31:07.717337+00:00",
+    "exit_code": 1,
+    "seconds": 0.006
+  },
+  "demo-unit": {
+    "name": "demo-unit",
+    "command": "node --test scripts/tests/demo-data.test.mjs",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T07:27:05.830508+00:00",
+    "exit_code": 0,
+    "seconds": 0.259
+  },
+  "deployment-shell": {
+    "name": "deployment-shell",
+    "command": "bash scripts/tests/deployment-smoke.sh /usr/libexec/docker/cli-plugins/docker-compose",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:14:42.636901+00:00",
+    "exit_code": 0,
+    "seconds": 25.942
+  },
+  "frontend-audit": {
+    "name": "frontend-audit",
+    "command": "npm audit --omit=dev --json",
+    "cwd": "/opt/torchlink-audit/repo/iot_front",
+    "started_at": "2026-12-06T12:30:28.784353+00:00",
+    "exit_code": 1,
+    "seconds": 3.282
+  },
+  "frontend-build": {
+    "name": "frontend-build",
+    "command": "npm run build",
+    "cwd": "/opt/torchlink-audit/repo/iot_front",
+    "started_at": "2026-12-06T12:13:53.779344+00:00",
+    "exit_code": 0,
+    "seconds": 8.63
+  },
+  "frontend-format": {
+    "name": "frontend-format",
+    "command": "npm run format:check",
+    "cwd": "/opt/torchlink-audit/repo/iot_front",
+    "started_at": "2026-12-06T12:13:47.188387+00:00",
+    "exit_code": 0,
+    "seconds": 6.573
+  },
+  "frontend-install-retry": {
+    "name": "frontend-install-retry",
+    "command": "npm ci --prefer-offline --maxsockets=3 --fetch-timeout=60000 --fetch-retries=2 --no-audit --no-fund",
+    "cwd": "/opt/torchlink-audit/repo/iot_front",
+    "started_at": "2026-12-06T07:32:22.220885+00:00",
+    "exit_code": 0,
+    "seconds": 32.111
+  },
+  "frontend-install": {
+    "name": "frontend-install",
+    "command": "npm ci --no-audit --no-fund",
+    "cwd": "/opt/torchlink-audit/repo/iot_front",
+    "started_at": "2026-12-06T07:26:44.590362+00:00",
+    "exit_code": 1,
+    "seconds": 307.402
+  },
+  "frontend-lint": {
+    "name": "frontend-lint",
+    "command": "npm run lint",
+    "cwd": "/opt/torchlink-audit/repo/iot_front",
+    "started_at": "2026-12-06T12:13:40.329825+00:00",
+    "exit_code": 0,
+    "seconds": 6.841
+  },
+  "frontend-unit-ready": {
+    "name": "frontend-unit-ready",
+    "command": "npm test",
+    "cwd": "/opt/torchlink-audit/repo/iot_front",
+    "started_at": "2026-12-06T12:13:38.858605+00:00",
+    "exit_code": 0,
+    "seconds": 1.452
+  },
+  "frontend-unit": {
+    "name": "frontend-unit",
+    "command": "npm test",
+    "cwd": "/opt/torchlink-audit/repo/iot_front",
+    "started_at": "2026-12-06T07:28:08.680394+00:00",
+    "exit_code": 1,
+    "seconds": 1.271
+  },
+  "go-vet": {
+    "name": "go-vet",
+    "command": "GOMAXPROCS=2 go vet -p 1 ./cmd/... ./internal/... ./deploy/toolaccounts",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T07:31:26.751622+00:00",
+    "exit_code": 0,
+    "seconds": 36.28
+  },
+  "go-vulnerability": {
+    "name": "go-vulnerability",
+    "command": "GOMAXPROCS=2 go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 -json ./cmd/... ./internal/... ./deploy/toolaccounts",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:30:32.083635+00:00",
+    "exit_code": 0,
+    "seconds": 296.782
+  },
+  "harness-health-clean": {
+    "name": "harness-health-clean",
+    "command": "node --test --test-name-pattern=\"DeepSeek without a key\" deploy/deepseek-harness/gateway.test.mjs",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T07:27:50.718848+00:00",
+    "exit_code": 0,
+    "seconds": 0.141
+  },
+  "harness-health-repro": {
+    "name": "harness-health-repro",
+    "command": "node --test --test-name-pattern=\"DeepSeek without a key\" deploy/deepseek-harness/gateway.test.mjs",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T07:27:32.540631+00:00",
+    "exit_code": 1,
+    "seconds": 0.115
+  },
+  "harness-unit-clean": {
+    "name": "harness-unit-clean",
+    "command": "node --test deploy/deepseek-harness/*.test.mjs",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T07:27:50.875715+00:00",
+    "exit_code": 0,
+    "seconds": 0.365
+  },
+  "harness-unit": {
+    "name": "harness-unit",
+    "command": "node --test deploy/deepseek-harness/*.test.mjs",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T07:26:59.067210+00:00",
+    "exit_code": 1,
+    "seconds": 6.747
+  },
+  "http-load-multidevice": {
+    "name": "http-load-multidevice",
+    "command": "node /opt/torchlink-audit/diagnostics/http-load.mjs",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T13:02:21.950124+00:00",
+    "exit_code": 1,
+    "seconds": 0.1
+  },
+  "http-load-verified": {
+    "name": "http-load-verified",
+    "command": "node /opt/torchlink-audit/diagnostics/http-load.mjs",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T13:02:43.011326+00:00",
+    "exit_code": 0,
+    "seconds": 2.096
+  },
+  "http-load": {
+    "name": "http-load",
+    "command": "node /opt/torchlink-audit/diagnostics/http-load.mjs",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T13:01:15.239341+00:00",
+    "exit_code": 1,
+    "seconds": 0.466
+  },
+  "local-deployment-fixed": {
+    "name": "local-deployment-fixed",
+    "command": "COMPOSE_PARALLEL_LIMIT=2 bash scripts/setup-local.sh --skip-code-deps --include-backup --include-ops --redis on --video off",
+    "exit_code": null,
+    "status": "stopped_after_stalled_image_download",
+    "observed_minutes": 44,
+    "reason": "Image layer be43f8fd9dba remained at 36.7/49.1 MB across repeated observations; full stack was not started.",
+    "finished_at": "2026-12-06T13:03:27.792965+00:00"
+  },
+  "local-deployment": {
+    "name": "local-deployment",
+    "command": "COMPOSE_PARALLEL_LIMIT=2 bash scripts/setup-local.sh --skip-code-deps --include-backup --include-ops --redis on --video off",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:14:41.508642+00:00",
+    "exit_code": -15,
+    "seconds": 1221.527
+  },
+  "minimal-config-corrected": {
+    "name": "minimal-config-corrected",
+    "command": "AUDIT_GENERATED_ENV=/opt/torchlink-audit/minimal-corrected.env go test -count=1 -run TestAuditMinimalGeneratedConfig -v ./internal/config",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T13:00:29.595921+00:00",
+    "exit_code": 0,
+    "seconds": 0.293
+  },
+  "minimal-config-fixed-generate": {
+    "name": "minimal-config-fixed-generate",
+    "command": "bash scripts/setup-local.sh --minimal --skip-code-deps --env-file /opt/torchlink-audit/minimal-fixed.env",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T13:05:48.868714+00:00",
+    "exit_code": 0,
+    "seconds": 0.45
+  },
+  "minimal-config-fixed-validate": {
+    "name": "minimal-config-fixed-validate",
+    "command": "AUDIT_GENERATED_ENV=/opt/torchlink-audit/minimal-fixed.env go test -count=1 -run TestAuditMinimalGeneratedConfig -v ./internal/config",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T13:05:49.336977+00:00",
+    "exit_code": 0,
+    "seconds": 0.259
+  },
+  "minimal-config-generate": {
+    "name": "minimal-config-generate",
+    "command": "PATH=/opt/torchlink-audit/diagnostics/mock-bin:$PATH bash scripts/setup-local.sh --minimal --skip-code-deps --env-file /opt/torchlink-audit/minimal-generated.env",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:55:31.696924+00:00",
+    "exit_code": 0,
+    "seconds": 84.877
+  },
+  "minimal-config-validation": {
+    "name": "minimal-config-validation",
+    "command": "AUDIT_GENERATED_ENV=/opt/torchlink-audit/minimal-generated.env go test -count=1 -run ^TestAuditMinimalGeneratedConfig$ -v ./internal/config",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:56:56.591823+00:00",
+    "exit_code": 1,
+    "seconds": 0.373
+  },
+  "mqtt-integration": {
+    "name": "mqtt-integration",
+    "command": "set -a; source /opt/torchlink-audit/mqtt-ci.env; set +a; GOMAXPROCS=4 go test -p 2 -count=1 -json -run \"MQTT|Broker\" ./internal/httpapi ./internal/adapters/mqtt ./internal/messagetopics",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:48:02.428172+00:00",
+    "exit_code": 0,
+    "seconds": 2.828,
+    "leaf_tests": {
+      "pass": 16,
+      "skip": 3
+    },
+    "skipped_tests": [
+      "iot-platform/internal/adapters/mqtt/TestDurableMQTTRealBrokerAuthenticationRestartAndOfflineDelivery",
+      "iot-platform/internal/adapters/mqtt/TestExistingBrokerDisconnectDuringDurableCallback",
+      "iot-platform/internal/messagetopics/TestMessageTopicsExistingKafkaBroker"
+    ]
+  },
+  "mqtt-start-isolated": {
+    "name": "mqtt-start-isolated",
+    "command": "docker compose -p torchlink-audit-ci --env-file .env.local -f compose.local.yaml -f /opt/torchlink-audit/ci-ports.yaml up -d --no-deps --no-build --wait --wait-timeout 120 emqx",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:47:05.641872+00:00",
+    "exit_code": 0,
+    "seconds": 11.496
+  },
+  "mqtt-start": {
+    "name": "mqtt-start",
+    "command": "docker compose -p torchlink-audit-ci --env-file .env.local -f compose.local.yaml -f /opt/torchlink-audit/ci-ports.yaml up -d --no-build --wait --wait-timeout 120 emqx",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:35:30.170463+00:00",
+    "exit_code": 130,
+    "seconds": 695.407
+  },
+  "nginx-routing-confirm": {
+    "name": "nginx-routing-confirm",
+    "command": "IOT_TEST_NGINX=/usr/sbin/nginx node scripts/tests/nginx-protocol-routing-smoke.mjs",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:16:56.653061+00:00",
+    "exit_code": 1,
+    "seconds": 0.064
+  },
+  "nginx-routing-fixed-temp": {
+    "name": "nginx-routing-fixed-temp",
+    "command": "IOT_TEST_NGINX=/usr/sbin/nginx node scripts/tests/nginx-protocol-routing-smoke.mjs",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:28:38.559783+00:00",
+    "exit_code": 0,
+    "seconds": 0.274
+  },
+  "nginx-routing-fixed": {
+    "name": "nginx-routing-fixed",
+    "command": "IOT_TEST_NGINX=/usr/sbin/nginx node scripts/tests/nginx-protocol-routing-smoke.mjs",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:26:24.751990+00:00",
+    "exit_code": 1,
+    "seconds": 0.109
+  },
+  "nginx-routing": {
+    "name": "nginx-routing",
+    "command": "IOT_TEST_NGINX=/usr/sbin/nginx node scripts/tests/nginx-protocol-routing-smoke.mjs",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:14:42.553542+00:00",
+    "exit_code": 1,
+    "seconds": 0.057
+  },
+  "protocol-modules": {
+    "name": "protocol-modules",
+    "command": "for module in protocol-packages/gb26875-dahua dev/*/; do echo MODULE=$module; (cd $module && GOMAXPROCS=2 go test -p 1 -count=1 -json ./...) || exit; done",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T07:31:15.794285+00:00",
+    "exit_code": 0,
+    "seconds": 11.543,
+    "leaf_tests": {
+      "pass": 46
+    },
+    "skipped_tests": []
+  },
+  "protocol-vet": {
+    "name": "protocol-vet",
+    "command": "for module in protocol-packages/gb26875-dahua dev/*/; do (cd $module && GOMAXPROCS=2 go vet -p 1 ./...) || exit; done",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T07:32:52.881303+00:00",
+    "exit_code": 0,
+    "seconds": 3.123
+  },
+  "python-script-tests": {
+    "name": "python-script-tests",
+    "command": "python3 scripts/tests/public-bundle-test.py && python3 scripts/tests/release-version-test.py",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T07:26:58.936548+00:00",
+    "exit_code": 0,
+    "seconds": 0.113
+  },
+  "redis-integration": {
+    "name": "redis-integration",
+    "command": "IOT_TEST_REDIS_ADDR=127.0.0.1:6379 GOMAXPROCS=4 go test -race -count=1 -json ./internal/adapters/redis ./internal/ratelimit",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:35:28.329580+00:00",
+    "exit_code": 0,
+    "seconds": 1.812,
+    "leaf_tests": {
+      "pass": 8
+    },
+    "skipped_tests": []
+  },
+  "redis-pull": {
+    "name": "redis-pull",
+    "command": "docker pull redis:7.4-alpine",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:30:48.692257+00:00",
+    "exit_code": 0,
+    "seconds": 233.027
+  },
+  "restart-persistence-verified": {
+    "name": "restart-persistence-verified",
+    "command": "node /opt/torchlink-audit/diagnostics/restart-check.mjs",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T13:04:34.395814+00:00",
+    "exit_code": 0,
+    "seconds": 0.277
+  },
+  "restart-persistence": {
+    "name": "restart-persistence",
+    "command": "node /opt/torchlink-audit/diagnostics/restart-check.mjs",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T13:03:51.879082+00:00",
+    "exit_code": 1,
+    "seconds": 0.035
+  },
+  "s3-integration": {
+    "name": "s3-integration",
+    "command": "set -a; source /opt/torchlink-audit/backup-ci.env; set +a; GOMAXPROCS=2 go test -count=1 -json ./internal/adapters/minio",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T12:56:56.420228+00:00",
+    "exit_code": 0,
+    "seconds": 0.613,
+    "leaf_tests": {
+      "pass": 1
+    },
+    "skipped_tests": []
+  },
+  "shell-bootstrap": {
+    "name": "shell-bootstrap",
+    "command": "bash scripts/tests/docker-bootstrap-smoke.sh",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T07:28:09.970449+00:00",
+    "exit_code": 0,
+    "seconds": 0.291
+  },
+  "shell-openeuler": {
+    "name": "shell-openeuler",
+    "command": "bash scripts/tests/openeuler-smoke.sh",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T07:28:10.278677+00:00",
+    "exit_code": 0,
+    "seconds": 0.11
+  },
+  "source-format": {
+    "name": "source-format",
+    "command": "test -z \"$(gofmt -l cmd internal deploy/toolaccounts)\"",
+    "cwd": "/opt/torchlink-audit/repo",
+    "started_at": "2026-12-06T07:32:52.022082+00:00",
+    "exit_code": 0,
+    "seconds": 0.768
+  }
+}
