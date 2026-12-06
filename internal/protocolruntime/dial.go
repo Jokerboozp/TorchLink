@@ -32,7 +32,9 @@ func (h *protocolListener) dial() {
 			h.lastError = ""
 			h.sessions[s.remote] = s
 			h.mu.Unlock()
-			go s.poll()
+			if len(h.snapshot().Queries) > 0 {
+				s.ensurePoll()
+			}
 			s.receiveTCP()
 			backoff = time.Second
 		} else {
@@ -51,48 +53,72 @@ func (h *protocolListener) dial() {
 	}
 }
 
+func (s *listenerSession) ensurePoll() {
+	if s.polling.CompareAndSwap(false, true) {
+		go s.poll()
+	}
+}
+
 func (s *listenerSession) poll() {
-	tick := time.NewTicker(200 * time.Millisecond)
-	defer tick.Stop()
+	defer s.polling.Store(false)
 	last := map[string]time.Time{}
+	timer := time.NewTimer(200 * time.Millisecond)
+	defer timer.Stop()
 	for {
 		select {
 		case <-s.done:
 			return
 		case <-s.host.ctx.Done():
 			return
-		case now := <-tick.C:
+		case now := <-timer.C:
 			p := s.host.snapshot()
+			if len(p.Queries) == 0 {
+				return
+			}
 			s.mu.Lock()
 			device := s.deviceID
 			s.mu.Unlock()
 			if device == "" && p.ConnectionMode == "dial" {
 				device = p.DeviceID
 			}
+			nextWait := 2 * time.Second
 			if device == "" {
-				continue
+				nextWait = 200 * time.Millisecond
+			} else {
+				for _, query := range p.Queries {
+					interval := time.Duration(max(1, query.IntervalSec)) * time.Second
+					elapsed := now.Sub(last[query.Type])
+					if elapsed < interval {
+						if rem := interval - elapsed; rem < nextWait {
+							nextWait = rem
+						}
+						continue
+					}
+					command := map[string]any{}
+					for k, v := range query.Params {
+						command[k] = v
+					}
+					command["type"] = query.Type
+					command["_scheduled"] = true
+					last[query.Type] = now
+					_, err := s.host.owner.Command(s.host.ctx, p.TenantID, p.ID, device, command)
+					if err != nil {
+						s.host.owner.warn("scheduled protocol query", err)
+					}
+					select {
+					case <-s.done:
+						return
+					default:
+					}
+					if interval < nextWait {
+						nextWait = interval
+					}
+				}
 			}
-			for _, query := range p.Queries {
-				if now.Sub(last[query.Type]) < time.Duration(query.IntervalSec)*time.Second {
-					continue
-				}
-				command := map[string]any{}
-				for k, v := range query.Params {
-					command[k] = v
-				}
-				command["type"] = query.Type
-				command["_scheduled"] = true
-				last[query.Type] = now
-				_, err := s.host.owner.Command(s.host.ctx, p.TenantID, p.ID, device, command)
-				if err != nil {
-					s.host.owner.warn("scheduled protocol query", err)
-				}
-				select {
-				case <-s.done:
-					return
-				default:
-				}
+			if nextWait < 200*time.Millisecond {
+				nextWait = 200 * time.Millisecond
 			}
+			timer.Reset(nextWait)
 		}
 	}
 }

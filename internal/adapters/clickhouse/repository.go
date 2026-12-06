@@ -33,6 +33,20 @@ type Repository struct {
 // Unwrap returns the repository whose non-telemetry data this decorator passes through.
 func (r *Repository) Unwrap() ports.Repository { return r.Repository }
 
+// Close flushes buffered ClickHouse batches, closes idle HTTP connections, and
+// closes the underlying durable repository.
+func (r *Repository) Close() error {
+	r.telemetryBatch.close()
+	r.rawBatch.close()
+	if r.http != nil {
+		r.http.CloseIdleConnections()
+	}
+	if r.Repository != nil {
+		return r.Repository.Close()
+	}
+	return nil
+}
+
 // Options select the storage topology. An empty Cluster keeps the single-node
 // MergeTree tables. With a cluster name, each shard stores replicated
 // *_local tables and the original table names become Distributed tables, so

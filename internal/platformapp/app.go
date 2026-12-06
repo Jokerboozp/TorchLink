@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -199,11 +200,14 @@ type app struct {
 	stopCapacity      func()
 	api               *httpapi.Server
 	protocolListeners *protocolruntime.Listeners
+	bgWg              sync.WaitGroup
 }
 
 // every runs fn on each tick until the process stops.
 func (a *app) every(interval time.Duration, fn func()) {
+	a.bgWg.Add(1)
 	go func() {
+		defer a.bgWg.Done()
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
@@ -303,7 +307,9 @@ func (a *app) openMessaging() {
 		// kafka_lag_observation_ok 0 rather than a stale value that would
 		// keep the lag alert quiet while the backlog grows.
 		a.every(15*time.Second, func() {
-			lags, err := a.lagBus.ConsumerLag(a.ctx)
+			sampleCtx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
+			lags, err := a.lagBus.ConsumerLag(sampleCtx)
+			cancel()
 			if err != nil {
 				log.Warn("sample consumer lag", "error", err)
 				a.registry.Set("kafka_lag", math.NaN())
@@ -446,12 +452,14 @@ func (a *app) watchBacklog() {
 		}
 	}
 	a.every(15*time.Second, func() {
-		parserLag, err := a.lagBus.GroupLag(a.ctx, model.GroupParser, model.TopicRaw)
+		sampleCtx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
+		defer cancel()
+		parserLag, err := a.lagBus.GroupLag(sampleCtx, model.GroupParser, model.TopicRaw)
 		if err != nil {
 			failed(err)
 			return
 		}
-		processorLag, err := a.lagBus.GroupLag(a.ctx, core.GroupProcessor, model.TopicDeviceBusiness)
+		processorLag, err := a.lagBus.GroupLag(sampleCtx, core.GroupProcessor, model.TopicDeviceBusiness)
 		if err != nil {
 			failed(err)
 			return
@@ -917,7 +925,7 @@ func (a *app) attachAlarmSnapshot(ctx context.Context, alarm model.Alarm, snap v
 // stops the process's components.
 func (a *app) serve() {
 	cfg, log := a.cfg, a.log
-	server := &http.Server{Addr: cfg.HTTPAddr, Handler: a.api.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 15 * time.Minute, IdleTimeout: 2 * time.Minute}
+	server := &http.Server{Addr: cfg.HTTPAddr, Handler: a.api.Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute}
 	go func() {
 		log.Info("iot platform started", "addr", cfg.HTTPAddr, "devMode", cfg.DevMode)
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -926,21 +934,39 @@ func (a *app) serve() {
 		}
 	}()
 	<-a.ctx.Done()
-	a.stopCapacity()
 	shutdown, stop := context.WithTimeout(context.Background(), 15*time.Second)
 	defer stop()
-	_ = server.Shutdown(shutdown)
-	_ = a.realtime.Close()
-	_ = a.bus.Close()
-	_ = a.repo.Close()
+	if err := server.Shutdown(shutdown); err != nil {
+		log.Warn("http server shutdown incomplete", "error", err)
+	}
+	a.stopCapacity()
+	bgDone := make(chan struct{})
+	go func() {
+		a.bgWg.Wait()
+		close(bgDone)
+	}()
+	select {
+	case <-bgDone:
+	case <-time.After(5 * time.Second):
+		log.Warn("background loops did not finish within shutdown grace window")
+	}
+	if err := a.realtime.Close(); err != nil {
+		log.Warn("close realtime publisher", "error", err)
+	}
+	if err := a.bus.Close(); err != nil {
+		log.Warn("close event bus", "error", err)
+	}
+	if err := a.repo.Close(); err != nil {
+		log.Warn("close repository", "error", err)
+	}
+	for _, closeFn := range a.closers {
+		closeFn()
+	}
 	log.Info("iot platform stopped")
 	if a.logPush != nil {
 		flushCtx, flushCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		a.logPush.Close(flushCtx)
 		flushCancel()
-	}
-	for _, closeFn := range a.closers {
-		closeFn()
 	}
 }
 func fatal(log *slog.Logger, msg string, err error) {

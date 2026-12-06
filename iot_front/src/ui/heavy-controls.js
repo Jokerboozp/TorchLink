@@ -4,6 +4,15 @@ import { NDatePicker, NTimePicker, NUpload, NUploadDragger } from 'naive-ui'
 // 日期、时间与上传控件依赖较大（日期库、上传队列），单独成块，首次显示时再加载；
 // composite-controls.js 以同名异步组件导出，页面用法不变。
 
+export const UiDatePicker = defineComponent({
+  /* 通用日期选择透传，复用 heavy-controls 块避免排班组件单独引入整份 NDatePicker。 */
+  name: 'UiDatePicker',
+  inheritAttrs: false,
+  setup(_, { attrs, slots }) {
+    return () => h(NDatePicker, attrs, slots)
+  }
+})
+
 export const UiTimePicker = defineComponent({
   /* 静默时段继续使用 HH:mm 字符串。 */
   name: 'UiTimePicker',

@@ -72,7 +72,7 @@ func (r *Listeners) DroppedFrames() int64 { return r.dropped.Load() }
 const admissionTTL = 2 * time.Second
 
 type admissionCache struct {
-	mu       sync.Mutex
+	mu       sync.RWMutex
 	profiles map[string]cachedAdmission
 	products map[string]cachedAdmission
 }
@@ -84,8 +84,8 @@ type cachedAdmission struct {
 }
 
 func (c *admissionCache) get(entries map[string]cachedAdmission, key string) (cachedAdmission, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	v, found := entries[key]
 	return v, found && time.Since(v.at) < admissionTTL
 }
@@ -142,7 +142,7 @@ type protocolListener struct {
 	ctx            context.Context
 	cancel         context.CancelFunc
 	mu             sync.Mutex
-	profile        model.DeviceAccessProfile
+	profile        atomic.Pointer[model.DeviceAccessProfile]
 	tcp            net.Listener
 	udp            net.PacketConn
 	sessions       map[string]*listenerSession
@@ -159,6 +159,7 @@ type listenerSession struct {
 	packets      chan []byte
 	done         chan struct{}
 	once         sync.Once
+	polling      atomic.Bool
 	mu           sync.Mutex
 	closed       bool
 	deviceID     string
@@ -260,14 +261,13 @@ func (r *Listeners) reconcile(ctx context.Context) {
 		key := listenerKey(p.TenantID, p.ID)
 		wanted[key] = true
 		if current := r.hosts[key]; current != nil {
-			current.mu.Lock()
-			old := current.profile
+			old := current.snapshot()
 			unchanged := current.ctx.Err() == nil && old.ConnectionMode == p.ConnectionMode && old.Host == p.Host && old.Port == p.Port && old.Network == p.Network && old.ProductID == p.ProductID && old.DeviceID == p.DeviceID
 			if unchanged {
-				current.profile = p
-			}
-			current.mu.Unlock()
-			if unchanged {
+				current.setProfile(p)
+				if len(p.Queries) > 0 {
+					current.startPolling()
+				}
 				continue
 			}
 			current.stop()
@@ -283,7 +283,8 @@ func (r *Listeners) reconcile(ctx context.Context) {
 			continue
 		}
 		hostCtx, cancel := context.WithCancel(executionCtx)
-		h := &protocolListener{owner: r, ctx: hostCtx, cancel: cancel, profile: p, sessions: make(map[string]*listenerSession), identified: make(map[string]*listenerSession)}
+		h := &protocolListener{owner: r, ctx: hostCtx, cancel: cancel, sessions: make(map[string]*listenerSession), identified: make(map[string]*listenerSession)}
+		h.setProfile(p)
 		address := net.JoinHostPort(p.Host, strconv.Itoa(p.Port))
 		if p.ConnectionMode == "dial" {
 			err = nil
@@ -358,10 +359,30 @@ func (r *Listeners) release(ctx context.Context, p model.DeviceAccessProfile) (m
 	return release, nil
 }
 
+func (h *protocolListener) setProfile(p model.DeviceAccessProfile) {
+	copyProfile := p
+	h.profile.Store(&copyProfile)
+}
+
 func (h *protocolListener) snapshot() model.DeviceAccessProfile {
+	if p := h.profile.Load(); p != nil {
+		return *p
+	}
+	return model.DeviceAccessProfile{}
+}
+
+func (h *protocolListener) startPolling() {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.profile
+	sessions := make([]*listenerSession, 0, len(h.sessions))
+	for _, s := range h.sessions {
+		if s.conn != nil {
+			sessions = append(sessions, s)
+		}
+	}
+	h.mu.Unlock()
+	for _, s := range sessions {
+		s.ensurePoll()
+	}
 }
 
 func (h *protocolListener) stop() {
@@ -404,7 +425,7 @@ func (h *protocolListener) accept() {
 		}
 		if len(h.sessions) >= h.owner.sessionLimit() {
 			h.mu.Unlock()
-			h.owner.refuse(h.profile, conn.RemoteAddr().String())
+			h.owner.refuse(h.snapshot(), conn.RemoteAddr().String())
 			_ = conn.Close()
 			continue
 		}
@@ -412,7 +433,9 @@ func (h *protocolListener) accept() {
 		h.sessions[s.remote] = s
 		h.mu.Unlock()
 		go s.receiveTCP()
-		go s.poll()
+		if len(h.snapshot().Queries) > 0 {
+			s.ensurePoll()
+		}
 	}
 }
 
@@ -474,7 +497,7 @@ func (s *listenerSession) receiveTCP() {
 					// backpressure would turn into a reconnect storm.
 					s.host.owner.dropped.Add(1)
 					s.host.owner.warn("protocol TCP frame dropped, device will retransmit", frameErr)
-					buffer = buffer[consumed:]
+					buffer = consumeFrameBuffer(buffer, consumed)
 					continue
 				}
 				if frameErr != nil {
@@ -487,7 +510,7 @@ func (s *listenerSession) receiveTCP() {
 				if needMore {
 					break
 				}
-				buffer = buffer[consumed:]
+				buffer = consumeFrameBuffer(buffer, consumed)
 			}
 		}
 		if err != nil {
@@ -496,8 +519,21 @@ func (s *listenerSession) receiveTCP() {
 	}
 }
 
+func consumeFrameBuffer(buf []byte, consumed int) []byte {
+	if consumed <= 0 {
+		return buf
+	}
+	if consumed >= len(buf) {
+		return buf[:0]
+	}
+	n := copy(buf, buf[consumed:])
+	return buf[:n]
+}
+
 func (h *protocolListener) receiveUDP() {
 	buffer := make([]byte, 65536)
+	lastExpire := time.Now()
+	const udpExpireInterval = 5 * time.Second
 	for {
 		_ = h.udp.SetReadDeadline(time.Now().Add(time.Second))
 		n, addr, err := h.udp.ReadFrom(buffer)
@@ -509,7 +545,10 @@ func (h *protocolListener) receiveUDP() {
 				h.owner.warn("receive protocol datagram", err)
 				return
 			}
-			h.expireUDP()
+			if time.Since(lastExpire) >= udpExpireInterval {
+				h.expireUDP()
+				lastExpire = time.Now()
+			}
 			continue
 		}
 		if n == 0 {
@@ -528,7 +567,7 @@ func (h *protocolListener) receiveUDP() {
 		}
 		h.mu.Unlock()
 		if full {
-			h.owner.refuse(h.profile, addr.String())
+			h.owner.refuse(h.snapshot(), addr.String())
 		}
 		if s != nil {
 			select {
@@ -536,7 +575,10 @@ func (h *protocolListener) receiveUDP() {
 			default:
 			}
 		}
-		h.expireUDP()
+		if time.Since(lastExpire) >= udpExpireInterval {
+			h.expireUDP()
+			lastExpire = time.Now()
+		}
 	}
 }
 

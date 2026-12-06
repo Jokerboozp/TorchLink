@@ -62,8 +62,10 @@ function preamble(source) {
 // Execute the component's real setup code with each test's own I/O and lifecycle
 // doubles. Vue reactivity is supplied by the caller; no copy of business logic.
 export function setupScript(url) {
-  const source = readFileSync(url, 'utf8').match(/<script setup>([\s\S]*?)<\/script>/)?.[1]
-  if (source === undefined) throw new Error(`Missing <script setup>: ${url}`)
-  const code = source.replace(/^import\s[^'"]*['"][^'"]+['"];?$/gm, '')
+  const match = readFileSync(url, 'utf8').match(/<script\s+setup(?:\s+lang=["'](ts)["'])?\s*>([\s\S]*?)<\/script>/)
+  if (!match) throw new Error(`Missing <script setup>: ${url}`)
+  const isTS = match[1] === 'ts'
+  const raw = isTS ? stripTypeScriptTypes(match[2]) : match[2]
+  const code = raw.replace(/^import\s+[\s\S]*?from\s+['"][^'"]+['"];?$/gm, '').replace(/^import\s+['"][^'"]+['"];?$/gm, '')
   return preamble(code) + code
 }

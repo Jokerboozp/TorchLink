@@ -5,6 +5,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"iot-platform/internal/model"
 )
 
@@ -15,8 +17,9 @@ const ruleCacheTTL = 2 * time.Second
 // ruleCache keeps each tenant's rule list briefly so standard messages do not
 // read every rule from the database one message at a time.
 type ruleCache struct {
-	mu      sync.Mutex
+	mu      sync.RWMutex
 	entries map[string]ruleCacheEntry
+	group   singleflight.Group
 }
 
 type ruleCacheEntry struct {
@@ -27,23 +30,29 @@ type ruleCacheEntry struct {
 // tenantRules returns the tenant's rules. The returned slice is shared and
 // must be treated as read-only.
 func (e *Engine) tenantRules(ctx context.Context, tenantID string) ([]model.AlarmRule, error) {
-	e.rules.mu.Lock()
+	e.rules.mu.RLock()
 	entry, ok := e.rules.entries[tenantID]
-	e.rules.mu.Unlock()
+	e.rules.mu.RUnlock()
 	if ok && time.Since(entry.loadedAt) < ruleCacheTTL {
 		return entry.rules, nil
 	}
-	rules, err := e.Repo.ListRules(ctx, tenantID)
+	v, err, _ := e.rules.group.Do(tenantID, func() (any, error) {
+		rules, err := e.Repo.ListRules(ctx, tenantID)
+		if err != nil {
+			return nil, err
+		}
+		e.rules.mu.Lock()
+		if e.rules.entries == nil {
+			e.rules.entries = map[string]ruleCacheEntry{}
+		}
+		e.rules.entries[tenantID] = ruleCacheEntry{rules: rules, loadedAt: time.Now()}
+		e.rules.mu.Unlock()
+		return rules, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	e.rules.mu.Lock()
-	if e.rules.entries == nil {
-		e.rules.entries = map[string]ruleCacheEntry{}
-	}
-	e.rules.entries[tenantID] = ruleCacheEntry{rules: rules, loadedAt: time.Now()}
-	e.rules.mu.Unlock()
-	return rules, nil
+	return v.([]model.AlarmRule), nil
 }
 
 // RulesChanged must be called after a tenant's rules are saved, enabled,

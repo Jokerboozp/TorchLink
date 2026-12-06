@@ -355,6 +355,7 @@ export const UiConfigProvider = defineComponent({
 
 // 日期、时间与上传控件按需加载（见 heavy-controls.js）。
 const heavy = name => defineAsyncComponent(() => import('./heavy-controls.js').then(module => module[name]))
+export const UiDatePicker = heavy('UiDatePicker')
 export const UiTimePicker = heavy('UiTimePicker')
 export const UiDateRange = heavy('UiDateRange')
 export const UiDateTime = heavy('UiDateTime')

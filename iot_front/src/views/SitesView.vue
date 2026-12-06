@@ -248,22 +248,36 @@ function placeByKey(event) {
     placing.value = null
   }
 }
+let stopDragListeners = null
 function startDrag(event, point) {
   if (!can('PUT /api/v1/sites/points/:id') || !planBox.value) return
   event.preventDefault()
+  stopDragListeners?.()
   Object.assign(dragging, { id: point.id, x: point.x, y: point.y })
-  const move = e => Object.assign(dragging, pointFraction(e, planBox.value.getBoundingClientRect()))
-  const up = () => {
+  const move = e => {
+    if (!planBox.value) return
+    Object.assign(dragging, pointFraction(e, planBox.value.getBoundingClientRect()))
+  }
+  const cleanup = () => {
     window.removeEventListener('pointermove', move)
     window.removeEventListener('pointerup', up)
+    if (stopDragListeners === cleanup) stopDragListeners = null
+  }
+  const up = () => {
+    cleanup()
     const moved = Math.abs(dragging.x - point.x) > 0.002 || Math.abs(dragging.y - point.y) > 0.002
     const { x, y } = dragging
     dragging.id = ''
     if (moved) void savePosition(point, x, y)
   }
+  stopDragListeners = cleanup
   window.addEventListener('pointermove', move)
   window.addEventListener('pointerup', up)
 }
+onBeforeUnmount(() => {
+  stopDragListeners?.()
+  dragging.id = ''
+})
 const markerStyle = point => {
   const x = dragging.id === point.id ? dragging.x : point.x,
     y = dragging.id === point.id ? dragging.y : point.y

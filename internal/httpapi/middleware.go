@@ -150,6 +150,7 @@ func (s *Server) security() routerHandler {
 		c.Header("X-Content-Type-Options", "nosniff")
 		c.Header("X-Frame-Options", "DENY")
 		c.Header("Referrer-Policy", "no-referrer")
+		c.Header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		c.Header("Content-Security-Policy", "default-src 'self'; connect-src 'self' ws: wss:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:")
 		c.Next()
 	}
@@ -163,13 +164,13 @@ func (s *Server) cors() routerHandler {
 	return func(c *routerContext) {
 		origin := strings.TrimRight(c.GetHeader("Origin"), "/")
 		if origin != "" {
+			c.Header("Vary", "Origin")
 			if _, allowed := allowedOrigins[origin]; allowed {
 				c.Header("Access-Control-Allow-Origin", origin)
 				c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 				c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Device-Key, X-Device-Secret, X-Video-Platform-ID, X-Timestamp, X-Signature, X-Request-ID")
 				c.Header("Access-Control-Expose-Headers", "X-Request-ID")
 				c.Header("Access-Control-Max-Age", "600")
-				c.Header("Vary", "Origin")
 			} else if c.Request.Method == http.MethodOptions {
 				ginProblem(c, http.StatusForbidden, "origin is not allowed")
 				c.Abort()

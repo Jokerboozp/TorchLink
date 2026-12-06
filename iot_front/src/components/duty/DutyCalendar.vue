@@ -1,7 +1,6 @@
 <script setup>
 // 排班日历：按月或按周展示已加载的排班；数据由页面按日期范围分批读取后传入。
 import { computed } from 'vue'
-import { NDatePicker } from 'naive-ui'
 import { ChevronLeft, ChevronRight, Plus } from '@lucide/vue'
 import { assignmentsForDay, calendarDays, dateLabel, toDateInput } from '../../fireSafety'
 import StatusDot from '../layout/StatusDot.vue'
@@ -45,7 +44,7 @@ const timeLabel = value => new Date(value).toLocaleTimeString('zh-CN', { hour12:
         <ui-button size="small" aria-label="下一周期" @click="emit('move', 1)"><ChevronRight /></ui-button>
       </div>
       <div class="duty-calendar__controls">
-        <NDatePicker
+        <ui-date-picker
           v-model:formatted-value="anchor"
           size="small"
           type="date"
@@ -53,7 +52,8 @@ const timeLabel = value => new Date(value).toLocaleTimeString('zh-CN', { hour12:
           format="yyyy-MM-dd"
           :clearable="false"
           @update:formatted-value="emit('change')"
-        /><ui-button size="small" @click="emit('today')">今天</ui-button
+        ></ui-date-picker
+        ><ui-button size="small" @click="emit('today')">今天</ui-button
         ><ui-radio-group v-model="mode" size="small" @change="emit('change')"
           ><ui-radio-button value="month">月</ui-radio-button><ui-radio-button value="week">周</ui-radio-button></ui-radio-group
         >

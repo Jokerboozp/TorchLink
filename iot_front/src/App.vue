@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterView } from 'vue-router'
 import {
   Bell,
@@ -17,9 +17,9 @@ import {
   X
 } from '@lucide/vue'
 import { UiMessage } from './ui/feedback.js'
-import GlobalAlertPopup from './components/GlobalAlertPopup.vue'
-import LivePlayerDialog from './components/LivePlayerDialog.vue'
-import PasswordChangeDialog from './components/PasswordChangeDialog.vue'
+const GlobalAlertPopup = defineAsyncComponent(() => import('./components/GlobalAlertPopup.vue'))
+const LivePlayerDialog = defineAsyncComponent(() => import('./components/LivePlayerDialog.vue'))
+const PasswordChangeDialog = defineAsyncComponent(() => import('./components/PasswordChangeDialog.vue'))
 import { liveUsable, loadLiveStatus, resetLiveState } from './liveVideo'
 import { resetAIConversation } from './aiConversation'
 import { clearAIHistory } from './aiHistory'
@@ -39,8 +39,13 @@ import { useMediaQuery } from './composables/useMediaQuery'
 const sessionStore = useSessionStore()
 const { authenticated, identity, platformVersion } = storeToRefs(sessionStore)
 // 退出登录时由会话仓库统一清理：直播状态缓存与后台运行的智能助手对话。
-onSessionReset(resetLiveState)
-onSessionReset(resetAIConversation)
+const unbindLiveReset = onSessionReset(resetLiveState)
+const unbindAIReset = onSessionReset(resetAIConversation)
+onBeforeUnmount(() => {
+  unbindLiveReset?.()
+  unbindAIReset?.()
+  cancelRestoreScroll?.()
+})
 const active = ref('dashboard')
 const readStoredCollapse = () => {
   try {
@@ -193,31 +198,40 @@ const historyPosition = () => window.history.state?.position
 router.options.history.listen((to, from, info) => {
   historyNavigation = info.type === 'pop'
 })
+let cancelRestoreScroll = null
 function restoreScroll(top) {
+  cancelRestoreScroll?.()
   // 重新挂载的页面加载数据时内容高度会变化：每 50 毫秒重新定位，位置连续保持 3 次即停止，最多 2 秒；
   // 用户在此期间自己滚动或按键则不再干预。
   let tries = 0,
     steady = 0,
-    interrupted = false
-  const stop = () => {
-    interrupted = true
-  }
+    interrupted = false,
+    timerId = null
   const area = contentArea.value
-  area?.addEventListener('wheel', stop, { once: true, passive: true })
-  area?.addEventListener('touchstart', stop, { once: true, passive: true })
-  window.addEventListener('keydown', stop, { once: true })
+  const cleanup = () => {
+    interrupted = true
+    if (timerId !== null) {
+      clearTimeout(timerId)
+      timerId = null
+    }
+    area?.removeEventListener('wheel', cleanup)
+    area?.removeEventListener('touchstart', cleanup)
+    window.removeEventListener('keydown', cleanup)
+    if (cancelRestoreScroll === cleanup) cancelRestoreScroll = null
+  }
+  cancelRestoreScroll = cleanup
+  area?.addEventListener('wheel', cleanup, { once: true, passive: true })
+  area?.addEventListener('touchstart', cleanup, { once: true, passive: true })
+  window.addEventListener('keydown', cleanup, { once: true })
   const attempt = () => {
+    timerId = null
     if (interrupted || !contentArea.value) return
     contentArea.value.scrollTo({ top })
     steady = Math.abs(contentArea.value.scrollTop - top) <= 1 ? steady + 1 : 0
-    if (steady < 3 && ++tries < 40) setTimeout(attempt, 50)
-    else {
-      area?.removeEventListener('wheel', stop)
-      area?.removeEventListener('touchstart', stop)
-      window.removeEventListener('keydown', stop)
-    }
+    if (steady < 3 && ++tries < 40) timerId = setTimeout(attempt, 50)
+    else cleanup()
   }
-  setTimeout(attempt)
+  timerId = setTimeout(attempt)
 }
 // 滚动时记下当前历史记录的位置；popstate 触发时历史记录已切换，不能再在导航时读取旧位置。
 function rememberScroll() {
@@ -248,13 +262,15 @@ router.afterEach((to, from, failure) => {
     return
   }
   sessionStorage.removeItem(NAVIGATION_KEY)
+  const samePageWithoutDetail = active.value === page && !detail && !historyNavigation
   active.value = page
-  pageKey.value++
+  if (!samePageWithoutDetail) pageKey.value++
   if (detail) sessionStorage.setItem(NAVIGATION_KEY, JSON.stringify(detail))
+  cancelRestoreScroll?.()
   const saved = historyNavigation ? scrollPositions.get(historyPosition()) : undefined
   historyNavigation = false
   if (saved) restoreScroll(saved)
-  else contentArea.value?.scrollTo({ top: 0 })
+  else if (!samePageWithoutDetail) contentArea.value?.scrollTo({ top: 0 })
 })
 
 // 管理员设置或重置密码后，首次登录只拿到改密凭据，修改成功后才建立会话。

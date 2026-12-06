@@ -28,6 +28,7 @@ type Engine struct {
 	stateLocks    [64]sync.Mutex
 	rules         ruleCache
 	protocols     protocolCache
+	durationClean durationCleanCache
 	ingestLocks   [256]sync.Mutex
 	outboxMu      sync.Mutex
 	outboxWake    chan struct{}
@@ -356,7 +357,7 @@ func (e *Engine) handleRaw(ctx context.Context, b []byte) error {
 		return fmt.Errorf("load product %s: %w", raw.ProductID, productErr)
 	}
 	if msg == nil && err == nil && productErr == nil && product.ProtocolPackageID != "" {
-		pkg, pkgErr := e.Repo.GetProtocolPackage(ctx, raw.TenantID, product.ProtocolPackageID)
+		pkg, pkgErr := e.cachedProtocolPackage(ctx, raw.TenantID, product.ProtocolPackageID)
 		if pkgErr != nil && !errors.Is(pkgErr, model.ErrNotFound) {
 			return fmt.Errorf("load protocol package %s: %w", product.ProtocolPackageID, pkgErr)
 		}
@@ -499,6 +500,8 @@ func (e *Engine) handleStandard(ctx context.Context, b []byte) error {
 		return err
 	}
 	ruleAlarmHandled := false
+	checkedOpenAlarm := false
+	hasOpenAlarm := false
 	externalAlarmIDs := []string{}
 	for _, rule := range rules {
 		// Rules of other products can neither raise nor recover this device's
@@ -520,14 +523,24 @@ func (e *Engine) handleStandard(ctx context.Context, b []byte) error {
 			if alarm, _, err := e.raiseRuleAlarm(ctx, rule, msg); err != nil {
 				return err
 			} else {
+				checkedOpenAlarm = true
+				hasOpenAlarm = true
 				externalAlarmIDs = append(externalAlarmIDs, alarm.ID)
 			}
 		} else if MatchConditions(rule.Recovery, msg) {
 			if err := e.clearDuration(ctx, rule, msg); err != nil {
 				return err
 			}
-			if err := e.recoverRuleAlarm(ctx, rule, msg); err != nil {
-				return err
+			if !checkedOpenAlarm {
+				if open, openErr := e.Repo.HasOpenAlarm(ctx, msg.TenantID, msg.DeviceID); openErr == nil {
+					checkedOpenAlarm = true
+					hasOpenAlarm = open
+				}
+			}
+			if !checkedOpenAlarm || hasOpenAlarm {
+				if err := e.recoverRuleAlarm(ctx, rule, msg); err != nil {
+					return err
+				}
 			}
 		} else {
 			if err := e.clearDuration(ctx, rule, msg); err != nil {

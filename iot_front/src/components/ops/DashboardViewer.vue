@@ -1,5 +1,6 @@
 <script setup>
 import { useMediaQuery } from '../../composables/useMediaQuery'
+import { usePanelQueryQueue } from '../../composables/usePanelQueryQueue'
 // 仪表盘查看与编辑：变量、统一时间范围与刷新、按 24 列网格布局的原生面板。
 // 未修改时面板数据按已保存的仪表盘在服务端执行；编辑中的改动通过预览接口执行。
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
@@ -173,74 +174,36 @@ function interpolate(text) {
 }
 
 // 面板数据：同一面板只保留最新请求，整体并发不超过 MAX_PARALLEL。
-const panelState = reactive({})
-const controllers = new Map()
-let queue = []
-let active = 0
 function visiblePanels() {
   return layout.value
     .flatMap(section => (section.row?.collapsed ? [] : section.panels))
     .filter(p => !['row', 'text'].includes(p.type) && supportByPanel.value[p.id]?.status !== 'unsupported')
 }
-function loadPanels() {
-  queue = []
-  for (const controller of controllers.values()) controller.abort()
-  controllers.clear()
-  active = 0
-  for (const panel of visiblePanels()) {
-    panelState[panel.id] = { ...(panelState[panel.id] || {}), loading: true, error: '' }
-    queue.push(panel)
+const { panelState, loadPanels, cancelAll, clearState } = usePanelQueryQueue({
+  maxParallel: MAX_PARALLEL,
+  getPanels: visiblePanels,
+  formatError: opsErrorText,
+  async fetchPanelData(panel, signal) {
+    const { from, to } = resolveRange(range.value)
+    const maxDataPoints = Math.max(100, Math.min(1500, Math.round(((panel.gridPos?.w || 12) / 24) * (window.innerWidth || 1200))))
+    const data = usePreview.value
+      ? await (() => {
+          if (!canPreview.value) throw new Error('当前账户没有预览权限，保存后可查看面板数据')
+          return opsSend(
+            'POST',
+            '/api/v1/ops/dashboards/preview',
+            { dashboard: working.value, panel, from, to, vars: varsParam(), maxDataPoints },
+            signal
+          )
+        })()
+      : await opsGet(
+          `/api/v1/ops/dashboards/${encodeURIComponent(view.value.dashboard.uid)}/panels/${panel.id}/data`,
+          { from, to, vars: varsParam(), maxDataPoints },
+          signal
+        )
+    return { ...data, timeRange: { from, to } }
   }
-  pump()
-}
-function pump() {
-  while (active < MAX_PARALLEL && queue.length) {
-    const panel = queue.shift()
-    active++
-    fetchPanel(panel).finally(() => {
-      active = Math.max(0, active - 1)
-      pump()
-    })
-  }
-}
-async function fetchPanel(panel) {
-  const controller = new AbortController()
-  controllers.get(panel.id)?.abort()
-  controllers.set(panel.id, controller)
-  const { from, to } = resolveRange(range.value)
-  const maxDataPoints = Math.max(100, Math.min(1500, Math.round(((panel.gridPos?.w || 12) / 24) * (window.innerWidth || 1200))))
-  try {
-    let data
-    if (usePreview.value) {
-      if (!canPreview.value) throw new Error('当前账户没有预览权限，保存后可查看面板数据')
-      data = await opsSend(
-        'POST',
-        '/api/v1/ops/dashboards/preview',
-        { dashboard: working.value, panel, from, to, vars: varsParam(), maxDataPoints },
-        controller.signal
-      )
-    } else {
-      data = await opsGet(
-        `/api/v1/ops/dashboards/${encodeURIComponent(view.value.dashboard.uid)}/panels/${panel.id}/data`,
-        { from, to, vars: varsParam(), maxDataPoints },
-        controller.signal
-      )
-    }
-    if (controllers.get(panel.id) !== controller) return
-    panelState[panel.id] = { data: { ...data, timeRange: { from, to } }, loading: false, error: '' }
-  } catch (e) {
-    if (controllers.get(panel.id) !== controller || isAbort(e)) return
-    panelState[panel.id] = { data: null, loading: false, error: opsErrorText(e) }
-  } finally {
-    if (controllers.get(panel.id) === controller) controllers.delete(panel.id)
-  }
-}
-function cancelAll() {
-  queue = []
-  for (const c of controllers.values()) c.abort()
-  controllers.clear()
-  active = 0
-}
+})
 
 // 加载
 async function load() {
@@ -265,7 +228,7 @@ async function load() {
     dirty.value = false
     editing.value = !props.uid
     for (const key of Object.keys(varValues)) delete varValues[key]
-    for (const key of Object.keys(panelState)) delete panelState[key]
+    clearState()
     await loadVariables()
     loadPanels()
   } catch (e) {

@@ -1,7 +1,6 @@
 <script setup>
 // 批量排班：一次生成日期区间内的排班，服务端整体校验冲突，有冲突则不保存任何一条。
 import { computed, reactive, ref, watch } from 'vue'
-import { NDatePicker } from 'naive-ui'
 import { api, notifyError } from '../../api'
 import { can } from '../../permissions'
 import { UiMessage } from '../../ui/feedback.js'
@@ -93,10 +92,15 @@ async function close() {
               :label="`${row.name} · ${row.startTime}—${row.endTime}`" /></ui-select
         ></ui-form-item>
         <ui-form-item label="开始日期" required
-          ><NDatePicker v-model:formatted-value="batch.from" type="date" value-format="yyyy-MM-dd" format="yyyy-MM-dd" :clearable="false"
+          ><ui-date-picker
+            v-model:formatted-value="batch.from"
+            type="date"
+            value-format="yyyy-MM-dd"
+            format="yyyy-MM-dd"
+            :clearable="false"
         /></ui-form-item>
         <ui-form-item label="结束日期" required
-          ><NDatePicker v-model:formatted-value="batch.to" type="date" value-format="yyyy-MM-dd" format="yyyy-MM-dd" :clearable="false"
+          ><ui-date-picker v-model:formatted-value="batch.to" type="date" value-format="yyyy-MM-dd" format="yyyy-MM-dd" :clearable="false"
         /></ui-form-item>
       </div>
       <section class="duty-editor-section">

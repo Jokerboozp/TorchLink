@@ -22,6 +22,7 @@ const (
 
 type insertBatcher struct {
 	mu       sync.Mutex
+	wg       sync.WaitGroup
 	insert   func(context.Context, []byte) error
 	rows     [][]byte
 	waiters  []chan error
@@ -69,8 +70,12 @@ func (b *insertBatcher) add(ctx context.Context, row []byte) error {
 	b.size += len(row)
 	if len(b.rows) >= batchMaxRows || b.size >= batchMaxBytes {
 		rows, waiters := b.takeLocked()
+		b.wg.Add(1)
 		b.mu.Unlock()
-		go b.flush(rows, waiters)
+		go func() {
+			defer b.wg.Done()
+			b.flush(rows, waiters)
+		}()
 	} else {
 		if b.timer == nil {
 			b.timer = time.AfterFunc(batchDelay, b.flushPending)
@@ -100,8 +105,23 @@ func (b *insertBatcher) takeLocked() ([][]byte, []chan error) {
 func (b *insertBatcher) flushPending() {
 	b.mu.Lock()
 	rows, waiters := b.takeLocked()
+	if len(rows) == 0 {
+		b.mu.Unlock()
+		return
+	}
+	b.wg.Add(1)
 	b.mu.Unlock()
+	defer b.wg.Done()
 	b.flush(rows, waiters)
+}
+
+// close flushes any buffered rows and waits for in-flight batches to finish.
+func (b *insertBatcher) close() {
+	if b == nil {
+		return
+	}
+	b.flushPending()
+	b.wg.Wait()
 }
 
 func (b *insertBatcher) flush(rows [][]byte, waiters []chan error) {

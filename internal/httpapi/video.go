@@ -306,8 +306,14 @@ func (s *Server) videoWHEP(w http.ResponseWriter, r *http.Request) {
 	if v == nil {
 		return
 	}
-	offer, err := io.ReadAll(io.LimitReader(r.Body, 64<<10+1))
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	offer, err := io.ReadAll(r.Body)
 	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			problem(w, http.StatusRequestEntityTooLarge, "SDP 内容过大")
+			return
+		}
 		problem(w, http.StatusBadRequest, "读取 SDP 失败")
 		return
 	}

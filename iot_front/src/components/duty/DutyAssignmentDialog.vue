@@ -1,7 +1,6 @@
 <script setup>
 // 排班新增与详情：选择消防站、值班人员与班次时段；保存后由页面刷新日历与列表。
 import { computed, reactive, ref, watch } from 'vue'
-import { NDatePicker } from 'naive-ui'
 import { api, notifyError } from '../../api'
 import { can } from '../../permissions'
 import { UiMessage } from '../../ui/feedback.js'
@@ -136,7 +135,7 @@ async function close() {
         <p>选择日期与模板带入建议时间，可调整实际起止时间。</p>
         <div class="duty-form-grid">
           <ui-form-item label="值班日期"
-            ><NDatePicker
+            ><ui-date-picker
               v-model:formatted-value="assignmentDate"
               type="date"
               value-format="yyyy-MM-dd"

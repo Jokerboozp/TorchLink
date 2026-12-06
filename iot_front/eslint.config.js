@@ -20,7 +20,14 @@ export default [
   },
   // TypeScript sources; .vue files keep vue-eslint-parser and parse <script lang="ts"> with the TS parser.
   ...tseslint.configs.recommended.map(config => ({ ...config, files: ['**/*.ts'] })),
-  { files: ['**/*.vue'], languageOptions: { parserOptions: { parser: tseslint.parser } } },
+  {
+    files: ['**/*.vue'],
+    languageOptions: { parserOptions: { parser: tseslint.parser } },
+    plugins: { '@typescript-eslint': tseslint.plugin },
+    rules: {
+      '@typescript-eslint/no-unused-vars': ['error', { args: 'none', caughtErrors: 'none', ignoreRestSiblings: true }]
+    }
+  },
   {
     files: ['**/*.ts'],
     rules: {

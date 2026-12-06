@@ -92,6 +92,7 @@ func (s *Server) aiChatStream(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, errors.New("response writer does not support streaming"), "streaming is not supported")
 		return
 	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache, no-transform")
 	w.Header().Set("Connection", "keep-alive")

@@ -578,5 +578,9 @@ func duration(name string, fallback time.Duration) time.Duration {
 		}
 		return fallback
 	}
+	if v <= 0 {
+		invalidValue(name, raw, "must be a positive duration such as 90s or 5m")
+		return fallback
+	}
 	return v
 }

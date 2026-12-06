@@ -163,6 +163,7 @@ func (s *Server) opsLogTail(w http.ResponseWriter, r *http.Request) {
 	if ns, err := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64); err == nil && ns > 0 {
 		since = time.Unix(0, ns)
 	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
