@@ -530,3 +530,32 @@ func TestAcknowledgedRuleAlarmRecoversAndReleasesDevice(t *testing.T) {
 		t.Fatalf("device stayed in ALARM after its only alarm recovered: %#v err=%v", state, err)
 	}
 }
+
+func TestDurationRuleResetsAcrossReplicas(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	rule := model.AlarmRule{ID: "duration", TenantID: "tenant-a", ProductID: "sensor", Name: "持续高温", AlarmType: "HIGH_TEMPERATURE", Level: "HIGH", Enabled: true, DurationSeconds: 10, Conditions: []model.RuleCondition{{Field: "temperature", Operator: ">", Value: 80}}}
+	if err := repo.SaveRule(ctx, rule); err != nil {
+		t.Fatal(err)
+	}
+	clock := &ruleTestClock{now: time.Unix(1000, 0)}
+	a, b := newRuleTestEngine(t, repo, clock), newRuleTestEngine(t, repo, clock)
+	send := func(e *Engine, id string, seconds int64, temperature int) {
+		clock.now = time.Unix(1000+seconds, 0)
+		data, _ := json.Marshal(model.StandardMessage{MessageID: id, RawMessageID: "raw-" + id, TenantID: "tenant-a", ProductID: "sensor", DeviceID: "device-a", MessageType: model.PropertyReport, Timestamp: clock.now.UnixMilli(), Properties: map[string]any{"temperature": temperature}})
+		if err := e.handleStandard(ctx, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(a, "normal-a", 0, 20)
+	send(b, "hot-b", 1, 90)
+	send(a, "normal-a-again", 5, 20)
+	send(b, "hot-b-again", 12, 90)
+	alarms, err := repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "tenant-a", DeviceID: "device-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alarms) > 0 {
+		t.Fatalf("false alarm: normal report at t=5 must reset duration; new high report at t=12 raised %d alarm(s)", len(alarms))
+	}
+}

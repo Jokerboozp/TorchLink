@@ -44,6 +44,7 @@ func (s *Server) aiAnalysis(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) aiChat(w http.ResponseWriter, r *http.Request) {
+	extendWriteDeadline(w, r, max(s.engine.ChatRunTimeout, 90*time.Second))
 	var in struct {
 		Question       string `json:"question"`
 		Workflow       string `json:"workflow,omitempty"`
@@ -270,6 +271,7 @@ func allowedWorkflowEvent(eventType string) bool {
 }
 
 func (s *Server) aiRuleDraft(w http.ResponseWriter, r *http.Request) {
+	extendWriteDeadline(w, r, s.ai.BusinessRunBudget()+30*time.Second)
 	var in struct {
 		Text string `json:"text"`
 	}
@@ -317,6 +319,7 @@ func (s *Server) aiRuleDraft(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) aiReport(w http.ResponseWriter, r *http.Request) {
+	extendWriteDeadline(w, r, s.ai.BusinessRunBudget()+30*time.Second)
 	var in struct {
 		Period string `json:"period"`
 		Start  int64  `json:"start"`

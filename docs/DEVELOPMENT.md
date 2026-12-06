@@ -128,6 +128,10 @@ go test ./internal/adapters/memory ./internal/adapters/postgres ./internal/backu
 
 PostgreSQL 与备份集成测试沿用 `IOT_TEST_POSTGRES_DSN`，使用隔离 schema，不将真实环境连接串写入报告。浏览器测试入口在 `iot_front/tests/browser/external-data-*`；专用 fixture 需显式设置 `IOT_EXTERNAL_BROWSER_FIXTURE=1` 启动，使用内存仓储和测试账户，不连接真实业务数据库。业务流程及现场验收边界见[外部数据接入](EXTERNAL_DATA.md)。
 
+### PostgreSQL 消息队列回归
+
+仓库根目录执行 `go test -race ./internal/adapters/postgres -run '^TestPostgresBus' -count=1`。通过私有环境变量 `IOT_TEST_POSTGRES_DSN` 指向测试数据库，真实用例自行创建并清理 schema；覆盖同主题提交顺序、不同主题独立发布、取消后恢复、游标与 lag，以及多批清理保留未读消息、死信和宽限期内数据。未配置数据库时真实用例跳过，内存测试不能验证提交顺序。
+
 ### 消息主题回归
 
 仓库根目录执行 `go test -race ./internal/messagetopics` 和 `go test -race ./internal/adapters/memory ./internal/adapters/postgres ./internal/httpapi -run 'TestMessageTopic'`，验证主题与查询、订阅密钥的原子保存、SQL 与表单往返、字段投影、类型及条件比较、真实数据预览、定时快照完整性、设备范围、历史授权、临时凭据、密钥轮换与删除、撤销重试及并发冲突。解析主链路由 `go test ./internal/core -run 'TestParsedMessageFanoutRequiresSuccessfulParsing|TestProcessorOnlyEngineConsumesBusinessStream'` 验证，包括成功解析后按查询条件向 MQTT / Kafka 发布，以及不匹配或解析失败不发送。PostgreSQL 测试通过私有环境变量 `IOT_TEST_POSTGRES_DSN` 连接现有依赖，自行创建并清理隔离 schema。

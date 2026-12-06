@@ -3,9 +3,11 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"iot-platform/internal/adapters/memory"
 	"iot-platform/internal/model"
@@ -104,5 +106,99 @@ func TestProtocolMetadataIsCachedUntilChanged(t *testing.T) {
 	e.ProtocolsChanged("t1")
 	if release, _ := e.protocolRelease(ctx, "t1", "proto", "1"); release.Status != "REVOKED" {
 		t.Fatalf("revocation not visible after ProtocolsChanged: %s", release.Status)
+	}
+}
+
+func TestLookupCacheInvalidationDuringLoad(t *testing.T) {
+	var cache lookupCache[string]
+	ctx := context.Background()
+	started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = cache.get(ctx, "tenant-a", "product", time.Minute, false, func(context.Context) (string, error) {
+			close(started)
+			<-release
+			return "old", nil
+		})
+	}()
+	<-started
+	// A waiting caller may leave without canceling the owner's lookup.
+	waiting, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
+	defer cancel()
+	_, err := cache.get(waiting, "tenant-a", "product", time.Minute, false, func(context.Context) (string, error) {
+		t.Error("duplicate in-flight lookup")
+		return "duplicate", nil
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waiter error=%v", err)
+	}
+	cache.invalidate("tenant-a")
+	get := func(value string) func(context.Context) (string, error) {
+		return func(context.Context) (string, error) { return value, nil }
+	}
+	value, err := cache.get(ctx, "tenant-a", "product", time.Minute, false, get("new"))
+	if err != nil || value != "new" {
+		t.Fatalf("fresh load=%q err=%v", value, err)
+	}
+	close(release)
+	<-done
+	value, err = cache.get(ctx, "tenant-a", "product", time.Minute, false, get("unexpected reload"))
+	if err != nil || value != "new" {
+		t.Fatalf("old in-flight load repopulated cache: %q %v", value, err)
+	}
+	_, _ = cache.get(ctx, "tenant-b", "product", time.Minute, false, get("other tenant"))
+	cache.invalidate("tenant-a")
+	value, _ = cache.get(ctx, "tenant-b", "product", time.Minute, false, get("unexpected reload"))
+	if value != "other tenant" {
+		t.Fatal("invalidation crossed tenant boundary")
+	}
+}
+
+func TestLookupCacheExpirationCapacityAndErrors(t *testing.T) {
+	var cache lookupCache[int]
+	ctx := context.Background()
+	calls := 0
+	load := func(context.Context) (int, error) { calls++; return calls, nil }
+	first, _ := cache.get(ctx, "t", "a", time.Minute, false, load)
+	second, _ := cache.get(ctx, "t", "a", time.Minute, false, load)
+	if first != second || calls != 1 {
+		t.Fatal("cache did not reuse value")
+	}
+	cache.entries[lookupKey{"t", "a"}].expires = time.Now().Add(-time.Second)
+	cache.sweepAt = time.Time{}
+	_, _ = cache.get(ctx, "t", "b", time.Minute, false, load)
+	if _, found := cache.entries[lookupKey{"t", "a"}]; found {
+		t.Fatal("expired entry retained after sweep")
+	}
+	for i := 0; i < maxLookupCacheEntries+10; i++ {
+		_, _ = cache.get(ctx, "t", fmt.Sprint(i), time.Minute, false, load)
+	}
+	if len(cache.entries) > maxLookupCacheEntries {
+		t.Fatal("cache grew beyond bound")
+	}
+	for _, cacheMissing := range []bool{false, true} {
+		cache.invalidate("t")
+		calls = 0
+		missing := func(context.Context) (int, error) { calls++; return 0, model.ErrNotFound }
+		for i := 0; i < 2; i++ {
+			_, err := cache.get(ctx, "t", "missing", time.Minute, cacheMissing, missing)
+			if !errors.Is(err, model.ErrNotFound) {
+				t.Fatal(err)
+			}
+		}
+		want := 2
+		if cacheMissing {
+			want = 1
+		}
+		if calls != want {
+			t.Fatalf("missing cached=%v calls=%d want=%d", cacheMissing, calls, want)
+		}
+	}
+	calls = 0
+	for i := 0; i < 2; i++ {
+		_, _ = cache.get(ctx, "t", "unavailable", time.Minute, true, func(context.Context) (int, error) { calls++; return 0, errors.New("unavailable") })
+	}
+	if calls != 2 {
+		t.Fatal("transient failure was cached")
 	}
 }

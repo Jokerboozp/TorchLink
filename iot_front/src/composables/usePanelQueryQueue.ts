@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import { isAbort } from '../api'
+import { isAbort } from '../latest.js'
 
 export interface PanelQueryState {
   data?: any
@@ -25,7 +25,7 @@ export function usePanelQueryQueue(options: PanelQueryQueueOptions) {
     queue = []
     for (const c of controllers.values()) c.abort()
     controllers.clear()
-    active = 0
+    // Aborted requests still own their slots until their promises settle.
   }
 
   function clearState() {
@@ -46,7 +46,7 @@ export function usePanelQueryQueue(options: PanelQueryQueueOptions) {
       const panel = queue.shift()
       active++
       fetchPanel(panel).finally(() => {
-        active = Math.max(0, active - 1)
+        active--
         pump()
       })
     }
@@ -68,5 +68,5 @@ export function usePanelQueryQueue(options: PanelQueryQueueOptions) {
     }
   }
 
-  return { panelState, loadPanels, fetchPanel, cancelAll, clearState }
+  return { panelState, loadPanels, cancelAll, clearState }
 }

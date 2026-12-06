@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -20,10 +21,12 @@ import (
 )
 
 const (
-	busPollInterval    = 200 * time.Millisecond
-	busCommitInterval  = 100 * time.Millisecond
-	busCompactInterval = time.Minute
-	busMaxRestartDelay = 30 * time.Second
+	busPollInterval         = 200 * time.Millisecond
+	busCommitInterval       = 100 * time.Millisecond
+	busCompactInterval      = time.Minute
+	busCompactBudget        = 10 * time.Second
+	busPublishLockNamespace = 1414283859 // PostgreSQL advisory-lock namespace for topic publication.
+	busMaxRestartDelay      = 30 * time.Second
 )
 
 // BusMetrics receives consumer counters and gauges; *metrics.Registry implements it.
@@ -46,7 +49,7 @@ type busStore interface {
 	countLag(ctx context.Context, topic, group string) (int64, error)
 	listDeadLetters(ctx context.Context, topic string, limit int) (int64, []busRecord, error)
 	getDeadLetter(ctx context.Context, topic string, id int64) (busRecord, error)
-	compact(ctx context.Context) error
+	compact(ctx context.Context) (int64, error)
 	ping(ctx context.Context) error
 }
 
@@ -55,8 +58,17 @@ type pgBusStore struct {
 }
 
 func (s *pgBusStore) insertMessage(ctx context.Context, topic, key string, payload []byte) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO event_bus_message(topic, message_key, payload) VALUES ($1, $2, $3)`, topic, key, payload)
-	return err
+	// Acquire the topic lock before nextval allocates an ID, and hold it through
+	// commit. Readers advance by ID, so a later ID must never become visible
+	// before an earlier publication of the same topic. Hash collisions only
+	// serialize unrelated topics; they cannot change correctness.
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, int32(busPublishLockNamespace), topic); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO event_bus_message(topic, message_key, payload) VALUES ($1, $2, $3)`, topic, key, payload)
+		return err
+	})
 }
 
 func (s *pgBusStore) ensureOffset(ctx context.Context, group, topic string) error {
@@ -163,12 +175,12 @@ func (s *pgBusStore) getDeadLetter(ctx context.Context, topic string, id int64) 
 	return r, err
 }
 
-func (s *pgBusStore) compact(ctx context.Context) error {
-	// Delete non-DLQ messages already committed by every registered consumer group
-	// (with a 5-minute grace window so all startup subscribers register first).
-	// Join pre-aggregated per-topic minimum committed IDs so PostgreSQL uses the
-	// (topic, id) index instead of scanning old DLQ rows from the front of the table.
-	_, err := s.pool.Exec(ctx, `
+// compact drains eligible rows in small transactions within a time budget.
+// Both classes get a batch on every pass so busy subscribed topics cannot
+// starve old notifications without subscribers. DLQs and unread rows remain.
+func (s *pgBusStore) compact(ctx context.Context) (int64, error) {
+	deadline := time.Now().Add(busCompactBudget)
+	queries := []string{`
 		WITH min_offsets AS (
 			SELECT topic, MIN(committed_id) AS min_id
 			FROM event_bus_offset
@@ -185,12 +197,7 @@ func (s *pgBusStore) compact(ctx context.Context) error {
 		)
 		DELETE FROM event_bus_message
 		WHERE id IN (SELECT id FROM victim)
-	`)
-	if err != nil {
-		return err
-	}
-	// Delete unsubscribed non-DLQ event notifications older than 1 hour.
-	_, err = s.pool.Exec(ctx, `
+	`, `
 		WITH subscribed AS (
 			SELECT DISTINCT topic FROM event_bus_offset
 		),
@@ -205,8 +212,38 @@ func (s *pgBusStore) compact(ctx context.Context) error {
 		)
 		DELETE FROM event_bus_message
 		WHERE id IN (SELECT id FROM victim)
-	`)
-	return err
+	`}
+	for {
+		fullBatch := false
+		for _, query := range queries {
+			result, err := s.pool.Exec(ctx, query)
+			if err != nil {
+				return 0, err
+			}
+			fullBatch = fullBatch || result.RowsAffected() == 5000
+		}
+		if !fullBatch {
+			return 0, nil
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+	}
+	// Only count remaining candidates when the budget is exhausted. A drained
+	// pass already observed no backlog; avoid scanning retained rows every tick.
+	var remaining int64
+	err := s.pool.QueryRow(ctx, `
+		WITH offsets AS (
+			SELECT topic, MIN(committed_id) AS min_id FROM event_bus_offset GROUP BY topic
+		)
+		SELECT count(*) FROM event_bus_message m
+		LEFT JOIN offsets o ON o.topic = m.topic
+		WHERE m.topic NOT LIKE '%.dlq' AND (
+			(o.topic IS NOT NULL AND m.id <= o.min_id AND m.created_at < now() - interval '5 minutes')
+			OR (o.topic IS NULL AND m.created_at < now() - interval '1 hour')
+		)
+	`).Scan(&remaining)
+	return remaining, err
 }
 
 func (s *pgBusStore) ping(ctx context.Context) error {
@@ -229,6 +266,7 @@ type busGroupProgress struct {
 type Bus struct {
 	store          busStore
 	tracker        *buscommon.Tracker
+	metrics        BusMetrics
 	mu             sync.Mutex
 	closed         bool
 	stopBg         context.CancelFunc
@@ -262,7 +300,7 @@ func NewBus(pool *pgxpool.Pool) *Bus {
 				return
 			case <-ticker.C:
 				compactCtx, cCancel := context.WithTimeout(bgCtx, 15*time.Second)
-				if err := b.store.compact(compactCtx); err != nil && bgCtx.Err() == nil {
+				if err := b.compact(compactCtx); err != nil && bgCtx.Err() == nil {
 					b.logger().Warn("compact postgres event bus", "error", err)
 				}
 				cCancel()
@@ -296,6 +334,24 @@ func (b *Bus) SetLogger(log *slog.Logger) {
 
 func (b *Bus) SetMetrics(m BusMetrics) {
 	b.tracker.SetMetrics(m)
+	b.mu.Lock()
+	b.metrics = m
+	b.mu.Unlock()
+}
+
+func (b *Bus) compact(ctx context.Context) error {
+	remaining, err := b.store.compact(ctx)
+	b.mu.Lock()
+	m := b.metrics
+	b.mu.Unlock()
+	if m != nil {
+		value := float64(remaining)
+		if err != nil {
+			value = math.NaN()
+		}
+		m.Set("postgres_bus_compaction_pending", value)
+	}
+	return err
 }
 
 func (b *Bus) SetConsumerConcurrency(lanes int) {
