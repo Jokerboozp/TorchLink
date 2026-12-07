@@ -548,3 +548,11 @@ func Unscoped(repo ports.Repository) ports.Repository {
 	}
 	return repo
 }
+
+// A saved inspection snapshot contains the entire tenant's device findings.
+func (r *Repository) TransitionHealthInspectionJob(ctx context.Context, job model.HealthInspectionJob, status string, observed int64) (*model.DeviceHealthReport, bool, error) {
+	if scope, ok := FromContext(ctx); ok && (!scope.All || scope.Tenant != job.TenantID) {
+		return nil, false, ErrDenied
+	}
+	return r.Repository.TransitionHealthInspectionJob(ctx, job, status, observed)
+}

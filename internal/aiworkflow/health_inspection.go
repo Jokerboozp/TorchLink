@@ -19,13 +19,37 @@ import (
 // useful when AI is unavailable and prevents the model from inventing device
 // counts or last-seen times.
 func (e *Service) InspectDeviceHealth(ctx context.Context, tenantID string) (model.DeviceHealthReport, error) {
-	if e.Authorizer != nil {
-		var err error
-		ctx, err = e.authorize(ctx, tenantID, WorkflowHealthInspection)
+	return e.InspectDeviceHealthFromCheckpoint(ctx, tenantID, nil, nil)
+}
+
+// InspectDeviceHealthFromCheckpoint resumes the advice stage after a durable snapshot.
+// Authorization runs again for the identity performing the recovery.
+func (e *Service) InspectDeviceHealthFromCheckpoint(ctx context.Context, tenantID string, snapshot *model.DeviceHealthReport, save func(model.DeviceHealthReport) error) (model.DeviceHealthReport, error) {
+	ctx, err := e.authorize(ctx, tenantID, WorkflowHealthInspection)
+	if err != nil {
+		return model.DeviceHealthReport{}, err
+	}
+	var report model.DeviceHealthReport
+	if snapshot != nil {
+		report = *snapshot
+		if report.TenantID != tenantID {
+			return model.DeviceHealthReport{}, fmt.Errorf("巡检快照租户不匹配")
+		}
+	} else {
+		report, err = e.inspectHealthSnapshot(ctx, tenantID)
 		if err != nil {
-			return model.DeviceHealthReport{}, err
+			return report, err
+		}
+		if save != nil {
+			if err = save(report); err != nil {
+				return model.DeviceHealthReport{}, err
+			}
 		}
 	}
+	return e.inspectHealthAdvice(ctx, tenantID, report)
+}
+
+func (e *Service) inspectHealthSnapshot(ctx context.Context, tenantID string) (model.DeviceHealthReport, error) {
 	now := e.engine.Clock.Now().UnixMilli()
 	// Active alarms are streamed and devices read in pages, so the inspection
 	// holds one small item per device rather than the tenant's full records.
@@ -112,6 +136,10 @@ func (e *Service) InspectDeviceHealth(ctx context.Context, tenantID string) (mod
 		}
 	}
 	report := model.DeviceHealthReport{TenantID: tenantID, GeneratedAt: now, Counts: counts, Items: items, Summary: fmt.Sprintf("共检查 %d 个设备：%d 个正常，%d 个需要关注，%d 个离线或疑似离线。", counts["total"], counts["healthy"], counts["attention"], counts["offline"])}
+	return report, nil
+}
+func (e *Service) inspectHealthAdvice(ctx context.Context, tenantID string, report model.DeviceHealthReport) (model.DeviceHealthReport, error) {
+	now, counts, items := report.GeneratedAt, report.Counts, report.Items
 	if e.AIWorkflowsReady() {
 		payload, _ := json.Marshal(inspectionPromptSnapshot(now, counts, items))
 		prompt := aiprompt.HealthInspection(payload)

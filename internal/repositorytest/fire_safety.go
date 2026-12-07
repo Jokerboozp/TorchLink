@@ -164,7 +164,7 @@ func fireSafetySample() model.FireSafetyState {
 		Equipment:     []model.FireEquipment{{FireRecord: model.FireRecord{ID: "equipment", Version: 1}, StationID: "station", Quantity: 4}},
 		Dispatches:    []model.FireDispatch{{PersonnelIDs: []string{"person"}, Equipment: []model.FireEquipmentUsage{{EquipmentID: "equipment", Quantity: 2}}}},
 		Shifts:        []model.DutyShift{{Name: "night", StartTime: "20:00", EndTime: "08:00"}},
-		Assignments:   []model.DutyAssignment{{PersonnelIDs: []string{"person"}}},
+		Assignments:   []model.DutyAssignment{{PersonnelIDs: []string{"person"}, Takeover: &model.DutySignoff{PersonnelID: "person", Actor: "operator", At: 1}, Handover: &model.DutySignoff{PersonnelID: "person", Actor: "operator", At: 2, Notes: "检查北楼"}, PreviousID: "prior", PreviousNotes: "核对登记"}},
 		Swaps:         []model.DutySwap{{Status: "pending"}},
 		Extinguishers: []model.Extinguisher{{Code: "F-001", Status: "active"}},
 		Inspections:   []model.FireInspection{{Checks: []model.FireInspectionCheck{{Name: "pressure", Passed: true}}, Rectifications: []model.FireRectification{{Action: "replace"}}}},
@@ -179,6 +179,7 @@ func mutateFireSafetySample(state *model.FireSafetyState) {
 	state.Dispatches[0].Equipment[0].Quantity = 99
 	state.Shifts[0].Name = "changed"
 	state.Assignments[0].PersonnelIDs[0] = "changed"
+	state.Assignments[0].Handover.Notes = "changed"
 	state.Swaps[0].Status = "changed"
 	state.Extinguishers[0].Code = "changed"
 	state.Inspections[0].Checks[0].Passed = false

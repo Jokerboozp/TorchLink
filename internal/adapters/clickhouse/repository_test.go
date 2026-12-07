@@ -328,7 +328,7 @@ func TestPropertyHistoryPageDecodesQuotedTotal(t *testing.T) {
 			return true
 		}
 		if strings.Contains(query, "SELECT toUnixTimestamp64Milli") {
-			fmt.Fprintln(w, `{"timestamp":"1700000000000","value":25,"messageId":"m"}`)
+			fmt.Fprintln(w, `{"timestamp":"1700000000000","raw":"25","messageId":"m"}`)
 			return true
 		}
 		return false
@@ -468,11 +468,11 @@ func TestPropertyHistoryEscapesPropertyLiteral(t *testing.T) {
 	}
 	var seen bool
 	for _, query := range queries {
-		if !strings.Contains(query, "JSONHas(properties_text") {
+		if !strings.Contains(query, "JSONHas(if(properties_text='',toJSONString(properties),properties_text)") {
 			continue
 		}
 		seen = true
-		if !strings.Contains(query, `device_id='dev\\\'ice'`) || !strings.Contains(query, `JSONHas(properties_text, 'x\\\' OR 1=1 --')`) {
+		if !strings.Contains(query, `device_id='dev\\\'ice'`) || !strings.Contains(query, `JSONHas(if(properties_text='',toJSONString(properties),properties_text), 'x\\\' OR 1=1 --')`) {
 			t.Fatalf("literal not escaped: %s", query)
 		}
 	}

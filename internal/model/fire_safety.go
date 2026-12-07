@@ -86,7 +86,19 @@ type DutyShift struct {
 	EndTime   string `json:"endTime"`
 }
 
+type DutySignoff struct {
+	PersonnelID string `json:"personnelId"`
+	Actor       string `json:"actor"`
+	At          int64  `json:"at"`
+	Notes       string `json:"notes"`
+}
+
 type DutyAssignment struct {
+	Takeover      *DutySignoff `json:"takeover,omitempty"`
+	Handover      *DutySignoff `json:"handover,omitempty"`
+	PreviousID    string       `json:"previousId,omitempty"`
+	PreviousNotes string       `json:"previousNotes,omitempty"`
+
 	FireRecord
 	StationID    string   `json:"stationId"`
 	ShiftID      string   `json:"shiftId"`

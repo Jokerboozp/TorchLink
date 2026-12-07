@@ -206,6 +206,8 @@
 
 | 方法 | 路径 | 菜单 | 单独授权的操作 |
 | --- | --- | --- | --- |
+| `POST` | `/api/v1/duty/assignments/:id/handover` | 排班 | 登记交班 |
+| `POST` | `/api/v1/duty/assignments/:id/takeover` | 排班 | 登记接班 |
 | `DELETE` | `/api/v1/duty/assignments/:id` | 排班 | 删除排班 |
 | `GET` | `/api/v1/duty/assignments/:id` | 排班 | — |
 | `PUT` | `/api/v1/duty/assignments/:id` | 排班 | 编辑排班 |

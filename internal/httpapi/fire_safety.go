@@ -48,6 +48,7 @@ func fireSafetyAction(method, path string) string {
 	}
 	return map[string]string{
 		"POST /api/v1/fire-dispatches": "登记出勤", "POST /api/v1/fire-dispatches/:id/return": "登记归队",
+		"POST /api/v1/duty/assignments/:id/takeover": "登记接班", "POST /api/v1/duty/assignments/:id/handover": "登记交班",
 		"POST /api/v1/duty/swaps": "申请换班", "POST /api/v1/duty/swaps/:id/review": "审批换班",
 		"POST /api/v1/extinguisher-inspections": "创建巡检任务", "POST /api/v1/extinguisher-inspections/:id/inspect": "提交巡检结果",
 		"POST /api/v1/extinguisher-inspections/:id/rectify": "提交整改", "POST /api/v1/extinguisher-inspections/:id/review": "复核整改",
@@ -75,6 +76,8 @@ func (s *Server) fireSafetyRoutes() {
 	}
 	for _, route := range []struct{ path, action string }{
 		{"/api/v1/fire-dispatches/:id/return", "returnDispatch"},
+		{"/api/v1/duty/assignments/:id/takeover", "takeover"},
+		{"/api/v1/duty/assignments/:id/handover", "handover"},
 		{"/api/v1/duty/swaps/:id/review", "reviewSwap"},
 		{"/api/v1/extinguisher-inspections/:id/inspect", "inspect"},
 		{"/api/v1/extinguisher-inspections/:id/rectify", "rectify"},
@@ -225,7 +228,15 @@ func fireSafetyFilter(rows []map[string]any, kind string, r *http.Request, state
 	for _, v := range state.Extinguishers {
 		extStations[v.ID] = v.StationID
 	}
-	for _, v := range state.Assignments {
+	var incoming *model.DutyAssignment
+	claimed := map[string]bool{}
+	for i, v := range state.Assignments {
+		if v.ID == q.Get("handoverFor") {
+			incoming = &state.Assignments[i]
+		}
+		if v.PreviousID != "" {
+			claimed[v.PreviousID] = true
+		}
 		assignmentStations[v.ID] = v.StationID
 	}
 	out := []map[string]any{}
@@ -290,6 +301,9 @@ func fireSafetyFilter(rows []map[string]any, kind string, r *http.Request, state
 		}
 		switch kind {
 		case "assignments":
+			if q.Get("handoverFor") != "" && (incoming == nil || incoming.StationID != rowStation || row["handover"] == nil || claimed[fireString(row, "id")] || int64(fireNumber(row, "endAt")) > incoming.StartAt) {
+				continue
+			}
 			if from > 0 && fireNumber(row, "endAt") <= from || to > 0 && fireNumber(row, "startAt") >= to {
 				continue
 			}

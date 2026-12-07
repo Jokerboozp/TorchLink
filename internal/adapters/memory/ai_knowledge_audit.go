@@ -45,7 +45,10 @@ func (r *Repository) UpdateRunningHealthInspectionJob(_ context.Context, v model
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for index, job := range r.inspectionJobs[v.TenantID] {
-		if job.ID == v.ID && job.Status == "running" {
+		if job.ID == v.ID && job.Status == "running" && job.Attempt == v.Attempt {
+			if v.Status == "running" {
+				v.Report = job.Report
+			}
 			r.inspectionJobs[v.TenantID][index] = v
 			return true, nil
 		}

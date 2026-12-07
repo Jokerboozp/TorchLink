@@ -12,6 +12,7 @@ import RowActions from '../components/layout/RowActions.vue'
 import StatusDot from '../components/layout/StatusDot.vue'
 import DutyCalendar from '../components/duty/DutyCalendar.vue'
 import DutyAssignmentDialog from '../components/duty/DutyAssignmentDialog.vue'
+import DutyHandoverDialog from '../components/duty/DutyHandoverDialog.vue'
 import DutyBatchDialog from '../components/duty/DutyBatchDialog.vue'
 import DutyShiftDialog from '../components/duty/DutyShiftDialog.vue'
 import DutySwapDialog from '../components/duty/DutySwapDialog.vue'
@@ -255,14 +256,34 @@ function openReview(row) {
   reviewTarget.value = row
   dialog.value = 'review'
 }
+const signTarget = ref(null)
+function signed() {
+  signTarget.value = null
+  return refreshAssignments()
+}
+function openSign(row) {
+  dialog.value = ''
+  signTarget.value = row
+}
 function assignmentActions(row) {
   return [
     { key: 'detail', label: '详情', onClick: () => openAssignment(row) },
+    ...(!row.handover
+      ? [
+          {
+            key: 'sign',
+            label: row.takeover ? '交班' : '接班',
+            permission: 'POST /api/v1/duty/assignments/:id/' + (row.takeover ? 'handover' : 'takeover'),
+            disabled: row.startAt > Date.now(),
+            onClick: () => openSign(row)
+          }
+        ]
+      : []),
     {
       key: 'swap',
       label: '换班',
       permission: 'POST /api/v1/duty/swaps',
-      disabled: saving.value || row.endAt <= Date.now(),
+      disabled: saving.value || !!row.takeover || row.endAt <= Date.now(),
       onClick: () => openSwap(row)
     },
     {
@@ -270,7 +291,7 @@ function assignmentActions(row) {
       label: '删除',
       type: 'danger',
       permission: 'DELETE /api/v1/duty/assignments/:id',
-      disabled: saving.value,
+      disabled: saving.value || !!row.takeover,
       onClick: () => remove('assignments', row)
     }
   ]
@@ -410,6 +431,9 @@ onMounted(() =>
       <ui-table-column label="值班人员" min-width="200"
         ><template #default="{ row }">{{ personnelNames(row) }}</template></ui-table-column
       >
+      <ui-table-column label="交接状态" width="100"
+        ><template #default="{ row }">{{ row.handover ? '已交班' : row.takeover ? '值班中' : '待接班' }}</template></ui-table-column
+      >
       <ui-table-column prop="notes" label="备注" min-width="180" show-overflow-tooltip />
       <ui-table-column label="操作" width="170" fixed="right" align="right"
         ><template #default="{ row }"><RowActions :actions="assignmentActions(row)" /></template
@@ -492,7 +516,9 @@ onMounted(() =>
     </ui-table>
   </DataTableCard>
 
+  <DutyHandoverDialog v-if="signTarget" :row="signTarget" :options="options" @close="signTarget = null" @saved="signed" />
   <DutyAssignmentDialog
+    @sign="openSign"
     v-model="assignmentOpen"
     :target="assignmentTarget"
     :date="assignmentDay"

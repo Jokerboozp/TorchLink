@@ -6,6 +6,7 @@ import OnboardingDiagnosis from './OnboardingDiagnosis.vue'
 import DeviceChildrenPanel from './device-connection/DeviceChildrenPanel.vue'
 import DeviceCommandsPanel from './device-connection/DeviceCommandsPanel.vue'
 import DeviceCredentialsPanel from './device-connection/DeviceCredentialsPanel.vue'
+import DeviceMeasurementHistory from './device-connection/DeviceMeasurementHistory.vue'
 import DeviceSignalsPanel from './device-connection/DeviceSignalsPanel.vue'
 import { can } from '../permissions'
 import { commandBody } from '../commandForm'
@@ -448,6 +449,12 @@ onBeforeUnmount(() => {
           </ui-table>
         </section>
 
+        <DeviceMeasurementHistory
+          :key="deviceId"
+          :device-id="deviceId"
+          :fields="data.product?.thingModel?.properties"
+          :latest="properties"
+        />
         <section class="connection-section device-latest">
           <h3>最新报文</h3>
           <ui-descriptions v-if="data.latest?.messageId" :column="columns" border>

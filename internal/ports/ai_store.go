@@ -16,6 +16,9 @@ type AIStore interface {
 	// UpdateRunningHealthInspectionJob changes a job only while the stored copy
 	// is still running, so a job already marked interrupted is not revived.
 	UpdateRunningHealthInspectionJob(context.Context, model.HealthInspectionJob) (bool, error)
+	// TransitionHealthInspectionJob claims or interrupts the observed version. A successful claim returns its saved device snapshot.
+	TransitionHealthInspectionJob(context.Context, model.HealthInspectionJob, string, int64) (*model.DeviceHealthReport, bool, error)
+	SaveInspectionCheckpoint(context.Context, string, string, int, model.DeviceHealthReport) (bool, error)
 	// LatestHealthInspectionJob returns the newest job, optionally with status.
 	LatestHealthInspectionJob(ctx context.Context, tenantID, status string) (model.HealthInspectionJob, error)
 	// Summary never loads device detail rows. Pages address an immutable report ID.

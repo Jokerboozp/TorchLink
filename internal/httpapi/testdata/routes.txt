@@ -273,6 +273,8 @@ POST /api/v1/device-registry/:id/verification
 POST /api/v1/device-states
 POST /api/v1/discovered-devices/:id/register
 POST /api/v1/duty/assignments
+POST /api/v1/duty/assignments/:id/handover
+POST /api/v1/duty/assignments/:id/takeover
 POST /api/v1/duty/assignments/batch
 POST /api/v1/duty/shifts
 POST /api/v1/duty/swaps

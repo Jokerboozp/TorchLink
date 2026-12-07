@@ -110,12 +110,18 @@ func saveAssignment(state *model.FireSafetyState, id string, body json.RawMessag
 	if err := read(body, &v); err != nil {
 		return nil, err
 	}
+	if v.Takeover != nil || v.Handover != nil || v.PreviousID != "" || v.PreviousNotes != "" {
+		return nil, invalid("交接班记录须通过登记操作保存")
+	}
 	if err := text(&v.Notes, "排班备注", false, 2000); err != nil {
 		return nil, err
 	}
 	old := assignment(state, id)
 	if id != "" && old == nil {
 		return nil, missing("排班")
+	}
+	if old != nil && old.Takeover != nil {
+		return nil, conflict("已接班，不能编辑排班")
 	}
 	if old != nil && (old.StationID != v.StationID || old.ShiftID != v.ShiftID || old.StartAt != v.StartAt || old.EndAt != v.EndAt || !slices.Equal(old.PersonnelIDs, v.PersonnelIDs)) {
 		for _, swap := range state.Swaps {
@@ -162,6 +168,9 @@ func createAssignments(state *model.FireSafetyState, body json.RawMessage, now i
 	var problems []string
 	created := make([]model.DutyAssignment, 0, len(in.Assignments))
 	for _, v := range in.Assignments {
+		if v.Takeover != nil || v.Handover != nil || v.PreviousID != "" || v.PreviousNotes != "" {
+			return nil, invalid("批量排班不能指定交接班记录")
+		}
 		if err := text(&v.Notes, "排班备注", false, 2000); err != nil {
 			return nil, err
 		}
@@ -195,6 +204,9 @@ func deleteAssignment(state *model.FireSafetyState, id string, body json.RawMess
 	if err := requireVersion(body, old.FireRecord); err != nil {
 		return nil, err
 	}
+	if old.Takeover != nil {
+		return nil, conflict("排班已有交接记录，不能删除")
+	}
 	for _, swap := range state.Swaps {
 		if swap.AssignmentID == id {
 			return nil, conflict("排班已有换班记录，不能删除")
@@ -213,6 +225,9 @@ func swappedAssignment(state *model.FireSafetyState, v model.DutySwap, now int64
 	a := assignment(state, v.AssignmentID)
 	if a == nil {
 		return model.DutyAssignment{}, invalid("原排班不存在或不属于当前租户")
+	}
+	if a.Takeover != nil {
+		return model.DutyAssignment{}, conflict("已接班，不能更换值班人员")
 	}
 	if a.EndAt <= now {
 		return model.DutyAssignment{}, conflict("排班已结束，不能换班")
@@ -310,4 +325,54 @@ func reviewSwap(state *model.FireSafetyState, actor, id string, body json.RawMes
 		return *v, nil
 	}
 	return nil, missing("换班申请")
+}
+
+func signDuty(state *model.FireSafetyState, actor, action, id string, body json.RawMessage, now int64) (any, error) {
+	a := assignment(state, id)
+	if a == nil {
+		return nil, missing("排班")
+	}
+	if err := requireVersion(body, a.FireRecord); err != nil {
+		return nil, err
+	}
+	var in struct {
+		PersonnelID string `json:"personnelId"`
+		Notes       string `json:"notes"`
+		PreviousID  string `json:"previousId"`
+	}
+	if err := read(body, &in); err != nil {
+		return nil, err
+	}
+	if !contains(a.PersonnelIDs, in.PersonnelID) {
+		return nil, invalid("请选择本班排班人员")
+	}
+	if err := text(&in.Notes, "交接事项", action == "handover", 2000); err != nil {
+		return nil, err
+	}
+	entry := &model.DutySignoff{PersonnelID: in.PersonnelID, Actor: actor, At: now, Notes: in.Notes}
+	if action == "handover" {
+		if a.Takeover == nil || a.Handover != nil {
+			return nil, conflict("仅已接班且尚未交班的排班可以交班")
+		}
+		a.Handover = entry
+	} else {
+		if now < a.StartAt || a.Takeover != nil {
+			return nil, conflict("排班尚未开始或已经接班")
+		}
+		if in.PreviousID != "" {
+			prev := assignment(state, in.PreviousID)
+			if prev == nil || prev.StationID != a.StationID || prev.EndAt > a.StartAt || prev.Handover == nil {
+				return nil, invalid("前班须为本站在本班之前结束且已登记交班的排班")
+			}
+			for _, v := range state.Assignments {
+				if v.PreviousID == prev.ID {
+					return nil, conflict("前班交接事项已被签收")
+				}
+			}
+			a.PreviousID, a.PreviousNotes = prev.ID, prev.Handover.Notes
+		}
+		a.Takeover = entry
+	}
+	advance(&a.FireRecord, now)
+	return *a, nil
 }
