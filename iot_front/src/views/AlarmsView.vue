@@ -30,6 +30,7 @@ import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
 import StatusDot from '../components/layout/StatusDot.vue'
 import LinkedCameras from '../components/LinkedCameras.vue'
+import FailedNotifications from '../components/FailedNotifications.vue'
 import AlarmNotifications from '../components/AlarmNotifications.vue'
 import AlarmMediaPanel from '../components/AlarmMediaPanel.vue'
 import AlarmDisposition from '../components/AlarmDisposition.vue'
@@ -44,6 +45,7 @@ const items = ref([])
 const loading = ref(false)
 const detail = ref(null)
 const detailVisible = ref(false)
+const failuresVisible = ref(false)
 const analysis = ref(null)
 const analysisLoading = ref(false)
 const analysisProgress = ref(null)
@@ -428,9 +430,13 @@ function rowActions(row) {
         ></span
       ><ui-button v-permission="'GET /api/v1/alarms/export'" :loading="exporting" @click="exportAlarms"
         ><Download />{{ exporting && transferProgress ? `正在导出 ${transferProgress}` : '导出近 30 天' }}</ui-button
+      ><ui-button @click="failuresVisible = true">失败通知</ui-button
       ><ui-button :loading="loading" @click="load()"><RefreshCw />刷新</ui-button></template
     >
   </FilterBar>
+  <ui-dialog v-model="failuresVisible" class="failed-notifications-dialog" title="失败通知" width="min(860px, 94vw)">
+    <FailedNotifications v-if="failuresVisible" />
+  </ui-dialog>
   <div v-if="statistics" class="alarm-stats" aria-label="近 30 天核实统计">
     <div>
       <span>近 30 天告警</span><strong>{{ statistics.total }}</strong>

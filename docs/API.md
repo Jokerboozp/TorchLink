@@ -103,10 +103,12 @@
 | `GET` | `/api/v1/alarms/:id/location-plan` | 告警中心 | — |
 | `GET` | `/api/v1/alarms/:id/media/:kind` | 告警中心 | — |
 | `POST` | `/api/v1/alarms/:id/media/retry` | 告警中心 | 重试告警媒体归档 |
+| `POST` | `/api/v1/alarms/:id/notifications/:taskId/retry` | 告警中心 | 补发失败通知 |
 | `GET` | `/api/v1/alarms/:id/notifications` | 告警中心 | — |
 | `DELETE` | `/api/v1/alarms/:id` | 告警中心 | 删除告警中心 |
 | `GET` | `/api/v1/alarms/:id` | 告警中心 | — |
 | `GET` | `/api/v1/alarms/export` | 告警中心 | 导出告警 |
+| `GET` | `/api/v1/alarms/notifications/failed` | 告警中心 | — |
 | `GET` | `/api/v1/alarms/reports/monthly` | 告警中心 | 下载告警月报 |
 | `GET` | `/api/v1/alarms/statistics/ai-analysis` | 告警中心 | — |
 | `GET` | `/api/v1/alarms/statistics/disposition` | 告警中心 | — |

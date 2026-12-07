@@ -840,7 +840,7 @@ func TestDeviceNotificationAlarmLifecycle(t *testing.T) {
 				send(3)
 				flush(1)
 				if status == "CLOSED" {
-					if _, err := engine.VerifyAlarm(ctx, "t", originalID, model.AlarmDisposition{Result: model.DispositionTest}, "test"); err != nil {
+					if _, err := engine.VerifyAlarm(ctx, "t", originalID, model.AlarmDisposition{Result: model.DispositionTest}, nil, "test"); err != nil {
 						t.Fatal(err)
 					}
 				}

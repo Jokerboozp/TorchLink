@@ -332,15 +332,13 @@ services:
     # /dev/shm; Docker's 64 MB default fails queries with SQLSTATE 53100.
     shm_size: ${IOT_POSTGRES_SHM_SIZE:-1g}
     # Each API/gateway process keeps up to IOT_POSTGRES_MAX_CONNS (default 64).
-    command: ["postgres", "-c", "max_connections=${POSTGRES_MAX_CONNECTIONS:-300}", "-c", "wal_level=replica", "-c", "archive_mode=on", "-c", "archive_timeout=300s", "-c", "archive_command=test ! -f /wal-archive/%f && cp %p /wal-archive/%f"]
+    command: ["postgres", "-c", "max_connections=${POSTGRES_MAX_CONNECTIONS:-300}"]
     environment:
       POSTGRES_DB: iot
       POSTGRES_USER: iot
       POSTGRES_PASSWORD_FILE: /run/secrets/iot_postgres_password
     secrets: [iot_postgres_password]
-    volumes: ["postgres-data:/var/lib/postgresql/data", "postgres-wal:/wal-archive"]
-    depends_on:
-      postgres-wal-init: {condition: service_completed_successfully}
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U iot -d iot"]
       interval: 10s
@@ -379,15 +377,6 @@ services:
     volumes: ["./deploy/toolaccounts/clickhouse.sh:/init/clickhouse.sh:ro"]
     depends_on:
       clickhouse: {condition: service_healthy}
-    networks: [iot]
-
-  postgres-wal-init:
-    image: ${IOT_POSTGRES_IMAGE:-iot-platform-postgres:17-pgvector-0.8.1}
-    user: "0:0"
-    restart: "no"
-    entrypoint: ["/bin/sh", "-ec"]
-    command: ["chown -R 70:70 /wal-archive && chmod 750 /wal-archive"]
-    volumes: ["postgres-wal:/wal-archive"]
     networks: [iot]
 
   redis:
@@ -949,7 +938,6 @@ volumes:
   postgres-data: {}
   redis-data: {}
   rustfs-data: {}
-  postgres-wal: {}
   redpanda-data: {}
   clickhouse-data: {}
   emqx-data: {}

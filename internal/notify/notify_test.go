@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -206,12 +207,21 @@ func TestEscalationStopsWhenAlarmIsAcknowledged(t *testing.T) {
 func TestFailedDeliveryRetriesThenFails(t *testing.T) {
 	f := newFixture(t)
 	f.svc.MaxAttempts = 2
-	fail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) }))
+	var recovered atomic.Bool
+	var received atomic.Int32
+	fail := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if !recovered.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		received.Add(1)
+	}))
 	defer fail.Close()
 	f.channel(t, "hook", ChannelWebhook, ChannelConfig{}, ChannelSecret{URL: fail.URL})
 	ctx := context.Background()
 	_, _ = f.store.SavePolicy(ctx, Policy{ID: "p", TenantID: "t", Name: "p", Enabled: true, Stages: []Stage{{ChannelIDs: []string{"hook"}}}})
 	f.report(t, fireAlarm("a1"))
+	f.report(t, fireAlarm("a2"))
 	_ = f.svc.DeliverDue(ctx)
 	tasks, _ := f.store.ListAlarmTasks(ctx, "t", "a1")
 	if tasks[0].Status != StatusPending || tasks[0].Attempts != 1 || !strings.Contains(tasks[0].LastError, "HTTP 500") {
@@ -222,6 +232,29 @@ func TestFailedDeliveryRetriesThenFails(t *testing.T) {
 	tasks, _ = f.store.ListAlarmTasks(ctx, "t", "a1")
 	if tasks[0].Status != StatusFailed {
 		t.Fatalf("final %+v", tasks[0])
+	}
+	if err := f.store.RequeueFailedTask(ctx, "t", "a1", tasks[0].ID, 0, "operator", f.now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	other, err := f.store.ListAlarmTasks(ctx, "t", "a2")
+	if err != nil || len(other) != 1 {
+		t.Fatalf("second alarm: %v %v", other, err)
+	}
+	if err := f.store.RequeueFailedTask(ctx, "t", "a2", other[0].ID, 0, "operator", f.now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	recovered.Store(true)
+	f.dir.setStatus("a1", "ACKED")
+	if err := f.svc.DeliverDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tasks, _ = f.store.ListAlarmTasks(ctx, "t", "a1")
+	if tasks[0].Status != StatusCancelled || tasks[0].Attempts != 0 {
+		t.Fatalf("obsolete first-stage retry: %+v", tasks[0])
+	}
+	other, err = f.store.ListAlarmTasks(ctx, "t", "a2")
+	if err != nil || len(other) != 1 || other[0].Status != StatusSent || received.Load() != 1 {
+		t.Fatalf("manual delivery after recovery: %v calls=%d err=%v", other, received.Load(), err)
 	}
 }
 

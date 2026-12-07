@@ -147,6 +147,7 @@ var routeMenuContains = [][2]string{
 }
 
 var exactRouteActions = map[string]string{
+	"POST " + notificationRetryPath:                                     "补发失败通知",
 	"POST /api/v1/alarms/:id/disposition":                               "填写告警核实结论",
 	"POST /api/v1/ai/reports":                                           "生成运维报告",
 	"GET " + alarmExportPath:                                            "导出告警",

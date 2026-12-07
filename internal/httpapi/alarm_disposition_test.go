@@ -56,7 +56,21 @@ func TestAlarmVerificationStatisticsAndExport(t *testing.T) {
 	req("POST", "/api/v1/alarms/fire-1/disposition", root, map[string]any{"result": "maybe"}, 422)
 	req("POST", "/api/v1/alarms/fire-1/disposition", root, map[string]any{"result": "false_alarm", "notes": "厨房油烟"}, 200)
 	req("POST", "/api/v1/alarms/fire-2/disposition", root, map[string]any{"result": "REAL_FIRE", "dispatchId": "missing"}, 422)
-	req("POST", "/api/v1/alarms/fire-2/disposition", root, map[string]any{"result": "REAL_FIRE"}, 200)
+	station := req("POST", "/api/v1/fire-stations", root, map[string]any{"code": "S1", "name": "一站", "type": "micro", "enabled": true}, 201)
+	person := req("POST", "/api/v1/fire-personnel", root, map[string]any{"stationId": station["id"], "name": "值班员", "enabled": true}, 201)
+	dispatch := req("POST", "/api/v1/fire-dispatches", root, map[string]any{"stationId": station["id"], "title": "现场出勤", "type": "fire", "location": "一层", "personnelIds": []any{person["id"]}, "startedAt": now - 1000}, 201)
+	const dispositionPath = "/api/v1/alarms/fire-2/disposition"
+	req("POST", dispositionPath, root, map[string]any{"result": "REAL_FIRE", "dispatchId": dispatch["id"]}, 200)
+	req("POST", dispositionPath, root, map[string]any{"result": "REAL_FIRE", "notes": "修改说明", "arrivedAt": now}, 200)
+	got := req("GET", "/api/v1/alarms/fire-2", root, nil, 200)
+	if got["disposition"].(map[string]any)["dispatchId"] != dispatch["id"] {
+		t.Fatal("editing the note unlinked the dispatch")
+	}
+	cleared := req("POST", dispositionPath, root, map[string]any{"result": "REAL_FIRE", "dispatchId": ""}, 200)
+	if _, ok := cleared["disposition"].(map[string]any)["dispatchId"]; ok {
+		t.Fatal("explicit unlink did not clear dispatch")
+	}
+
 	closed := req("POST", "/api/v1/alarms/fire-1/actions", root, map[string]any{"action": "closed"}, 200)
 	if closed["status"] != "CLOSED" || closed["disposition"].(map[string]any)["handler"] != "root" {
 		t.Fatalf("closed %v", closed)
@@ -88,6 +102,7 @@ func TestAlarmVerificationStatisticsAndExport(t *testing.T) {
 	user := map[string]any{"username": "other", "password": "other-password-1", "enabled": true, "permissions": []string{"menu:devices", "menu:alarms", "POST /api/v1/alarms/:id/disposition", "GET " + alarmExportPath}, "deviceScope": "selected", "deviceIds": []string{"d2"}}
 	req("POST", "/api/v1/access/users", root, user, 200)
 	other := req("POST", "/api/v1/auth/login", "", map[string]any{"username": "other", "password": "other-password-1", "tenantId": "t"}, 200)["accessToken"].(string)
+	req("POST", "/api/v1/alarms/fault-1/disposition", other, map[string]any{"result": "TEST", "dispatchId": dispatch["id"]}, 403)
 	req("POST", "/api/v1/alarms/fire-2/disposition", other, map[string]any{"result": "TEST"}, 403)
 	if scoped := req("GET", alarmStatisticsPath, other, nil, 200); scoped["total"] != float64(1) {
 		t.Fatalf("scoped statistics %v", scoped)

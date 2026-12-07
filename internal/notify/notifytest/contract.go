@@ -60,8 +60,17 @@ func StoreContract(t *testing.T, store notify.Store) {
 		t.Fatal("a leased task was claimed twice")
 	}
 	// An expired lease (crashed sender) is claimed again.
-	if again, _ := store.ClaimDueTasks(ctx, 1300, 1000, 10); len(again) != 2 {
+	again, _ := store.ClaimDueTasks(ctx, 1300, 1000, 10)
+	if len(again) != 2 {
 		t.Fatalf("expired lease or due escalation not claimed: %+v", again)
+	}
+	if err = store.FinishTask(ctx, claimed[0]); !errors.Is(err, notify.ErrConflict) {
+		t.Fatal("expired lease overwrote new claim", err)
+	}
+	for _, task := range again {
+		if task.ID == claimed[0].ID {
+			claimed[0] = task
+		}
 	}
 	claimed[0].Status, claimed[0].SentAt, claimed[0].Recipients = notify.StatusSent, 1300, []string{"值班员"}
 	if err = store.FinishTask(ctx, claimed[0]); err != nil {
@@ -82,6 +91,53 @@ func StoreContract(t *testing.T, store notify.Store) {
 	}
 	if other, _ := store.ListAlarmTasks(ctx, "other", "a"); len(other) != 0 {
 		t.Fatal("timeline visible to another tenant")
+	}
+	// Simultaneous/stale actions must not recreate a delivery or reset a newer failure.
+	var failed notify.Task
+	for _, task := range again {
+		if task.ID != claimed[0].ID {
+			failed = task
+		}
+	}
+	failed.Status = notify.StatusFailed
+	if err = store.FinishTask(ctx, failed); err != nil {
+		t.Fatal(err)
+	}
+	batch, err := store.ListFailedTasks(ctx, "t", 0, 1)
+	if err != nil || len(batch) != 1 || batch[0].ID != failed.ID {
+		t.Fatal("failed list", batch, err)
+	}
+	if batch, err = store.ListFailedTasks(ctx, "t", failed.ID, 1); err != nil || len(batch) != 0 {
+		t.Fatal("cursor repeated a task", batch, err)
+	}
+	if err = store.RequeueFailedTask(ctx, "other", failed.AlarmID, failed.ID, 0, "user", 1600); !errors.Is(err, notify.ErrConflict) {
+		t.Fatal("cross-tenant retry", err)
+	}
+	done := make(chan error, 2)
+	for range 2 {
+		go func() { done <- store.RequeueFailedTask(ctx, "t", failed.AlarmID, failed.ID, 0, "user", 1600) }()
+	}
+	accepted := 0
+	for range 2 {
+		if err := <-done; err == nil {
+			accepted++
+		} else if !errors.Is(err, notify.ErrConflict) {
+			t.Fatal(err)
+		}
+	}
+	if accepted != 1 {
+		t.Fatal("simultaneous retries accepted", accepted)
+	}
+	next, err := store.ClaimDueTasks(ctx, 1600, 1000, 1)
+	if err != nil || len(next) != 1 || next[0].Attempts != 0 || next[0].RetryCount != 1 || next[0].RetriedBy != "user" {
+		t.Fatal("invalid retry", next, err)
+	}
+	next[0].Status = notify.StatusFailed
+	if err = store.FinishTask(ctx, next[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.RequeueFailedTask(ctx, "t", failed.AlarmID, failed.ID, 0, "user", 1700); !errors.Is(err, notify.ErrConflict) {
+		t.Fatal("stale retry accepted", err)
 	}
 	if err = store.DeleteChannel(ctx, "t", "c1"); err != nil {
 		t.Fatal(err)

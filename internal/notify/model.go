@@ -94,6 +94,10 @@ type Stage struct {
 
 // Task is one delivery of an alarm stage through one channel.
 type Task struct {
+	RetryCount int      `json:"retryCount"`
+	RetriedBy  string   `json:"retriedBy,omitempty"`
+	RetriedAt  int64    `json:"retriedAt,omitempty"`
+	LeaseUntil int64    `json:"-"`
 	ID         int64    `json:"id"`
 	TenantID   string   `json:"tenantId"`
 	AlarmID    string   `json:"alarmId"`
@@ -131,5 +135,7 @@ type Store interface {
 	// expired) for leaseMillis.
 	ClaimDueTasks(ctx context.Context, now, leaseMillis int64, limit int) ([]Task, error)
 	FinishTask(ctx context.Context, t Task) error
+	ListFailedTasks(ctx context.Context, tenant string, before int64, limit int) ([]Task, error)
+	RequeueFailedTask(ctx context.Context, tenant, alarm string, id int64, expectedCount int, actor string, now int64) error
 	ListAlarmTasks(ctx context.Context, tenant, alarmID string) ([]Task, error)
 }

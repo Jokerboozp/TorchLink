@@ -82,6 +82,7 @@ GET /api/v1/alarms/:id/location-plan
 GET /api/v1/alarms/:id/media/:kind
 GET /api/v1/alarms/:id/notifications
 GET /api/v1/alarms/export
+GET /api/v1/alarms/notifications/failed
 GET /api/v1/alarms/reports/monthly
 GET /api/v1/alarms/statistics/ai-analysis
 GET /api/v1/alarms/statistics/disposition
@@ -254,6 +255,7 @@ POST /api/v1/alarms/:id/actions
 POST /api/v1/alarms/:id/attachments
 POST /api/v1/alarms/:id/disposition
 POST /api/v1/alarms/:id/media/retry
+POST /api/v1/alarms/:id/notifications/:taskId/retry
 POST /api/v1/auth/login
 POST /api/v1/auth/password
 POST /api/v1/backups
