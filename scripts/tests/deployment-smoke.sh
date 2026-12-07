@@ -966,22 +966,31 @@ bash "$scripts/deploy-offline.sh" --bundle-dir "$mbundle" > /dev/null 2>&1
 profiles_are "$mbundle/.env.offline" ''
 # Prometheus file_sd_configs adapts Redpanda targets across kafka=on and kafka=off.
 grep -q '/prometheus/targets-redpanda.json' "$scripts/../ops/prometheus/prometheus.yml"
-prom_online_on="$test_root/prom-online-on.yaml"
-"$TEST_COMPOSE" --env-file "$test_root/.env.online" -f "$scripts/../compose.yaml" --profile ops config > "$prom_online_on"
-awk '/^  prometheus:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$prom_online_on" | grep 'IOT_KAFKA_MODULE: "on"' >/dev/null
-awk '/^  prometheus:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$prom_online_on" | grep 'iot.prometheus.kafka-module: "on"' >/dev/null
+assert_prometheus_kafka_config() {
+  local expected="$1"
+  shift
+  "$TEST_COMPOSE" "$@" --profile ops config --format json prometheus > "$test_root/prometheus.json"
+  python3 - "$test_root/prometheus.json" "$expected" <<'PYTHON'
+import json
+import sys
+
+with open(sys.argv[1]) as config:
+    prometheus = json.load(config)["services"]["prometheus"]
+if prometheus["environment"]["IOT_KAFKA_MODULE"] != sys.argv[2]:
+    sys.exit("Unexpected Prometheus Kafka environment setting")
+if prometheus["labels"]["iot.prometheus.kafka-module"] != sys.argv[2]:
+    sys.exit("Unexpected Prometheus Kafka label")
+if not any("/prometheus/targets-redpanda.json" in arg for arg in prometheus["entrypoint"]):
+    sys.exit("Prometheus entrypoint is missing its Redpanda targets file")
+PYTHON
+}
+assert_prometheus_kafka_config on --env-file "$test_root/.env.online" -f "$scripts/../compose.yaml"
 prom_online_off_env="$test_root/.env.online-prom-kafka-off"
 cp "$test_root/.env.online" "$prom_online_off_env"
 bash "$scripts/deploy-online.sh" --env-file "$prom_online_off_env" --kafka off --ops on > /dev/null 2>&1
-prom_online_off="$test_root/prom-online-off.yaml"
-"$TEST_COMPOSE" --env-file "$prom_online_off_env" -f "$scripts/../compose.yaml" --profile ops config > "$prom_online_off"
-awk '/^  prometheus:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$prom_online_off" | grep 'IOT_KAFKA_MODULE: "off"' >/dev/null
-awk '/^  prometheus:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$prom_online_off" | grep 'iot.prometheus.kafka-module: "off"' >/dev/null
+assert_prometheus_kafka_config off --env-file "$prom_online_off_env" -f "$scripts/../compose.yaml"
 prom_local_off_env="$test_root/.env.local-prom-kafka-off"
 cp "$test_root/.env.local" "$prom_local_off_env"
 bash "$scripts/setup-local.sh" --env-file "$prom_local_off_env" --include-ops --kafka off --skip-code-deps > /dev/null
-prom_local_off="$test_root/prom-local-off.yaml"
-"$TEST_COMPOSE" --project-name iot-platform-local --env-file "$prom_local_off_env" -f "$scripts/../compose.local.yaml" --profile ops config > "$prom_local_off"
-awk '/^  prometheus:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$prom_local_off" | grep 'IOT_KAFKA_MODULE: "off"' >/dev/null
-grep -q '/prometheus/targets-redpanda.json' "$prom_local_off"
+assert_prometheus_kafka_config off --project-name iot-platform-local --env-file "$prom_local_off_env" -f "$scripts/../compose.local.yaml"
 echo 'PASS minimal preset & Prometheus redpanda file_sd_configs across online, local and offline'
