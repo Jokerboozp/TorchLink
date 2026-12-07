@@ -356,6 +356,8 @@ func (s *Server) aiFailureOf(r *http.Request, err error) aiFailure {
 		return aiFailure{status: rejected.Status, code: "AI_REQUEST_REJECTED", message: rejected.Message}
 	case errors.Is(err, ports.ErrAIWorkflowBusy):
 		return aiFailure{status: http.StatusTooManyRequests, code: "AI_BUSY", message: "AI 工作流服务繁忙，请稍后重试", retryable: true}
+	case errors.Is(err, ports.ErrAIWorkflowStopped):
+		return aiFailure{status: http.StatusConflict, code: "RUN_STOPPED", message: ports.ErrAIWorkflowStopped.Error()}
 	case errors.Is(err, aiworkflow.ErrAIWorkflowsUnavailable):
 		return aiFailure{status: http.StatusServiceUnavailable, code: "AI_UNAVAILABLE", message: err.Error()}
 	case errors.Is(err, core.ErrAIInputTooLarge):

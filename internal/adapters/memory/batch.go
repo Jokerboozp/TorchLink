@@ -67,6 +67,34 @@ func (r *Repository) GetStandardMessagesByRawIDs(_ context.Context, tenant strin
 	return out, nil
 }
 
+func (r *Repository) ListRecentDeviceMessages(_ context.Context, tenant string, deviceIDs []string, perDeviceLimit int) (map[string][]model.StandardMessage, error) {
+	out := make(map[string][]model.StandardMessage, len(deviceIDs))
+	if len(deviceIDs) == 0 || perDeviceLimit <= 0 {
+		return out, nil
+	}
+	wanted := idSet(deviceIDs)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, value := range r.standard {
+		if value.TenantID == tenant && wanted[value.DeviceID] {
+			out[value.DeviceID] = append(out[value.DeviceID], clone(value))
+		}
+	}
+	for id, items := range out {
+		sort.Slice(items, func(i, j int) bool {
+			if items[i].Timestamp == items[j].Timestamp {
+				return items[i].MessageID > items[j].MessageID
+			}
+			return items[i].Timestamp > items[j].Timestamp
+		})
+		if len(items) > perDeviceLimit {
+			items = items[:perDeviceLimit]
+		}
+		out[id] = items
+	}
+	return out, nil
+}
+
 func (r *Repository) ListVideoCameraMappingsByDeviceIDs(_ context.Context, tenant string, ids []string) (map[string][]model.VideoCameraMapping, error) {
 	wanted := idSet(ids)
 	out := make(map[string][]model.VideoCameraMapping, len(ids))

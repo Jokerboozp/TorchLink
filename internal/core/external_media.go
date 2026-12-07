@@ -100,6 +100,9 @@ func (e *Engine) validateExternalVideoMediaURLs(ctx context.Context, event model
 }
 
 func sameVideoEvent(value any, event model.VideoAlarmEvent) bool {
+	if value == nil {
+		return false
+	}
 	var linked model.VideoAlarmEvent
 	switch v := value.(type) {
 	case model.VideoAlarmEvent:

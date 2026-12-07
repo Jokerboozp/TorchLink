@@ -90,21 +90,20 @@ function apiStartupGate(apiTarget, timeoutMs = 90000) {
   }
 }
 
-// 表格主题随全局主题同步加载，表格实现单独按需加载；分页和文本省略属于公共控件。
 // 依赖按优先级从高到低分组（先匹配到的组优先）：组件库公共内核、数据表格、其余组件、框架、图标。
 const vendorGroups = [
   [
     'naive-base',
-    /[\\/]naive-ui[\\/](es|lib)[\\/](_internal|_styles|_mixins|_utils|config-provider|styles|locales|themes)[\\/]|[\\/]naive-ui[\\/](es|lib)[\\/]data-table[\\/]styles[\\/]|[\\/]node_modules[\\/](vueuc|vooks|vdirs|css-render|@css-render|seemly|evtd|treemate|async-validator|lodash-es|@juggle|highlight\.js)[\\/]/
+    /[\\/]naive-ui[\\/](es|lib)[\\/](_internal|_styles|_mixins|_utils|config-provider|styles|locales|themes)[\\/]|[\\/]node_modules[\\/](vueuc|vooks|vdirs|css-render|@css-render|seemly|evtd|treemate|async-validator|lodash-es|@juggle|highlight\.js)[\\/]/
   ],
   ['naive-table', /[\\/]naive-ui[\\/](es|lib)[\\/]data-table[\\/]/],
   ['naive', /[\\/]node_modules[\\/]naive-ui[\\/]/],
   ['vue', /[\\/]node_modules[\\/](vue|@vue|vue-router|pinia)[\\/]/],
   ['icons', /[\\/]node_modules[\\/]@lucide[\\/]/]
 ]
-// 日期、时间与上传控件及其日期库只随异步的 heavy-controls 块加载，不并入组件库公共块。
+// 日期、时间、上传控件及其日期库只随异步 heavy-controls 块加载，深色主题与日期语言包仅在启用时按需加载。
 const lazyVendor =
-  /[\\/]node_modules[\\/](mqtt|hls\.js|uplot|date-fns|date-fns-tz)[\\/]|[\\/]naive-ui[\\/](es|lib)[\\/](date-picker|time-picker|upload)[\\/]/
+  /[\\/]node_modules[\\/](mqtt|hls\.js|uplot|date-fns|date-fns-tz)[\\/]|[\\/]naive-ui[\\/](es|lib)[\\/](date-picker|time-picker|upload|locales[\\/]date|data-table[\\/]styles)[\\/]|[\\/]naive-ui[\\/](es|lib)[\\/](?:(?:themes|_styles[\\/]common)[\\/]dark|(?:_internal[\\/])?[^\\/]+[\\/]styles[\\/]dark)\.m?js$/
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')

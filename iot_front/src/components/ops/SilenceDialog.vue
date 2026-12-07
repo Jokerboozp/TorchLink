@@ -1,8 +1,8 @@
 <script setup>
 // 新建或编辑 Alertmanager 静默：匹配条件、开始与结束时间、原因，并实时显示当前会被静默的告警数。
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { UiMessage } from '../../ui/feedback.js'
-import { opsErrorText, opsGet, opsSend } from '../../ops/opsApi.js'
+import { latest, opsErrorText, opsGet, opsSend } from '../../ops/opsApi.js'
 import MatcherEditor from './MatcherEditor.vue'
 
 const props = defineProps({ modelValue: Boolean, silence: { type: Object, default: null }, labels: { type: Array, default: () => [] } })
@@ -17,6 +17,9 @@ const saving = ref(false)
 const error = ref('')
 const affected = ref(null)
 let timer = null
+let active = true
+let lastPreviewKey = ''
+const previewRequest = latest()
 const durations = [
   { value: 3600e3, label: '1 小时' },
   { value: 2 * 3600e3, label: '2 小时' },
@@ -30,10 +33,19 @@ const durations = [
 const editing = computed(() => Boolean(props.silence?.id))
 const toOp = m => (m.isEqual ? (m.isRegex ? '=~' : '=') : m.isRegex ? '!~' : '!=')
 
+const validMatchers = () => matchers.value.filter(m => m.name && m.value !== undefined)
+
 watch(
   () => props.modelValue,
   open => {
-    if (!open) return
+    if (!open) {
+      clearTimeout(timer)
+      timer = null
+      lastPreviewKey = ''
+      previewRequest.cancel()
+      affected.value = null
+      return
+    }
     const s = props.silence || {}
     matchers.value = (s.matchers || []).map(m => ('op' in m ? { ...m } : { name: m.name, op: toOp(m), value: m.value }))
     if (!matchers.value.length) matchers.value = [{ name: 'alertname', op: '=', value: '' }]
@@ -55,29 +67,54 @@ watch(
 watch(
   matchers,
   () => {
+    if (!active || !props.modelValue) return
+    const nextKey = JSON.stringify(validMatchers())
+    if (nextKey === lastPreviewKey) return
     clearTimeout(timer)
     timer = setTimeout(preview, 400)
   },
   { deep: true }
 )
 
+onBeforeUnmount(() => {
+  active = false
+  clearTimeout(timer)
+  timer = null
+  previewRequest.cancel()
+})
+
 async function preview() {
-  const valid = matchers.value.filter(m => m.name && m.value !== undefined)
+  if (!active || !props.modelValue) return
+  const valid = validMatchers()
+  lastPreviewKey = JSON.stringify(valid)
   if (!valid.length) {
+    previewRequest.cancel()
     affected.value = null
     return
   }
   try {
-    affected.value = ((await opsGet('/api/v1/ops/alerts', { matchers: valid, silenced: true, inhibited: true })).items || []).length
+    const count = await previewRequest.run(async signal => {
+      const result = await opsGet('/api/v1/ops/alerts', { matchers: valid, silenced: true, inhibited: true }, signal)
+      return (result.items || []).length
+    })
+    if (active && props.modelValue) affected.value = count
   } catch {
-    affected.value = null
+    if (active && props.modelValue) affected.value = null
   }
 }
 async function save() {
+  if (!startNow.value && !starts.value) {
+    error.value = '请选择开始时间'
+    return
+  }
   const startAt = startNow.value ? Date.now() : starts.value
   const endAt = duration.value ? startAt + duration.value : ends.value
   if (!endAt) {
     error.value = '请选择结束时间'
+    return
+  }
+  if (endAt <= startAt) {
+    error.value = '结束时间必须晚于开始时间'
     return
   }
   saving.value = true

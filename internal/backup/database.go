@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"iot-platform/internal/model"
+	"iot-platform/internal/netguard"
 )
 
 // DATABASE backups dump the whole platform PostgreSQL database with pg_dump
@@ -71,10 +73,7 @@ func runTool(ctx context.Context, env []string, name string, args ...string) ([]
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		text := strings.TrimSpace(stderr.String())
-		if len(text) > 500 {
-			text = text[:500]
-		}
+		text := model.TruncateRunes(strings.TrimSpace(stderr.String()), 500)
 		return out, fmt.Errorf("%s: %w: %s", filepath.Base(name), err, text)
 	}
 	return out, nil
@@ -121,7 +120,13 @@ func (s *Service) exportClickHouseNative(ctx context.Context, table, path string
 	if err != nil {
 		return 0, err
 	}
-	resp, err := (&http.Client{Timeout: 6 * time.Hour}).Do(req)
+	resp, err := (&http.Client{
+		Timeout:   6 * time.Hour,
+		Transport: netguard.Direct(),
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}).Do(req)
 	if err != nil {
 		return 0, err
 	}
@@ -350,6 +355,9 @@ func (s *Service) PruneDatabaseBackups(ctx context.Context, keep int) (int, erro
 		ids = append(ids, id)
 	}
 	rows.Close()
+	if err = rows.Err(); err != nil {
+		return 0, err
+	}
 	deleted := 0
 	for _, id := range ids {
 		if err = s.DeleteTask(ctx, id); err != nil {

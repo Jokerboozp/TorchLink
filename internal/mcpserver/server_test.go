@@ -110,6 +110,22 @@ func TestSystemOverviewAggregatesTenantStatistics(t *testing.T) {
 	if devices["total"] != 1 || devices["reported"] != 1 || products["total"] != 1 || alarms["active"] != 1 || alarms["highRiskActive"] != 1 {
 		t.Fatalf("unexpected overview: %#v", overview)
 	}
+
+	// Managed user with menu:devices but without menu:alarms must not receive alarms.
+	deviceOnlyCtx := auth.ContextWithClaims(ctx, auth.Claims{
+		Username: "alice", TenantID: "tenant-a", ManagedUser: true,
+		Permissions: []string{"menu:devices"},
+	})
+	limited, err := buildSystemOverview(deviceOnlyCtx, &core.Engine{Repo: repo}, "tenant-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := limited["devices"]; !ok {
+		t.Fatalf("expected devices section for menu:devices user: %#v", limited)
+	}
+	if _, ok := limited["alarms"]; ok {
+		t.Fatalf("user without menu:alarms received alarms overview: %#v", limited["alarms"])
+	}
 }
 
 func TestBoundedLimit(t *testing.T) {

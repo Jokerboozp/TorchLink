@@ -1,5 +1,8 @@
 import { defineComponent, h, ref } from 'vue'
 import { NDatePicker, NTimePicker, NUpload, NUploadDragger } from 'naive-ui'
+import { ensureDateZhCN } from './naive-async.js'
+
+void ensureDateZhCN()
 
 // 日期、时间与上传控件依赖较大（日期库、上传队列），单独成块，首次显示时再加载；
 // composite-controls.js 以同名异步组件导出，页面用法不变。

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"iot-platform/internal/logkey"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -65,84 +66,146 @@ func (s *Server) startAIAnalysisJob(ctx context.Context, tenantID, alarmID, acto
 // loadAIAnalysisJob returns the newest job of the alarm and scope. A running
 // job whose heartbeat stopped is marked interrupted instead of staying running.
 func (s *Server) loadAIAnalysisJob(ctx context.Context, tenantID, alarmID, knowledgeScope string) (model.AlarmAnalysisJob, bool, error) {
-	job, err := s.engine.Repo.LatestAlarmAnalysisJob(ctx, tenantID, alarmID, knowledgeScope)
+	return loadProgressJob(
+		func() (model.AlarmAnalysisJob, error) {
+			return s.engine.Repo.LatestAlarmAnalysisJob(ctx, tenantID, alarmID, knowledgeScope)
+		},
+		func(job model.AlarmAnalysisJob) bool {
+			return job.Status == "running" && time.Since(time.UnixMilli(job.UpdatedAt)) > aiAnalysisStaleAfter
+		},
+		func(job model.AlarmAnalysisJob, now int64) error {
+			job.Status, job.Stage, job.Progress, job.EstimatedRemainingMs = "failed", "failed", 100, 0
+			job.Message, job.Error = "AI 研判已中断", "执行任务的服务已重启或失联，请重新发起研判"
+			job.UpdatedAt, job.FinishedAt = now, now
+			_, err := s.engine.Repo.UpdateRunningAlarmAnalysisJob(ctx, job)
+			return err
+		},
+	)
+}
+
+func (s *Server) runAIAnalysisJob(job model.AlarmAnalysisJob, identity ports.AIRunIdentity) {
+	runTrackedAIJob(
+		s,
+		job.StartedAt,
+		job.CapacityRunID,
+		identity,
+		aiAnalysisHeartbeat,
+		s.analysisRuns,
+		"正在准备告警上下文",
+		"正在调用 AI 模型",
+		func(ctx context.Context) (model.AIAnalysis, error) {
+			return s.ai.AnalyzeAlarm(ctx, job.TenantID, job.AlarmID, job.KnowledgeScope != model.AIAnalysisScopeNone)
+		},
+		func(stage, message string, progress int, remainingMs, updatedAt int64) bool {
+			job.Stage, job.Message, job.Progress, job.EstimatedRemainingMs, job.UpdatedAt = stage, message, progress, remainingMs, updatedAt
+			return s.storeRunningAIAnalysisJob(job)
+		},
+		func(analysis model.AIAnalysis, err error) {
+			s.finishAIAnalysisJob(job, analysis, err)
+		},
+	)
+}
+
+// storeRunningAIAnalysisJob saves a progress heartbeat. A transient store error
+// keeps the job running; it is only abandoned once marked interrupted.
+func (s *Server) storeRunningAIAnalysisJob(job model.AlarmAnalysisJob) bool {
+	return storeProgressHeartbeat(s.log, "save alarm analysis progress failed", job.TenantID, job.ID, "alarm", job.AlarmID, func(ctx context.Context) (bool, error) {
+		return s.engine.Repo.UpdateRunningAlarmAnalysisJob(ctx, job)
+	})
+}
+
+func loadProgressJob[J any](
+	load func() (J, error),
+	isStale func(J) bool,
+	markInterrupted func(J, int64) error,
+) (J, bool, error) {
+	job, err := load()
 	if errors.Is(err, model.ErrNotFound) {
 		return job, false, nil
 	}
 	if err != nil {
 		return job, false, err
 	}
-	if job.Status == "running" && time.Since(time.UnixMilli(job.UpdatedAt)) > aiAnalysisStaleAfter {
-		now := time.Now().UnixMilli()
-		job.Status, job.Stage, job.Progress, job.EstimatedRemainingMs = "failed", "failed", 100, 0
-		job.Message, job.Error = "AI 研判已中断", "执行任务的服务已重启或失联，请重新发起研判"
-		job.UpdatedAt, job.FinishedAt = now, now
-		if _, err = s.engine.Repo.UpdateRunningAlarmAnalysisJob(ctx, job); err != nil {
+	if isStale(job) {
+		if err = markInterrupted(job, time.Now().UnixMilli()); err != nil {
 			return job, true, err
 		}
 		// A concurrent writer may have finished the job first; read the stored state.
-		if job, err = s.engine.Repo.LatestAlarmAnalysisJob(ctx, tenantID, alarmID, knowledgeScope); err != nil {
+		if job, err = load(); err != nil {
 			return job, true, err
 		}
 	}
 	return job, true, nil
 }
 
-func (s *Server) runAIAnalysisJob(job model.AlarmAnalysisJob, identity ports.AIRunIdentity) {
-	started := time.UnixMilli(job.StartedAt)
-	ctx, cancel := context.WithTimeout(ports.WithAIRunIdentity(context.Background(), identity), s.ai.BusinessRunBudget()+30*time.Second) // 以发起人的身份运行告警研判工作流。
+func storeProgressHeartbeat(log *slog.Logger, label, tenantID, jobID, extraKey, extraVal string, update func(context.Context) (bool, error)) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), healthInspectionStoreTimeout)
 	defer cancel()
-	ctx = ports.WithCapacityRunID(ctx, job.CapacityRunID)
-	resultCh := make(chan struct {
-		analysis model.AIAnalysis
-		err      error
-	}, 1)
+	updated, err := update(ctx)
+	if err != nil {
+		if log != nil {
+			attrs := []any{logkey.Tenant, tenantID}
+			if extraKey != "" {
+				attrs = append(attrs, extraKey, extraVal)
+			}
+			attrs = append(attrs, "job", jobID, "error", err)
+			log.Warn(label, attrs...)
+		}
+		return true
+	}
+	return updated
+}
+
+func runTrackedAIJob[R any](
+	s *Server,
+	startedAt int64,
+	capacityRunID string,
+	identity ports.AIRunIdentity,
+	heartbeat time.Duration,
+	estimate *runEstimate,
+	prepMsg string,
+	callMsg string,
+	work func(context.Context) (R, error),
+	onTick func(stage, message string, progress int, remainingMs, updatedAt int64) bool,
+	onFinish func(R, error),
+) {
+	started := time.UnixMilli(startedAt)
+	// A business run may first wait for a free Harness slot; the job must
+	// outlive that wait plus the run itself.
+	ctx, cancel := context.WithTimeout(ports.WithAIRunIdentity(context.Background(), identity), s.ai.BusinessRunBudget()+30*time.Second)
+	defer cancel()
+	ctx = ports.WithCapacityRunID(ctx, capacityRunID)
+	type workResult struct {
+		value R
+		err   error
+	}
+	resultCh := make(chan workResult, 1)
 	go func() {
-		analysis, err := s.ai.AnalyzeAlarm(ctx, job.TenantID, job.AlarmID, job.KnowledgeScope != model.AIAnalysisScopeNone)
-		resultCh <- struct {
-			analysis model.AIAnalysis
-			err      error
-		}{analysis, err}
+		value, err := work(ctx)
+		resultCh <- workResult{value: value, err: err}
 	}()
-	ticker := time.NewTicker(aiAnalysisHeartbeat)
+	ticker := time.NewTicker(heartbeat)
 	defer ticker.Stop()
 	for {
 		select {
 		case result := <-resultCh:
-			s.analysisRuns.observe(time.Since(started).Milliseconds())
-			s.finishAIAnalysisJob(job, result.analysis, result.err)
+			estimate.observe(time.Since(started).Milliseconds())
+			onFinish(result.value, result.err)
 			return
 		case now := <-ticker.C:
 			elapsed := now.Sub(started).Milliseconds()
-			estimate := s.analysisRuns.get()
-			job.Progress = min(88, 12+int(float64(elapsed)/float64(estimate)*76))
-			job.Stage, job.Message = "preparing", "正在准备告警上下文"
+			est := estimate.get()
+			progress := min(88, 12+int(float64(elapsed)/float64(est)*76))
+			stage, msg := "preparing", prepMsg
 			if elapsed >= 1500 {
-				job.Stage, job.Message = "calling_model", "正在调用 AI 模型"
+				stage, msg = "calling_model", callMsg
 			}
-			job.EstimatedRemainingMs = maxInt64(0, estimate-elapsed)
-			job.UpdatedAt = now.UnixMilli()
-			if !s.storeRunningAIAnalysisJob(job) {
+			if !onTick(stage, msg, progress, maxInt64(0, est-elapsed), now.UnixMilli()) {
 				// The stored job was marked interrupted; stop reporting on it.
 				return
 			}
 		}
 	}
-}
-
-// storeRunningAIAnalysisJob saves a progress heartbeat. A transient store error
-// keeps the job running; it is only abandoned once marked interrupted.
-func (s *Server) storeRunningAIAnalysisJob(job model.AlarmAnalysisJob) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), healthInspectionStoreTimeout)
-	defer cancel()
-	updated, err := s.engine.Repo.UpdateRunningAlarmAnalysisJob(ctx, job)
-	if err != nil {
-		if s.log != nil {
-			s.log.Warn("save alarm analysis progress failed", logkey.Tenant, job.TenantID, "alarm", job.AlarmID, "job", job.ID, "error", err)
-		}
-		return true
-	}
-	return updated
 }
 
 func (s *Server) finishAIAnalysisJob(job model.AlarmAnalysisJob, analysis model.AIAnalysis, err error) {

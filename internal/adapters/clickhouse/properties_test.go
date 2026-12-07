@@ -77,6 +77,10 @@ func TestTelemetryPropertiesRestoredFromClickHouse(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(batch["raw-1"].Properties, properties) || batch["raw-2"].Properties["kept"] != true {
 		t.Fatalf("by raw IDs: %+v %v", batch, err)
 	}
+	recent, err := repo.ListRecentDeviceMessages(ctx, "t", []string{"d", "missing"}, 5)
+	if err != nil || len(recent["d"]) != 2 || !reflect.DeepEqual(recent["d"][0].Properties, properties) || recent["d"][1].Properties["kept"] != true {
+		t.Fatalf("recent device messages: %+v %v", recent, err)
+	}
 	// A property name that is not a plain identifier is read from the text.
 	history, total, err := repo.PropertyHistoryPage(ctx, "t", "d", "温度-1", now-1000, now+1000, 10, 0)
 	if err != nil || total != 1 || len(history) != 1 || history[0]["value"] != "高" || history[0]["timestamp"] != now {

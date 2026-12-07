@@ -174,10 +174,7 @@ func alarmContent(msg model.StandardMessage, fallbacks ...string) string {
 }
 
 func truncateRunes(text string, limit int) string {
-	if runes := []rune(text); len(runes) > limit {
-		return string(runes[:limit])
-	}
-	return text
+	return model.TruncateRunes(text, limit)
 }
 
 func directAlarmMetadata(msg model.StandardMessage) (string, string) {

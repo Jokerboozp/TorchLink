@@ -7,9 +7,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"iot-platform/internal/netguard"
 	"iot-platform/internal/ports"
 )
 
@@ -173,12 +175,15 @@ func TestOpenAIRetryPolicyByPurpose(t *testing.T) {
 // The bundled service may use plain HTTP and no key; any other plain-HTTP or
 // internal endpoint is still refused.
 func TestClientForConfigAcceptsOnlyTheBundledServiceWithoutHTTPS(t *testing.T) {
-	defer SetLocalHosts(localHosts)
+	defer SetLocalHosts(getLocalHosts())
 	SetLocalHosts("embedding,reranker,192.168.10.0/24")
 	for url, ok := range map[string]bool{
 		"http://embedding:8080/v1":    true,
 		"http://192.168.10.5:8093/v1": true,
 		"https://api.example.com/v1":  true,
+		"https://100.64.0.1/v1":       false,
+		"https://100.100.100.200/v1":  false,
+		"https://[fd00:ec2::254]/v1":  false,
 		"http://api.example.com/v1":   false,
 		"http://10.1.2.3:8080/v1":     false,
 		"https://10.1.2.3/v1":         false,
@@ -207,7 +212,7 @@ func TestRerankerNormalizesLogitsInDocumentOrder(t *testing.T) {
 		_, _ = w.Write([]byte(`{"results":[{"index":1,"relevance_score":2.3},{"index":0,"relevance_score":-10.8}]}`))
 	}))
 	defer server.Close()
-	defer SetLocalHosts(localHosts)
+	defer SetLocalHosts(getLocalHosts())
 	SetLocalHosts("127.0.0.1")
 	r, err := NewReranker(server.URL, time.Second)
 	if err != nil {
@@ -222,5 +227,39 @@ func TestRerankerNormalizesLogitsInDocumentOrder(t *testing.T) {
 	}
 	if _, err = NewReranker("http://10.0.0.9/rerank", time.Second); err == nil {
 		t.Fatal("unlisted plain-HTTP reranker accepted")
+	}
+	for _, blocked := range []string{"https://10.1.2.3/v1", "https://localhost:8443/v1", "https://api.example.com/v1?x=1"} {
+		if _, err = NewReranker(blocked, time.Second); err == nil {
+			t.Fatalf("blocked reranker URL accepted: %s", blocked)
+		}
+	}
+}
+
+func TestSetLocalHostsConcurrentWithIsLocal(t *testing.T) {
+	defer SetLocalHosts(getLocalHosts())
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				SetLocalHosts("embedding,reranker,ai.internal")
+				_ = IsLocal(ports.EmbeddingConfig{BaseURL: "http://ai.internal/v1"})
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func TestClientForConfigUsesNetguardTransports(t *testing.T) {
+	defer SetLocalHosts(getLocalHosts())
+	SetLocalHosts("embedding")
+	localClient, err := ClientForConfig(ports.EmbeddingConfig{BaseURL: "http://embedding/v1", Model: "bge-m3", Dimensions: 1024})
+	if err != nil || localClient.http.Transport != netguard.Direct() {
+		t.Fatalf("local embedding transport=%v err=%v", localClient, err)
+	}
+	extClient, err := ClientForConfig(ports.EmbeddingConfig{BaseURL: "https://api.example.com/v1", Model: "text-embedding-3-small", Dimensions: 1024})
+	if err != nil || extClient.http.Transport != externalEmbeddingTransport {
+		t.Fatalf("external embedding transport=%v err=%v", extClient, err)
 	}
 }

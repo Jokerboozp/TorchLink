@@ -41,15 +41,6 @@ $projectRoot = Split-Path -Parent $scriptDir
 . (Join-Path $scriptDir 'lib/deployment.ps1')
 . (Join-Path $scriptDir 'lib/docker-runtime.ps1')
 
-function Invoke-Checked {
-    param([Parameter(Mandatory)][string[]]$Arguments)
-    Write-Host ("> docker " + ($Arguments -join " ")) -ForegroundColor DarkGray
-    & docker @Arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "Docker 命令失败，退出码 $LASTEXITCODE：docker $($Arguments -join ' ')"
-    }
-}
-
 function Invoke-Captured {
     param([Parameter(Mandatory)][string[]]$Arguments)
     $output = @(& docker @Arguments 2>$null)
@@ -112,6 +103,31 @@ function Set-OrAdd-EnvLine {
     }
     if (-not $replaced) { [void]$result.Add("$Key=$Value") }
     return $result.ToArray()
+}
+
+function Test-OfflineEnv {
+    param([Parameter(Mandatory)][string]$Path)
+    $required = @(
+        "POSTGRES_PASSWORD", "REDIS_PASSWORD", "CLICKHOUSE_PASSWORD",
+        "MINIO_ROOT_PASSWORD", "MINIO_DR_ROOT_PASSWORD", "IOT_JWT_SECRET",
+        "IOT_ADMIN_USER", "IOT_ADMIN_PASSWORD", "IOT_ADMIN_TENANTS",
+        "IOT_BACKUP_ADMIN_TOKEN",
+        "EMQX_DASHBOARD_USER", "EMQX_DASHBOARD_PASSWORD", "IOT_EMQX_API_URL", "IOT_EMQX_API_KEY", "IOT_EMQX_API_SECRET",
+        "GRAFANA_ADMIN_USER", "GRAFANA_ADMIN_PASSWORD",
+        "IOT_AI_HARNESS_TOKEN"
+    )
+    foreach ($key in $required) {
+        $value = [string](Get-DeploymentEnvFileValue -Path $Path -Key $key)
+        if ([string]::IsNullOrWhiteSpace($value)) {
+            throw "EnvFile 缺少必填安全配置：$key。请不要直接使用 .env.example 的默认值。"
+        }
+    }
+    $fileLines = @(Get-Content -LiteralPath $Path -Encoding UTF8)
+    $unsafe = @($fileLines | Where-Object { $_ -notmatch '^\s*IOT_ADMIN_PASSWORD\s*=' -and $_ -match '^[A-Za-z_][A-Za-z0-9_]*=.*(change-this|local-iot-|public-change-me|change-me)' })
+    $unsafe += @($fileLines | Where-Object { $_ -notmatch '^\s*(IOT_ADMIN_PASSWORD|SERVICE_ADMIN_PASSWORD|POSTGRES_PASSWORD|REDIS_PASSWORD|CLICKHOUSE_PASSWORD|MINIO_ROOT_PASSWORD|MINIO_DR_ROOT_PASSWORD|EMQX_DASHBOARD_PASSWORD|GRAFANA_ADMIN_PASSWORD|IOT_MQTT_TOOL_PASSWORD|IOT_KAFKA_SASL_PASSWORD|IOT_KAFKA_ADMIN_PASSWORD|IOT_POSTGRES_DSN|IOT_POSTGRES_READ_DSN|IOT_REDIS_PASSWORD|IOT_CLICKHOUSE_URL|IOT_MINIO_SECRET_KEY|IOT_OPS_GRAFANA_PASSWORD|IOT_BACKUP_RESTORE_TARGET_DSN|IOT_BACKUP_RESTORE_MINIO_SECRET_KEY|IOT_CAPACITY_POSTGRES_DSN|IOT_CAPACITY_CLICKHOUSE_URL)\s*=' -and $_ -match '^[A-Za-z_][A-Za-z0-9_]*=.*admin123' })
+    if ($unsafe.Count -gt 0) {
+        throw "EnvFile 仍包含示例密码或默认密钥，请先替换后再打包。"
+    }
 }
 
 function New-OfflineEnv {
@@ -268,32 +284,40 @@ function New-OfflineEnv {
         $lines = @(Set-OrAdd-EnvLine -Lines $lines -Key 'IOT_VIDEO_MEDIA_API_URL' -Value '')
         $lines = @(Set-OrAdd-EnvLine -Lines $lines -Key 'IOT_VIDEO_MODULE' -Value 'off')
     }
-    Write-Utf8NoBom -Path $Destination -Lines $lines
-    Ensure-EmqxAdminEnv -Path $Destination -DefaultUrl "http://emqx:18083"
-    Ensure-MetricsToken -Path $Destination
-    Ensure-ServiceTokens -Path $Destination
-    Ensure-KafkaBindAddress -Path $Destination
-    Set-DeepSeekDeploymentEnv -Path $Destination -Model $DeepSeekModel
-    Set-EmbeddingDeploymentEnv -Path $Destination
-    Set-DeploymentEnvValue -Path $Destination -Key 'IOT_POSTGRES_IMAGE' -Value 'iot-platform-postgres:17-pgvector-0.8.1'
+    $staged = "$Destination.tmp.$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+    try {
+        Write-Utf8NoBom -Path $staged -Lines $lines
+        Ensure-EmqxAdminEnv -Path $staged -DefaultUrl "http://emqx:18083"
+        Ensure-MetricsToken -Path $staged
+        Ensure-ServiceTokens -Path $staged
+        Ensure-KafkaBindAddress -Path $staged
+        Set-DeepSeekDeploymentEnv -Path $staged -Model $DeepSeekModel
+        Set-EmbeddingDeploymentEnv -Path $staged
+        Set-DeploymentEnvValue -Path $staged -Key 'IOT_POSTGRES_IMAGE' -Value 'iot-platform-postgres:17-pgvector-0.8.1'
 
-    $opsState = if ((-not $WithoutOps) -and (Get-DeploymentEnvValue -Path $Destination -Key 'IOT_OPS_MODULE') -ne 'off') { 'on' } else { 'off' }
-    $clickHouseState = if ((-not $WithoutClickHouse) -and (Get-DeploymentEnvValue -Path $Destination -Key 'IOT_CLICKHOUSE_MODULE') -ne 'off') { 'on' } else { 'off' }
-    $kafkaState = if ((-not $WithoutKafka) -and (Get-DeploymentEnvValue -Path $Destination -Key 'IOT_KAFKA_MODULE') -ne 'off') { 'on' } else { 'off' }
-    $rustfsState = if ((-not $WithoutRustfs) -and (Get-DeploymentEnvValue -Path $Destination -Key 'IOT_RUSTFS_MODULE') -ne 'off') { 'on' } else { 'off' }
-    $redisState = if ($WithRedis) { 'on' } else { 'off' }
-    $rerankerState = if ($WithReranker) { 'on' } else { 'off' }
+        $opsState = if ((-not $WithoutOps) -and (Get-DeploymentEnvFileValue -Path $staged -Key 'IOT_OPS_MODULE') -ne 'off') { 'on' } else { 'off' }
+        $clickHouseState = if ((-not $WithoutClickHouse) -and (Get-DeploymentEnvFileValue -Path $staged -Key 'IOT_CLICKHOUSE_MODULE') -ne 'off') { 'on' } else { 'off' }
+        $kafkaState = if ((-not $WithoutKafka) -and (Get-DeploymentEnvFileValue -Path $staged -Key 'IOT_KAFKA_MODULE') -ne 'off') { 'on' } else { 'off' }
+        $rustfsState = if ((-not $WithoutRustfs) -and (Get-DeploymentEnvFileValue -Path $staged -Key 'IOT_RUSTFS_MODULE') -ne 'off') { 'on' } else { 'off' }
+        $redisState = if ($WithRedis) { 'on' } else { 'off' }
+        $rerankerState = if ($WithReranker) { 'on' } else { 'off' }
 
-    Set-OpsModule -Path $Destination -State $opsState
-    Set-ClickHouseModule -Path $Destination -State $clickHouseState 3> $null
-    Set-KafkaModule -Path $Destination -State $kafkaState
-    Set-RustfsModule -Path $Destination -State $rustfsState
-    Set-RedisModule -Path $Destination -State $redisState
-    Set-RerankerModule -Path $Destination -State $rerankerState
+        Set-OpsModule -Path $staged -State $opsState
+        Set-ClickHouseModule -Path $staged -State $clickHouseState 3> $null
+        Set-KafkaModule -Path $staged -State $kafkaState
+        Set-RustfsModule -Path $staged -State $rustfsState
+        Set-RedisModule -Path $staged -State $redisState
+        Set-RerankerModule -Path $staged -State $rerankerState
 
-    $capacityAction = if ((Get-DeploymentEnvValue -Path $Destination -Key 'IOT_CAPACITY_MODULE') -eq 'on') { 'prepare' } else { 'unprepare' }
-    & (Join-Path $PSScriptRoot 'capacity-module.ps1') $capacityAction -Mode offline -EnvFile $Destination | Out-Null
-    Add-DeploymentEnvComments -Path $Destination
+        $capacityAction = if ((Get-DeploymentEnvFileValue -Path $staged -Key 'IOT_CAPACITY_MODULE') -eq 'on') { 'prepare' } else { 'unprepare' }
+        & (Join-Path $PSScriptRoot 'capacity-module.ps1') $capacityAction -Mode offline -EnvFile $staged | Out-Null
+        Add-DeploymentEnvComments -Path $staged
+        Test-OfflineEnv -Path $staged
+        Move-Item -LiteralPath $staged -Destination $Destination -Force
+        Protect-DeploymentEnvFile -Path $Destination
+    } finally {
+        if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force }
+    }
 
     $credentialPath = Join-Path (Split-Path -Parent $Destination) "OFFLINE-CREDENTIALS.txt"
     $credentialFileLines = @(
@@ -313,13 +337,7 @@ if ($DeepSeekModel -notmatch '^[A-Za-z0-9][A-Za-z0-9._:/-]*$') { throw 'DeepSeek
 if (-not $SkipBundleArchive -and -not (Get-Command tar -CommandType Application -ErrorAction SilentlyContinue)) {
     throw '生成完整离线包需要 tar；请安装，或使用 -SkipBundleArchive 只输出目录。'
 }
-if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-    throw "找不到 docker 命令。请在安装并启动 Docker Engine/Desktop 的有网打包机执行。"
-}
-& docker info *> $null
-if ($LASTEXITCODE -ne 0) {
-    throw "Docker Engine 不可用。请先启动 Docker Desktop 或 Docker Engine。"
-}
+Assert-DockerAvailable
 
 $parentPath = if ([System.IO.Path]::IsPathRooted($OutputDir)) { $OutputDir } else { Join-Path $projectRoot $OutputDir }
 $parentPath = [System.IO.Path]::GetFullPath($parentPath)
@@ -362,7 +380,7 @@ $bundleHashPartial = $null
 $rawArchivePath = Join-Path $bundleRoot ".images.tar.tmp"
 
 try {
-    Invoke-Checked -Arguments ($composeBase + $profileArguments.ToArray() + @("config", "--quiet"))
+    Invoke-DockerChecked -Arguments ($composeBase + $profileArguments.ToArray() + @("config", "--quiet"))
     $pullServices = New-Object 'System.Collections.Generic.List[string]'
     [void]$pullServices.Add("emqx")
     if (-not $WithoutRustfs) { [void]$pullServices.Add("rustfs") }
@@ -375,13 +393,13 @@ try {
         }
     }
 
-    Invoke-Checked -Arguments ($composeBase + $profileArguments.ToArray() + @("pull") + $pullServices.ToArray())
-    Invoke-Checked -Arguments ($composeBase + @("build", "--pull", "platform-api", "platform-web", "backup-service", "postgres", "embedding"))
-    if ($WithReranker) { Invoke-Checked -Arguments ($composeBase + @("--profile", "reranker", "build", "--pull", "reranker")) }
-    if (-not $WithoutVideo) { Invoke-Checked -Arguments ($composeBase + @("--profile", "video", "build", "--pull", "zlmediakit")) }
+    Invoke-DockerChecked -Arguments ($composeBase + $profileArguments.ToArray() + @("pull") + $pullServices.ToArray())
+    Invoke-DockerChecked -Arguments ($composeBase + @("build", "--pull", "platform-api", "platform-web", "backup-service", "postgres", "embedding"))
+    if ($WithReranker) { Invoke-DockerChecked -Arguments ($composeBase + @("--profile", "reranker", "build", "--pull", "reranker")) }
+    if (-not $WithoutVideo) { Invoke-DockerChecked -Arguments ($composeBase + @("--profile", "video", "build", "--pull", "zlmediakit")) }
 
     Ensure-HarnessSource -ProjectRoot $projectRoot
-    Invoke-Checked -Arguments ($composeBase + @("--profile", "harness", "build", "--pull", "deepseek-harness"))
+    Invoke-DockerChecked -Arguments ($composeBase + @("--profile", "harness", "build", "--pull", "deepseek-harness"))
 
     Copy-Item -LiteralPath (Join-Path $projectRoot "compose.yaml") -Destination $bundleRoot
     Copy-Item -LiteralPath (Join-Path $projectRoot "compose.offline.yaml") -Destination $bundleRoot
@@ -428,7 +446,7 @@ try {
     }
 
     $archivePath = Join-Path $bundleRoot "images.tar.gz"
-    Invoke-Checked -Arguments (@("save", "-o", $rawArchivePath) + $images)
+    Invoke-DockerChecked -Arguments (@("save", "-o", $rawArchivePath) + $images)
     $inStream = [IO.File]::OpenRead($rawArchivePath)
     try {
         $outStream = [IO.File]::Create($archivePath)

@@ -78,9 +78,8 @@ EOF
   printf '已生成配置：%s（服务工具账号使用配置默认值，内部令牌随机生成）。\n' "$env_path"
 }
 
-get_deployment_env_value() {
+get_deployment_env_file_value() {
   local env_path="$1" key="$2"
-  if printenv "$key" >/dev/null 2>&1; then printenv "$key"; return; fi
   awk -v key="$key" '
     { sub(/\r$/, ""); line=$0; sub(/^[[:space:]]*(export[[:space:]]+)?/, "", line) }
     line ~ "^" key "[[:space:]]*=" {
@@ -95,20 +94,43 @@ get_deployment_env_value() {
   ' "$env_path"
 }
 
+get_deployment_env_value() {
+  local env_path="$1" key="$2"
+  if printenv "$key" >/dev/null 2>&1; then printenv "$key"; return; fi
+  get_deployment_env_file_value "$env_path" "$key"
+}
+
 set_deployment_env_value() {
-  local env_path="$1" key="$2" value="$3" updated
+  local env_path="$1" key="$2" value="$3" tmp
   if [[ ! "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || [[ "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
     echo '环境变量名称或值包含不支持的字符。' >&2; return 1
   fi
   # Keep values literal, including backslashes; never evaluate dotenv content.
-  updated="$(DEPLOYMENT_ENV_VALUE="$value" awk -v key="$key" '
+  tmp="$(mktemp "${env_path}.tmp.XXXXXX")" || return 1
+  if DEPLOYMENT_ENV_VALUE="$value" awk -v key="$key" '
     BEGIN { value=ENVIRON["DEPLOYMENT_ENV_VALUE"] }
     { clean=$0; sub(/^[[:space:]]*(export[[:space:]]+)?/, "", clean) }
     clean ~ "^" key "[[:space:]]*=" { if (!found++) print key "=" value; next }
     { print }
     END { if (!found) print key "=" value }
-  ' "$env_path")" || return 1
-  printf '%s\n' "$updated" > "$env_path"
+  ' "$env_path" > "$tmp"; then
+    mv -- "$tmp" "$env_path"
+  else
+    rm -f -- "$tmp"
+    return 1
+  fi
+}
+
+deployment_sha256_file() {
+  local target="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$target" | awk '{print tolower($1)}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$target" | awk '{print tolower($1)}'
+  else
+    echo '找不到 sha256sum 或 shasum，无法计算 SHA256。' >&2
+    return 1
+  fi
 }
 
 assert_docker_available() {
@@ -320,9 +342,14 @@ apply_ops_module() {
 }
 
 unset_deployment_env_value() {
-  local env_path="$1" key="$2" updated
-  updated="$(awk -v key="$key" '{ clean=$0; sub(/^[[:space:]]*(export[[:space:]]+)?/, "", clean) } clean ~ "^" key "[[:space:]]*=" { next } { print }' "$env_path")" || return 1
-  printf '%s\n' "$updated" > "$env_path"
+  local env_path="$1" key="$2" tmp
+  tmp="$(mktemp "${env_path}.tmp.XXXXXX")" || return 1
+  if awk -v key="$key" '{ clean=$0; sub(/^[[:space:]]*(export[[:space:]]+)?/, "", clean) } clean ~ "^" key "[[:space:]]*=" { next } { print }' "$env_path" > "$tmp"; then
+    mv -- "$tmp" "$env_path"
+  else
+    rm -f -- "$tmp"
+    return 1
+  fi
 }
 
 # apply_clickhouse_module turns ClickHouse (compose profile "clickhouse") on

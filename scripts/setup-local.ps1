@@ -129,14 +129,16 @@ $defaults = [ordered]@{
     IOT_AI_HARNESS_PROVIDER = 'deepseek-official'
     IOT_AI_HARNESS_MODEL = $DeepSeekModel
 }
-$brokerRequiredDefaults = @(
+$mqttRequiredDefaults = @(
+    'IOT_DEVICE_MQTT_PUBLIC_URL', 'IOT_MQTT_TOOL_USERNAME', 'IOT_MQTT_TOOL_PASSWORD'
+)
+$kafkaRequiredDefaults = @(
     'IOT_KAFKA_SASL_USERNAME', 'IOT_KAFKA_SASL_PASSWORD', 'IOT_KAFKA_SASL_MECHANISM',
     'IOT_KAFKA_ADMIN_USERNAME', 'IOT_KAFKA_ADMIN_PASSWORD', 'IOT_KAFKA_ADMIN_URL',
-    'IOT_KAFKA_PUBLIC_BROKERS', 'IOT_KAFKA_ADVERTISED_HOST', 'IOT_DEVICE_MQTT_PUBLIC_URL',
-    'IOT_MQTT_TOOL_USERNAME', 'IOT_MQTT_TOOL_PASSWORD'
+    'IOT_KAFKA_PUBLIC_BROKERS', 'IOT_KAFKA_ADVERTISED_HOST'
 )
 foreach ($key in $defaults.Keys) {
-    $fill = ($Kafka -ne 'off') -and ($brokerRequiredDefaults -contains $key)
+    $fill = ($mqttRequiredDefaults -contains $key) -or (($Kafka -ne 'off') -and ($kafkaRequiredDefaults -contains $key))
     Set-LocalEnvValue -Key $key -Value $defaults[$key] -Replace:$newEnv -FillEmpty:$fill
 }
 
@@ -178,7 +180,6 @@ if ($Reranker -eq 'on') {
     $rerankUrl = 'http://127.0.0.1:18094'
 }
 if ($Video -eq 'on') { [void]$localProfiles.Add('video') }
-Set-LocalEnvValue 'COMPOSE_PROFILES' ($localProfiles -join ',') -Replace
 
 Set-LocalEnvValue -Key 'IOT_BACKUP_URL' -Value 'http://127.0.0.1:8092' -Replace
 Set-LocalEnvValue -Key 'IOT_BACKUP_HARNESS_SNAPSHOT_URLS' -Value 'http://127.0.0.1:8091/v1/backup/snapshot' -Replace
@@ -220,7 +221,6 @@ if ($IncludeOps) {
     $alertmanagerFile = Join-Path $opsDir 'alertmanager/alertmanager.yml'
     if (-not (Test-Path -LiteralPath $alertmanagerFile)) { [IO.File]::WriteAllText($alertmanagerFile, "route:`n  receiver: platform-null`n  group_by: [alertname, severity]`n  routes:`n    - receiver: torchlink-heartbeat`n      matchers: ['alertname=`"Watchdog`"']`n      group_by: [alertname]`n      repeat_interval: 24h`nreceivers:`n  - name: platform-null`n  - name: torchlink-heartbeat`n", $utf8) }
 }
-Add-DeploymentEnvComments -Path $EnvFile
 
 Push-Location $projectRoot
 try {
@@ -243,7 +243,12 @@ try {
     }
     if ($IncludeBackup) { $compose += @('--profile', 'backup') }
     if ($IncludeOps) { $compose += @('--profile', 'ops') }
-    if ($Video -eq 'off') { & (Join-Path $PSScriptRoot 'video-module.ps1') disable -Mode local -EnvFile $EnvFile }
+    if ($Video -eq 'on') {
+        & (Join-Path $PSScriptRoot 'video-module.ps1') prepare -Mode local -EnvFile $EnvFile -RtcIp $RtcIp -RtcPort $RtcPort -AllowedCidrs $AllowedCidrs -Transcode:$Transcode -NoTranscode:$NoTranscode
+    } else {
+        & (Join-Path $PSScriptRoot 'video-module.ps1') disable -Mode local -EnvFile $EnvFile
+        Add-DeploymentEnvComments -Path $EnvFile
+    }
     if (-not $IncludeBackup) {
         $backupCompose = @('compose', '--project-name', 'iot-platform-local', '--env-file', $EnvFile, '-f', 'compose.local.yaml', '--profile', 'backup')
         Invoke-DockerChecked -Arguments ($backupCompose + @('stop', 'backup-service'))
@@ -263,11 +268,6 @@ try {
         Wait-DeploymentHttp -Url 'http://127.0.0.1:13100/ready' -TimeoutSeconds 180
         Wait-DeploymentHttp -Url 'http://127.0.0.1:19093/-/ready' -TimeoutSeconds 180
     }
-    if ($Video -eq 'on') {
-        & (Join-Path $PSScriptRoot 'video-module.ps1') enable -Mode local -EnvFile $EnvFile -RtcIp $RtcIp -RtcPort $RtcPort -AllowedCidrs $AllowedCidrs -Transcode:$Transcode -NoTranscode:$NoTranscode
-    }
-    Set-LocalEnvValue 'COMPOSE_PROFILES' ($localProfiles -join ',') -Replace
-    Add-DeploymentEnvComments -Path $EnvFile
     Write-Host "本地依赖已就绪。配置和管理员账号保存在：$EnvFile（凭据不输出）。"
     Write-Host "在仓库根目录启动后端：go run ./cmd/iot-platform --env-file `"$EnvFile`""
     if ($Capacity -eq 'on') { Write-Host '本地容量测试随 API 启动，在“运维中心 → 容量测试”使用；不会自动开始发压。' }

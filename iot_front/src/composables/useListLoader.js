@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { getCurrentScope, onScopeDispose, ref } from 'vue'
 import { latest } from '../latest.js'
 
 // 列表与详情读取只采用最后一次请求的结果：新请求会中止上一个，过期的结果以
@@ -21,5 +21,6 @@ export function useListLoader(loading = ref(false)) {
     loading.value = false
     request.cancel()
   }
+  if (typeof getCurrentScope === 'function' && getCurrentScope()) onScopeDispose(cancel)
   return { loading, run, cancel }
 }

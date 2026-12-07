@@ -213,6 +213,15 @@ func (e *Engine) runReplay(ctx context.Context, req model.ReplayRequest) {
 			req.Status = "COMPLETED"
 			break
 		}
+		var prevByRaw map[string]model.StandardMessage
+		var prevBatchErr error
+		if req.Mode == "DIFF" {
+			rawIDs := make([]string, len(indexes))
+			for i, item := range indexes {
+				rawIDs[i] = item.MessageID
+			}
+			prevByRaw, prevBatchErr = e.Repo.GetStandardMessagesByRawIDs(ctx, req.TenantID, rawIDs)
+		}
 		cancelled := false
 		for _, idx := range indexes {
 		waitNext:
@@ -280,7 +289,15 @@ func (e *Engine) runReplay(ctx context.Context, req model.ReplayRequest) {
 				current, err = e.parseReplay(ctx, raw, req.ParserVersion)
 				diff := model.ReplayDiff{RawMessageID: raw.MessageID, Current: current}
 				if err == nil {
-					previous, previousErr := e.Repo.GetStandardMessageByRaw(ctx, req.TenantID, raw.MessageID)
+					var previous model.StandardMessage
+					var previousErr error
+					if prevBatchErr != nil {
+						previous, previousErr = e.Repo.GetStandardMessageByRaw(ctx, req.TenantID, raw.MessageID)
+					} else if prev, ok := prevByRaw[raw.MessageID]; ok {
+						previous = prev
+					} else {
+						previousErr = model.ErrNotFound
+					}
 					if previousErr != nil {
 						diff.Status = "MISSING"
 						req.DiffSummary["missing"]++

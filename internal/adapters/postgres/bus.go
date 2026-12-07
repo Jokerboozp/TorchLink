@@ -4,11 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"log/slog"
 	"math"
-	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -250,38 +247,27 @@ func (s *pgBusStore) ping(ctx context.Context) error {
 	return s.pool.Ping(ctx)
 }
 
-type busSubscription struct {
-	topic, group string
-}
-
-type busGroupProgress struct {
-	inFlight int64
-	lastDone time.Time
-}
-
 // Bus is a durable PostgreSQL-backed EventBus for lightweight single-node
 // deployments when IOT_KAFKA_BROKERS is unset. It preserves per-key lane
 // ordering, contiguous offset commits, transient-outage blocking, dead-letter
 // topics, and lag metrics.
 type Bus struct {
-	store          busStore
-	tracker        *buscommon.Tracker
-	metrics        BusMetrics
-	mu             sync.Mutex
-	closed         bool
-	stopBg         context.CancelFunc
-	subCancels     []context.CancelFunc
-	wg             sync.WaitGroup
-	log            *slog.Logger
-	lanes          int
-	pollInterval   time.Duration
-	now            func() time.Time
-	retryDelay     func(attempt int) time.Duration
-	publishDLQ     func(ctx context.Context, topic, key string, payload []byte) error
-	consumerErrors map[string]error
-	progress       map[string]*busGroupProgress
-	subscriptions  []busSubscription
-	wake           map[string]map[string]chan struct{}
+	store        busStore
+	tracker      *buscommon.Tracker
+	state        *buscommon.ConsumerTracker
+	metrics      BusMetrics
+	mu           sync.Mutex
+	closed       bool
+	stopBg       context.CancelFunc
+	subCancels   map[uint64]context.CancelFunc
+	wg           sync.WaitGroup
+	log          *slog.Logger
+	lanes        int
+	pollInterval time.Duration
+	now          func() time.Time
+	retryDelay   func(attempt int) time.Duration
+	publishDLQ   func(ctx context.Context, topic, key string, payload []byte) error
+	wake         map[string]map[string]chan struct{}
 }
 
 // NewBus constructs a durable PostgreSQL-backed EventBus sharing pool.
@@ -312,15 +298,15 @@ func NewBus(pool *pgxpool.Pool) *Bus {
 
 func newBusWithStore(store busStore) *Bus {
 	b := &Bus{
-		store:          store,
-		tracker:        buscommon.NewTracker(),
-		lanes:          16,
-		pollInterval:   busPollInterval,
-		now:            time.Now,
-		retryDelay:     buscommon.Backoff,
-		consumerErrors: map[string]error{},
-		progress:       map[string]*busGroupProgress{},
-		wake:           map[string]map[string]chan struct{}{},
+		store:        store,
+		tracker:      buscommon.NewTracker(),
+		state:        buscommon.NewConsumerTracker(),
+		lanes:        16,
+		pollInterval: busPollInterval,
+		now:          time.Now,
+		retryDelay:   buscommon.Backoff,
+		subCancels:   map[uint64]context.CancelFunc{},
+		wake:         map[string]map[string]chan struct{}{},
 	}
 	b.publishDLQ = b.Publish
 	return b
@@ -440,37 +426,33 @@ func (b *Bus) Subscribe(ctx context.Context, topic, group string, h ports.Handle
 		return errors.New("postgres event bus is closed")
 	}
 	subCtx, subCancel := context.WithCancel(ctx)
-	b.subCancels = append(b.subCancels, subCancel)
-	b.subscriptions = append(b.subscriptions, busSubscription{topic: topic, group: fullGroup})
+	subID := b.state.AddSubscription(topic, fullGroup)
+	b.subCancels[subID] = subCancel
 	lanes := max(b.lanes, 1)
 	b.wg.Add(1)
 	b.mu.Unlock()
 	go func() {
 		defer b.wg.Done()
 		defer subCancel()
-		b.supervise(subCtx, topic, group, fullGroup, lanes, h)
+		defer func() {
+			_, _, stillActive := b.state.RemoveSubscription(subID)
+			b.mu.Lock()
+			delete(b.subCancels, subID)
+			if !stillActive {
+				if groups := b.wake[topic]; groups != nil {
+					delete(groups, fullGroup)
+					if len(groups) == 0 {
+						delete(b.wake, topic)
+					}
+				}
+			}
+			b.mu.Unlock()
+		}()
+		buscommon.Supervise(subCtx, topic, group, busMaxRestartDelay, b.logger, "postgres event bus", b.isClosed, b.state, func() error {
+			return b.consume(subCtx, topic, group, fullGroup, lanes, h)
+		})
 	}()
 	return nil
-}
-
-func (b *Bus) supervise(ctx context.Context, topic, group, fullGroup string, lanes int, h ports.Handler) {
-	delay := time.Second
-	for ctx.Err() == nil && !b.isClosed() {
-		err := b.consume(ctx, topic, group, fullGroup, lanes, h)
-		if err == nil || ctx.Err() != nil || b.isClosed() {
-			return
-		}
-		b.setConsumerError(group, err)
-		b.logger().Error("postgres event bus consumer stopped; restarting", "topic", topic, "group", group, "retryIn", delay.String(), "error", err)
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-		delay = min(delay*2, busMaxRestartDelay)
-	}
 }
 
 func (b *Bus) consume(ctx context.Context, topic, group, fullGroup string, lanes int, h ports.Handler) error {
@@ -478,7 +460,7 @@ func (b *Bus) consume(ctx context.Context, topic, group, fullGroup string, lanes
 	if err != nil {
 		return err
 	}
-	b.setConsumerError(group, nil)
+	b.state.ClearError(group)
 	tracker := newSeqTracker(committed)
 	queues := make([]chan busRecord, lanes)
 	var workers sync.WaitGroup
@@ -487,13 +469,16 @@ func (b *Bus) consume(ctx context.Context, topic, group, fullGroup string, lanes
 		workers.Add(1)
 		go func(queue <-chan busRecord) {
 			defer workers.Done()
+			aborted := false
 			for rec := range queue {
-				settled := b.handle(ctx, topic, group, h, rec)
-				b.finishedMessage(group)
-				if !settled {
-					return
+				if !aborted {
+					if b.handle(ctx, topic, group, h, rec) {
+						tracker.finish(rec.ID)
+					} else {
+						aborted = true
+					}
 				}
-				tracker.finish(rec.ID)
+				b.state.Finished(group, b.now())
 			}
 		}(queues[i])
 	}
@@ -530,7 +515,7 @@ func (b *Bus) consume(ctx context.Context, topic, group, fullGroup string, lanes
 			}
 			break
 		}
-		b.setConsumerError(group, nil)
+		b.state.ClearError(group)
 		if len(batch) == 0 {
 			timer := time.NewTimer(b.pollInterval)
 			select {
@@ -543,13 +528,16 @@ func (b *Bus) consume(ctx context.Context, topic, group, fullGroup string, lanes
 			continue
 		}
 		for _, rec := range batch {
-			cursor = rec.ID
+			if ctx.Err() != nil {
+				break
+			}
 			tracker.start(rec.ID)
-			b.startedMessage(group)
+			b.state.Started(group, b.now())
 			select {
-			case queues[busLaneFor(rec, lanes)] <- rec:
+			case queues[buscommon.LaneFor(rec.Key, rec.ID, lanes)] <- rec:
+				cursor = rec.ID
 			case <-ctx.Done():
-				b.finishedMessage(group)
+				b.state.Finished(group, b.now())
 			}
 			if ctx.Err() != nil {
 				break
@@ -589,21 +577,8 @@ func (b *Bus) handle(ctx context.Context, topic, group string, h ports.Handler, 
 }
 
 func (b *Bus) Health(ctx context.Context) error {
-	b.mu.Lock()
-	failed := make([]string, 0, len(b.consumerErrors))
-	for group, err := range b.consumerErrors {
-		failed = append(failed, group+": "+err.Error())
-	}
-	now := b.now()
-	for group, p := range b.progress {
-		if p.inFlight > 0 && now.Sub(p.lastDone) > buscommon.ConsumerStallAfter {
-			failed = append(failed, fmt.Sprintf("%s: %d messages without progress for %s", group, p.inFlight, now.Sub(p.lastDone).Round(time.Second)))
-		}
-	}
-	b.mu.Unlock()
-	if len(failed) > 0 {
-		sort.Strings(failed)
-		return fmt.Errorf("postgres event bus consumer unhealthy: %s", strings.Join(failed, "; "))
+	if err := b.state.Health("postgres event bus consumer unhealthy", b.now()); err != nil {
+		return err
 	}
 	return b.store.ping(ctx)
 }
@@ -612,8 +587,11 @@ func (b *Bus) Close() error {
 	b.mu.Lock()
 	b.closed = true
 	stopBg := b.stopBg
-	cancels := append([]context.CancelFunc(nil), b.subCancels...)
-	b.subCancels = nil
+	cancels := make([]context.CancelFunc, 0, len(b.subCancels))
+	for _, cancel := range b.subCancels {
+		cancels = append(cancels, cancel)
+	}
+	b.subCancels = map[uint64]context.CancelFunc{}
 	b.mu.Unlock()
 	if stopBg != nil {
 		stopBg()
@@ -628,16 +606,14 @@ func (b *Bus) Close() error {
 
 // ConsumerLag returns, per subscribed consumer group, the uncommitted message count.
 func (b *Bus) ConsumerLag(ctx context.Context) (map[string]int64, error) {
-	b.mu.Lock()
-	subs := append([]busSubscription(nil), b.subscriptions...)
-	b.mu.Unlock()
+	subs := b.state.UniqueSubscriptions()
 	lags := map[string]int64{}
 	for _, s := range subs {
-		lag, err := b.store.countLag(ctx, s.topic, s.group)
+		lag, err := b.store.countLag(ctx, s.Topic, s.Group)
 		if err != nil {
-			return nil, fmt.Errorf("consumer lag of %s on %s: %w", s.group, s.topic, err)
+			return nil, fmt.Errorf("consumer lag of %s on %s: %w", s.Group, s.Topic, err)
 		}
-		lags[s.group] += lag
+		lags[s.Group] += lag
 	}
 	return lags, nil
 }
@@ -700,53 +676,6 @@ func (b *Bus) isClosed() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.closed
-}
-
-func (b *Bus) setConsumerError(group string, err error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if err == nil {
-		delete(b.consumerErrors, group)
-		return
-	}
-	if !b.closed {
-		b.consumerErrors[group] = err
-	}
-}
-
-func (b *Bus) startedMessage(group string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	p := b.progress[group]
-	if p == nil {
-		p = &busGroupProgress{lastDone: b.now()}
-		b.progress[group] = p
-	}
-	if p.inFlight == 0 {
-		p.lastDone = b.now()
-	}
-	p.inFlight++
-}
-
-func (b *Bus) finishedMessage(group string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if p := b.progress[group]; p != nil {
-		p.inFlight--
-		p.lastDone = b.now()
-	}
-}
-
-func busLaneFor(rec busRecord, lanes int) int {
-	if lanes <= 1 {
-		return 0
-	}
-	if rec.Key == "" {
-		return int(rec.ID % int64(lanes))
-	}
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(rec.Key))
-	return int(h.Sum32() % uint32(lanes))
 }
 
 type seqTracker struct {

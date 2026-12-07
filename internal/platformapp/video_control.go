@@ -84,8 +84,10 @@ func (v *videoControl) run(ctx context.Context, leases ports.OperationsStore, ow
 		}
 	}
 	if cancel != nil {
+		releaseToken := token
+		release()
 		releaseCtx, done := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = leases.ReleaseExecutionLease(releaseCtx, model.ExecutionLease{TenantID: core.SystemTenant, Resource: videoControlResource, Owner: owner, Token: token})
+		_ = leases.ReleaseExecutionLease(releaseCtx, model.ExecutionLease{TenantID: core.SystemTenant, Resource: videoControlResource, Owner: owner, Token: releaseToken})
 		done()
 	}
 }

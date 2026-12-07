@@ -66,9 +66,6 @@ for file in "$env_file" "$compose_file" "$offline_compose_file" "$archive_file" 
 done
 source "$script_dir/lib/docker-bootstrap.sh"
 source "$script_dir/lib/deployment.sh"
-ensure_metrics_token "$env_file"
-ensure_service_tokens "$env_file"
-ensure_kafka_bind_address "$env_file"
 mkdir -p "$bundle_dir/tls"
 ensure_deployment_docker offline "$bundle_dir/docker-runtime"
 if (( ! skip_health_check )); then
@@ -78,13 +75,7 @@ fi
 check_hash() {
   local archive="$1" hash="$2" actual expected
   [[ -f "$hash" ]] || die "离线包缺少校验文件：$hash"
-  if command -v sha256sum >/dev/null 2>&1; then
-    actual="$(sha256sum "$archive" | awk '{print tolower($1)}')"
-  elif command -v shasum >/dev/null 2>&1; then
-    actual="$(shasum -a 256 "$archive" | awk '{print tolower($1)}')"
-  else
-    die "找不到 sha256sum 或 shasum，无法校验归档"
-  fi
+  actual="$(deployment_sha256_file "$archive")"
   expected="$(awk 'NR == 1 {print tolower($1)}' "$hash" | tr -d '\r')"
   [[ "$actual" == "$expected" ]] || die "SHA256 校验失败：$archive"
 }
@@ -103,61 +94,73 @@ fi
 explicit_change=0
 [[ "$video$capacity$ops$clickhouse$kafka$rustfs$redis$reranker" == "keepkeepkeepkeepkeepkeepkeepkeep" ]] || explicit_change=1
 
+staged_env="$(mktemp "${env_file}.tmp.XXXXXX")"
+cleanup_staged_env() {
+  if [[ -n "${staged_env:-}" ]]; then rm -f -- "$staged_env"; fi
+}
+trap cleanup_staged_env EXIT
+cp "$env_file" "$staged_env"
+ensure_metrics_token "$staged_env"
+ensure_service_tokens "$staged_env"
+ensure_kafka_bind_address "$staged_env"
+
 if [[ "$video" == on ]]; then
-  bash "$script_dir/video-module.sh" prepare --mode offline --env-file "$env_file"
+  bash "$script_dir/video-module.sh" prepare --mode offline --env-file "$staged_env"
 elif [[ "$video" == off ]]; then
-  set_deployment_env_value "$env_file" IOT_VIDEO_MEDIA_API_URL ''
-  set_deployment_env_value "$env_file" IOT_VIDEO_MODULE off
-  vprofiles="$(get_deployment_env_value "$env_file" COMPOSE_PROFILES | tr ',' '\n' | tr -d ' ' | grep -vx video | paste -sd, - || true)"
-  set_deployment_env_value "$env_file" COMPOSE_PROFILES "$vprofiles"
+  set_deployment_env_value "$staged_env" IOT_VIDEO_MEDIA_API_URL ''
+  set_deployment_env_value "$staged_env" IOT_VIDEO_MODULE off
+  vprofiles="$(get_deployment_env_value "$staged_env" COMPOSE_PROFILES | tr ',' '\n' | tr -d ' ' | grep -vx video | paste -sd, - || true)"
+  set_deployment_env_value "$staged_env" COMPOSE_PROFILES "$vprofiles"
 fi
 
 if [[ "$ops" == keep ]]; then
   ops=on
-  [[ "$(get_deployment_env_value "$env_file" IOT_OPS_MODULE)" == off ]] && ops=off
+  [[ "$(get_deployment_env_value "$staged_env" IOT_OPS_MODULE)" == off ]] && ops=off
 fi
-apply_ops_module "$env_file" "$ops"
+apply_ops_module "$staged_env" "$ops"
 
 if [[ "$clickhouse" == keep ]]; then
   clickhouse=on
-  [[ "$(get_deployment_env_value "$env_file" IOT_CLICKHOUSE_MODULE)" == off ]] && clickhouse=off
+  [[ "$(get_deployment_env_value "$staged_env" IOT_CLICKHOUSE_MODULE)" == off ]] && clickhouse=off
 fi
-apply_clickhouse_module "$env_file" "$clickhouse"
+apply_clickhouse_module "$staged_env" "$clickhouse"
 
 if [[ "$kafka" == keep ]]; then
   kafka=on
-  [[ "$(get_deployment_env_value "$env_file" IOT_KAFKA_MODULE)" == off ]] && kafka=off
+  [[ "$(get_deployment_env_value "$staged_env" IOT_KAFKA_MODULE)" == off ]] && kafka=off
 fi
-apply_kafka_module "$env_file" "$kafka"
+apply_kafka_module "$staged_env" "$kafka"
 
 if [[ "$rustfs" == keep ]]; then
   rustfs=on
-  [[ "$(get_deployment_env_value "$env_file" IOT_RUSTFS_MODULE)" == off ]] && rustfs=off
+  [[ "$(get_deployment_env_value "$staged_env" IOT_RUSTFS_MODULE)" == off ]] && rustfs=off
 fi
-apply_rustfs_module "$env_file" "$rustfs"
+apply_rustfs_module "$staged_env" "$rustfs"
 
 if [[ "$redis" == keep ]]; then
   redis=off
-  [[ "$(get_deployment_env_value "$env_file" IOT_REDIS_MODULE)" == on ]] && redis=on
+  [[ "$(get_deployment_env_value "$staged_env" IOT_REDIS_MODULE)" == on ]] && redis=on
 fi
-apply_redis_module "$env_file" "$redis"
+apply_redis_module "$staged_env" "$redis"
 
 if [[ "$reranker" == keep ]]; then
   reranker=off
-  [[ "$(get_deployment_env_value "$env_file" IOT_RERANKER_MODULE)" == on ]] && reranker=on
+  [[ "$(get_deployment_env_value "$staged_env" IOT_RERANKER_MODULE)" == on ]] && reranker=on
 fi
-apply_reranker_module "$env_file" "$reranker"
+apply_reranker_module "$staged_env" "$reranker"
 
 if [[ "$capacity" == keep ]]; then
   capacity=off
-  grep -Eq "^[[:space:]]*IOT_CAPACITY_MODULE[[:space:]]*=[[:space:]]*[\"']?on" "$env_file" 2>/dev/null && capacity=on
+  grep -Eq "^[[:space:]]*IOT_CAPACITY_MODULE[[:space:]]*=[[:space:]]*[\"']?on" "$staged_env" 2>/dev/null && capacity=on
 fi
 if [[ "$capacity" == on ]]; then
-  bash "$script_dir/capacity-module.sh" prepare --mode offline --env-file "$env_file"
+  bash "$script_dir/capacity-module.sh" prepare --mode offline --env-file "$staged_env"
 elif [[ "$capacity" == off ]]; then
-  bash "$script_dir/capacity-module.sh" unprepare --mode offline --env-file "$env_file"
+  bash "$script_dir/capacity-module.sh" unprepare --mode offline --env-file "$staged_env"
 fi
-(( explicit_change )) && annotate_deployment_env_file "$env_file"
+(( explicit_change )) && annotate_deployment_env_file "$staged_env"
+mv -- "$staged_env" "$env_file"
+staged_env=""
 
 compose=(docker compose --project-name iot-platform --env-file "$env_file" -f "$compose_file" -f "$offline_compose_file")
 if grep -Eq "^[[:space:]]*IOT_CAPACITY_MODULE[[:space:]]*=[[:space:]]*[\"']?on" "$env_file" 2>/dev/null; then
@@ -206,51 +209,24 @@ if [[ "$reranker" == off ]]; then "${compose[@]}" --profile reranker rm -sf rera
 if [[ "$video" == off ]]; then "${compose[@]}" --profile video rm -sf zlmediakit >/dev/null 2>&1 || true; fi
 "${compose[@]}" ps
 
-env_value() {
-  if printenv "$1" >/dev/null 2>&1; then printenv "$1"; return; fi
-  awk -v key="$1" '
-    $0 ~ "^[[:space:]]*" key "[[:space:]]*=" {
-      sub("^[[:space:]]*" key "[[:space:]]*=[[:space:]]*", "")
-      sub(/\r$/, ""); sub(/[[:space:]]+$/, "")
-      if (($0 ~ /^".*"$/) || ($0 ~ /^\047.*\047$/)) $0=substr($0,2,length($0)-2)
-      value=$0
-    }
-    END { print value }
-  ' "$env_file"
-}
 if (( ! skip_health_check )); then
-  api_port="$(env_value IOT_API_PORT)"
+  api_port="$(get_deployment_env_value "$env_file" IOT_API_PORT)"
   health_url="http://127.0.0.1:${api_port:-8081}/health/ready"
-  healthy=0
-  for _ in $(seq 1 60); do
-    if curl --fail --silent --show-error --max-time 3 "$health_url" >/dev/null 2>&1; then
-      healthy=1
-      break
-    fi
-    sleep 2
-  done
-  if (( ! healthy )); then
+  if ! wait_deployment_http "$health_url" 120; then
     "${compose[@]}" logs --tail=100 platform-api postgres emqx || true
     die "平台健康检查失败：$health_url"
   fi
-  echo "平台健康检查通过：$health_url"
-  check_web_port="$(env_value IOT_WEB_PORT)"
-  check_backup_port="$(env_value IOT_BACKUP_HTTP_PORT)"
+  check_web_port="$(get_deployment_env_value "$env_file" IOT_WEB_PORT)"
+  check_backup_port="$(get_deployment_env_value "$env_file" IOT_BACKUP_HTTP_PORT)"
   for url in "http://127.0.0.1:${check_web_port:-8080}/" "http://127.0.0.1:${check_web_port:-8080}/health/live" "http://127.0.0.1:${check_backup_port:-8092}/health/ready"; do
-    ready=0
-    for _ in $(seq 1 60); do
-      if curl --fail --silent --show-error --max-time 3 "$url" >/dev/null 2>&1; then ready=1; break; fi
-      sleep 2
-    done
-    (( ready )) || die "服务健康检查失败：$url"
-    echo "健康检查通过：$url"
+    wait_deployment_http "$url" 120 || die "服务健康检查失败：$url"
   done
 fi
-web_port="$(env_value IOT_WEB_PORT)"
+web_port="$(get_deployment_env_value "$env_file" IOT_WEB_PORT)"
 echo "离线部署完成。Web 地址：http://127.0.0.1:${web_port:-8080}"
 echo "管理员凭据：$bundle_dir/OFFLINE-CREDENTIALS.txt"
-if [[ -f "$profiles_file" ]] && grep -qx video "$profiles_file" && [[ "$(env_value IOT_VIDEO_MODULE)" != off ]]; then
-  if [[ -z "$(env_value IOT_VIDEO_RTC_EXTERN_IP)" ]]; then
+if [[ -f "$profiles_file" ]] && grep -qx video "$profiles_file" && [[ "$(get_deployment_env_value "$env_file" IOT_VIDEO_MODULE)" != off ]]; then
+  if [[ -z "$(get_deployment_env_value "$env_file" IOT_VIDEO_RTC_EXTERN_IP)" ]]; then
     echo "提示：已部署摄像头直播媒体服务，但未设置 IOT_VIDEO_RTC_EXTERN_IP；浏览器将使用 HLS。设置方法：bash scripts/video-module.sh enable --mode offline --env-file .env.offline --rtc-ip <服务器 IP>"
   fi
   echo "摄像头直播默认启用：为摄像头配置 ONVIF / RTSP / GB28181 接入后即可观看；GB28181 设备需能访问 SIP 端口（默认 5060）与 RTP 端口范围（默认 30000-30063）。"

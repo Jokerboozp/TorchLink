@@ -7,6 +7,12 @@ import (
 
 func TestVideoMediaRetries(t *testing.T) { repositorytest.VideoMediaRetries(t, testRepository(t)) }
 
+func TestVideoEventFilter(t *testing.T) { repositorytest.VideoEventFilter(t, testRepository(t)) }
+
+func TestRecentDeviceMessages(t *testing.T) {
+	repositorytest.RecentDeviceMessages(t, testRepository(t))
+}
+
 func TestDevicePagesAndPlaySessions(t *testing.T) {
 	repositorytest.DevicePagesAndPlaySessions(t, testRepository(t))
 }

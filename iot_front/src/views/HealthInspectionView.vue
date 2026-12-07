@@ -8,10 +8,12 @@ import { useListLoader } from '../composables/useListLoader'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import { businessStatuses, inspectionSeverities, label, tagType } from '../labels'
 import MarkdownContent from '../components/MarkdownContent.vue'
+import { permissionState } from '../permissions'
 import { loadHealthInspection, saveHealthInspection } from '../healthInspectionState'
 
 const inspectionStorage = typeof window !== 'undefined' ? window.sessionStorage : null
-const report = ref(loadHealthInspection(inspectionStorage, session))
+const inspectionIdentity = () => ({ tenant: session.tenant, user: session.user, accessVersion: permissionState.accessVersion })
+const report = ref(loadHealthInspection(inspectionStorage, inspectionIdentity()))
 const progress = ref(null)
 const loading = ref(false)
 const downloading = ref(false)
@@ -66,7 +68,7 @@ function handleProgress(value, token, announce = false) {
     report.value = value.report
     page.value = 1
     pageError.value = ''
-    saveHealthInspection(inspectionStorage, session, value.report)
+    saveHealthInspection(inspectionStorage, inspectionIdentity(), value.report)
     void loadReportPage(1)
     if (announce && previous?.status === 'running') UiMessage.success('设备健康巡检已完成')
   }
@@ -134,7 +136,7 @@ async function loadReportPage(nextPage = page.value) {
     page.value = nextPage
     report.value = value
     pageError.value = ''
-    saveHealthInspection(inspectionStorage, session, { ...value, items: [] })
+    saveHealthInspection(inspectionStorage, inspectionIdentity(), { ...value, items: [] })
   } catch (exception) {
     if (!isAbort(exception) && view === viewToken) pageError.value = exception.message || '巡检明细读取失败'
   }

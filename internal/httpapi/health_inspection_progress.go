@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"errors"
-	"iot-platform/internal/logkey"
 	"net/http"
 	"strings"
 	"time"
@@ -70,90 +69,52 @@ func (s *Server) startHealthInspectionJob(ctx context.Context, tenantID, actor s
 // loadHealthInspectionJob returns the tenant's newest job. A running job whose
 // heartbeat stopped is marked interrupted instead of staying running forever.
 func (s *Server) loadHealthInspectionJob(ctx context.Context, tenantID string) (model.HealthInspectionJob, bool, error) {
-	job, err := s.engine.Repo.LatestHealthInspectionSummary(ctx, tenantID, "")
-	if errors.Is(err, model.ErrNotFound) {
-		return job, false, nil
-	}
-	if err != nil {
-		return job, false, err
-	}
-	if job.Status == "running" && time.Since(time.UnixMilli(job.UpdatedAt)) > healthInspectionStaleAfter {
-		now := time.Now().UnixMilli()
-		job.Status, job.Stage, job.Progress, job.EstimatedRemainingMs = "failed", "failed", 100, 0
-		job.Message, job.Error = "智能巡检已中断", "执行任务的服务已重启或失联，请重新开始巡检"
-		job.UpdatedAt, job.FinishedAt = now, now
-		if _, err = s.engine.Repo.UpdateRunningHealthInspectionJob(ctx, job); err != nil {
-			return job, true, err
-		}
-		// A concurrent writer may have finished the job first; read the stored state.
-		if job, err = s.engine.Repo.LatestHealthInspectionSummary(ctx, tenantID, ""); err != nil {
-			return job, true, err
-		}
-	}
-	return job, true, nil
+	return loadProgressJob(
+		func() (model.HealthInspectionJob, error) {
+			return s.engine.Repo.LatestHealthInspectionSummary(ctx, tenantID, "")
+		},
+		func(job model.HealthInspectionJob) bool {
+			return job.Status == "running" && time.Since(time.UnixMilli(job.UpdatedAt)) > healthInspectionStaleAfter
+		},
+		func(job model.HealthInspectionJob, now int64) error {
+			job.Status, job.Stage, job.Progress, job.EstimatedRemainingMs = "failed", "failed", 100, 0
+			job.Message, job.Error = "智能巡检已中断", "执行任务的服务已重启或失联，请重新开始巡检"
+			job.UpdatedAt, job.FinishedAt = now, now
+			_, err := s.engine.Repo.UpdateRunningHealthInspectionJob(ctx, job)
+			return err
+		},
+	)
 }
 
 func (s *Server) runHealthInspectionJob(job model.HealthInspectionJob, identity ports.AIRunIdentity) {
-	started := time.UnixMilli(job.StartedAt)
-	// A business run may first wait for a free Harness slot; the job must
-	// outlive that wait plus the run itself.
-	ctx, cancel := context.WithTimeout(ports.WithAIRunIdentity(context.Background(), identity), s.ai.BusinessRunBudget()+30*time.Second)
-	defer cancel()
-	resultCh := make(chan struct {
-		report model.DeviceHealthReport
-		err    error
-	}, 1)
-	go func() {
-		report, err := s.ai.InspectDeviceHealth(ctx, job.TenantID)
-		resultCh <- struct {
-			report model.DeviceHealthReport
-			err    error
-		}{report, err}
-	}()
-	ticker := time.NewTicker(500 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case result := <-resultCh:
-			elapsed := time.Since(started).Milliseconds()
-			s.inspectionRuns.observe(elapsed)
-			s.finishHealthInspectionJob(job, result.report, result.err)
-			return
-		case now := <-ticker.C:
-			elapsed := now.Sub(started).Milliseconds()
-			estimate := s.inspectionRuns.get()
-			progress := 12 + int(float64(elapsed)/float64(estimate)*76)
-			if progress > 88 {
-				progress = 88
-			}
-			job.Stage, job.Message = "preparing", "正在准备设备健康快照"
-			if elapsed >= 1500 {
-				job.Stage, job.Message = "calling_model", "正在生成 AI 巡检建议"
-			}
-			job.Progress = progress
-			job.EstimatedRemainingMs = maxInt64(0, estimate-elapsed)
-			job.UpdatedAt = now.UnixMilli()
-			if !s.storeRunningHealthInspectionJob(job) {
-				// The stored job was marked interrupted; stop working on it.
-				return
-			}
-		}
-	}
+	runTrackedAIJob(
+		s,
+		job.StartedAt,
+		job.CapacityRunID,
+		identity,
+		500*time.Millisecond,
+		s.inspectionRuns,
+		"正在准备设备健康快照",
+		"正在生成 AI 巡检建议",
+		func(ctx context.Context) (model.DeviceHealthReport, error) {
+			return s.ai.InspectDeviceHealth(ctx, job.TenantID)
+		},
+		func(stage, message string, progress int, remainingMs, updatedAt int64) bool {
+			job.Stage, job.Message, job.Progress, job.EstimatedRemainingMs, job.UpdatedAt = stage, message, progress, remainingMs, updatedAt
+			return s.storeRunningHealthInspectionJob(job)
+		},
+		func(report model.DeviceHealthReport, err error) {
+			s.finishHealthInspectionJob(job, report, err)
+		},
+	)
 }
 
 // storeRunningHealthInspectionJob saves a progress heartbeat. A transient store
 // error keeps the job running; it is only abandoned once marked interrupted.
 func (s *Server) storeRunningHealthInspectionJob(job model.HealthInspectionJob) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), healthInspectionStoreTimeout)
-	defer cancel()
-	updated, err := s.engine.Repo.UpdateRunningHealthInspectionJob(ctx, job)
-	if err != nil {
-		if s.log != nil {
-			s.log.Warn("save health inspection progress failed", logkey.Tenant, job.TenantID, "job", job.ID, "error", err)
-		}
-		return true
-	}
-	return updated
+	return storeProgressHeartbeat(s.log, "save health inspection progress failed", job.TenantID, job.ID, "", "", func(ctx context.Context) (bool, error) {
+		return s.engine.Repo.UpdateRunningHealthInspectionJob(ctx, job)
+	})
 }
 
 func (s *Server) finishHealthInspectionJob(job model.HealthInspectionJob, report model.DeviceHealthReport, err error) {

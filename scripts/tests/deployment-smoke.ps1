@@ -32,6 +32,27 @@ function global:docker {
     } elseif ($callArgs[0] -eq 'compose' -and $callArgs -contains 'config') {
         & $global:IotTest_composeParser @($callArgs | Select-Object -Skip 1)
         $global:LASTEXITCODE = $LASTEXITCODE
+    } elseif ($callArgs[0] -eq 'compose' -and ($callArgs -contains 'up') -and (($callArgs -join ' ') -match 'compose\.local\.yaml')) {
+        $envPath = ''
+        $hasVideoProfile = $false
+        for ($idx = 0; $idx -lt $callArgs.Count; $idx++) {
+            if ($callArgs[$idx] -eq '--env-file' -and ($idx + 1) -lt $callArgs.Count) { $envPath = $callArgs[$idx + 1] }
+            if ($callArgs[$idx] -eq '--profile' -and ($idx + 1) -lt $callArgs.Count -and $callArgs[$idx + 1] -eq 'video') { $hasVideoProfile = $true }
+        }
+        if ($envPath -and (Test-Path -LiteralPath $envPath -PathType Leaf)) {
+            $vidMod = Get-DeploymentEnvFileValue -Path $envPath -Key 'IOT_VIDEO_MODULE'
+            $profilesVal = Get-DeploymentEnvFileValue -Path $envPath -Key 'COMPOSE_PROFILES'
+            $profileItems = @("$profilesVal" -split ',' | ForEach-Object { $_.Trim() })
+            if ($hasVideoProfile -or $vidMod -eq 'on' -or ($profileItems -contains 'video')) {
+                $mSec = Get-DeploymentEnvFileValue -Path $envPath -Key 'IOT_VIDEO_MEDIA_SECRET'
+                $hSec = Get-DeploymentEnvFileValue -Path $envPath -Key 'IOT_VIDEO_HOOK_SECRET'
+                if (-not $mSec -or -not $hSec) {
+                    Write-Error 'zlmediakit started without IOT_VIDEO_MEDIA_SECRET or IOT_VIDEO_HOOK_SECRET'
+                    $global:LASTEXITCODE = 64
+                    return
+                }
+            }
+        }
     } elseif ($global:IotTest_failBuild -and $callArgs -contains 'build') {
         $global:LASTEXITCODE = 42
     } elseif ($global:IotTest_missingImage -and $callArgs[0] -eq 'image') {
@@ -104,7 +125,10 @@ try {
     Assert ($localModel.services.PSObject.Properties.Name -notcontains 'backup-service') 'Local default Compose includes backup-service'
     $localBackupModel = & $global:IotTest_composeParser --project-name iot-platform-local --env-file $localEnv -f (Join-Path $scripts '../compose.local.yaml') --profile backup config --format json | ConvertFrom-Json
     Assert ($LASTEXITCODE -eq 0) 'Local backup Compose model failed'
-    Assert ($localBackupModel.services.'backup-service'.environment.IOT_CLICKHOUSE_URL) 'Local backup service has no device-data source'
+    Assert ($localBackupModel.services.'backup-service'.environment.IOT_MINIO_ENDPOINT -eq 'rustfs:9000') 'Local container backup-service does not target rustfs container'
+    Assert ($localBackupModel.services.'backup-service'.environment.IOT_CLICKHOUSE_URL -match '^http://iot:[^@]+@clickhouse:8123\?database=iot$') 'Local container backup-service does not target clickhouse container'
+    Assert ($localBackupModel.services.'backup-service'.environment.IOT_BACKUP_OBJECTS_DIR -eq '/app/platform-data/objects') 'Local container backup-service misses platform-data objects path'
+    Assert (@($localBackupModel.services.'backup-service'.volumes | Where-Object { $_.target -eq '/app/platform-data' }).Count -eq 1) 'Local container backup-service misses platform-data volume'
     Assert (-not $localBackupModel.services.'backup-service'.environment.IOT_BACKUP_TOOL_MODE) 'Backup service still configures external tools'
     Assert (($localModel.services.redpanda.command -join ' ') -match 'external://127.0.0.1:19092') 'Kafka advertises unreachable address'
     foreach ($service in $localModel.services.PSObject.Properties.Value) {
@@ -125,10 +149,21 @@ try {
     Assert ((Get-DeploymentEnvValue -Path $minimalLocalEnv -Key IOT_KAFKA_BROKERS) -eq '') 'Minimal local Kafka brokers remain enabled'
     Assert ((Get-DeploymentEnvValue -Path $minimalLocalEnv -Key IOT_KAFKA_ADMIN_URL) -eq '') 'Minimal local Kafka admin endpoint remains enabled'
     Assert ((Get-DeploymentEnvValue -Path $minimalLocalEnv -Key IOT_KAFKA_ADMIN_USERNAME) -eq 'saved-manager') 'Minimal local setup lost the saved Kafka admin user'
+    $minimalBackupModel = & $global:IotTest_composeParser --project-name iot-platform-local --env-file $minimalLocalEnv -f (Join-Path $scripts '../compose.local.yaml') --profile backup config --format json | ConvertFrom-Json
+    Assert ($LASTEXITCODE -eq 0) 'Minimal local backup Compose model failed'
+    Assert ($minimalBackupModel.services.'backup-service'.environment.IOT_MINIO_ENDPOINT -eq '') 'Minimal local backup service still targets rustfs'
+    Assert ($minimalBackupModel.services.'backup-service'.environment.IOT_CLICKHOUSE_URL -eq '') 'Minimal local backup service still targets clickhouse'
+    $minimalMqttOffEnv = Join-Path $testRoot '.env.local-mqtt-off'
+    Copy-Item -LiteralPath $localEnv -Destination $minimalMqttOffEnv
+    foreach ($k in @('IOT_DEVICE_MQTT_PUBLIC_URL', 'IOT_MQTT_TOOL_USERNAME', 'IOT_MQTT_TOOL_PASSWORD')) { Set-DeploymentEnvValue -Path $minimalMqttOffEnv -Key $k -Value '' }
+    & (Join-Path $scripts 'setup-local.ps1') -EnvFile $minimalMqttOffEnv -Kafka off -SkipCodeDeps
+    Assert ((Get-DeploymentEnvValue -Path $minimalMqttOffEnv -Key 'IOT_DEVICE_MQTT_PUBLIC_URL') -eq 'tcp://127.0.0.1:1883') 'Kafka off omitted MQTT public URL'
+    Assert ((Get-DeploymentEnvValue -Path $minimalMqttOffEnv -Key 'IOT_MQTT_TOOL_USERNAME') -eq 'admin') 'Kafka off omitted MQTT tool username'
+    Assert ((Get-DeploymentEnvValue -Path $minimalMqttOffEnv -Key 'IOT_MQTT_TOOL_PASSWORD') -eq 'admin123') 'Kafka off omitted MQTT tool password'
     & (Join-Path $scripts 'setup-local.ps1') -EnvFile $minimalLocalEnv -Kafka on -SkipCodeDeps
     Assert ((Get-DeploymentEnvValue -Path $minimalLocalEnv -Key IOT_KAFKA_ADMIN_PASSWORD) -eq 'saved-manager-password') 'Re-enabling Kafka lost the saved password'
     Assert ((Get-DeploymentEnvValue -Path $minimalLocalEnv -Key IOT_KAFKA_ADMIN_URL) -ne '') 'Re-enabling Kafka omitted the admin endpoint'
-    Write-Host 'PASS local minimal: retained Kafka credentials across disable/enable'
+    Write-Host 'PASS local minimal: retained Kafka credentials and MQTT defaults across disable/enable'
 
     $brokerDefaults = [ordered]@{
         IOT_KAFKA_SASL_USERNAME = 'admin'
@@ -216,11 +251,18 @@ try {
     Copy-Item -LiteralPath $localEnv -Destination $videoEnv
     $sharedOps = Join-Path $testRoot 'shared ops'
     Set-DeploymentEnvValue -Path $videoEnv -Key 'IOT_LOCAL_OPS_DIR' -Value $sharedOps
+    $global:IotTest_calls.Clear()
     & (Join-Path $scripts 'setup-local.ps1') -EnvFile $videoEnv -SkipCodeDeps -IncludeOps -Video on -RtcIp 127.0.0.1 -Transcode
     Assert (Test-Path (Join-Path $sharedOps 'alertmanager/alertmanager.yml')) 'Setup did not initialize the shared ops directory'
     Assert ((Get-DeploymentEnvValue -Path $videoEnv -Key 'IOT_OPS_ALERTMANAGER_CONFIG_FILE') -eq "$sharedOps/alertmanager/alertmanager.yml") 'API and Compose use different ops configuration directories'
     Assert ((Get-DeploymentEnvValue -Path $videoEnv -Key 'IOT_VIDEO_MEDIA_API_URL') -eq 'http://127.0.0.1:18580') 'Setup did not configure local video'
-    Assert (Contains-Call 'build --pull zlmediakit') 'Setup did not build media service'
+    Assert (-not (Contains-Call 'build --pull zlmediakit')) 'Setup built zlmediakit twice instead of pre-preparing secrets'
+    Assert ((Get-DeploymentEnvValue -Path $videoEnv -Key 'IOT_VIDEO_MEDIA_SECRET').Length -ge 16) 'Video media secret missing'
+    Assert ((Get-DeploymentEnvValue -Path $videoEnv -Key 'IOT_VIDEO_HOOK_SECRET').Length -ge 16) 'Video hook secret missing'
+    $videoLocalModel = & $global:IotTest_composeParser --project-name iot-platform-local --env-file $videoEnv -f (Join-Path $scripts '../compose.local.yaml') config --format json | ConvertFrom-Json
+    Assert ($LASTEXITCODE -eq 0) 'Video local Compose model failed'
+    Assert ([bool]$videoLocalModel.services.zlmediakit.environment.IOT_VIDEO_MEDIA_SECRET) 'Rendered zlmediakit lacks media secret'
+    Assert ([bool]$videoLocalModel.services.zlmediakit.environment.IOT_VIDEO_HOOK_SECRET) 'Rendered zlmediakit lacks hook secret'
     $videoKey = Get-DeploymentEnvValue -Path $videoEnv -Key 'IOT_VIDEO_CREDENTIAL_KEY'
     & (Join-Path $scripts 'setup-local.ps1') -EnvFile $videoEnv -SkipCodeDeps -Video off
     Assert (-not (Get-DeploymentEnvValue -Path $videoEnv -Key 'IOT_VIDEO_MEDIA_API_URL')) 'Setup did not disable video'
@@ -331,6 +373,11 @@ try {
     Assert (Test-Path (Join-Path $bundle 'deploy/toolaccounts/clickhouse.sh')) 'Bundle omitted ClickHouse tool-account initialization'
     Assert-CommentedEnv (Join-Path $bundle '.env.offline')
     $manifest = Get-Content (Join-Path $bundle 'manifest.json') -Raw | ConvertFrom-Json
+    $offlineAllModel = & $global:IotTest_composeParser --env-file (Join-Path $bundle '.env.offline') -f (Join-Path $scripts '../compose.yaml') -f (Join-Path $scripts '../compose.offline.yaml') --profile '*' config --format json | ConvertFrom-Json
+    Assert ($LASTEXITCODE -eq 0) 'Offline full Compose model failed'
+    Assert ($offlineAllModel.services.'protocol-runner'.image -eq 'iot-platform-api:offline') 'protocol-runner lacks offline image override'
+    Assert ($offlineAllModel.services.'ops-init'.image -eq 'iot-platform-backup:offline') 'ops-init lacks offline image override'
+    Assert ($offlineAllModel.services.capacity.image -eq 'iot-platform-api:offline') 'capacity lacks offline image override'
     Assert ($manifest.images -contains 'iot-platform-backup:offline') 'Default bundle omitted backup image'
     Assert ($manifest.images -contains 'rustfs/rustfs:1.0.1') 'Default bundle omitted the RustFS image'
     Assert (Contains-Call 'build --pull platform-api platform-web backup-service postgres') 'Offline packaging omitted the application image build'
@@ -407,7 +454,21 @@ try {
     $minManifest = Get-Content (Join-Path $minBundle 'manifest.json') -Raw | ConvertFrom-Json
     Assert ($minManifest.images -notcontains 'rustfs/rustfs:1.0.1' -and $minManifest.images -notcontains 'iot-zlmediakit:offline') 'Minimal bundle included optional middleware'
     & (Join-Path $scripts 'deploy-offline.ps1') -BundleDir $minBundle
-    Write-Host 'PASS minimal preset: PowerShell offline packaging and deployment'
+    $promLocalKafkaOffEnv = Join-Path $testRoot '.env.local-prom-kafka-off'
+    Copy-Item -LiteralPath $localEnv -Destination $promLocalKafkaOffEnv
+    & (Join-Path $scripts 'setup-local.ps1') -EnvFile $promLocalKafkaOffEnv -IncludeOps -Kafka off -SkipCodeDeps
+    $promLocalOffModel = & $global:IotTest_composeParser --project-name iot-platform-local --env-file $promLocalKafkaOffEnv -f (Join-Path $scripts '../compose.local.yaml') --profile ops config --format json | ConvertFrom-Json
+    Assert ($LASTEXITCODE -eq 0) 'Local ops with kafka off Compose model failed'
+    Assert ($promLocalOffModel.services.prometheus.environment.IOT_KAFKA_MODULE -eq 'off') 'Prometheus missing IOT_KAFKA_MODULE=off'
+    Assert ($promLocalOffModel.services.prometheus.labels.'iot.prometheus.kafka-module' -eq 'off') 'Prometheus missing kafka-module=off label'
+    $promOnlineOffEnv = Join-Path $testRoot '.env.online-prom-kafka-off'
+    Copy-Item -LiteralPath $onlineEnv -Destination $promOnlineOffEnv
+    & (Join-Path $scripts 'deploy-online.ps1') -EnvFile $promOnlineOffEnv -Kafka off -Ops on
+    $promOnlineOffModel = & $global:IotTest_composeParser --env-file $promOnlineOffEnv -f (Join-Path $scripts '../compose.yaml') --profile ops config --format json | ConvertFrom-Json
+    Assert ($LASTEXITCODE -eq 0) 'Online ops with kafka off Compose model failed'
+    Assert ($promOnlineOffModel.services.prometheus.environment.IOT_KAFKA_MODULE -eq 'off') 'Online Prometheus missing IOT_KAFKA_MODULE=off'
+    Assert ($promOnlineOffModel.services.prometheus.labels.'iot.prometheus.kafka-module' -eq 'off') 'Online Prometheus missing kafka-module=off label'
+    Write-Host 'PASS minimal preset & Prometheus redpanda file_sd_configs: PowerShell offline packaging, deployment and Kafka off checks'
     Write-Host 'PASS offline: complete default bundle, host entry points, no network, repeatability, missing/corrupt archives'
     Write-Host 'Deployment smoke tests PASS (Docker operations mocked; Compose parsing real).'
 } finally {

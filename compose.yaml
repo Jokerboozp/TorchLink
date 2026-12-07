@@ -582,10 +582,25 @@ services:
     <<: *service-defaults
     image: prom/prometheus:v3.5.0
     mem_limit: ${IOT_PROMETHEUS_MEMORY:-2g}
-    # 抓取平台 /metrics 的令牌只放在环境变量里，启动时写入数据卷内的私有文件。
-    entrypoint: ["/bin/sh", "-c", "umask 077 && printf '%s' \"$$IOT_METRICS_TOKEN\" > /prometheus/.metrics-token && exec /bin/prometheus \"$$@\"", "prometheus"]
+    labels:
+      iot.prometheus.kafka-module: "${IOT_KAFKA_MODULE:-on}"
+    # 抓取平台 /metrics 的令牌与动态目标只放在环境变量里，启动时写入数据卷内的私有文件。
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        umask 077
+        printf '%s' "$$IOT_METRICS_TOKEN" > /prometheus/.metrics-token
+        if [ "$$IOT_KAFKA_MODULE" = off ]; then
+          printf '[]\n' > /prometheus/targets-redpanda.json
+        else
+          printf '[{"targets":["redpanda:9644"]}]\n' > /prometheus/targets-redpanda.json
+        fi
+        exec /bin/prometheus "$$@"
+      - prometheus
     environment:
       IOT_METRICS_TOKEN: ${IOT_METRICS_TOKEN:-}
+      IOT_KAFKA_MODULE: ${IOT_KAFKA_MODULE:-on}
     # 规则目录变化由 auto-reload-config 自动加载，不开放 /-/reload 与 /-/quit 管理接口。
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-30d}", "--enable-feature=auto-reload-config", "--config.auto-reload-interval=5s"]
     configs:

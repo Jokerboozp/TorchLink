@@ -228,7 +228,7 @@ func load() Config {
 		PostgresMaxConnLifetime:     duration("IOT_POSTGRES_MAX_CONN_LIFETIME", 30*time.Minute),
 		PostgresHealthCheckPeriod:   duration("IOT_POSTGRES_HEALTH_CHECK_PERIOD", 15*time.Second),
 		PostgresConnectTimeout:      duration("IOT_POSTGRES_CONNECT_TIMEOUT", 5*time.Second),
-		PostgresReadDSN:             os.Getenv("IOT_POSTGRES_READ_DSN"),
+		PostgresReadDSN:             withPassword(os.Getenv("IOT_POSTGRES_READ_DSN"), os.Getenv("IOT_POSTGRES_PASSWORD")),
 		PostgresMaxReplicaLag:       duration("IOT_POSTGRES_MAX_REPLICA_LAG", 5*time.Second),
 		KafkaAutoCreateTopics:       boolValue("IOT_KAFKA_AUTO_CREATE_TOPICS", true),
 		RawHighFrequencyIntervalSec: int64Value("IOT_RAW_HIGH_FREQUENCY_INTERVAL_SEC", 60),
@@ -320,6 +320,12 @@ func (c Config) Validate() error {
 	}
 	if err := c.validateKafkaSecurity(); err != nil {
 		return err
+	}
+	if c.KafkaAdminURL != "" && len(c.KafkaBrokers) == 0 {
+		return errors.New("IOT_KAFKA_ADMIN_URL requires IOT_KAFKA_BROKERS")
+	}
+	if (c.RedisMasterName == "") != (len(c.RedisSentinels) == 0) {
+		return fmt.Errorf("IOT_REDIS_MASTER_NAME and IOT_REDIS_SENTINELS must be configured together")
 	}
 	if c.AccessCoordination && (c.PostgresDSN == "" || c.AccessNodeURL == "") {
 		return fmt.Errorf("access coordination requires PostgreSQL and IOT_ACCESS_NODE_URL")
@@ -423,6 +429,9 @@ func (c Config) Validate() error {
 	}
 	if c.BackupURL != "" && (len(c.BackupToken) < 32 || insecurePlaceholder(c.BackupToken)) {
 		invalid = append(invalid, "IOT_BACKUP_ADMIN_TOKEN must be at least 32 characters and not be a placeholder")
+	}
+	if c.Ops.CapacityURL != "" && (len(c.Ops.CapacityToken) < 32 || insecurePlaceholder(c.Ops.CapacityToken)) {
+		invalid = append(invalid, "IOT_OPS_CAPACITY_TOKEN must be at least 32 characters and not be a placeholder")
 	}
 	if len(invalid) > 0 {
 		return fmt.Errorf("invalid production security configuration: %s", strings.Join(invalid, "; "))

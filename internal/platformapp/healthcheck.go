@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"iot-platform/internal/netguard"
 	"iot-platform/internal/protocolrunner"
 )
 
@@ -21,7 +22,7 @@ func healthcheck(addr string) int {
 	if host == "" || host == "0.0.0.0" || host == "::" {
 		host = "127.0.0.1"
 	}
-	client := http.Client{Timeout: 3 * time.Second}
+	client := http.Client{Timeout: 3 * time.Second, Transport: netguard.Direct()}
 	response, err := client.Get("http://" + net.JoinHostPort(host, port) + "/health/live")
 	if err != nil {
 		return 1

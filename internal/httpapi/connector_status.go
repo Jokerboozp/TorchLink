@@ -222,6 +222,16 @@ func (s *Server) deviceConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ingest := map[string]any{"configurationSaved": true, "rawReceived": false, "parsed": false, "stage": "WAITING_FOR_DATA", "since": since, "recentCount": 0, "simulationCount": 0, "continuouslyUpdating": false}
+	rawIDs := make([]string, len(indexes))
+	for i := range indexes {
+		rawIDs[i] = indexes[i].MessageID
+	}
+	standards := map[string]model.StandardMessage{}
+	if len(rawIDs) > 0 {
+		if loaded, e := s.engine.Repo.GetStandardMessagesByRawIDs(r.Context(), tenant, rawIDs); e == nil {
+			standards = loaded
+		}
+	}
 	var selectedRaw *model.RawArchiveIndex
 	validCount := 0
 	parsedCount := 0
@@ -250,7 +260,7 @@ func (s *Server) deviceConnection(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		validCount++
-		if _, parseErr := s.engine.Repo.GetStandardMessageByRaw(r.Context(), tenant, idx.MessageID); parseErr == nil {
+		if _, ok := standards[idx.MessageID]; ok {
 			parsedCount++
 		}
 		if selectedRaw == nil {
@@ -270,7 +280,7 @@ func (s *Server) deviceConnection(w http.ResponseWriter, r *http.Request) {
 		if idx.ParseError != "" {
 			ingest["stage"] = "PARSE_FAILED"
 		}
-		if standard, e := s.engine.Repo.GetStandardMessageByRaw(r.Context(), tenant, idx.MessageID); e == nil {
+		if standard, ok := standards[idx.MessageID]; ok {
 			ingest["parsed"] = true
 			ingest["stage"] = "PARSED"
 			ingest["standardMessage"] = standard
@@ -283,14 +293,24 @@ func (s *Server) deviceConnection(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if since > 0 && ingest["parsed"] != true {
-		older, olderErr := s.engine.Repo.ListRawIndexes(r.Context(), ports.RawFilter{TenantID: tenant, DeviceID: d.ID, End: since - 1, Limit: 30})
+		older, olderErr := s.engine.Repo.ListRawIndexes(r.Context(), ports.RawFilter{TenantID: tenant, DeviceID: d.ID, Start: 0, End: since - 1, Limit: 30})
 		if olderErr == nil {
+			olderIDs := make([]string, len(older))
+			for i, idx := range older {
+				olderIDs[i] = idx.MessageID
+			}
+			olderStandards := map[string]model.StandardMessage{}
+			if len(olderIDs) > 0 {
+				if loaded, e := s.engine.Repo.GetStandardMessagesByRawIDs(r.Context(), tenant, olderIDs); e == nil {
+					olderStandards = loaded
+				}
+			}
 			for _, idx := range older {
 				raw, rawErr := s.engine.GetRaw(r.Context(), idx)
 				if rawErr != nil || raw.TenantID != tenant || raw.ProductID != d.ProductID || raw.DeviceID != d.ID || !fieldSource(raw.Source) {
 					continue
 				}
-				if _, parsedErr := s.engine.Repo.GetStandardMessageByRaw(r.Context(), tenant, idx.MessageID); parsedErr == nil {
+				if _, ok := olderStandards[idx.MessageID]; ok {
 					ingest["previousParsedAt"] = idx.ReceivedAt
 					break
 				}

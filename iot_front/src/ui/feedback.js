@@ -1,13 +1,13 @@
 import { computed } from 'vue'
-import { createDiscreteApi, darkTheme, dateZhCN, zhCN } from 'naive-ui'
+import { createDiscreteApi, zhCN } from 'naive-ui'
 import { darkThemeOverrides, themeOverrides } from '../theme/naive.js'
 import { isDark } from '../theme/mode.js'
+import { darkThemeRef } from './naive-async.js'
 
 // 页面外的异步回调也能显示消息与确认框；与页面使用同一套主题、深浅色和中文语言。
 const configProviderProps = computed(() => ({
   locale: zhCN,
-  dateLocale: dateZhCN,
-  theme: isDark.value ? darkTheme : null,
+  theme: isDark.value ? darkThemeRef.value : null,
   themeOverrides: isDark.value ? darkThemeOverrides : themeOverrides
 }))
 const { message, dialog } = createDiscreteApi(['message', 'dialog'], { configProviderProps })

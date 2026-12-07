@@ -219,6 +219,8 @@ func buildSystemOverview(ctx context.Context, engine *core.Engine, tenant string
 		if err != nil {
 			return nil, err
 		}
+	}
+	if can("alarms") {
 		alarms, err = engine.Repo.AlarmOverviewCounts(ctx, ports.AlarmFilter{TenantID: tenant}, time.Now().Add(-24*time.Hour).UnixMilli())
 		if err != nil {
 			return nil, err
@@ -295,7 +297,7 @@ func buildSystemOverview(ctx context.Context, engine *core.Engine, tenant string
 		"cameras":          map[string]any{"total": len(cameras), "enabled": cameraEnabled, "linkedDevices": linkedDevices},
 		"knowledge":        map[string]any{"documents": knowledgeSummary.Documents, "indexed": knowledgeSummary.Indexed, "chunks": knowledgeSummary.Chunks},
 	}
-	for field, menu := range map[string]string{"products": "products", "protocolPackages": "protocols", "rules": "rules", "cameras": "cameras", "knowledge": "knowledge"} {
+	for field, menu := range map[string]string{"products": "products", "protocolPackages": "protocols", "devices": "devices", "alarms": "alarms", "rules": "rules", "cameras": "cameras", "knowledge": "knowledge"} {
 		if !can(menu) {
 			delete(result, field)
 		}

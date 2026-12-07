@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"iot-platform/internal/netguard"
@@ -429,9 +430,15 @@ func (r *Repository) query(ctx context.Context, q string, body []byte) ([]byte, 
 		return nil, err
 	}
 	defer resp.Body.Close()
-	out, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	out, readErr := io.ReadAll(io.LimitReader(resp.Body, (16<<20)+1))
 	if resp.StatusCode/100 != 2 {
 		return nil, fmt.Errorf("clickhouse %s: %s", resp.Status, string(out))
+	}
+	if readErr != nil {
+		return nil, fmt.Errorf("read clickhouse response: %w", readErr)
+	}
+	if len(out) > 16<<20 {
+		return nil, errors.New("clickhouse response exceeds 16 MiB limit")
 	}
 	return out, nil
 }

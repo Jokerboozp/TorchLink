@@ -65,6 +65,7 @@ func NewConsumerAdmin(brokers []string, security SecurityConfig, adminURL, admin
 		return nil, err
 	}
 	httpTransport := http.DefaultTransport.(*http.Transport).Clone()
+	httpTransport.Proxy = nil
 	if u.Scheme == "https" {
 		httpSecurity := security
 		httpSecurity.TLS = true

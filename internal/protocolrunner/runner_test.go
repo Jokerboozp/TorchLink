@@ -106,3 +106,29 @@ func TestRunnerRejectsSystemAccessImports(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRunnerServeRemovesSocketOnShutdown(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "runner-stop-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "runner.sock")
+	ctx, cancel := context.WithCancel(context.Background())
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- (&Server{Dir: filepath.Join(dir, "work")}).Serve(ctx, socket) }()
+	client := NewClient(socket)
+	for i := 0; i < 50; i++ {
+		if client.Health(ctx) == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	if err := <-serveErr; err != nil {
+		t.Fatalf("Serve returned error on shutdown: %v", err)
+	}
+	if _, err := os.Stat(socket); !os.IsNotExist(err) {
+		t.Fatalf("runner socket was not removed on shutdown: %v", err)
+	}
+}

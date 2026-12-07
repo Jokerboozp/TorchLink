@@ -543,6 +543,7 @@ var _ = fmt.Sprintf
 var _ = strings.Builder{}
 
 func (r *Repository) MarkRawParseResult(ctx context.Context, tenant, id string, receivedAt, at int64, message string) error {
+	message = model.SanitizePGText(message)
 	if r.marks != nil {
 		r.marks.addParsed(tenant, id, receivedAt, at, message)
 		return nil

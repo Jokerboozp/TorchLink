@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -361,6 +362,37 @@ func TestHarnessClientReportsCapacityAsBusy(t *testing.T) {
 	}
 }
 
+func TestHarnessClientPropagatesOneShotAndMapsAPIKeyRequired(t *testing.T) {
+	var body map[string]any
+	status := http.StatusOK
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if status == http.StatusServiceUnavailable {
+			http.Error(w, `{"error":{"code":"API_KEY_REQUIRED","message":"请在模型管理中填写并保存 DeepSeek API Key 后启用 AI 功能"}}`, status)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = fmt.Fprintln(w, `{"type":"run.completed","conversationId":"c","answer":"ok"}`)
+	}))
+	defer server.Close()
+	client, err := NewHarness(server.URL, "0123456789abcdef0123456789abcdef", "https://api.example/mcp/harness", "", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.StreamChat(context.Background(), ports.AIWorkflowRequest{RunID: "run-oneshot", ConversationID: "run-oneshot", WorkflowID: "ops-assistant", Question: "q", MCPToken: "token", OneShot: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if body["oneShot"] != true {
+		t.Fatalf("expected oneShot=true in stream payload, got %#v", body["oneShot"])
+	}
+	status = http.StatusServiceUnavailable
+	_, err = client.StreamChat(context.Background(), ports.AIWorkflowRequest{RunID: "run-2", ConversationID: "run-2", WorkflowID: "ops-assistant", Question: "q", MCPToken: "token"}, nil)
+	var rejected *ports.AIRequestError
+	if !errors.As(err, &rejected) || rejected.Status != http.StatusServiceUnavailable || !strings.Contains(rejected.Message, "DeepSeek API Key") {
+		t.Fatalf("expected 503 AIRequestError for API_KEY_REQUIRED, got %v", err)
+	}
+}
+
 func TestHarnessRejectsOversizedBodyBeforeNetwork(t *testing.T) {
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { calls++; w.WriteHeader(413) }))
@@ -373,4 +405,20 @@ func TestHarnessRejectsOversizedBodyBeforeNetwork(t *testing.T) {
 	if err == nil || calls != 0 {
 		t.Fatal("oversized body reached Harness", calls, err)
 	}
+}
+
+func TestSetLocalHostsConcurrentWithNewOpenAICompatible(t *testing.T) {
+	defer SetLocalHosts(getLocalHosts())
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				SetLocalHosts("embedding,reranker,model.internal")
+				_, _ = NewOpenAICompatible("custom", "Custom", "http://model.internal:8000/v1", "m", "")
+			}
+		}()
+	}
+	wg.Wait()
 }

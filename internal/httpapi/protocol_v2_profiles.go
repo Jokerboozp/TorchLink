@@ -18,10 +18,27 @@ func (s *Server) importModbusTCPV2(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deviceAccessProfilesV2(w http.ResponseWriter, r *http.Request) {
-	items, err := s.engine.Repo.ListDeviceAccessProfiles(r.Context(), claims(r).TenantID)
+	tenant := claims(r).TenantID
+	items, err := s.engine.Repo.ListDeviceAccessProfiles(r.Context(), tenant)
 	if err != nil {
 		s.fail(w, r, err, "")
 		return
+	}
+	productIDs := make([]string, 0, len(items))
+	seenProducts := make(map[string]struct{}, len(items))
+	for i := range items {
+		if items[i].Mode == "listener" && items[i].ProductID != "" {
+			if _, ok := seenProducts[items[i].ProductID]; !ok {
+				seenProducts[items[i].ProductID] = struct{}{}
+				productIDs = append(productIDs, items[i].ProductID)
+			}
+		}
+	}
+	bindings := map[string]model.ProductProtocolBinding{}
+	if len(productIDs) > 0 {
+		if loaded, bindErr := s.engine.Repo.GetProductProtocolBindingsByIDs(r.Context(), tenant, productIDs); bindErr == nil {
+			bindings = loaded
+		}
 	}
 	for i := range items {
 		if items[i].Mode == "listener" {
@@ -33,7 +50,7 @@ func (s *Server) deviceAccessProfilesV2(w http.ResponseWriter, r *http.Request) 
 			}); ok {
 				items[i].RuntimeStatus, items[i].LastError, items[i].LastSuccessAt = runtime.Status(items[i].TenantID, items[i].ID)
 			}
-			if binding, err := s.engine.Repo.GetProductProtocolBinding(r.Context(), items[i].TenantID, items[i].ProductID); err == nil {
+			if binding, ok := bindings[items[i].ProductID]; ok {
 				items[i].ProtocolID, items[i].ProtocolVersion = binding.ProtocolID, binding.Version
 			}
 		}

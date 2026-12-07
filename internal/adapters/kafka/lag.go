@@ -6,41 +6,36 @@ import (
 	"time"
 
 	"github.com/segmentio/kafka-go"
-)
 
-// subscription records a consumer group so its backlog can be measured.
-type subscription struct {
-	topic, group string
-}
+	"iot-platform/internal/adapters/buscommon"
+)
 
 // ConsumerLag returns, per consumer group, the messages published to its
 // topics but not yet committed by the group. It is the backlog to watch when
 // judging whether an ingest rate is sustainable; a group that has not
 // committed yet counts from the earliest retained offset, where it starts.
 func (b *Bus) ConsumerLag(ctx context.Context) (map[string]int64, error) {
-	b.mu.Lock()
-	subscriptions := append([]subscription(nil), b.subscriptions...)
-	b.mu.Unlock()
+	subscriptions := b.state.UniqueSubscriptions()
 	client := &kafka.Client{Addr: kafka.TCP(b.brokers...), Timeout: 10 * time.Second, Transport: b.transport}
 	lags := map[string]int64{}
 	for _, s := range subscriptions {
 		lag, err := topicLag(ctx, client, s)
 		if err != nil {
-			return nil, fmt.Errorf("consumer lag of %s on %s: %w", s.group, s.topic, err)
+			return nil, fmt.Errorf("consumer lag of %s on %s: %w", s.Group, s.Topic, err)
 		}
-		lags[s.group] += lag
+		lags[s.Group] += lag
 	}
 	return lags, nil
 }
 
-func topicLag(ctx context.Context, client *kafka.Client, s subscription) (int64, error) {
-	meta, err := client.Metadata(ctx, &kafka.MetadataRequest{Topics: []string{s.topic}})
+func topicLag(ctx context.Context, client *kafka.Client, s buscommon.Subscription) (int64, error) {
+	meta, err := client.Metadata(ctx, &kafka.MetadataRequest{Topics: []string{s.Topic}})
 	if err != nil {
 		return 0, err
 	}
 	var partitions []int
 	for _, topic := range meta.Topics {
-		if topic.Name != s.topic {
+		if topic.Name != s.Topic {
 			continue
 		}
 		if topic.Error != nil {
@@ -57,11 +52,11 @@ func topicLag(ctx context.Context, client *kafka.Client, s subscription) (int64,
 	for _, partition := range partitions {
 		requests = append(requests, kafka.FirstOffsetOf(partition), kafka.LastOffsetOf(partition))
 	}
-	offsets, err := client.ListOffsets(ctx, &kafka.ListOffsetsRequest{Topics: map[string][]kafka.OffsetRequest{s.topic: requests}})
+	offsets, err := client.ListOffsets(ctx, &kafka.ListOffsetsRequest{Topics: map[string][]kafka.OffsetRequest{s.Topic: requests}})
 	if err != nil {
 		return 0, err
 	}
-	committed, err := client.OffsetFetch(ctx, &kafka.OffsetFetchRequest{GroupID: s.group, Topics: map[string][]int{s.topic: partitions}})
+	committed, err := client.OffsetFetch(ctx, &kafka.OffsetFetchRequest{GroupID: s.Group, Topics: map[string][]int{s.Topic: partitions}})
 	if err != nil {
 		return 0, err
 	}
@@ -69,7 +64,7 @@ func topicLag(ctx context.Context, client *kafka.Client, s subscription) (int64,
 		return 0, committed.Error
 	}
 	done := map[int]int64{}
-	for _, partition := range committed.Topics[s.topic] {
+	for _, partition := range committed.Topics[s.Topic] {
 		if partition.Error != nil {
 			return 0, partition.Error
 		}
@@ -78,7 +73,7 @@ func topicLag(ctx context.Context, client *kafka.Client, s subscription) (int64,
 	// The first and last offsets of a partition may come back as separate entries.
 	type bounds struct{ first, last int64 }
 	ranges := map[int]*bounds{}
-	for _, partition := range offsets.Topics[s.topic] {
+	for _, partition := range offsets.Topics[s.Topic] {
 		if partition.Error != nil {
 			return 0, partition.Error
 		}
@@ -114,7 +109,7 @@ func (b *Bus) GroupLag(ctx context.Context, group string, topics ...string) (int
 	client := &kafka.Client{Addr: kafka.TCP(b.brokers...), Timeout: 10 * time.Second, Transport: b.transport}
 	var total int64
 	for _, topic := range topics {
-		lag, err := topicLag(ctx, client, subscription{topic: topic, group: "iot-platform-" + group})
+		lag, err := topicLag(ctx, client, buscommon.Subscription{Topic: topic, Group: "iot-platform-" + group})
 		if err != nil {
 			return 0, fmt.Errorf("consumer lag of %s on %s: %w", group, topic, err)
 		}

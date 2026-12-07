@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -747,4 +747,79 @@ test('DeepSeek without a key stays healthy but rejects workflows before launchin
   assert.equal(response.status, 503)
   assert.match(await response.text(), /API_KEY_REQUIRED/)
   assert.equal(launched, false)
+})
+
+test('Cordis policy registers iot_ops_persona prompt variable and tolerates template braces', () => {
+  const vars = {}
+  const ctx = {
+    tools: { guard: () => {} },
+    systemPrompt: { variable: (name, fn) => { vars[name] = fn } },
+    on: () => {},
+  }
+  const previous = process.env.IOT_OPS_PERSONA
+  process.env.IOT_OPS_PERSONA = 'Keep literal {{alarm.level}} and {{ broken }} braces'
+  try {
+    applyPolicy(ctx, { allowedTools: ['mcp__iot__query_alarm_list'] })
+    assert.equal(typeof vars.iot_ops_persona, 'function')
+    assert.equal(vars.iot_ops_persona(), 'Keep literal {{alarm.level}} and {{ broken }} braces')
+  } finally {
+    if (previous === undefined) delete process.env.IOT_OPS_PERSONA
+    else process.env.IOT_OPS_PERSONA = previous
+  }
+})
+
+test('oneShot runs clean runtime-home and session files without evicting cached chat', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'iot-harness-oneshot-'))
+  temporaryDirectories.push(root)
+  const harnessHome = join(root, 'runtime-home')
+  const sessionRoot = join(root, 'sessions')
+  await Promise.all([mkdir(harnessHome), mkdir(sessionRoot)])
+  // Seed an orphan iot-* runtime-home dir and verify non-iot-* files survive startup cleanup.
+  const orphanDir = join(harnessHome, 'iot-orphan-session')
+  await mkdir(orphanDir)
+  await writeFile(join(orphanDir, '.anonymous-user-id'), 'stale')
+  await writeFile(join(harnessHome, 'keep.txt'), 'kept')
+
+  const launched = []
+  let closedChat = 0
+  const { baseUrl } = await startGateway(async (spec) => {
+    launched.push(spec)
+    await mkdir(spec.harnessHome, { recursive: true })
+    await writeFile(join(spec.harnessHome, '.anonymous-user-id'), spec.sessionId)
+    const sessionDir = join(sessionRoot, '--data-workspace--', spec.sessionId)
+    await mkdir(sessionDir, { recursive: true })
+    await writeFile(join(sessionDir, 'session.v1.jsonl'), '{"type":"session"}\n')
+    return {
+      run: async () => result('done'),
+      close: async () => { if (!spec.oneShot) closedChat++ },
+    }
+  }, { maxCachedConversations: 1, harnessHome, sessionRoot })
+
+  // Startup cleanup removed orphan iot-* runtime-home dir but kept unrelated files.
+  await assert.rejects(() => stat(orphanDir), { code: 'ENOENT' })
+  assert.equal(await readFile(join(harnessHome, 'keep.txt'), 'utf8'), 'kept')
+
+  // Fill the single cached chat slot.
+  const chatRes = await chat(baseUrl, requestBody({ runId: 'chat-1', conversationId: 'conv-chat-1' }))
+  assert.equal(chatRes.status, 200)
+  await chatRes.text()
+  const chatSpec = launched[0]
+
+  // A oneShot run must not evict the cached chat and must delete its own runtime-home and session dir.
+  const oneShotRes = await chat(baseUrl, requestBody({ runId: 'biz-1', conversationId: 'biz-1', oneShot: true }))
+  assert.equal(oneShotRes.status, 200)
+  await oneShotRes.text()
+  const oneShotSpec = launched[1]
+  assert.equal(oneShotSpec.oneShot, true)
+  assert.equal(closedChat, 0)
+  await assert.rejects(() => stat(oneShotSpec.harnessHome), { code: 'ENOENT' })
+  await assert.rejects(() => stat(join(sessionRoot, '--data-workspace--', oneShotSpec.sessionId)), { code: 'ENOENT' })
+  // Cached chat directory still exists until evicted/closed.
+  assert.equal((await stat(chatSpec.harnessHome)).isDirectory(), true)
+
+  // Reusing conv-chat-1 hits the warm cached runtime rather than respawning.
+  const chatRes2 = await chat(baseUrl, requestBody({ runId: 'chat-2', conversationId: 'conv-chat-1' }))
+  assert.equal(chatRes2.status, 200)
+  await chatRes2.text()
+  assert.equal(launched.length, 2)
 })

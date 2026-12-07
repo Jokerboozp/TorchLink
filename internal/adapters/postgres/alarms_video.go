@@ -259,6 +259,11 @@ func alarmFilterSQL(f ports.AlarmFilter) (string, []any) {
 	if len(f.AlarmTypes) > 0 {
 		add("body->>'alarmType'=ANY($%d)", f.AlarmTypes)
 	}
+	if f.VideoEventID != "" {
+		args = append(args, f.VideoEventID)
+		idx := len(args)
+		conditions = append(conditions, fmt.Sprintf("(body->'details'->'videoEvent'->>'eventId'=$%d OR body->'details'->'latestVideoEvent'->>'eventId'=$%d OR body->'details'->'videoConfirmation'->>'eventId'=$%d)", idx, idx, idx))
+	}
 	if len(conditions) == 0 {
 		return "", args
 	}

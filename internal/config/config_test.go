@@ -582,3 +582,93 @@ func TestSecretsAreReadFromFiles(t *testing.T) {
 		t.Fatalf("conflicting or missing secret files accepted: %v", err)
 	}
 }
+
+func TestVideoConfigZeroValuesAndOptionalIsolation(t *testing.T) {
+	t.Setenv("IOT_DEV_MODE", "true")
+	t.Setenv("IOT_AI_HARNESS_URL", testHarnessURL)
+	t.Setenv("IOT_VIDEO_MEDIA_API_URL", "")
+	t.Setenv("IOT_VIDEO_SESSION_LEASE", "bad")
+	t.Setenv("IOT_VIDEO_IDLE_GRACE", "0s")
+	t.Setenv("IOT_VIDEO_CREDENTIAL_KEY", "not-base64")
+	t.Setenv("IOT_GB28181_SIP_PORT", "0")
+	cfg := Load()
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("broken optional video env must not block Config.Validate: %v", err)
+	}
+	if cfg.Video.IdleGrace != 0 {
+		t.Fatalf("IOT_VIDEO_IDLE_GRACE=0s was overridden to %v", cfg.Video.IdleGrace)
+	}
+	if cfg.Video.GB28181.SIPPort != 0 {
+		t.Fatalf("IOT_GB28181_SIP_PORT=0 was overridden to %d", cfg.Video.GB28181.SIPPort)
+	}
+	if err := cfg.Video.Problem(); err != nil {
+		t.Fatalf("undeployed video must not report Problem: %v", err)
+	}
+	if err := cfg.Video.GB28181.Problem(); err != nil {
+		t.Fatalf("valid GB28181 with port 0 reported Problem: %v", err)
+	}
+
+	t.Setenv("IOT_VIDEO_MEDIA_API_URL", "http://zlmediakit:80")
+	t.Setenv("IOT_VIDEO_MEDIA_SECRET", strings.Repeat("m", 32))
+	t.Setenv("IOT_VIDEO_HOOK_SECRET", strings.Repeat("h", 32))
+	deployed := Load()
+	if deployed.Video.Problem() == nil {
+		t.Fatal("deployed video with invalid lease/credential key must report Problem")
+	}
+
+	// Valid deployed video with 0s idle grace must pass Problem().
+	t.Setenv("IOT_VIDEO_SESSION_LEASE", "45s")
+	t.Setenv("IOT_VIDEO_CREDENTIAL_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+	valid := Load()
+	if err := valid.Video.Problem(); err != nil {
+		t.Fatalf("valid video with 0s idle grace failed Problem: %v", err)
+	}
+}
+
+func TestKafkaAdminRequiresBrokersAndReadDSNInheritsPassword(t *testing.T) {
+	t.Setenv("IOT_DEV_MODE", "true")
+	t.Setenv("IOT_POSTGRES_DSN", "postgres://iot@db:5432/iot")
+	t.Setenv("IOT_POSTGRES_READ_DSN", "postgres://iot@replica:5432/iot")
+	t.Setenv("IOT_POSTGRES_PASSWORD", "secret-pass")
+	t.Setenv("IOT_KAFKA_BROKERS", "")
+	t.Setenv("IOT_KAFKA_ADMIN_URL", "http://redpanda:9644")
+	t.Setenv("IOT_KAFKA_ADMIN_USERNAME", "admin")
+	t.Setenv("IOT_KAFKA_ADMIN_PASSWORD", "pw")
+	cfg := Load()
+	if !strings.Contains(cfg.PostgresReadDSN, "secret-pass") {
+		t.Fatalf("PostgresReadDSN missing password: %q", cfg.PostgresReadDSN)
+	}
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "IOT_KAFKA_BROKERS") {
+		t.Fatalf("KafkaAdminURL without KafkaBrokers accepted: %v", err)
+	}
+
+	t.Setenv("IOT_KAFKA_ADMIN_URL", "")
+	t.Setenv("IOT_KAFKA_ADMIN_USERNAME", "")
+	t.Setenv("IOT_KAFKA_ADMIN_PASSWORD", "")
+	t.Setenv("IOT_REDIS_MASTER_NAME", "mymaster")
+	t.Setenv("IOT_REDIS_SENTINELS", "")
+	if err := Load().Validate(); err == nil || !strings.Contains(err.Error(), "IOT_REDIS_SENTINELS") {
+		t.Fatalf("half-configured Redis Sentinel accepted: %v", err)
+	}
+
+	t.Setenv("IOT_REDIS_MASTER_NAME", "")
+	t.Setenv("IOT_OPS_CAPACITY_URL", "ftp://capacity:8092")
+	if err := Load().Validate(); err == nil || !strings.Contains(err.Error(), "IOT_OPS_CAPACITY_URL") {
+		t.Fatalf("invalid IOT_OPS_CAPACITY_URL accepted: %v", err)
+	}
+	prod := Config{
+		PostgresDSN:    "postgres://iot:p@db:5432/iot",
+		JWTSecret:      strings.Repeat("j", 48),
+		AdminPassword:  "p",
+		AIHarnessURL:   testHarnessURL,
+		AIHarnessToken: strings.Repeat("h", 40),
+		EmbeddingURL:   "https://api.example.com/v1",
+		Ops: OpsConfig{
+			CapacityURL:   "http://capacity:8092",
+			CapacityToken: "change-me-capacity-token-1234567890",
+		},
+	}
+	if err := prod.Validate(); err == nil || !strings.Contains(err.Error(), "IOT_OPS_CAPACITY_TOKEN") {
+		t.Fatalf("placeholder CapacityToken accepted in production: %v", err)
+	}
+}

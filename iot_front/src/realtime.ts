@@ -115,7 +115,7 @@ export async function startRealtime(onMessage?: RealtimeHandler) {
         cursor = data.cursor || ''
         overflow = Boolean(data.truncated)
         applyAccessVersion(String(data.accessVersion ?? ''))
-        permissionState.items = data.permissions || []
+        permissionState.setPermissions(data.permissions || [])
         // Count comes from the same scoped page query. Window rotation is not a
         // new device, but population growth must still notify a large registry.
         if (data.truncated && deviceTotal !== undefined && data.deviceTotal > deviceTotal) {

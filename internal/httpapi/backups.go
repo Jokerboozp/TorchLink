@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"iot-platform/internal/model"
 	"iot-platform/internal/netguard"
 	"net/http"
 	"net/url"
@@ -252,10 +253,7 @@ func (s *Server) backupUpstreamProblem(w http.ResponseWriter, response *http.Res
 func sanitizeBackupErrorDetail(value string) string {
 	value = strings.Join(strings.Fields(value), " ")
 	value = backupCredentialPattern.ReplaceAllString(value, `${1}***${2}`)
-	if len(value) > 512 {
-		value = value[:512] + "…"
-	}
-	return value
+	return model.TruncateRunesEllipsis(value, 512)
 }
 
 func backupPathSegment(value, label string) (string, error) {

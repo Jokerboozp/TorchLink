@@ -91,12 +91,15 @@ func (e *Engine) processVideoMedia(ctx context.Context, original model.VideoAlar
 	_ = e.Repo.UpdateVideoEvent(ctx, updated)
 }
 func (e *Engine) updateVideoAlarmMedia(ctx context.Context, event model.VideoAlarmEvent) error {
+	if event.EventID == "" {
+		return nil
+	}
 	// DeviceID may be the platform device for external events or a camera for
 	// legacy events. Match the exact attached event, including recovered alarms
 	// and fused confirmation slots, and recheck it inside the mutation fence.
 	const pageSize = 250
 	for offset := 0; ctx.Err() == nil; offset += pageSize {
-		alarms, err := e.Repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: event.TenantID, Limit: pageSize, Offset: offset})
+		alarms, err := e.Repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: event.TenantID, VideoEventID: event.EventID, Limit: pageSize, Offset: offset})
 		if err != nil {
 			return err
 		}
@@ -141,6 +144,26 @@ func (e *Engine) retryPendingVideoMediaOnce(ctx context.Context) error {
 	}
 	return nil
 }
+func (e *Engine) mediaTransport() *http.Transport {
+	var b strings.Builder
+	for _, prefix := range e.MediaOutbound.Allowed {
+		b.WriteString(prefix.String())
+		b.WriteByte(',')
+	}
+	key := b.String()
+	e.mediaMu.Lock()
+	defer e.mediaMu.Unlock()
+	if e.mediaTransportCache != nil && e.mediaTransportKey == key {
+		return e.mediaTransportCache
+	}
+	if e.mediaTransportCache != nil {
+		e.mediaTransportCache.CloseIdleConnections()
+	}
+	e.mediaTransportCache = e.MediaOutbound.Transport()
+	e.mediaTransportKey = key
+	return e.mediaTransportCache
+}
+
 func (e *Engine) transferVideoURL(ctx context.Context, v model.VideoAlarmEvent, rawURL, kind string) (string, error) {
 	u, err := parseVideoMediaURL(rawURL)
 	if err != nil {
@@ -149,7 +172,7 @@ func (e *Engine) transferVideoURL(ctx context.Context, v model.VideoAlarmEvent, 
 	if err = e.videoMediaURLAllowed(ctx, v, u); err != nil {
 		return "", err
 	}
-	client := &http.Client{Timeout: 45 * time.Second, Transport: e.MediaOutbound.Transport(), CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	client := &http.Client{Timeout: 45 * time.Second, Transport: e.mediaTransport(), CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) > 3 {
 			return fmt.Errorf("too many redirects")
 		}

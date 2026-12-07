@@ -11,6 +11,7 @@ import (
 // and property history.
 type StandardMessageStore interface {
 	ListDeviceMessages(context.Context, string, string, model.MessageType, int, int) ([]model.StandardMessage, int, error)
+	ListRecentDeviceMessages(context.Context, string, []string, int) (map[string][]model.StandardMessage, error)
 	SaveStandardMessage(context.Context, model.StandardMessage) error
 	SaveStandardMessageIfAbsent(context.Context, model.StandardMessage) (bool, error)
 	// ClaimStandardMessage stores the message if absent and claims it for

@@ -295,3 +295,51 @@ func TestGBReconcileClosesReceiversWithoutCall(t *testing.T) {
 		t.Fatal("fixture IDs must be valid")
 	}
 }
+
+func TestGBServerLazyUABindsAndReleasesFixedPortSynchronously(t *testing.T) {
+	cfg := gb28181.Config{
+		ServerID: "34020000002000000001",
+		Domain:   "3402000000",
+		Listen:   "127.0.0.1:0",
+		SIPHost:  "127.0.0.1",
+		NonceKey: []byte("0123456789abcdef0123"),
+		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	standby, err := gb28181.New(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if port := standby.LocalPort(); port != 0 {
+		t.Fatalf("unstarted server reported bound port %d", port)
+	}
+	standby.Close()
+
+	// Allocate an ephemeral port and verify Start -> Close -> Start rebinds synchronously.
+	first, err := gb28181.New(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	if err := first.Start(ctx1); err != nil {
+		t.Fatal(err)
+	}
+	fixedPort := first.LocalPort()
+	cancel1()
+	first.Close()
+
+	cfg.Listen = "127.0.0.1:" + strconv.Itoa(fixedPort)
+	cfg.SIPPort = fixedPort
+	for range 3 {
+		srv, err := gb28181.New(cfg, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		if err := srv.Start(ctx); err != nil {
+			cancel()
+			t.Fatalf("Start on fixed port %d failed after synchronous Close: %v", fixedPort, err)
+		}
+		cancel()
+		srv.Close()
+	}
+}

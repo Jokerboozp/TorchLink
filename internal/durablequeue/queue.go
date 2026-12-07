@@ -34,8 +34,9 @@ type Queue struct {
 	// head so a backlog drains first in, first out. Entries leave active
 	// when acknowledged, rejected, quarantined or discarded and are skipped
 	// lazily. The directory lock makes this process the only writer.
-	order  []string
-	active map[string]bool
+	order             []string
+	active            map[string]bool
+	rejected, corrupt int
 }
 
 func OpenQueue(root string, maxBytes int64, maxItems int) (*Queue, error) {
@@ -69,10 +70,15 @@ func OpenQueue(root string, maxBytes int64, maxItems int) (*Queue, error) {
 		}
 		q.used += info.Size()
 		q.items++
-		if strings.HasSuffix(entry.Name(), ".json") {
+		switch {
+		case strings.HasSuffix(entry.Name(), ".json"):
 			q.order = append(q.order, entry.Name())
 			q.active[entry.Name()] = true
 			written[entry.Name()] = info.ModTime()
+		case strings.HasSuffix(entry.Name(), ".rejected"):
+			q.rejected++
+		case strings.HasSuffix(entry.Name(), ".corrupt"):
+			q.corrupt++
 		}
 	}
 	sort.SliceStable(q.order, func(i, j int) bool {
@@ -247,6 +253,7 @@ func (q *Queue) Next() (model.RawMessage, bool, error) {
 			return raw, false, err
 		}
 		delete(q.active, name)
+		q.corrupt++
 		if err := syncDirectory(q.root); err != nil {
 			return raw, false, err
 		}
@@ -325,6 +332,12 @@ func (q *Queue) DiscardMatching(ctx context.Context, match func(model.RawMessage
 			return removed, skipped, err
 		}
 		delete(q.active, entry.Name())
+		switch {
+		case strings.HasSuffix(entry.Name(), ".rejected"):
+			q.rejected--
+		case strings.HasSuffix(entry.Name(), ".corrupt"):
+			q.corrupt--
+		}
 		q.used -= info.Size()
 		q.items--
 		removed++
@@ -374,19 +387,13 @@ func (q *Queue) Reject(raw model.RawMessage) error {
 		return err
 	}
 	delete(q.active, filepath.Base(path))
+	q.rejected++
 	return syncDirectory(q.root)
 }
 func (q *Queue) Rejected() int {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	entries, _ := os.ReadDir(q.root)
-	count := 0
-	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".rejected") {
-			count++
-		}
-	}
-	return count
+	return q.rejected
 }
 
 // RetryRejected is an explicit operator action after correcting assignments or data.
@@ -410,6 +417,7 @@ func (q *Queue) RetryRejected() error {
 			if err := os.Rename(source, target); err != nil {
 				return err
 			}
+			q.rejected--
 			q.enqueue(filepath.Base(target))
 		}
 	}
@@ -422,12 +430,5 @@ func queueEntry(name string) bool {
 func (q *Queue) Corrupt() int {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	entries, _ := os.ReadDir(q.root)
-	count := 0
-	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".corrupt") {
-			count++
-		}
-	}
-	return count
+	return q.corrupt
 }

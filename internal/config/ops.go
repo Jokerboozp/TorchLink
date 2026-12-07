@@ -99,6 +99,7 @@ func (c OpsConfig) validate() error {
 		"IOT_OPS_GRAFANA_URL":      c.GrafanaURL,
 		"IOT_OPS_ALERTMANAGER_URL": c.AlertmanagerURL,
 		"IOT_LOG_LOKI_URL":         c.LogPushURL,
+		"IOT_OPS_CAPACITY_URL":     c.CapacityURL,
 	} {
 		if raw == "" {
 			continue

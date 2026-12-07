@@ -1,11 +1,11 @@
 import { Comment, Fragment, defineAsyncComponent, defineComponent, h, ref } from 'vue'
 import { darkThemeOverrides, themeOverrides } from '../theme/naive.js'
 import { isDark } from '../theme/mode.js' /* 全站主题由 theme/tokens.css 生成。 */
+import { darkThemeRef, dateLocaleRef } from './naive-async.js'
 import {
   NCollapse,
   NCollapseItem,
   NConfigProvider,
-  darkTheme,
   NDrawer,
   NDrawerContent,
   NDropdown,
@@ -16,8 +16,7 @@ import {
   NSteps,
   NTabPane,
   NTabs,
-  zhCN,
-  dateZhCN
+  zhCN
 } from 'naive-ui'
 
 function nested(nodes, result = []) {
@@ -344,8 +343,8 @@ export const UiConfigProvider = defineComponent({
         {
           ...attrs,
           locale: zhCN,
-          dateLocale: dateZhCN,
-          theme: isDark.value ? darkTheme : null,
+          dateLocale: dateLocaleRef.value,
+          theme: isDark.value ? darkThemeRef.value : null,
           themeOverrides: isDark.value ? darkThemeOverrides : themeOverrides
         },
         slots

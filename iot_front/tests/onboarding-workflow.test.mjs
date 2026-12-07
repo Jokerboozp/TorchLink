@@ -233,8 +233,9 @@ test('切换低频与事件验收使用单报文且不检查间隔，避免周�
   assert.equal(c.candidate.verificationRules.minMessages, 1)
   assert.equal(c.candidate.verificationRules.maxGapSeconds, 0)
 })
-function batchContext(api, confirm = async () => 'confirm') {
+function batchContext(api, confirm = async () => 'confirm', options = {}) {
   let dispose
+  let mount
   const guards = [],
     emitted = []
   const session = { token: 'identity-one' },
@@ -247,17 +248,20 @@ function batchContext(api, confirm = async () => 'confirm') {
       session,
       createClientId: () => 'batch-id',
       parseDeviceRows,
-      defineProps: () => ({ batchId: 'batch-id' }),
+      defineProps: () => ({ batchId: options.batchId ?? 'batch-id' }),
       defineEmits:
         () =>
         (...args) =>
           emitted.push(args),
-      onMounted() {},
+      onMounted(fn) {
+        mount = fn
+      },
       onBeforeUnmount(fn) {
         dispose = fn
       },
-      setInterval,
-      clearInterval,
+      setInterval: options.setInterval ?? setInterval,
+      clearInterval: options.clearInterval ?? clearInterval,
+      document: options.document ?? { visibilityState: 'visible' },
       navigator: { clipboard: { writeText: async () => {} } },
       useUnsavedGuard: check => guards.push(check),
       UiMessage: { success() {}, warning() {} },
@@ -265,10 +269,10 @@ function batchContext(api, confirm = async () => 'confirm') {
     })
   const c = vm.runInContext(
     setupScript(new URL('../src/components/DeviceBatchOnboarding.vue', import.meta.url)) +
-      '\n;({claim,secrets,refresh,batch,leave,copySecrets,clearSecrets})',
+      '\n;({claim,secrets,refresh,batch,products,leave,copySecrets,clearSecrets})',
     context
   )
-  return { ...c, dispose, session, emitted, unsaved: () => guards.some(check => check()) }
+  return { ...c, mount, dispose, session, emitted, unsaved: () => guards.some(check => check()) }
 }
 test('批量密钥未复制或下载前离开须确认，确认放弃后才清除并离开', async () => {
   let answer = 'cancel'
@@ -423,4 +427,30 @@ test('解析纠正携带原文和实际版本进入预览，不发送或回放�
   assert.equal(c.events[0][2].rawMessageId, 'raw-id')
   assert.equal(c.events[0][2].version, '2')
   assert.equal(c.events[0][2].preview, true)
+})
+
+test('DeviceBatchOnboarding unmounted during initial await does not write products or leak polling timer', async () => {
+  let resolveProducts
+  let intervalsCreated = 0
+  const c = batchContext(
+    () =>
+      new Promise(resolve => {
+        resolveProducts = resolve
+      }),
+    async () => 'confirm',
+    {
+      batchId: '',
+      setInterval: () => {
+        intervalsCreated++
+        return 99
+      },
+      clearInterval: () => {}
+    }
+  )
+  const mounted = c.mount()
+  c.dispose()
+  resolveProducts({ items: [{ id: 'p1', reusable: true, status: 'ENABLED' }] })
+  await mounted
+  assert.equal(c.products.value.length, 0)
+  assert.equal(intervalsCreated, 0)
 })

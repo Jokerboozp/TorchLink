@@ -105,6 +105,41 @@ func (r *Repository) GetStandardMessagesByRawIDs(ctx context.Context, tenant str
 	return out, rows.Err()
 }
 
+func (r *Repository) ListRecentDeviceMessages(ctx context.Context, tenant string, deviceIDs []string, perDeviceLimit int) (map[string][]model.StandardMessage, error) {
+	out := make(map[string][]model.StandardMessage, len(deviceIDs))
+	if len(deviceIDs) == 0 || perDeviceLimit <= 0 {
+		return out, nil
+	}
+	rows, err := r.reader().Query(ctx, `
+SELECT d.id, m.body
+FROM (SELECT DISTINCT id FROM unnest($2::text[]) AS u(id)) d
+CROSS JOIN LATERAL (
+	SELECT ts, message_id, body
+	FROM standard_message
+	WHERE tenant_id=$1 AND device_id=d.id
+	ORDER BY ts DESC, message_id DESC
+	LIMIT $3
+) m
+ORDER BY d.id, m.ts DESC, m.message_id DESC`, tenant, deviceIDs, perDeviceLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var body []byte
+		var value model.StandardMessage
+		if err = rows.Scan(&id, &body); err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(body, &value); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], value)
+	}
+	return out, rows.Err()
+}
+
 func (r *Repository) ListVideoCameraMappingsByDeviceIDs(ctx context.Context, tenant string, ids []string) (map[string][]model.VideoCameraMapping, error) {
 	out := make(map[string][]model.VideoCameraMapping, len(ids))
 	if len(ids) == 0 {

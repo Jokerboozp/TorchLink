@@ -8,7 +8,7 @@
  */
 
 export const name = 'iot-ops-policy'
-export const inject = ['tools']
+export const inject = ['tools', 'systemPrompt']
 
 export const READ_ONLY_TOOL_CEILING = Object.freeze([
   'mcp__iot__query_system_overview',
@@ -66,6 +66,10 @@ function resolveAllowedTools(config) {
 export function apply(ctx, config) {
   const allowedTools = resolveAllowedTools(config)
   const allowed = new Set(allowedTools)
+
+  // Register deployment persona via prompt variable so literal `{{...}}` text in
+  // admin-authored agent personas passes through un-interpolated (H02).
+  ctx.systemPrompt?.variable?.('iot_ops_persona', () => process.env.IOT_OPS_PERSONA ?? '')
 
   // Final execution gate. Other policy listeners cannot turn this denial into
   // an allow because ToolRuntime guards are monotonic.

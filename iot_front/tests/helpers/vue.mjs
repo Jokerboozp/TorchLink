@@ -41,17 +41,24 @@ const helpers = {
   useKnowledgeBinding: [shared[0], shared[1], shared[9], shared[10]].join('\n')
 }
 
-// vm contexts have no AbortController unless a test provides one.
+// vm contexts have no AbortController or Vue scope/async helpers unless a test provides its own.
 const abortController = `var AbortController = typeof AbortController !== 'undefined' ? AbortController : class {
   signal = { aborted: false, addEventListener() {}, removeEventListener() {} }
   abort() { this.signal.aborted = true }
 }
+var getCurrentScope = typeof getCurrentScope !== 'undefined' ? getCurrentScope : () => null
+var onScopeDispose = typeof onScopeDispose !== 'undefined' ? onScopeDispose : () => {}
 `
 
 function preamble(source) {
   const used = Object.entries(helpers).filter(([name]) => new RegExp(`\\b${name}\\b`).test(source))
-  if (!used.length) return ''
+  const needsAsync = /\bdefineAsyncComponent\b/.test(source)
+  const asyncShim = needsAsync
+    ? "var defineAsyncComponent = typeof defineAsyncComponent !== 'undefined' ? defineAsyncComponent : loader => loader\n"
+    : ''
+  if (!used.length) return asyncShim
   return (
+    asyncShim +
     abortController +
     used
       .map(([name, code]) => `var ${name} = typeof ${name} !== 'undefined' ? ${name} : (() => {\n${code}\nreturn ${name}\n})()\n`)

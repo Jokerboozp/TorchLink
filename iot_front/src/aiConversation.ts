@@ -201,6 +201,7 @@ function createAIConversation({ identity, storage, stream }: ConversationOptions
   let abortController: AbortController | null = null
   let historyTimer: ReturnType<typeof setTimeout> | 0 = 0
   let disposed = false
+  let canPersist = true
 
   // 页面挂载时登记滚动回调；页面离开后运行照常更新状态，只是不再滚动。
   function notify() {
@@ -214,7 +215,7 @@ function createAIConversation({ identity, storage, stream }: ConversationOptions
   function persist() {
     if (historyTimer) clearTimeout(historyTimer)
     historyTimer = 0
-    if (!activeWorkflowId) return
+    if (!canPersist || !activeWorkflowId) return
     const state = { conversationId: conversationId.value, selectedWorkflowId: activeWorkflowId, messages: messages.value, runs: runs.value }
     const results = [saveAIHistory(storage, identity, state, activeWorkflowId), saveAIHistory(storage, identity, state)]
     if (!historyWarning.value && results.includes('failed'))
@@ -223,6 +224,7 @@ function createAIConversation({ identity, storage, stream }: ConversationOptions
       historyWarning.value = '浏览器存储空间不足，本机只保留最近 10 条消息，运行轨迹未保存。'
   }
   function schedulePersist() {
+    if (!canPersist) return
     if (historyTimer) clearTimeout(historyTimer)
     historyTimer = setTimeout(persist, 150)
   }
@@ -507,13 +509,18 @@ function createAIConversation({ identity, storage, stream }: ConversationOptions
     notify()
   }
 
-  function dispose() {
+  function dispose(persistState = true) {
     if (disposed) return
     disposed = true
+    if (!persistState) canPersist = false
+    if (historyTimer) {
+      clearTimeout(historyTimer)
+      historyTimer = 0
+    }
     scope.stop()
     abortController?.abort()
     flushPendingAssistantText(false)
-    persist()
+    if (persistState) persist()
     listeners.clear()
   }
 
@@ -559,8 +566,8 @@ export function useAIConversation(identity: Partial<Identity>, options: { storag
   return store.current
 }
 
-export function resetAIConversation() {
+export function resetAIConversation(options: { persist?: boolean } = {}) {
   const store = conversations()
-  store.current?.dispose()
+  store.current?.dispose(options?.persist ?? true)
   store.current = null
 }

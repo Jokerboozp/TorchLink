@@ -25,7 +25,7 @@ import (
 
 func TestDeadLetterPayloadIsDecodableForMalformedSource(t *testing.T) {
 	for _, payload := range [][]byte{[]byte(`{"device":`), {0xff, 0x00, 0x7d}} {
-		body := deadLetterPayload("iot.raw", "archive", errors.New("decode failed"), payload)
+		body := buscommon.EncodeDeadLetter("iot.raw", "archive", errors.New("decode failed"), payload)
 		if !json.Valid(body) {
 			t.Fatalf("dead letter is not JSON for source %x: %q", payload, body)
 		}
@@ -48,7 +48,7 @@ func TestDeadLetterPayloadIsDecodableForMalformedSource(t *testing.T) {
 }
 
 func TestDeadLetterPayloadPreservesStructuredSource(t *testing.T) {
-	body := deadLetterPayload("iot.raw", "archive", errors.New("decode failed"), []byte(`{"device":"sensor-1"}`))
+	body := buscommon.EncodeDeadLetter("iot.raw", "archive", errors.New("decode failed"), []byte(`{"device":"sensor-1"}`))
 	var event struct {
 		Payload struct {
 			Device string `json:"device"`
@@ -60,7 +60,7 @@ func TestDeadLetterPayloadPreservesStructuredSource(t *testing.T) {
 }
 
 func TestDeadLetterPayloadEscapesMetadata(t *testing.T) {
-	body := deadLetterPayload("iot.raw", "archive", errors.New("decode\x00failed"), []byte(`{}`))
+	body := buscommon.EncodeDeadLetter("iot.raw", "archive", errors.New("decode\x00failed"), []byte(`{}`))
 	if !json.Valid(body) {
 		t.Fatalf("dead letter metadata is not JSON: %q", body)
 	}
@@ -68,7 +68,7 @@ func TestDeadLetterPayloadEscapesMetadata(t *testing.T) {
 
 func TestDeadLetterPublishRetriesBeforeAdvancing(t *testing.T) {
 	attempts := 0
-	err := retryUntilSuccess(context.Background(), time.Millisecond, func() error {
+	err := buscommon.RetryUntilSuccess(context.Background(), time.Millisecond, func() error {
 		attempts++
 		if attempts == 1 {
 			return errors.New("broker temporarily unavailable")
@@ -83,7 +83,7 @@ func TestDeadLetterPublishRetriesBeforeAdvancing(t *testing.T) {
 func TestDeadLetterRetryStopsOnCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	attempts := 0
-	err := retryUntilSuccess(ctx, time.Hour, func() error {
+	err := buscommon.RetryUntilSuccess(ctx, time.Hour, func() error {
 		attempts++
 		cancel()
 		return errors.New("broker unavailable")
@@ -290,9 +290,7 @@ func TestSupervisorReplacesFailedReader(t *testing.T) {
 		close(done)
 	}()
 	failure := func() error {
-		bus.mu.Lock()
-		defer bus.mu.Unlock()
-		return bus.consumerErrors["g"]
+		return bus.state.Error("g")
 	}
 	deadline := time.Now().Add(time.Second / 2)
 	for failure() == nil && time.Now().Before(deadline) {
@@ -326,24 +324,20 @@ func TestHealthReportsStalledConsumer(t *testing.T) {
 	now := time.Unix(1000, 0)
 	bus := New([]string{"unused:9092"})
 	bus.now = func() time.Time { return now }
-	bus.startedMessage("g")
-	now = now.Add(consumerStallAfter + time.Second)
-	bus.mu.Lock()
-	p := bus.progress["g"]
-	stalled := p.inFlight > 0 && now.Sub(p.lastDone) > consumerStallAfter
-	bus.mu.Unlock()
+	bus.state.Started("g", now)
+	now = now.Add(buscommon.ConsumerStallAfter + time.Second)
+	p, ok := bus.state.Progress("g")
+	stalled := ok && p.InFlight > 0 && now.Sub(p.LastDone) > buscommon.ConsumerStallAfter
 	if !stalled {
 		t.Fatal("pending work without progress must count as stalled")
 	}
 	if err := bus.Health(context.Background()); err == nil || !strings.Contains(err.Error(), "without progress") {
 		t.Fatalf("Health must report the stall, got %v", err)
 	}
-	bus.finishedMessage("g")
+	bus.state.Finished("g", now)
 	now = now.Add(time.Hour)
-	bus.mu.Lock()
-	idle := bus.progress["g"].inFlight == 0
-	bus.mu.Unlock()
-	if !idle {
+	p, ok = bus.state.Progress("g")
+	if !ok || p.InFlight != 0 {
 		t.Fatal("finished work must leave the group idle")
 	}
 }
@@ -381,7 +375,7 @@ func TestConsumerLagCountsUncommittedMessages(t *testing.T) {
 		}
 	}
 	// A group that has not consumed yet owes every published message.
-	b.subscriptions = append(b.subscriptions, subscription{topic: topic, group: "iot-platform-lag-idle"})
+	b.state.AddSubscription(topic, "iot-platform-lag-idle")
 	lags, err := b.ConsumerLag(ctx)
 	if err != nil || lags["iot-platform-lag-idle"] != 5 {
 		t.Fatalf("idle group lag = %v, %v; want 5", lags, err)
@@ -658,5 +652,51 @@ func TestAlarmNotificationGroupsDeadLetterPermanentFailureWithoutBlockingNextMes
 				t.Fatalf("next valid message in partition was not processed: tasks=%+v", tasks)
 			}
 		})
+	}
+}
+
+func TestConsumerCancelDrainsInFlightAndCleansSubscriptions(t *testing.T) {
+	now := time.Unix(1000, 0)
+	bus := New([]string{"unused:9092"})
+	bus.now = func() time.Time { return now }
+	bus.retryDelay = func(int) time.Duration { return time.Millisecond }
+	bus.SetConsumerConcurrency(1)
+	defer bus.Close()
+
+	entered := make(chan struct{})
+	source := &fakeSource{messages: messages([]string{"k1", "k1", "k1", "k1"}), exhausted: make(chan struct{}, 1)}
+	bus.newSource = func(string, string) messageSource { return source }
+
+	subCtx, cancel := context.WithCancel(context.Background())
+	if err := bus.Subscribe(subCtx, "t", "alarm-snapshots", func(ctx context.Context, _ []byte) error {
+		select {
+		case <-entered:
+		default:
+			close(entered)
+		}
+		<-ctx.Done()
+		return context.Canceled
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	cancel()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		p, ok := bus.state.Progress("alarm-snapshots")
+		if ok && p.InFlight == 0 && len(bus.state.UniqueSubscriptions()) == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if p, _ := bus.state.Progress("alarm-snapshots"); p.InFlight != 0 {
+		t.Fatalf("leaked inFlight after cancel: %d", p.InFlight)
+	}
+	if len(bus.state.UniqueSubscriptions()) != 0 {
+		t.Fatalf("subscription not cleaned up after cancel: %+v", bus.state.UniqueSubscriptions())
+	}
+	if bus.state.Error("alarm-snapshots") != nil {
+		t.Fatalf("stale consumer error after cancel: %v", bus.state.Error("alarm-snapshots"))
 	}
 }

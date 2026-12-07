@@ -7,7 +7,7 @@ import { errorMessage, formatLabel, platformLabel, statusLabel, toolName, transp
 import { createThemeOverrides, parseTokens, resolveToken } from '../src/theme/naiveTheme.js'
 import { consumeSSE } from '../src/sse.ts'
 import { createClientId } from '../src/clientId.js'
-import { loadAIHistory } from '../src/aiHistory.js'
+import { clearAIHistory, loadAIHistory } from '../src/aiHistory.js'
 import { resetAIConversation, useAIConversation } from '../src/aiConversation.ts'
 import { setupScript } from './helpers/vue.mjs'
 import { loadAllPages } from '../src/listPagination.js'
@@ -638,4 +638,95 @@ test('HTTPS keeps the browser native UUID implementation', () => {
     }),
     'native-id'
   )
+})
+
+test('logout-style resetAIConversation({ persist: false }) clears timer and skips re-persisting cleared AI history', async t => {
+  t.after(resetAIConversation)
+  const storage = enumerableStorage()
+  const alice = { tenant: 'tenant-a', user: 'alice', accessVersion: 'v1' }
+  const { stream, calls } = manualAIStream()
+  const conv = useAIConversation(alice, { storage, stream })
+  conv.selectedWorkflowId.value = 'ops-assistant'
+  const run = conv.send('正在提问')
+  calls[0].emit({ type: 'text.delta', delta: '部分输出' })
+
+  resetAIConversation({ persist: false })
+  clearAIHistory(storage, alice)
+  await run
+  // Wait longer than schedulePersist debounce (150ms) to confirm disposed timer never fires.
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert.equal(loadAIHistory(storage, alice), null)
+})
+
+test('healthInspectionState scopes by accessVersion and clearHealthInspection wipes user keys only', async () => {
+  const { healthInspectionStorageKey, saveHealthInspection, loadHealthInspection, clearHealthInspection } =
+    await import('../src/healthInspectionState.js')
+  const storage = enumerableStorage()
+  const v1 = { tenant: 't1', user: 'alice', accessVersion: 'v1' }
+  const v2 = { tenant: 't1', user: 'alice', accessVersion: 'v2' }
+  const bob = { tenant: 't1', user: 'bob', accessVersion: 'v1' }
+  const report = { generatedAt: 1, summary: 'ok', counts: {}, items: [] }
+
+  saveHealthInspection(storage, v1, report)
+  saveHealthInspection(storage, v2, { ...report, summary: 'v2' })
+  saveHealthInspection(storage, bob, report)
+
+  assert.notEqual(healthInspectionStorageKey(v1), healthInspectionStorageKey(v2))
+  assert.equal(loadHealthInspection(storage, v1)?.summary, 'ok')
+  assert.equal(loadHealthInspection(storage, v2)?.summary, 'v2')
+
+  const removed = clearHealthInspection(storage, { tenant: 't1', user: 'alice' })
+  assert.equal(removed, 2)
+  assert.equal(loadHealthInspection(storage, v1), null)
+  assert.equal(loadHealthInspection(storage, v2), null)
+  assert.equal(loadHealthInspection(storage, bob)?.summary, 'ok')
+})
+
+test('useListLoader cancels in-flight requests automatically when effectScope disposes', async () => {
+  const { useListLoader } = await import('../src/composables/useListLoader.js')
+  let aborted = false
+  let loader
+  const scope = effectScope()
+  let pending
+  scope.run(() => {
+    loader = useListLoader()
+    pending = loader.run(
+      signal =>
+        new Promise((_, reject) => {
+          signal.addEventListener('abort', () => {
+            aborted = true
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+          })
+        })
+    )
+  })
+  assert.equal(loader.loading.value, true)
+  scope.stop()
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.equal(aborted, true)
+  assert.equal(loader.loading.value, false)
+})
+
+test('overviewCache isolates by token/accessVersion and clears via onSessionReset', async () => {
+  const source = (await readFile(new URL('../src/ops/overviewCache.js', import.meta.url), 'utf8'))
+    .replace(/^import\s+[^\n]+$/gm, '')
+    .replace(/^export\s+/gm, '')
+  const resetHandlers = new Set()
+  const session = { tenant: 't1', user: 'alice', accessVersion: 'v1', token: 'tok-1' }
+  const context = vm.createContext({
+    session,
+    onSessionReset: fn => resetHandlers.add(fn)
+  })
+  const { overviewSnapshot } = vm.runInContext(source + '\n;({ overviewSnapshot })', context)
+
+  const snap1 = overviewSnapshot()
+  snap1.checkedAt = 12345
+  assert.equal(overviewSnapshot().checkedAt, 12345)
+
+  session.accessVersion = 'v2'
+  assert.equal(overviewSnapshot().checkedAt, 0)
+
+  overviewSnapshot().checkedAt = 67890
+  for (const reset of resetHandlers) reset()
+  assert.equal(overviewSnapshot().checkedAt, 0)
 })

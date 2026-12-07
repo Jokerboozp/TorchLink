@@ -115,11 +115,8 @@ function Ensure-DeploymentEnv {
     Write-Host "已生成配置：$Path（服务工具账号使用配置默认值，内部令牌随机生成）。"
 }
 
-function Get-DeploymentEnvValue {
+function Get-DeploymentEnvFileValue {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Key)
-    # Match Compose's precedence: exported process variables override --env-file.
-    $processValue = [Environment]::GetEnvironmentVariable($Key, 'Process')
-    if ($null -ne $processValue) { return $processValue }
     $value = ''
     foreach ($line in [IO.File]::ReadAllLines([IO.Path]::GetFullPath($Path))) {
         if ($line -match ('^\s*(?:export\s+)?' + [Regex]::Escape($Key) + '\s*=\s*(.*)$')) {
@@ -133,6 +130,14 @@ function Get-DeploymentEnvValue {
         }
     }
     return $value
+}
+
+function Get-DeploymentEnvValue {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Key)
+    # Match Compose's precedence: exported process variables override --env-file.
+    $processValue = [Environment]::GetEnvironmentVariable($Key, 'Process')
+    if ($null -ne $processValue) { return $processValue }
+    return (Get-DeploymentEnvFileValue -Path $Path -Key $Key)
 }
 
 function Set-DeploymentEnvValue {

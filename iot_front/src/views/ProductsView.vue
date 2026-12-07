@@ -2,10 +2,10 @@
 import { takeNavigation } from '../router/paths'
 // 页面统一接收父级导航事件，避免多根节点透传监听器警告。
 const emit = defineEmits(['navigate'])
-import ProductPreparation from '../components/ProductPreparation.vue'
+const ProductPreparation = defineAsyncComponent(() => import('../components/ProductPreparation.vue'))
 import { errorMessage, transportLabel, formatLabel } from '../presentation'
 import { usePageState } from '../composables/usePageState.js'
-import { onMounted, ref } from 'vue'
+import { defineAsyncComponent, onMounted, ref } from 'vue'
 import { api, apiAll, isAbort } from '../api'
 import { useListLoader } from '../composables/useListLoader'
 import { confirmDelete } from '../deleteAction'

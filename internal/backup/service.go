@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"iot-platform/internal/netguard"
 )
 
 type Config struct {
@@ -342,7 +343,14 @@ func (s *Service) exportClickHouseRows(ctx context.Context, sql string, unwrap b
 		password, _ := user.Password()
 		req.SetBasicAuth(user.Username(), password)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	client := &http.Client{
+		Timeout:   6 * time.Hour,
+		Transport: netguard.Direct(),
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, err
 	}

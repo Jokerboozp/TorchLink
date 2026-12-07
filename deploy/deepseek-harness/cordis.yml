@@ -5,8 +5,12 @@
 - id: llm-deepseek
   config:
     apiKeyEnv: DEEPSEEK_API_KEY
-    defaultContextWindow: !!js Number(process.env.DSH_CONTEXT_WINDOW ?? 1000000)
+    thinking: !!js (process.env.IOT_HARNESS_THINKING === 'enabled' ? 'enabled' : 'disabled')
+    defaultContextWindow: !!js Number(process.env.DSH_CONTEXT_WINDOW || 1000000)
     streamIdleTimeoutMs: 300000
+
+- id: plugin-package-inventory-deepseek
+  disabled: true
 
 - insert:
     - id: llm-openai-compatible
@@ -19,11 +23,11 @@
             api: openai-completions
             # Unused placeholder while DeepSeek is selected; the gateway sets the real URL.
             baseURL: !!js process.env.IOT_HARNESS_OPENAI_BASE_URL ?? 'http://127.0.0.1:1/v1'
-            defaultContextWindow: !!js Number(process.env.IOT_HARNESS_CONTEXT_WINDOW ?? 32768)
+            defaultContextWindow: !!js Number(process.env.IOT_HARNESS_CONTEXT_WINDOW || 32768)
             defaultMaxTokens: 2048
             models:
               - id: !!js process.env.IOT_HARNESS_MODEL ?? 'external-model'
-                contextWindow: !!js Number(process.env.IOT_HARNESS_CONTEXT_WINDOW ?? 32768)
+                contextWindow: !!js Number(process.env.IOT_HARNESS_CONTEXT_WINDOW || 32768)
                 maxTokens: 2048
                 input: [text]
                 reasoningEfforts: false
@@ -51,14 +55,11 @@
 - id: terminal-pwsh
   disabled: true
 
-- id: fs-local
-  disabled: true
-
 - id: system-prompt
   config:
     includeHarnessIdentity: false
     includeRuntimeContext: false
-    personaPrefix: !!js process.env.IOT_OPS_PERSONA
+    personaPrefix: '{{iot_ops_persona}}'
 
 - id: agent-loop
   config:
@@ -72,9 +73,6 @@
   disabled: true
 
 - id: persistent-pwsh
-  disabled: true
-
-- id: str-replace-editor
   disabled: true
 
 - id: sessions

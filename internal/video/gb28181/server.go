@@ -86,21 +86,25 @@ func ValidID(s string) bool { return deviceIDPattern.MatchString(s) }
 
 // Server is the platform's SIP endpoint for GB/T 28181 devices.
 type Server struct {
-	cfg    Config
-	h      Handler
-	log    *slog.Logger
-	ua     *sipgo.UserAgent
-	srv    *sipgo.Server
-	client *sipgo.Client
-	dialog sipgo.DialogUA
-	nonce  nonceIssuer
-	sn     atomic.Int64
+	cfg   Config
+	h     Handler
+	log   *slog.Logger
+	nonce nonceIssuer
+	sn    atomic.Int64
 
-	mu    sync.Mutex
-	calls map[string]*Call
-	udp   net.PacketConn
-	tcp   net.Listener
-	hosts map[string]string
+	opMu      sync.Mutex
+	mu        sync.Mutex
+	ua        *sipgo.UserAgent
+	srv       *sipgo.Server
+	client    *sipgo.Client
+	dialog    sipgo.DialogUA
+	sipPort   int
+	calls     map[string]*Call
+	udp       net.PacketConn
+	tcp       net.Listener
+	stopWatch chan struct{}
+	serveWG   sync.WaitGroup
+	hosts     map[string]string
 }
 
 // Call is one live INVITE dialog.
@@ -111,7 +115,8 @@ type Call struct {
 	server *Server
 }
 
-// New creates a server; Start binds the sockets.
+// New creates a server without allocating SIP user-agent resources until Start
+// binds the sockets.
 func New(cfg Config, h Handler) (*Server, error) {
 	if !ValidID(cfg.ServerID) {
 		return nil, errors.New("GB28181 server ID must be 20 digits")
@@ -122,24 +127,67 @@ func New(cfg Config, h Handler) (*Server, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	ua, err := sipgo.NewUA(sipgo.WithUserAgent(cfg.ServerID), sipgo.WithUserAgentHostname(cfg.Domain))
-	if err != nil {
-		return nil, err
+	s := &Server{
+		cfg:     cfg,
+		h:       h,
+		log:     cfg.Log,
+		sipPort: cfg.SIPPort,
+		nonce:   nonceIssuer{key: cfg.NonceKey, now: time.Now},
+		calls:   map[string]*Call{},
+		hosts:   map[string]string{},
 	}
-	srv, err := sipgo.NewServer(ua, sipgo.WithServerLogger(cfg.Log))
-	if err != nil {
-		return nil, err
+	s.sn.Store(time.Now().Unix() % 100000)
+	return s, nil
+}
+
+// Start binds UDP and TCP and starts the SIP user agent. It returns once both
+// sockets are listening; serving stops when ctx ends or Close is called.
+func (s *Server) Start(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	opts := []sipgo.ClientOption{sipgo.WithClientLogger(cfg.Log)}
-	if cfg.SIPHost != "" {
-		opts = append(opts, sipgo.WithClientHostname(cfg.SIPHost), sipgo.WithClientPort(cfg.SIPPort))
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	already := s.udp != nil || s.tcp != nil || s.ua != nil
+	s.mu.Unlock()
+	if already {
+		return errors.New("GB28181 SIP server already started")
+	}
+
+	udp, tcp, err := listenSIP(s.cfg.Listen)
+	if err != nil {
+		return err
+	}
+	cleanup := func(ua *sipgo.UserAgent) {
+		_ = udp.Close()
+		_ = tcp.Close()
+		if ua != nil {
+			_ = ua.Close()
+		}
+	}
+	ua, err := sipgo.NewUA(sipgo.WithUserAgent(s.cfg.ServerID), sipgo.WithUserAgentHostname(s.cfg.Domain))
+	if err != nil {
+		cleanup(nil)
+		return err
+	}
+	srv, err := sipgo.NewServer(ua, sipgo.WithServerLogger(s.log))
+	if err != nil {
+		cleanup(ua)
+		return err
+	}
+	opts := []sipgo.ClientOption{sipgo.WithClientLogger(s.log)}
+	if s.cfg.SIPHost != "" {
+		opts = append(opts, sipgo.WithClientHostname(s.cfg.SIPHost), sipgo.WithClientPort(s.cfg.SIPPort))
 	}
 	client, err := sipgo.NewClient(ua, opts...)
 	if err != nil {
-		return nil, err
+		cleanup(ua)
+		return err
 	}
-	s := &Server{cfg: cfg, h: h, log: cfg.Log, ua: ua, srv: srv, client: client, nonce: nonceIssuer{key: cfg.NonceKey, now: time.Now}, calls: map[string]*Call{}, hosts: map[string]string{}}
-	s.dialog = sipgo.DialogUA{Client: client, ContactHDR: sip.ContactHeader{Address: sip.Uri{Scheme: "sip", User: cfg.ServerID, Host: cfg.SIPHost, Port: cfg.SIPPort}}, RewriteContact: true}
 	srv.OnRegister(s.onRegister)
 	srv.OnMessage(s.onMessage)
 	srv.OnBye(s.onBye)
@@ -147,29 +195,35 @@ func New(cfg Config, h Handler) (*Server, error) {
 	srv.OnOptions(func(req *sip.Request, tx sip.ServerTransaction) { s.respond(req, tx, 200, "OK") })
 	srv.OnNotify(s.onNotify)
 	srv.OnInvite(func(req *sip.Request, tx sip.ServerTransaction) { s.respond(req, tx, 488, "Not Acceptable Here") })
-	s.sn.Store(time.Now().Unix() % 100000)
-	return s, nil
-}
 
-// Start listens on UDP and TCP. It returns once both sockets are bound;
-// serving stops when ctx ends.
-func (s *Server) Start(ctx context.Context) error {
-	udp, tcp, err := listenSIP(s.cfg.Listen)
-	if err != nil {
-		return err
+	sipPort := s.cfg.SIPPort
+	if sipPort == 0 {
+		sipPort = udp.LocalAddr().(*net.UDPAddr).Port
 	}
+	stopWatch := make(chan struct{})
 	s.mu.Lock()
+	s.ua, s.srv, s.client = ua, srv, client
+	s.sipPort = sipPort
+	s.dialog = sipgo.DialogUA{Client: client, ContactHDR: sip.ContactHeader{Address: sip.Uri{Scheme: "sip", User: s.cfg.ServerID, Host: s.cfg.SIPHost, Port: sipPort}}, RewriteContact: true}
 	s.udp, s.tcp = udp, tcp
-	if s.cfg.SIPPort == 0 {
-		s.cfg.SIPPort = udp.LocalAddr().(*net.UDPAddr).Port
-		s.dialog.ContactHDR.Address.Port = s.cfg.SIPPort
-	}
+	s.stopWatch = stopWatch
 	s.mu.Unlock()
-	go func() { _ = s.srv.ServeUDP(udp) }()
-	go func() { _ = s.srv.ServeTCP(tcp) }()
+
+	s.serveWG.Add(2)
 	go func() {
-		<-ctx.Done()
-		s.Close()
+		defer s.serveWG.Done()
+		_ = srv.ServeUDP(udp)
+	}()
+	go func() {
+		defer s.serveWG.Done()
+		_ = srv.ServeTCP(tcp)
+	}()
+	go func() {
+		select {
+		case <-ctx.Done():
+			s.Close()
+		case <-stopWatch:
+		}
 	}()
 	return nil
 }
@@ -211,19 +265,28 @@ func (s *Server) LocalPort() int {
 	return s.udp.LocalAddr().(*net.UDPAddr).Port
 }
 
-// Close stops the server.
+// Close stops the server synchronously and releases its SIP sockets and UA.
 func (s *Server) Close() {
+	s.opMu.Lock()
 	s.mu.Lock()
-	udp, tcp := s.udp, s.tcp
-	s.udp, s.tcp = nil, nil
+	udp, tcp, ua, stopWatch := s.udp, s.tcp, s.ua, s.stopWatch
+	s.udp, s.tcp, s.ua, s.srv, s.client, s.stopWatch = nil, nil, nil, nil, nil, nil
+	s.dialog = sipgo.DialogUA{}
 	s.mu.Unlock()
+	if stopWatch != nil {
+		close(stopWatch)
+	}
 	if udp != nil {
 		_ = udp.Close()
 	}
 	if tcp != nil {
 		_ = tcp.Close()
 	}
-	_ = s.ua.Close()
+	if ua != nil {
+		_ = ua.Close()
+	}
+	s.serveWG.Wait()
+	s.opMu.Unlock()
 }
 
 func (s *Server) respond(req *sip.Request, tx sip.ServerTransaction, code int, reason string, headers ...sip.Header) {
@@ -420,6 +483,13 @@ func (s *Server) advertisedHost(d Device) string {
 	return local
 }
 
+func (s *Server) advertisedPort() int {
+	s.mu.Lock()
+	port := s.sipPort
+	s.mu.Unlock()
+	return port
+}
+
 func (s *Server) newRequest(method sip.RequestMethod, d Device, user string) (*sip.Request, error) {
 	host, portText, err := net.SplitHostPort(d.Addr)
 	if err != nil {
@@ -429,7 +499,7 @@ func (s *Server) newRequest(method sip.RequestMethod, d Device, user string) (*s
 	req := sip.NewRequest(method, sip.Uri{Scheme: "sip", User: user, Host: host, Port: port})
 	req.SetTransport(d.Transport)
 	req.SetDestination(d.Addr)
-	via := &sip.ViaHeader{ProtocolName: "SIP", ProtocolVersion: "2.0", Transport: d.Transport, Host: s.advertisedHost(d), Port: s.cfg.SIPPort, Params: sip.NewParams()}
+	via := &sip.ViaHeader{ProtocolName: "SIP", ProtocolVersion: "2.0", Transport: d.Transport, Host: s.advertisedHost(d), Port: s.advertisedPort(), Params: sip.NewParams()}
 	via.Params.Add("branch", sip.GenerateBranchN(16))
 	via.Params.Add("rport", "")
 	from := &sip.FromHeader{Address: sip.Uri{Scheme: "sip", User: s.cfg.ServerID, Host: s.cfg.Domain}, Params: sip.NewParams()}
@@ -443,13 +513,19 @@ func (s *Server) newRequest(method sip.RequestMethod, d Device, user string) (*s
 // Query sends a MANSCDP query (Catalog, DeviceInfo). Responses arrive later
 // as MESSAGE requests and are delivered to the Handler.
 func (s *Server) Query(ctx context.Context, d Device, cmd string) error {
+	s.mu.Lock()
+	client := s.client
+	s.mu.Unlock()
+	if client == nil {
+		return errors.New("GB28181 SIP 服务未启动")
+	}
 	req, err := s.newRequest(sip.MESSAGE, d, d.ID)
 	if err != nil {
 		return err
 	}
 	req.AppendHeader(sip.NewHeader("Content-Type", "Application/MANSCDP+xml"))
 	req.SetBody(queryBody(cmd, int(s.sn.Add(1)%1000000), d.ID))
-	res, err := s.client.Do(ctx, req)
+	res, err := client.Do(ctx, req)
 	if err != nil {
 		return fmt.Errorf("设备未应答查询：%w", err)
 	}
@@ -462,15 +538,23 @@ func (s *Server) Query(ctx context.Context, d Device, cmd string) error {
 // Invite asks the device to send a channel's real-time stream. The caller
 // must Ack the returned call, and later Bye it.
 func (s *Server) Invite(ctx context.Context, d Device, channelID string, offer Offer) (*Call, error) {
+	s.mu.Lock()
+	dialogUA := s.dialog
+	sipPort := s.sipPort
+	running := s.client != nil
+	s.mu.Unlock()
+	if !running {
+		return nil, errors.New("GB28181 SIP 服务未启动")
+	}
 	req, err := s.newRequest(sip.INVITE, d, channelID)
 	if err != nil {
 		return nil, err
 	}
-	req.AppendHeader(&sip.ContactHeader{Address: sip.Uri{Scheme: "sip", User: s.cfg.ServerID, Host: s.advertisedHost(d), Port: s.cfg.SIPPort}})
+	req.AppendHeader(&sip.ContactHeader{Address: sip.Uri{Scheme: "sip", User: s.cfg.ServerID, Host: s.advertisedHost(d), Port: sipPort}})
 	req.AppendHeader(sip.NewHeader("Subject", fmt.Sprintf("%s:%s,%s:0", channelID, offer.SSRC, s.cfg.ServerID)))
 	req.AppendHeader(sip.NewHeader("Content-Type", "APPLICATION/SDP"))
 	req.SetBody(offer.SDP())
-	dialog, err := s.dialog.WriteInvite(ctx, req)
+	dialog, err := dialogUA.WriteInvite(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("点播请求发送失败：%w", err)
 	}

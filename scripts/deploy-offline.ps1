@@ -34,28 +34,6 @@ if ([string]::IsNullOrWhiteSpace($BundleDir)) {
 }
 $BundleDir = [System.IO.Path]::GetFullPath($BundleDir)
 
-function Invoke-Checked {
-    param([Parameter(Mandatory)][string[]]$Arguments)
-    Write-Host ("> docker " + ($Arguments -join " ")) -ForegroundColor DarkGray
-    & docker @Arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "Docker 命令失败，退出码 $LASTEXITCODE：docker $($Arguments -join ' ')"
-    }
-}
-
-function Get-EnvValue {
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Key)
-    $processValue = [Environment]::GetEnvironmentVariable($Key, 'Process')
-    if ($null -ne $processValue) { return $processValue }
-    $value = $null
-    foreach ($line in @(Get-Content -LiteralPath $Path -Encoding UTF8)) {
-        if ($line -match ('^\s*' + [Regex]::Escape($Key) + '\s*=\s*(.*)$')) {
-            $value = $matches[1].Trim().Trim('"').Trim("'")
-        }
-    }
-    return $value
-}
-
 if (-not (Test-Path -LiteralPath $BundleDir -PathType Container)) {
     throw "离线包目录不存在：$BundleDir"
 }
@@ -80,19 +58,8 @@ foreach ($path in @($envPath, $composePath, $offlineComposePath, $archivePath, $
     }
 }
 . (Join-Path $scriptDir 'lib/deployment.ps1')
-Protect-DeploymentEnvFile -Path $envPath
-Ensure-MetricsToken -Path $envPath
-Ensure-ServiceTokens -Path $envPath
-Ensure-KafkaBindAddress -Path $envPath
 New-Item -ItemType Directory -Force -Path (Join-Path $BundleDir 'tls') | Out-Null
-
-if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-    throw "找不到 docker 命令，请先安装 Docker Engine/Desktop。"
-}
-& docker info *> $null
-if ($LASTEXITCODE -ne 0) {
-    throw "Docker Engine 不可用，请先启动 Docker。"
-}
+Assert-DockerAvailable
 
 if (-not $SkipHashCheck) {
     if (-not (Test-Path -LiteralPath $hashPath -PathType Leaf)) { throw "离线包缺少校验文件：$hashPath" }
@@ -114,39 +81,52 @@ if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
 
 $explicitChange = ($Video -ne 'keep') -or ($Capacity -ne 'keep') -or ($Ops -ne 'keep') -or ($ClickHouse -ne 'keep') -or ($Kafka -ne 'keep') -or ($Rustfs -ne 'keep') -or ($Redis -ne 'keep') -or ($Reranker -ne 'keep')
 
-if ($Video -eq 'on') {
-    & (Join-Path $scriptDir 'video-module.ps1') prepare -Mode offline -EnvFile $envPath
-} elseif ($Video -eq 'off') {
-    Set-DeploymentEnvValue -Path $envPath -Key 'IOT_VIDEO_MEDIA_API_URL' -Value ''
-    Set-DeploymentEnvValue -Path $envPath -Key 'IOT_VIDEO_MODULE' -Value 'off'
-    $vProfiles = @(@("$(Get-DeploymentEnvValue -Path $envPath -Key 'COMPOSE_PROFILES')" -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'video' })
-    Set-DeploymentEnvValue -Path $envPath -Key 'COMPOSE_PROFILES' -Value ($vProfiles -join ',')
+$stagedEnv = Join-Path $BundleDir ('.env.offline.tmp.' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+Copy-Item -LiteralPath $envPath -Destination $stagedEnv -Force
+try {
+    Ensure-MetricsToken -Path $stagedEnv
+    Ensure-ServiceTokens -Path $stagedEnv
+    Ensure-KafkaBindAddress -Path $stagedEnv
+
+    if ($Video -eq 'on') {
+        & (Join-Path $scriptDir 'video-module.ps1') prepare -Mode offline -EnvFile $stagedEnv
+    } elseif ($Video -eq 'off') {
+        Set-DeploymentEnvValue -Path $stagedEnv -Key 'IOT_VIDEO_MEDIA_API_URL' -Value ''
+        Set-DeploymentEnvValue -Path $stagedEnv -Key 'IOT_VIDEO_MODULE' -Value 'off'
+        $vProfiles = @(@("$(Get-DeploymentEnvValue -Path $stagedEnv -Key 'COMPOSE_PROFILES')" -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'video' })
+        Set-DeploymentEnvValue -Path $stagedEnv -Key 'COMPOSE_PROFILES' -Value ($vProfiles -join ',')
+    }
+
+    if ($Ops -eq "keep") { $Ops = if ((Get-DeploymentEnvValue -Path $stagedEnv -Key 'IOT_OPS_MODULE') -eq 'off') { "off" } else { "on" } }
+    Set-OpsModule -Path $stagedEnv -State $Ops
+
+    if ($ClickHouse -eq "keep") { $ClickHouse = if ((Get-DeploymentEnvValue -Path $stagedEnv -Key 'IOT_CLICKHOUSE_MODULE') -eq 'off') { "off" } else { "on" } }
+    Set-ClickHouseModule -Path $stagedEnv -State $ClickHouse
+
+    if ($Kafka -eq "keep") { $Kafka = if ((Get-DeploymentEnvValue -Path $stagedEnv -Key 'IOT_KAFKA_MODULE') -eq 'off') { "off" } else { "on" } }
+    Set-KafkaModule -Path $stagedEnv -State $Kafka
+
+    if ($Rustfs -eq "keep") { $Rustfs = if ((Get-DeploymentEnvValue -Path $stagedEnv -Key 'IOT_RUSTFS_MODULE') -eq 'off') { "off" } else { "on" } }
+    Set-RustfsModule -Path $stagedEnv -State $Rustfs
+
+    if ($Redis -eq "keep") { $Redis = if ((Get-DeploymentEnvValue -Path $stagedEnv -Key 'IOT_REDIS_MODULE') -eq 'on') { "on" } else { "off" } }
+    Set-RedisModule -Path $stagedEnv -State $Redis
+
+    if ($Reranker -eq "keep") { $Reranker = if ((Get-DeploymentEnvValue -Path $stagedEnv -Key 'IOT_RERANKER_MODULE') -eq 'on') { "on" } else { "off" } }
+    Set-RerankerModule -Path $stagedEnv -State $Reranker
+
+    if ($Capacity -eq "keep") { $Capacity = if ((Get-DeploymentEnvValue -Path $stagedEnv -Key 'IOT_CAPACITY_MODULE') -eq 'on') { "on" } else { "off" } }
+    $capacityAction = if ($Capacity -eq "on") { "prepare" } else { "unprepare" }
+    & (Join-Path $scriptDir "capacity-module.ps1") $capacityAction -Mode offline -EnvFile $stagedEnv
+    if ($explicitChange) { Add-DeploymentEnvComments -Path $stagedEnv }
+
+    Move-Item -LiteralPath $stagedEnv -Destination $envPath -Force
+    Protect-DeploymentEnvFile -Path $envPath
+} finally {
+    if (Test-Path -LiteralPath $stagedEnv) { Remove-Item -LiteralPath $stagedEnv -Force }
 }
 
-if ($Ops -eq "keep") { $Ops = if ((Get-EnvValue -Path $envPath -Key 'IOT_OPS_MODULE') -eq 'off') { "off" } else { "on" } }
-Set-OpsModule -Path $envPath -State $Ops
-
-if ($ClickHouse -eq "keep") { $ClickHouse = if ((Get-EnvValue -Path $envPath -Key 'IOT_CLICKHOUSE_MODULE') -eq 'off') { "off" } else { "on" } }
-Set-ClickHouseModule -Path $envPath -State $ClickHouse
-
-if ($Kafka -eq "keep") { $Kafka = if ((Get-EnvValue -Path $envPath -Key 'IOT_KAFKA_MODULE') -eq 'off') { "off" } else { "on" } }
-Set-KafkaModule -Path $envPath -State $Kafka
-
-if ($Rustfs -eq "keep") { $Rustfs = if ((Get-EnvValue -Path $envPath -Key 'IOT_RUSTFS_MODULE') -eq 'off') { "off" } else { "on" } }
-Set-RustfsModule -Path $envPath -State $Rustfs
-
-if ($Redis -eq "keep") { $Redis = if ((Get-EnvValue -Path $envPath -Key 'IOT_REDIS_MODULE') -eq 'on') { "on" } else { "off" } }
-Set-RedisModule -Path $envPath -State $Redis
-
-if ($Reranker -eq "keep") { $Reranker = if ((Get-EnvValue -Path $envPath -Key 'IOT_RERANKER_MODULE') -eq 'on') { "on" } else { "off" } }
-Set-RerankerModule -Path $envPath -State $Reranker
-
-if ($Capacity -eq "keep") { $Capacity = if ((Get-EnvValue -Path $envPath -Key 'IOT_CAPACITY_MODULE') -eq 'on') { "on" } else { "off" } }
-$capacityAction = if ($Capacity -eq "on") { "prepare" } else { "unprepare" }
-& (Join-Path $scriptDir "capacity-module.ps1") $capacityAction -Mode offline -EnvFile $envPath
-if ($explicitChange) { Add-DeploymentEnvComments -Path $envPath }
-
-$capacityOn = (Get-EnvValue -Path $envPath -Key 'IOT_CAPACITY_MODULE') -eq 'on'
+$capacityOn = (Get-DeploymentEnvValue -Path $envPath -Key 'IOT_CAPACITY_MODULE') -eq 'on'
 $composeArguments = @(
     "compose", "--project-name", "iot-platform",
     "--env-file", $envPath,
@@ -160,7 +140,7 @@ if (Test-Path -LiteralPath $profilesPath -PathType Leaf) {
             throw "离线包包含未知 profile：$p"
         }
         if ($p -eq 'video') {
-            if ((Get-EnvValue -Path $envPath -Key 'IOT_VIDEO_MODULE') -eq 'off') { continue }
+            if ((Get-DeploymentEnvValue -Path $envPath -Key 'IOT_VIDEO_MODULE') -eq 'off') { continue }
             $composeArguments += @("--profile", "video")
         } elseif ($p -eq 'gb26875') {
             $composeArguments += @("--profile", "gb26875")
@@ -175,8 +155,8 @@ if ($Rustfs -eq "on") { $composeArguments += @("--profile", "rustfs") }
 if ($Redis -eq "on") { $composeArguments += @("--profile", "redis") }
 if ($Reranker -eq "on") { $composeArguments += @("--profile", "reranker") }
 
-Invoke-Checked -Arguments ($composeArguments + @("config", "--quiet"))
-Invoke-Checked -Arguments @("load", "-i", $archivePath)
+Invoke-DockerChecked -Arguments ($composeArguments + @("config", "--quiet"))
+Invoke-DockerChecked -Arguments @("load", "-i", $archivePath)
 $images = @(& docker @($composeArguments + @("config", "--images")))
 if ($LASTEXITCODE -ne 0 -or $images.Count -eq 0) { throw "无法解析离线镜像清单。" }
 foreach ($image in @($images | Sort-Object -Unique)) {
@@ -184,7 +164,7 @@ foreach ($image in @($images | Sort-Object -Unique)) {
     if ($LASTEXITCODE -ne 0) { throw "离线包缺少镜像：$image。请在有网机器重新打包。" }
 }
 
-Invoke-Checked -Arguments ($composeArguments + @("up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "900"))
+Invoke-DockerChecked -Arguments ($composeArguments + @("up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "900"))
 if (-not $capacityOn) {
     & { $ErrorActionPreference = "Continue"; & docker @($composeArguments + @("--profile", "capacity", "rm", "-sf", "capacity")) *> $null }
 }
@@ -209,48 +189,37 @@ if ($Reranker -eq "off") {
 if ($Video -eq "off") {
     & { $ErrorActionPreference = "Continue"; & docker @($composeArguments + @("--profile", "video", "rm", "-sf", "zlmediakit")) *> $null }
 }
-Invoke-Checked -Arguments ($composeArguments + @("ps"))
+Invoke-DockerChecked -Arguments ($composeArguments + @("ps"))
 
 if (-not $SkipHealthCheck) {
-    $apiPort = Get-EnvValue -Path $envPath -Key "IOT_API_PORT"
+    $apiPort = Get-DeploymentEnvValue -Path $envPath -Key "IOT_API_PORT"
     if ([string]::IsNullOrWhiteSpace($apiPort)) { $apiPort = "8081" }
     $healthUrl = "http://127.0.0.1:$apiPort/health/ready"
-    $healthy = $false
-    for ($i = 0; $i -lt 60; $i++) {
-        try {
-            $response = Invoke-WebRequest -UseBasicParsing -Uri $healthUrl -TimeoutSec 3
-            if ($response.StatusCode -eq 200) { $healthy = $true; break }
-        } catch { }
-        Start-Sleep -Seconds 2
-    }
-    if (-not $healthy) {
+    try {
+        Wait-DeploymentHttp -Url $healthUrl -TimeoutSeconds 120
+    } catch {
         & docker @($composeArguments + @("logs", "--tail=100", "platform-api", "postgres", "emqx"))
         throw "平台健康检查失败：$healthUrl"
     }
-    Write-Host "平台健康检查通过：$healthUrl" -ForegroundColor Green
-    $checkWebPort = Get-EnvValue -Path $envPath -Key "IOT_WEB_PORT"
+    $checkWebPort = Get-DeploymentEnvValue -Path $envPath -Key "IOT_WEB_PORT"
     if (-not $checkWebPort) { $checkWebPort = '8080' }
-    $checkBackupPort = Get-EnvValue -Path $envPath -Key "IOT_BACKUP_HTTP_PORT"
+    $checkBackupPort = Get-DeploymentEnvValue -Path $envPath -Key "IOT_BACKUP_HTTP_PORT"
     if (-not $checkBackupPort) { $checkBackupPort = '8092' }
     foreach ($url in @("http://127.0.0.1:$checkWebPort/", "http://127.0.0.1:$checkWebPort/health/live", "http://127.0.0.1:$checkBackupPort/health/ready")) {
-        $ready = $false
-        for ($i = 0; $i -lt 60; $i++) {
-            try {
-                if ((Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 3).StatusCode -eq 200) { $ready = $true; break }
-            } catch { }
-            Start-Sleep -Seconds 2
+        try {
+            Wait-DeploymentHttp -Url $url -TimeoutSeconds 120
+        } catch {
+            throw "服务健康检查失败：$url"
         }
-        if (-not $ready) { throw "服务健康检查失败：$url" }
-        Write-Host "健康检查通过：$url"
     }
 }
 
-$webPort = Get-EnvValue -Path $envPath -Key "IOT_WEB_PORT"
+$webPort = Get-DeploymentEnvValue -Path $envPath -Key "IOT_WEB_PORT"
 if ([string]::IsNullOrWhiteSpace($webPort)) { $webPort = "8080" }
 Write-Host "离线部署完成。Web 地址：http://127.0.0.1:$webPort" -ForegroundColor Green
 Write-Host "管理员凭据：$(Join-Path $BundleDir 'OFFLINE-CREDENTIALS.txt')"
-if ((Test-Path -LiteralPath $profilesPath -PathType Leaf) -and (@(Get-Content -LiteralPath $profilesPath -Encoding UTF8 | ForEach-Object { $_.Trim() }) -contains 'video') -and (Get-EnvValue -Path $envPath -Key 'IOT_VIDEO_MODULE') -ne 'off') {
-    if ([string]::IsNullOrWhiteSpace((Get-EnvValue -Path $envPath -Key 'IOT_VIDEO_RTC_EXTERN_IP'))) {
+if ((Test-Path -LiteralPath $profilesPath -PathType Leaf) -and (@(Get-Content -LiteralPath $profilesPath -Encoding UTF8 | ForEach-Object { $_.Trim() }) -contains 'video') -and (Get-DeploymentEnvValue -Path $envPath -Key 'IOT_VIDEO_MODULE') -ne 'off') {
+    if ([string]::IsNullOrWhiteSpace((Get-DeploymentEnvValue -Path $envPath -Key 'IOT_VIDEO_RTC_EXTERN_IP'))) {
         Write-Warning '已部署摄像头直播媒体服务，但未设置 IOT_VIDEO_RTC_EXTERN_IP；浏览器将使用 HLS。可运行 scripts\video-module.ps1 enable -Mode offline -EnvFile .env.offline -RtcIp <服务器 IP>'
     }
     Write-Host '摄像头直播默认启用：为摄像头配置 ONVIF / RTSP / GB28181 接入后即可观看；GB28181 设备需能访问 SIP 端口（默认 5060）与 RTP 端口范围（默认 30000-30063）。'

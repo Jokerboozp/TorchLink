@@ -277,9 +277,7 @@ func DecodeDeadLetter(group string, partition int, offset int64, ts time.Time, k
 	if body.PayloadEncoding == "base64" {
 		_ = json.Unmarshal(body.Payload, &payload)
 	}
-	if len(payload) > MaxDeadLetterPreview {
-		payload, item.Truncated = payload[:MaxDeadLetterPreview], true
-	}
+	payload, item.Truncated = model.TruncateUTF8Bytes(payload, MaxDeadLetterPreview)
 	item.Payload = payload
 	return item
 }

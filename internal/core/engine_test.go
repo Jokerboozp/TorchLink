@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"iot-platform/internal/adapters/local"
 	"iot-platform/internal/adapters/memory"
@@ -1083,5 +1084,39 @@ func TestComponentReportLooksUpTheDeviceOnce(t *testing.T) {
 	alarms, err := repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t", DeviceID: "controller", Status: "ACTIVE", Limit: 100})
 	if err != nil || len(alarms) != 60 {
 		t.Fatalf("active alarms = %d err=%v, want 60", len(alarms), err)
+	}
+}
+
+type failingLongUTF8Parser struct{ msg string }
+
+func (p failingLongUTF8Parser) Name() string           { return "failing-utf8" }
+func (p failingLongUTF8Parser) Version() string        { return "1" }
+func (p failingLongUTF8Parser) Match(parser.Meta) bool { return true }
+func (p failingLongUTF8Parser) Parse(model.RawMessage) (*model.StandardMessage, error) {
+	return nil, errors.New(p.msg)
+}
+
+func TestParseFailureTruncatesLongChineseErrorWithoutBreakingUTF8(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	archive, err := local.NewArchive(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	errText := strings.Repeat("协议解析失败字段超长", 100) + "\x00bad"
+	e := New(repo, archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(failingLongUTF8Parser{msg: errText}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err = e.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	raw := model.RawMessage{MessageID: "raw-utf8-err", TenantID: "t1", ProductID: "p1", DeviceID: "d1", Protocol: "json", PayloadFormat: "json", ReceivedAt: 1000, Payload: json.RawMessage(`{"a":1}`)}
+	if _, _, err = e.IngestRaw(ctx, raw); err != nil {
+		t.Fatal(err)
+	}
+	idx, err := repo.GetRawIndex(ctx, "t1", "raw-utf8-err")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !utf8.ValidString(idx.ParseError) || strings.ContainsRune(idx.ParseError, 0) || utf8.RuneCountInString(idx.ParseError) != 512 {
+		t.Fatalf("invalid truncated ParseError: runes=%d valid=%v", utf8.RuneCountInString(idx.ParseError), utf8.ValidString(idx.ParseError))
 	}
 }

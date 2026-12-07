@@ -160,6 +160,7 @@ type listenerSession struct {
 	done         chan struct{}
 	once         sync.Once
 	polling      atomic.Bool
+	ioMu         sync.Mutex
 	mu           sync.Mutex
 	closed       bool
 	deviceID     string
@@ -619,24 +620,40 @@ func (s *listenerSession) processUDP() {
 	}
 }
 
-// selectRelease is called under the session lock. A partially received frame
-// and outstanding commands keep their original wire semantics until complete.
-func (s *listenerSession) selectRelease(ctx context.Context, p model.DeviceAccessProfile) error {
-	if s.release.Version != "" && (s.partial || len(s.pending) > 0) {
-		return nil
+// prepareRelease selects the release under the session I/O lock without
+// holding s.mu across repository/coordinator lookups.
+func (s *listenerSession) prepareRelease(ctx context.Context, p model.DeviceAccessProfile) (model.ProtocolRelease, json.RawMessage, error) {
+	s.mu.Lock()
+	if s.closed || s.host.ctx.Err() != nil {
+		s.mu.Unlock()
+		return model.ProtocolRelease{}, nil, errors.New("listener stopped")
 	}
+	if s.release.Version != "" && (s.partial || len(s.pending) > 0) {
+		rel, st := s.release, append(json.RawMessage(nil), s.state...)
+		s.mu.Unlock()
+		return rel, st, nil
+	}
+	s.mu.Unlock()
 	release, err := s.host.owner.release(ctx, p)
 	if err != nil {
-		return err
+		return model.ProtocolRelease{}, nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.host.ctx.Err() != nil {
+		return model.ProtocolRelease{}, nil, errors.New("listener stopped")
+	}
+	if s.release.Version != "" && (s.partial || len(s.pending) > 0) {
+		return s.release, append(json.RawMessage(nil), s.state...), nil
 	}
 	if s.release.ProtocolID != release.ProtocolID || s.release.Version != release.Version {
 		s.state = nil
 	}
 	s.release = release
-	return nil
+	return s.release, append(json.RawMessage(nil), s.state...), nil
 }
 
-func (s *listenerSession) invoke(ctx context.Context, p model.DeviceAccessProfile, request protocolworker.Request) (protocolworker.Response, error) {
+func (s *listenerSession) invokeWith(ctx context.Context, p model.DeviceAccessProfile, release model.ProtocolRelease, state json.RawMessage, deviceID string, request protocolworker.Request) (protocolworker.Response, error) {
 	r := s.host.owner
 	timeout := time.Duration(p.TimeoutMs) * time.Millisecond
 	if timeout <= 0 {
@@ -655,16 +672,16 @@ func (s *listenerSession) invoke(ctx context.Context, p model.DeviceAccessProfil
 	defer func() { <-r.workers }()
 	request.Version = 2
 	if request.DeviceID == "" {
-		request.DeviceID = s.deviceID
+		request.DeviceID = deviceID
 	}
 	if request.DeviceID == "" {
 		request.DeviceID = p.DeviceID
 	}
-	request.State = append(json.RawMessage(nil), s.state...)
+	request.State = append(json.RawMessage(nil), state...)
 	if request.Now == 0 {
 		request.Now = time.Now().UnixMilli()
 	}
-	response, err := r.call(ctx, r.root, s.release, request)
+	response, err := r.call(ctx, r.root, release, request)
 	if err != nil {
 		return response, err
 	}
@@ -681,25 +698,31 @@ func (s *listenerSession) invoke(ctx context.Context, p model.DeviceAccessProfil
 }
 
 func (s *listenerSession) frame(data []byte, datagram bool) (int, bool, error) {
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed || s.host.ctx.Err() != nil {
+		s.mu.Unlock()
 		return 0, false, errors.New("listener stopped")
 	}
+	sessionDeviceID := s.deviceID
+	s.mu.Unlock()
+
 	p := s.host.snapshot()
-	if s.deviceID != "" {
+	if sessionDeviceID != "" {
 		s.host.mu.Lock()
-		current := s.host.identified[s.deviceID]
+		current := s.host.identified[sessionDeviceID]
 		s.host.mu.Unlock()
 		if current != s {
 			return 0, false, errors.New("device reconnected on another session")
 		}
 	}
-	if err := s.selectRelease(s.host.ctx, p); err != nil {
+	release, stateSnapshot, err := s.prepareRelease(s.host.ctx, p)
+	if err != nil {
 		return 0, false, err
 	}
 	receivedAt := time.Now().UnixMilli()
-	response, err := s.invoke(s.host.ctx, p, protocolworker.Request{Operation: "ingress", Data: hex.EncodeToString(data), Now: receivedAt})
+	response, err := s.invokeWith(s.host.ctx, p, release, stateSnapshot, sessionDeviceID, protocolworker.Request{Operation: "ingress", Data: hex.EncodeToString(data), Now: receivedAt})
 	if err != nil {
 		return 0, false, err
 	}
@@ -707,10 +730,12 @@ func (s *listenerSession) frame(data []byte, datagram bool) (int, bool, error) {
 		if datagram || response.Consumed != 0 || len(data) >= listenerMaxBuffer {
 			return 0, false, errors.New("invalid incomplete protocol frame")
 		}
+		s.mu.Lock()
 		if !s.partial {
 			s.frameStarted = time.Now()
 		}
 		s.partial = true
+		s.mu.Unlock()
 		return 0, true, nil
 	}
 	if response.Consumed <= 0 || response.Consumed > len(data) || (datagram && response.Consumed != len(data)) {
@@ -722,15 +747,15 @@ func (s *listenerSession) frame(data []byte, datagram bool) (int, bool, error) {
 	}
 	deviceID := strings.TrimSpace(response.DeviceID)
 	if deviceID == "" {
-		deviceID = s.deviceID
+		deviceID = sessionDeviceID
 	}
 	if deviceID == "" {
 		deviceID = p.DeviceID
 	}
-	if s.deviceID != "" && deviceID != s.deviceID {
+	if sessionDeviceID != "" && deviceID != sessionDeviceID {
 		return 0, false, errors.New("protocol session device identity changed")
 	}
-	if len(response.Children) > 0 && s.deviceID == "" {
+	if len(response.Children) > 0 && sessionDeviceID == "" {
 		return 0, false, errors.New("主设备注册完成后才能上报子设备")
 	}
 	device, err := s.host.owner.device(s.host.ctx, p, deviceID, response.DeviceName)
@@ -738,11 +763,11 @@ func (s *listenerSession) frame(data []byte, datagram bool) (int, bool, error) {
 		return 0, false, err
 	}
 	payload, _ := json.Marshal(strings.ToUpper(hex.EncodeToString(data[:response.Consumed])))
-	raw := model.RawMessage{Source: "go-protocol-" + p.Network + "-listener", TenantID: p.TenantID, ProductID: p.ProductID, DeviceID: device.ID, DeviceName: device.Name, Protocol: s.release.ProtocolID, Transport: strings.ToUpper(p.Network), PayloadFormat: "hex", Payload: payload, RemoteAddress: s.remote, ProtocolID: s.release.ProtocolID, ProtocolVersion: s.release.Version, PointTableVersion: s.release.PointTableVersion, CollectorID: p.CollectorID, Metadata: map[string]any{"profileId": p.ID, "profileFingerprint": p.ConfigurationFingerprint()}}
+	raw := model.RawMessage{Source: "go-protocol-" + p.Network + "-listener", TenantID: p.TenantID, ProductID: p.ProductID, DeviceID: device.ID, DeviceName: device.Name, Protocol: release.ProtocolID, Transport: strings.ToUpper(p.Network), PayloadFormat: "hex", Payload: payload, RemoteAddress: s.remote, ProtocolID: release.ProtocolID, ProtocolVersion: release.Version, PointTableVersion: release.PointTableVersion, CollectorID: p.CollectorID, Metadata: map[string]any{"profileId": p.ID, "profileFingerprint": p.ConfigurationFingerprint()}}
 	// Decode runs in a fresh process, possibly asynchronously or during replay.
 	// Preserve the state from before this frame instead of consulting a live session.
-	if len(s.state) > 0 {
-		raw.Metadata["protocolState"] = append(json.RawMessage(nil), s.state...)
+	if len(stateSnapshot) > 0 {
+		raw.Metadata["protocolState"] = append(json.RawMessage(nil), stateSnapshot...)
 	}
 	if len(response.Children) > 0 {
 		raw.Metadata["children"] = response.Children
@@ -756,7 +781,9 @@ func (s *listenerSession) frame(data []byte, datagram bool) (int, bool, error) {
 	}
 	if err := s.host.owner.ingest(s.host.ctx, raw); err != nil {
 		if !errors.Is(err, model.ErrPermanent) && s.host.ctx.Err() == nil {
+			s.mu.Lock()
 			s.partial = false
+			s.mu.Unlock()
 			return response.Consumed, false, transientFrameError{fmt.Errorf("ingest protocol frame: %w", err)}
 		}
 		return 0, false, fmt.Errorf("ingest protocol frame: %w", err)
@@ -764,12 +791,20 @@ func (s *listenerSession) frame(data []byte, datagram bool) (int, bool, error) {
 	if err := s.ingestChildren(p, device, raw, response.Children); err != nil {
 		return 0, false, err
 	}
-	s.partial = false
-	if s.deviceID == "" {
-		s.host.owner.reportConnection(p, device.ID, true)
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return 0, false, errors.New("listener stopped")
 	}
+	wasUnidentified := s.deviceID == ""
+	s.partial = false
 	s.deviceID = device.ID
 	s.lastSeen = time.Now()
+	s.state = append(json.RawMessage(nil), response.State...)
+	s.mu.Unlock()
+	if wasUnidentified {
+		s.host.owner.reportConnection(p, device.ID, true)
+	}
 	s.host.mu.Lock()
 	previous := s.host.identified[device.ID]
 	s.host.identified[device.ID] = s
@@ -779,26 +814,34 @@ func (s *listenerSession) frame(data []byte, datagram bool) (int, bool, error) {
 	if previous != nil && previous != s {
 		go previous.close()
 	}
-	s.state = append(json.RawMessage(nil), response.State...)
 	if len(reply) > 0 {
 		if err := s.write(reply); err != nil {
 			return 0, false, err
 		}
 	}
-	if ch := s.pending[response.CorrelationID]; response.CorrelationID != "" && ch != nil {
-		if s.commandChild != nil {
-			matched := false
+	if response.CorrelationID != "" {
+		s.mu.Lock()
+		ch := s.pending[response.CorrelationID]
+		cmdChild := s.commandChild
+		matched := true
+		if ch != nil && cmdChild != nil {
+			matched = false
 			for _, c := range response.Children {
-				if c.Address == s.commandChild.ChildAddress && c.Type == s.commandChild.ChildType {
+				if c.Address == cmdChild.ChildAddress && c.Type == cmdChild.ChildType {
 					matched = true
 				}
 			}
-			if !matched {
-				return response.Consumed, false, nil
-			}
 		}
-		delete(s.pending, response.CorrelationID)
-		ch <- commandResult{value: map[string]any{"status": "acknowledged", "correlationId": response.CorrelationID, "rawMessageId": raw.MessageID, "protocolId": s.release.ProtocolID, "protocolVersion": s.release.Version}}
+		if ch != nil && matched {
+			delete(s.pending, response.CorrelationID)
+		}
+		s.mu.Unlock()
+		if ch != nil && !matched {
+			return response.Consumed, false, nil
+		}
+		if ch != nil {
+			ch <- commandResult{value: map[string]any{"status": "acknowledged", "correlationId": response.CorrelationID, "rawMessageId": raw.MessageID, "protocolId": release.ProtocolID, "protocolVersion": release.Version}}
+		}
 	}
 	return response.Consumed, false, nil
 }
@@ -915,104 +958,145 @@ func (r *Listeners) Command(ctx context.Context, tenant, profileID, deviceID str
 	}
 	h.mu.Unlock()
 	for _, s := range sessions {
-		s.mu.Lock()
-		if s.closed || (s.deviceID != deviceID && !(s.deviceID == "" && h.snapshot().ConnectionMode == "dial" && h.snapshot().DeviceID == deviceID)) || deviceID == "" {
-			s.mu.Unlock()
+		matched, result, err := r.sendSessionCommand(ctx, s, deviceID, requestedDevice, child, command)
+		if !matched {
 			continue
 		}
+		return result, err
+	}
+	return nil, errors.New("device has no online protocol session")
+}
+
+func (r *Listeners) sendSessionCommand(ctx context.Context, s *listenerSession, deviceID, requestedDevice string, child *model.ManagedDevice, command map[string]any) (bool, map[string]any, error) {
+	s.ioMu.Lock()
+	ioLocked := true
+	defer func() {
+		if ioLocked {
+			s.ioMu.Unlock()
+		}
+	}()
+	p := s.host.snapshot()
+	var sessionDeviceID string
+	matched, err := func() (bool, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.closed || (s.deviceID != deviceID && !(s.deviceID == "" && p.ConnectionMode == "dial" && p.DeviceID == deviceID)) || deviceID == "" {
+			return false, nil
+		}
 		if s.partial {
-			s.mu.Unlock()
-			return nil, errors.New("device is receiving an incomplete frame; retry command")
-		}
-		p := h.snapshot()
-		if _, err := r.device(ctx, p, deviceID, ""); err != nil {
-			s.mu.Unlock()
-			return nil, err
-		}
-		if err := s.selectRelease(ctx, p); err != nil {
-			s.mu.Unlock()
-			return nil, err
+			return true, errors.New("device is receiving an incomplete frame; retry command")
 		}
 		if s.commandBusy || len(s.pending) > 0 {
-			s.mu.Unlock()
-			return nil, errors.New("device query is in progress; wait for its response")
+			return true, errors.New("device query is in progress; wait for its response")
 		}
-		if c := r.coordinator; c != nil {
-			if err := c.Validate(ctx, p); err != nil {
-				s.mu.Unlock()
-				return nil, err
-			}
-		}
+		sessionDeviceID = s.deviceID
 		s.commandBusy = true
-		defer func() {
-			s.mu.Lock()
-			s.commandBusy = false
-			s.commandChild = nil
-			s.childRelease = model.ProtocolRelease{}
-			s.mu.Unlock()
-		}()
-		response, err := s.encodeCommand(ctx, p, child, command)
-		if err != nil {
-			s.mu.Unlock()
-			return nil, err
+		return true, nil
+	}()
+	if !matched {
+		return false, nil, nil
+	}
+	if err != nil {
+		return true, nil, err
+	}
+	// s.mu is unlocked before registering clearBusy, so a panic inside
+	// encodeCommand or write never self-deadlocks on s.mu.
+	defer func() {
+		s.mu.Lock()
+		s.commandBusy = false
+		s.commandChild = nil
+		s.childRelease = model.ProtocolRelease{}
+		s.mu.Unlock()
+	}()
+	if _, err := r.device(ctx, p, deviceID, ""); err != nil {
+		return true, nil, err
+	}
+	release, stateSnapshot, err := s.prepareRelease(ctx, p)
+	if err != nil {
+		return true, nil, err
+	}
+	if c := r.coordinator; c != nil {
+		if err := c.Validate(ctx, p); err != nil {
+			return true, nil, err
 		}
-		wire, err := hex.DecodeString(response.Reply)
-		if err != nil || len(wire) == 0 || (s.conn == nil && len(wire) > 65507) {
-			s.mu.Unlock()
-			return nil, errors.New("protocol command bytes are empty or invalid")
-		}
-		id := response.CorrelationID
-		if command["_scheduled"] == true && id == "" {
-			s.mu.Unlock()
-			return nil, errors.New("scheduled query requires response correlation")
-		}
-		if len(id) > 256 {
-			s.mu.Unlock()
-			return nil, errors.New("protocol command correlation id is too long")
+	}
+	response, childRelease, err := s.encodeCommand(ctx, p, release, stateSnapshot, sessionDeviceID, child, command)
+	if err != nil {
+		return true, nil, err
+	}
+	wire, err := hex.DecodeString(response.Reply)
+	if err != nil || len(wire) == 0 || (s.conn == nil && len(wire) > 65507) {
+		return true, nil, errors.New("protocol command bytes are empty or invalid")
+	}
+	id := response.CorrelationID
+	if command["_scheduled"] == true && id == "" {
+		return true, nil, errors.New("scheduled query requires response correlation")
+	}
+	if len(id) > 256 {
+		return true, nil, errors.New("protocol command correlation id is too long")
+	}
+	ch := make(chan commandResult, 1)
+	if err := func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.closed {
+			return errors.New("device session closed")
 		}
 		if _, exists := s.pending[id]; id != "" && exists {
-			s.mu.Unlock()
-			return nil, errors.New("duplicate protocol command correlation id")
+			return errors.New("duplicate protocol command correlation id")
 		}
-		ch := make(chan commandResult, 1)
 		if id != "" {
 			s.pending[id] = ch
 		}
-		if err := s.write(wire); err != nil {
-			delete(s.pending, id)
-			s.mu.Unlock()
-			s.close()
-			return nil, err
+		if child != nil {
+			s.commandChild = child
+			s.childRelease = childRelease
 		}
-		s.state = append(json.RawMessage(nil), response.State...)
-		version, protocolID := s.release.Version, s.release.ProtocolID
-		s.mu.Unlock()
-		if id == "" {
-			return map[string]any{"status": "sent", "protocolId": protocolID, "protocolVersion": version, "deviceId": requestedDevice}, nil
-		}
-		timeout := time.Duration(p.TimeoutMs) * time.Millisecond
-		if timeout <= 0 {
-			timeout = 5 * time.Second
-		}
-		if timeout > 30*time.Second {
-			timeout = 30 * time.Second
-		}
-		waitCtx, cancel := context.WithTimeout(ctx, timeout)
-		defer cancel()
-		defer func() {
+		return nil
+	}(); err != nil {
+		return true, nil, err
+	}
+	if err := s.write(wire); err != nil {
+		if id != "" {
 			s.mu.Lock()
 			if s.pending[id] == ch {
 				delete(s.pending, id)
 			}
 			s.mu.Unlock()
-		}()
-		select {
-		case result := <-ch:
-			return result.value, result.err
-		case <-waitCtx.Done():
-			s.close() // Late responses must never satisfy a later query on this connection.
-			return nil, fmt.Errorf("wait protocol command reply: %w", waitCtx.Err())
 		}
+		s.close()
+		return true, nil, err
 	}
-	return nil, errors.New("device has no online protocol session")
+	s.mu.Lock()
+	s.state = append(json.RawMessage(nil), response.State...)
+	version, protocolID := s.release.Version, s.release.ProtocolID
+	s.mu.Unlock()
+	if id == "" {
+		return true, map[string]any{"status": "sent", "protocolId": protocolID, "protocolVersion": version, "deviceId": requestedDevice}, nil
+	}
+	ioLocked = false
+	s.ioMu.Unlock()
+	timeout := time.Duration(p.TimeoutMs) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	if timeout > 30*time.Second {
+		timeout = 30 * time.Second
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	defer func() {
+		s.mu.Lock()
+		if s.pending[id] == ch {
+			delete(s.pending, id)
+		}
+		s.mu.Unlock()
+	}()
+	select {
+	case result := <-ch:
+		return true, result.value, result.err
+	case <-waitCtx.Done():
+		s.close() // Late responses must never satisfy a later query on this connection.
+		return true, nil, fmt.Errorf("wait protocol command reply: %w", waitCtx.Err())
+	}
 }

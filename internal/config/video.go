@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -65,34 +66,87 @@ type GB28181Config struct {
 	SIPHost string
 	// MediaIP is the media server address devices send RTP to.
 	MediaIP string
+	loadErr error
 }
 
 // Deployed reports whether the media service was configured for this API.
 func (c VideoConfig) Deployed() bool { return c.MediaAPIURL != "" }
 
+func videoBool(name string, fallback bool, errs *[]error) bool {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.ParseBool(raw)
+	if err != nil {
+		*errs = append(*errs, fmt.Errorf("%s=%q: must be true or false", name, raw))
+		return fallback
+	}
+	return v
+}
+
+func videoInt(name string, fallback int, allowZero bool, errs *[]error) int {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 0 {
+		*errs = append(*errs, fmt.Errorf("%s=%q: must be a non-negative integer", name, raw))
+		return fallback
+	}
+	if v == 0 && !allowZero {
+		return fallback
+	}
+	return v
+}
+
+func videoDuration(name string, fallback time.Duration, allowZero bool, errs *[]error) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	v, err := time.ParseDuration(raw)
+	if err != nil {
+		if _, numeric := strconv.ParseFloat(raw, 64); numeric == nil {
+			*errs = append(*errs, fmt.Errorf("%s=%q: needs a unit, such as 90s or 5m", name, raw))
+		} else {
+			*errs = append(*errs, fmt.Errorf("%s=%q: must be a duration such as 90s or 5m", name, raw))
+		}
+		return fallback
+	}
+	if v < 0 || (v == 0 && !allowZero) {
+		*errs = append(*errs, fmt.Errorf("%s=%q: must be a valid duration", name, raw))
+		return fallback
+	}
+	return v
+}
+
 func loadVideo() VideoConfig {
+	var videoErrs, gbErrs []error
 	cfg := VideoConfig{
 		MediaAPIURL:      trimURL(os.Getenv("IOT_VIDEO_MEDIA_API_URL")),
 		MediaSecret:      strings.TrimSpace(os.Getenv("IOT_VIDEO_MEDIA_SECRET")),
 		MediaServerID:    get("IOT_VIDEO_MEDIA_SERVER_ID", "torchlink-media-1"),
 		HookSecret:       strings.TrimSpace(os.Getenv("IOT_VIDEO_HOOK_SECRET")),
 		HLSPublicPath:    strings.TrimRight(get("IOT_VIDEO_HLS_PUBLIC_PATH", "/media/hls"), "/"),
-		LeaseTTL:         duration("IOT_VIDEO_SESSION_LEASE", 45*time.Second),
-		IdleGrace:        duration("IOT_VIDEO_IDLE_GRACE", 20*time.Second),
-		StartTimeout:     duration("IOT_VIDEO_START_TIMEOUT", 15*time.Second),
-		MaxSessions:      intValue("IOT_VIDEO_MAX_SESSIONS", 64),
-		MaxSourceStreams: intValue("IOT_VIDEO_MAX_SOURCE_STREAMS", 32),
-		Transcode:        boolValue("IOT_VIDEO_TRANSCODE_ENABLED", false),
-		MaxTranscodes:    intValue("IOT_VIDEO_TRANSCODE_MAX", 2),
+		LeaseTTL:         videoDuration("IOT_VIDEO_SESSION_LEASE", 45*time.Second, false, &videoErrs),
+		IdleGrace:        videoDuration("IOT_VIDEO_IDLE_GRACE", 20*time.Second, true, &videoErrs),
+		StartTimeout:     videoDuration("IOT_VIDEO_START_TIMEOUT", 15*time.Second, false, &videoErrs),
+		MaxSessions:      videoInt("IOT_VIDEO_MAX_SESSIONS", 64, false, &videoErrs),
+		MaxSourceStreams: videoInt("IOT_VIDEO_MAX_SOURCE_STREAMS", 32, false, &videoErrs),
+		Transcode:        videoBool("IOT_VIDEO_TRANSCODE_ENABLED", false, &videoErrs),
+		MaxTranscodes:    videoInt("IOT_VIDEO_TRANSCODE_MAX", 2, true, &videoErrs),
 		AllowedPorts:     map[int]bool{},
 	}
 	cfg.GB28181 = GB28181Config{
-		Enabled:  boolValue("IOT_GB28181_ENABLED", true),
+		Enabled:  videoBool("IOT_GB28181_ENABLED", true, &gbErrs),
 		ServerID: get("IOT_GB28181_SERVER_ID", "34020000002000000001"),
 		Domain:   strings.TrimSpace(os.Getenv("IOT_GB28181_DOMAIN")),
-		SIPPort:  intValue("IOT_GB28181_SIP_PORT", 5060),
+		SIPPort:  videoInt("IOT_GB28181_SIP_PORT", 5060, true, &gbErrs),
 		SIPHost:  strings.TrimSpace(os.Getenv("IOT_GB28181_SIP_HOST")),
 		MediaIP:  strings.TrimSpace(os.Getenv("IOT_GB28181_MEDIA_IP")),
+		loadErr:  errors.Join(gbErrs...),
 	}
 	if cfg.GB28181.Domain == "" && len(cfg.GB28181.ServerID) >= 10 {
 		cfg.GB28181.Domain = cfg.GB28181.ServerID[:10]
@@ -118,12 +172,12 @@ func loadVideo() VideoConfig {
 		cfg.Standbys = append(cfg.Standbys, endpoint)
 	}
 	if len(ids) != len(urls) {
-		cfg.loadErr = fmt.Errorf("IOT_VIDEO_MEDIA_STANDBY_IDS must name each IOT_VIDEO_MEDIA_STANDBY_URLS entry")
+		videoErrs = append(videoErrs, fmt.Errorf("IOT_VIDEO_MEDIA_STANDBY_IDS must name each IOT_VIDEO_MEDIA_STANDBY_URLS entry"))
 	}
 	if raw := strings.TrimSpace(os.Getenv("IOT_VIDEO_CREDENTIAL_KEY")); raw != "" {
 		key, err := base64.StdEncoding.DecodeString(raw)
 		if err != nil || len(key) != 32 {
-			cfg.loadErr = fmt.Errorf("IOT_VIDEO_CREDENTIAL_KEY must be 32 random bytes encoded as standard base64")
+			videoErrs = append(videoErrs, fmt.Errorf("IOT_VIDEO_CREDENTIAL_KEY must be 32 random bytes encoded as standard base64"))
 		} else {
 			sum := sha256.Sum256(key)
 			cfg.CredentialKey, cfg.CredentialKeyID = key, hex.EncodeToString(sum[:4])
@@ -133,7 +187,7 @@ func loadVideo() VideoConfig {
 	for _, value := range split(get("IOT_VIDEO_ALLOWED_CIDRS", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16")) {
 		_, network, err := net.ParseCIDR(value)
 		if err != nil {
-			cfg.loadErr = fmt.Errorf("IOT_VIDEO_ALLOWED_CIDRS contains an invalid CIDR: %s", value)
+			videoErrs = append(videoErrs, fmt.Errorf("IOT_VIDEO_ALLOWED_CIDRS contains an invalid CIDR: %s", value))
 			break
 		}
 		cfg.AllowedCIDRs = append(cfg.AllowedCIDRs, network)
@@ -143,7 +197,7 @@ func loadVideo() VideoConfig {
 	for _, value := range split(get("IOT_VIDEO_DENIED_CIDRS", "")) {
 		_, network, err := net.ParseCIDR(value)
 		if err != nil {
-			cfg.loadErr = fmt.Errorf("IOT_VIDEO_DENIED_CIDRS contains an invalid CIDR: %s", value)
+			videoErrs = append(videoErrs, fmt.Errorf("IOT_VIDEO_DENIED_CIDRS contains an invalid CIDR: %s", value))
 			break
 		}
 		cfg.DeniedCIDRs = append(cfg.DeniedCIDRs, network)
@@ -151,11 +205,12 @@ func loadVideo() VideoConfig {
 	for _, value := range split(get("IOT_VIDEO_ALLOWED_PORTS", "80,443,554,8000,8080,8554,8899,10554,2020,5000,37777")) {
 		port, err := strconv.Atoi(value)
 		if err != nil || port < 1 || port > 65535 {
-			cfg.loadErr = fmt.Errorf("IOT_VIDEO_ALLOWED_PORTS contains an invalid port: %s", value)
+			videoErrs = append(videoErrs, fmt.Errorf("IOT_VIDEO_ALLOWED_PORTS contains an invalid port: %s", value))
 			break
 		}
 		cfg.AllowedPorts[port] = true
 	}
+	cfg.loadErr = errors.Join(videoErrs...)
 	return cfg
 }
 
@@ -163,11 +218,11 @@ func loadVideo() VideoConfig {
 // part of Config.Validate: a broken optional module is reported as a module
 // state and must not stop the API or other business interfaces.
 func (c VideoConfig) Problem() error {
-	if c.loadErr != nil {
-		return c.loadErr
-	}
 	if !c.Deployed() {
 		return nil
+	}
+	if c.loadErr != nil {
+		return c.loadErr
 	}
 	u, err := url.Parse(c.MediaAPIURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -222,6 +277,9 @@ var gbCode = regexp.MustCompile(`^[0-9]+$`)
 func (c GB28181Config) Problem() error {
 	if !c.Enabled {
 		return nil
+	}
+	if c.loadErr != nil {
+		return c.loadErr
 	}
 	var problems []string
 	if len(c.ServerID) != 20 || !gbCode.MatchString(c.ServerID) {
