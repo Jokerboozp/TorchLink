@@ -44,7 +44,9 @@ async function search(keyword: string) {
   try {
     const query = new URLSearchParams({ page: '1', pageSize: '20' })
     if (keyword.trim()) query.set('q', keyword.trim())
-    const data = await loader.run((signal: AbortSignal) => api(`${props.endpoint}?${query}`, { signal }))
+    const data = await loader.run((signal: AbortSignal) =>
+      api(`${props.endpoint}${props.endpoint.includes('?') ? '&' : '?'}${query}`, { signal })
+    )
     if (!data) return
     const found: OptionItem[] = (data.items || []).map(props.mapItem)
     const selected = options.value.find(option => option.value === props.modelValue)

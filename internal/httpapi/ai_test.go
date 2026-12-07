@@ -720,7 +720,7 @@ func TestHealthInspectionJobCanBeLoadedWithoutJobID(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/ai/health-inspection/run", token, map[string]any{}, http.StatusAccepted)
-	if started["status"] != "running" || started["progress"] != float64(8) {
+	if started["status"] != "running" || started["progress"] != float64(0) {
 		t.Fatalf("unexpected initial inspection progress: %#v", started)
 	}
 	progress := requestJSON(t, server.Client(), http.MethodGet, server.URL+"/api/v1/ai/health-inspection/progress", token, nil, http.StatusOK)
@@ -807,14 +807,45 @@ func TestHealthInspectionStaleRunningJobIsMarkedInterrupted(t *testing.T) {
 	if _, err = repo.CreateHealthInspectionJob(context.Background(), model.HealthInspectionJob{ID: "inspection_job_orphan", TenantID: "tenant-a", Status: "running", Progress: 40, StartedAt: old, UpdatedAt: old}); err != nil {
 		t.Fatal(err)
 	}
+	snapshot := model.DeviceHealthReport{TenantID: "tenant-a", GeneratedAt: old, Summary: "已完成的现场快照", Items: []model.DeviceHealthItem{{DeviceID: "original"}}}
+	if ok, e := repo.SaveInspectionCheckpoint(context.Background(), "tenant-a", "inspection_job_orphan", 0, snapshot); e != nil || !ok {
+		t.Fatalf("checkpoint: %v %v", ok, e)
+	}
 	progress := requestJSON(t, server.Client(), http.MethodGet, server.URL+"/api/v1/ai/health-inspection/progress", token, nil, http.StatusOK)
-	if progress["jobId"] != "inspection_job_orphan" || progress["status"] != "failed" || progress["error"] == nil {
+	if progress["jobId"] != "inspection_job_orphan" || progress["status"] != "interrupted" {
 		t.Fatalf("orphaned job must be reported as interrupted: %v", progress)
 	}
-	started := requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/ai/health-inspection/run", token, map[string]any{}, http.StatusAccepted)
-	if started["jobId"] == "inspection_job_orphan" || started["status"] != "running" {
-		t.Fatalf("a new inspection must start after the interrupted one: %v", started)
+	started := requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/ai/health-inspection/run?resumeJobId=inspection_job_orphan", token, map[string]any{}, http.StatusAccepted)
+	if started["jobId"] != "inspection_job_orphan" || started["status"] != "running" {
+		t.Fatalf("recovery must keep the same inspection ID: %v", started)
 	}
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		job, e := repo.LatestHealthInspectionJob(context.Background(), "tenant-a", "succeeded")
+		if e == nil {
+			if job.Report.GeneratedAt != old || len(job.Report.Items) != 1 || job.Report.Items[0].DeviceID != "original" {
+				t.Fatalf("lost checkpoint: %+v", job.Report)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("recovery failed: %v", e)
+		}
+	}
+	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/ai/health-inspection/run?resumeJobId=wrong", token, map[string]any{}, http.StatusConflict)
+
+	// Before checkpoints existed, an interrupted job was saved as a failure.
+	legacy := model.HealthInspectionJob{ID: "old-failure", TenantID: "other", Status: "failed", Stage: "failed", Message: "智能巡检已中断", Progress: 100, FinishedAt: old}
+	if ok, e := repo.CreateHealthInspectionJob(context.Background(), legacy); e != nil || !ok {
+		t.Fatal(e)
+	}
+	if migrated, _, e := api.loadHealthInspectionJob(context.Background(), "other"); e != nil || migrated.Status != "interrupted" || migrated.FinishedAt != 0 {
+		t.Fatalf("legacy interruption: %v %v", migrated, e)
+	}
+	limited := devicescope.With(context.Background(), devicescope.Scope{Tenant: "other"})
+	if _, _, e := engine.Repo.TransitionHealthInspectionJob(limited, legacy, "interrupted", old); !errors.Is(e, devicescope.ErrDenied) {
+		t.Fatalf("limited recovery: %v", e)
+	}
+
 }
 
 const testAnalysisAnswer = `{"summary":"研判完成","possibleReasons":["现场存在烟雾"],"suggestions":["核实现场"],"riskLevel":"HIGH","confidence":0.9}`
@@ -1773,7 +1804,7 @@ func TestHealthInspectionJobPropagatesCapacityRunID(t *testing.T) {
 	engine.AIWorkflows, engine.HarnessTokens = &aitest.Workflows{}, aitest.Tokens()
 	s := New(config.Config{DevMode: true}, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx := ports.WithCapacityRunID(context.Background(), "cap-run-42")
-	job, err := s.startHealthInspectionJob(ctx, "tenant-a", "inspector", testRunIdentity("inspector"))
+	job, err := s.startHealthInspectionJob(ctx, "tenant-a", "inspector", testRunIdentity("inspector"), "")
 	if err != nil {
 		t.Fatal(err)
 	}

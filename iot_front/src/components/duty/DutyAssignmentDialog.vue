@@ -4,7 +4,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { api, notifyError } from '../../api'
 import { can } from '../../permissions'
 import { UiMessage } from '../../ui/feedback.js'
-import { shiftRange, toDateInput } from '../../fireSafety'
+import { dateTimeLabel, shiftRange, toDateInput } from '../../fireSafety'
 import { confirmClose, trackDialogForm } from '../../composables/unsavedGuard.js'
 
 const visible = defineModel({ type: Boolean, default: false })
@@ -20,12 +20,14 @@ const props = defineProps({
   unavailable: { type: Boolean, default: false }
 })
 // saved：保存成功；swap：从详情发起换班申请。
-const emit = defineEmits(['saved', 'swap'])
+const emit = defineEmits(['saved', 'swap', 'sign'])
 const saving = ref(false)
 const blankAssignment = () => ({ id: '', version: 0, stationId: '', shiftId: '', personnelIds: [], startAt: null, endAt: null, notes: '' })
 const assignment = reactive(blankAssignment()),
   assignmentDate = ref(toDateInput())
-const assignmentEditable = computed(() => can(assignment.id ? 'PUT /api/v1/duty/assignments/:id' : 'POST /api/v1/duty/assignments'))
+const assignmentEditable = computed(
+  () => !props.target?.takeover && can(assignment.id ? 'PUT /api/v1/duty/assignments/:id' : 'POST /api/v1/duty/assignments')
+)
 const stationChoices = computed(() => props.options.stations.filter(row => row.enabled || row.id === assignment.stationId))
 const personnelChoices = computed(() =>
   props.options.personnel.filter(row => row.stationId === assignment.stationId && (row.enabled || assignment.personnelIds.includes(row.id)))
@@ -38,7 +40,16 @@ function reset() {
     assignment,
     blankAssignment(),
     row
-      ? { ...row, personnelIds: [...(row.personnelIds || [])] }
+      ? {
+          id: row.id,
+          version: row.version,
+          stationId: row.stationId,
+          shiftId: row.shiftId,
+          startAt: row.startAt,
+          endAt: row.endAt,
+          notes: row.notes || '',
+          personnelIds: [...(row.personnelIds || [])]
+        }
       : { stationId: props.stationId, shiftId: props.options.shifts[0]?.id || '' }
   )
   assignmentDate.value = row ? toDateInput(row.startAt) : props.date
@@ -79,6 +90,9 @@ async function saveAssignment() {
   } finally {
     saving.value = false
   }
+}
+async function sign() {
+  if (await confirmClose(guard.dirty())) emit('sign', props.target)
 }
 const guard = trackDialogForm(visible, () => [assignment, assignmentDate.value])
 async function close() {
@@ -161,15 +175,36 @@ async function close() {
         ><ui-input v-model="assignment.notes" :disabled="saving || !assignmentEditable" type="textarea" :rows="3"
       /></ui-form-item>
     </ui-form>
+    <section v-if="target?.takeover" class="duty-editor-section">
+      <h3>交接记录</h3>
+      <p v-if="target.previousId">前班交接事项：{{ target.previousNotes }}</p>
+      <p
+        v-for="[kind, entry] in [
+          ['接班', target.takeover],
+          ['交班', target.handover]
+        ].filter(item => item[1])"
+        :key="kind"
+      >
+        <strong>{{ kind }} · {{ options.personnel.find(p => p.id === entry.personnelId)?.name || entry.personnelId }}</strong> ·
+        {{ dateTimeLabel(entry.at) }} · 登记人 {{ entry.actor }}<br />{{ entry.notes }}
+      </p>
+    </section>
     <template #footer
       ><ui-button :disabled="saving" @click="close">关闭</ui-button
       ><ui-button
-        v-if="assignment.id"
+        v-if="assignment.id && !target?.takeover"
         v-permission="'POST /api/v1/duty/swaps'"
         :disabled="saving || assignment.endAt <= Date.now()"
         @click="emit('swap', assignment)"
         >申请换班</ui-button
       ><ui-button
+        v-if="target && !target.handover"
+        v-permission="'POST /api/v1/duty/assignments/:id/' + (target.takeover ? 'handover' : 'takeover')"
+        :disabled="saving || target.startAt > Date.now()"
+        @click="sign"
+        >{{ target.takeover ? '登记交班' : '登记接班' }}</ui-button
+      ><ui-button
+        v-if="!target?.takeover"
         v-permission="assignment.id ? 'PUT /api/v1/duty/assignments/:id' : 'POST /api/v1/duty/assignments'"
         type="primary"
         :loading="saving"

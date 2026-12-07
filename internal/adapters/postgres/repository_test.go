@@ -360,6 +360,31 @@ func TestHealthInspectionJobStore(t *testing.T) {
 	if updated, updateErr := r.UpdateRunningHealthInspectionJob(ctx, running); updateErr != nil || !updated {
 		t.Fatalf("progress not saved: updated=%v err=%v", updated, updateErr)
 	}
+	snap := model.DeviceHealthReport{TenantID: running.TenantID, GeneratedAt: 1200, Items: []model.DeviceHealthItem{{DeviceID: "d1"}}}
+	if ok, e := r.SaveInspectionCheckpoint(ctx, running.TenantID, running.ID, 0, snap); e != nil || !ok {
+		t.Fatalf("checkpoint: %v %v", ok, e)
+	}
+	interrupted := running
+	interrupted.Status, interrupted.UpdatedAt = "interrupted", 1600
+	if _, ok, e := r.TransitionHealthInspectionJob(ctx, interrupted, "running", 1000); e != nil || ok {
+		t.Fatalf("stale heartbeat: %v %v", ok, e)
+	}
+	if _, ok, e := r.TransitionHealthInspectionJob(ctx, interrupted, "running", 1500); e != nil || !ok {
+		t.Fatalf("interrupt: %v %v", ok, e)
+	}
+	old := running
+	running.Attempt, running.UpdatedAt = 1, 1700
+	snapshot, ok, e := r.TransitionHealthInspectionJob(ctx, running, "interrupted", 1600)
+	if e != nil || !ok || snapshot == nil || len(snapshot.Items) != 1 {
+		t.Fatalf("resume: %v %v %v", snapshot, ok, e)
+	}
+	if _, ok, e = r.TransitionHealthInspectionJob(ctx, running, "interrupted", 1600); e != nil || ok {
+		t.Fatalf("duplicate resume: %v %v", ok, e)
+	}
+	old.Status = "succeeded"
+	if ok, e = r.UpdateRunningHealthInspectionJob(ctx, old); e != nil || ok {
+		t.Fatalf("late worker: %v %v", ok, e)
+	}
 	finished := running
 	finished.Status, finished.FinishedAt, finished.Report = "succeeded", 1800, model.DeviceHealthReport{Summary: "正常"}
 	if updated, updateErr := r.UpdateRunningHealthInspectionJob(ctx, finished); updateErr != nil || !updated {

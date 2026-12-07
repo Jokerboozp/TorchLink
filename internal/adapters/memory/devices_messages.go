@@ -351,7 +351,12 @@ func (r *Repository) PropertyHistory(_ context.Context, tenant, device, property
 		}
 		out = append(out, map[string]any{"timestamp": v.Timestamp, "value": value, "messageId": v.MessageID})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i]["timestamp"].(int64) < out[j]["timestamp"].(int64) })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i]["timestamp"] == out[j]["timestamp"] {
+			return out[i]["messageId"].(string) < out[j]["messageId"].(string)
+		}
+		return out[i]["timestamp"].(int64) < out[j]["timestamp"].(int64)
+	})
 	if limit > 0 && len(out) > limit {
 		out = out[len(out)-limit:]
 	}

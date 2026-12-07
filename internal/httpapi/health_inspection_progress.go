@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"iot-platform/internal/model"
@@ -21,8 +22,14 @@ const (
 
 // 任务进度与结果保存在仓储中：服务重启后可继续读取，多个 API 副本看到同一任务；执行仍在发起任务的进程内进行。
 
+var errInspectionChanged = errors.New("巡检任务已变化，请刷新进度")
+
 func (s *Server) runHealthInspection(w http.ResponseWriter, r *http.Request) {
-	job, err := s.startHealthInspectionJob(capacityJobContext(r), claims(r).TenantID, claims(r).Username, aiRunIdentity(r.Context(), claims(r)))
+	job, err := s.startHealthInspectionJob(capacityJobContext(r), claims(r).TenantID, claims(r).Username, aiRunIdentity(r.Context(), claims(r)), r.URL.Query().Get("resumeJobId"))
+	if errors.Is(err, errInspectionChanged) {
+		problem(w, 409, err.Error())
+		return
+	}
 	if err != nil {
 		s.fail(w, r, err, "")
 		return
@@ -31,9 +38,45 @@ func (s *Server) runHealthInspection(w http.ResponseWriter, r *http.Request) {
 }
 
 // identity is the caller; the job keeps it for its Harness advice run.
-func (s *Server) startHealthInspectionJob(ctx context.Context, tenantID, actor string, identity ports.AIRunIdentity) (model.HealthInspectionJob, error) {
-	if existing, found, err := s.loadHealthInspectionJob(ctx, tenantID); err != nil || found && existing.Status == "running" {
+func (s *Server) startHealthInspectionJob(ctx context.Context, tenantID, actor string, identity ports.AIRunIdentity, resumeID string) (model.HealthInspectionJob, error) {
+	existing, found, err := s.loadHealthInspectionJob(ctx, tenantID)
+	if err != nil {
 		return existing, err
+	}
+	if resumeID == "" && found && existing.Status == "interrupted" && existing.CapacityRunID == ports.CapacityRunID(ctx) {
+		resumeID = existing.ID
+	}
+	if resumeID != "" && (!found || existing.ID != resumeID || existing.CapacityRunID != ports.CapacityRunID(ctx)) {
+		return existing, errInspectionChanged
+	}
+	if found && existing.Status == "running" {
+		return existing, nil
+	}
+	if resumeID != "" {
+		if existing.Status == "succeeded" {
+			return existing, nil
+		}
+		if existing.Status != "interrupted" {
+			return existing, errInspectionChanged
+		}
+		observed := existing.UpdatedAt
+		existing.UpdatedAt = time.Now().UnixMilli()
+		existing.Status, existing.Stage, existing.Actor = "running", "resuming", actor
+		existing.Message, existing.Error = "正在恢复巡检", ""
+		existing.Attempt++
+		snapshot, claimed, err := s.engine.Repo.TransitionHealthInspectionJob(ctx, existing, "interrupted", observed)
+		if err != nil {
+			return existing, err
+		}
+		if !claimed {
+			latest, _, err := s.loadHealthInspectionJob(ctx, tenantID)
+			if err == nil && (latest.ID != resumeID || latest.Status != "running" && latest.Status != "succeeded") {
+				err = errInspectionChanged
+			}
+			return latest, err
+		}
+		go s.runHealthInspectionJob(existing, identity, snapshot)
+		return existing, nil
 	}
 	now := time.Now()
 	estimate := s.inspectionRuns.get()
@@ -45,7 +88,7 @@ func (s *Server) startHealthInspectionJob(ctx context.Context, tenantID, actor s
 		Status:               "running",
 		Stage:                "preparing",
 		Message:              "正在准备设备健康快照",
-		Progress:             8,
+		Progress:             0,
 		EstimatedRemainingMs: estimate,
 		StartedAt:            now.UnixMilli(),
 		UpdatedAt:            now.UnixMilli(),
@@ -62,7 +105,7 @@ func (s *Server) startHealthInspectionJob(ctx context.Context, tenantID, actor s
 		}
 		return existing, loadErr
 	}
-	go s.runHealthInspectionJob(job, identity)
+	go s.runHealthInspectionJob(job, identity, nil)
 	return job, nil
 }
 
@@ -74,22 +117,33 @@ func (s *Server) loadHealthInspectionJob(ctx context.Context, tenantID string) (
 			return s.engine.Repo.LatestHealthInspectionSummary(ctx, tenantID, "")
 		},
 		func(job model.HealthInspectionJob) bool {
-			return job.Status == "running" && time.Since(time.UnixMilli(job.UpdatedAt)) > healthInspectionStaleAfter
+			// Older releases persisted interrupted jobs as ordinary failures.
+			legacy := job.Status == "failed" && job.Stage == "failed" && job.Message == "智能巡检已中断"
+			return legacy || job.Status == "running" && time.Since(time.UnixMilli(job.UpdatedAt)) > healthInspectionStaleAfter
 		},
 		func(job model.HealthInspectionJob, now int64) error {
-			job.Status, job.Stage, job.Progress, job.EstimatedRemainingMs = "failed", "failed", 100, 0
-			job.Message, job.Error = "智能巡检已中断", "执行任务的服务已重启或失联，请重新开始巡检"
-			job.UpdatedAt, job.FinishedAt = now, now
-			_, err := s.engine.Repo.UpdateRunningHealthInspectionJob(ctx, job)
+			observed, previous := job.UpdatedAt, job.Status
+			if previous == "failed" {
+				job.Progress = 0
+				job.FinishedAt = 0
+				job.Error = ""
+			}
+			job.Status, job.Stage, job.EstimatedRemainingMs = "interrupted", "interrupted", 0
+			job.Message = "智能巡检已中断，可恢复执行"
+			job.UpdatedAt = now
+			_, _, err := s.engine.Repo.TransitionHealthInspectionJob(ctx, job, previous, observed)
 			return err
 		},
 	)
 }
 
-func (s *Server) runHealthInspectionJob(job model.HealthInspectionJob, identity ports.AIRunIdentity) {
+func (s *Server) runHealthInspectionJob(job model.HealthInspectionJob, identity ports.AIRunIdentity, snapshot *model.DeviceHealthReport) {
+	var ready atomic.Bool
+	ready.Store(snapshot != nil)
+	tenant, id, attempt := job.TenantID, job.ID, job.Attempt
 	runTrackedAIJob(
 		s,
-		job.StartedAt,
+		job.UpdatedAt,
 		job.CapacityRunID,
 		identity,
 		500*time.Millisecond,
@@ -97,10 +151,24 @@ func (s *Server) runHealthInspectionJob(job model.HealthInspectionJob, identity 
 		"正在准备设备健康快照",
 		"正在生成 AI 巡检建议",
 		func(ctx context.Context) (model.DeviceHealthReport, error) {
-			return s.ai.InspectDeviceHealth(ctx, job.TenantID)
+			return s.ai.InspectDeviceHealthFromCheckpoint(ctx, tenant, snapshot, func(report model.DeviceHealthReport) error {
+				saved, err := s.engine.Repo.SaveInspectionCheckpoint(ctx, tenant, id, attempt, report)
+				if err != nil {
+					return err
+				}
+				if !saved {
+					return errInspectionChanged
+				}
+				ready.Store(true)
+				return nil
+			})
 		},
-		func(stage, message string, progress int, remainingMs, updatedAt int64) bool {
-			job.Stage, job.Message, job.Progress, job.EstimatedRemainingMs, job.UpdatedAt = stage, message, progress, remainingMs, updatedAt
+		func(_, _ string, _ int, remainingMs, updatedAt int64) bool {
+			job.Stage, job.Message, job.Progress = "preparing", "正在准备设备健康快照", 0
+			if ready.Load() {
+				job.Stage, job.Message, job.Progress = "calling_model", "设备快照已保存，正在生成巡检建议", 50
+			}
+			job.EstimatedRemainingMs, job.UpdatedAt = remainingMs, updatedAt
 			return s.storeRunningHealthInspectionJob(job)
 		},
 		func(report model.DeviceHealthReport, err error) {

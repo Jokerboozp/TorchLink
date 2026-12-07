@@ -271,7 +271,7 @@ func TestMemoryPropertyHistoryPaginationKeepsLatestPageChronological(t *testing.
 	}
 }
 
-func TestPropertyHistoryRejectsControlCharactersInPropertyName(t *testing.T) {
+func TestPropertyHistoryValidatesQuery(t *testing.T) {
 	repo := memory.NewRepository()
 	if err := repo.SaveManagedDevice(context.Background(), model.ManagedDevice{ID: "device_001", TenantID: "tenant-a", ProductID: "product_001"}); err != nil {
 		t.Fatal(err)
@@ -281,7 +281,7 @@ func TestPropertyHistoryRejectsControlCharactersInPropertyName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for query, want := range map[string]int{"property=temp-c": http.StatusOK, "property=x%09y": http.StatusUnprocessableEntity, "property=" + strings.Repeat("a", 257): http.StatusUnprocessableEntity} {
+	for query, want := range map[string]int{"property=temp-c": http.StatusOK, "property=a&start=foo": 422, "property=a&start=3&end=2": 422, "property=a&end=-1": 422, "property=x%09y": http.StatusUnprocessableEntity, "property=" + strings.Repeat("a", 257): http.StatusUnprocessableEntity} {
 		r := httptest.NewRequest(http.MethodGet, "/api/v1/devices/device_001/properties/history?"+query, nil)
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()

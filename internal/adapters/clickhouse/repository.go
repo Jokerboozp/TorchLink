@@ -347,28 +347,11 @@ func (r *Repository) PropertyHistory(ctx context.Context, tenant, device, proper
 	if end <= 0 {
 		end = time.Now().UnixMilli()
 	}
-	if !propertyCodePattern.MatchString(property) {
-		items, _, err := r.textPropertyHistory(ctx, tenant, device, property, start, end, limit, 0, false)
-		if err != nil || len(items) == 0 {
-			return r.Repository.PropertyHistory(ctx, tenant, device, property, start, end, limit)
-		}
-		return items, nil
-	}
-	safeProperty := property
-	q := fmt.Sprintf(`SELECT toUnixTimestamp64Milli(ts) AS timestamp, properties.%s AS value, message_id AS messageId FROM iot_telemetry WHERE tenant_id=%s AND device_id=%s AND ts >= fromUnixTimestamp64Milli(%d) AND ts <= fromUnixTimestamp64Milli(%d) ORDER BY ts DESC LIMIT %d FORMAT JSONEachRow`, safeProperty, quote(tenant), quote(device), start, end, limit)
-	b, err := r.query(ctx, q, nil)
-	if err != nil {
+	items, _, err := r.textPropertyHistory(ctx, tenant, device, property, start, end, limit, 0, false)
+	if err != nil || len(items) == 0 {
 		return r.Repository.PropertyHistory(ctx, tenant, device, property, start, end, limit)
 	}
-	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-	out := []map[string]any{}
-	for i := len(lines) - 1; i >= 0; i-- {
-		var v map[string]any
-		if lines[i] != "" && json.Unmarshal([]byte(lines[i]), &v) == nil {
-			out = append(out, v)
-		}
-	}
-	return out, nil
+	return items, nil
 }
 func (r *Repository) PropertyHistoryPage(ctx context.Context, tenant, device, property string, start, end int64, limit, offset int) ([]map[string]any, int, error) {
 	if limit <= 0 {
@@ -383,33 +366,9 @@ func (r *Repository) PropertyHistoryPage(ctx context.Context, tenant, device, pr
 	if end <= 0 {
 		end = time.Now().UnixMilli()
 	}
-	if !propertyCodePattern.MatchString(property) {
-		items, total, err := r.textPropertyHistory(ctx, tenant, device, property, start, end, limit, offset, true)
-		if err != nil || total == 0 {
-			return r.Repository.PropertyHistoryPage(ctx, tenant, device, property, start, end, limit, offset)
-		}
-		return items, total, nil
-	}
-	where := fmt.Sprintf(`tenant_id=%s AND device_id=%s AND ts >= fromUnixTimestamp64Milli(%d) AND ts <= fromUnixTimestamp64Milli(%d)`, quote(tenant), quote(device), start, end)
-	countBody, err := r.query(ctx, fmt.Sprintf(`SELECT count() AS total FROM iot_telemetry WHERE %s FORMAT JSONEachRow`, where), nil)
-	if err != nil {
+	items, total, err := r.textPropertyHistory(ctx, tenant, device, property, start, end, limit, offset, true)
+	if err != nil || total == 0 {
 		return r.Repository.PropertyHistoryPage(ctx, tenant, device, property, start, end, limit, offset)
-	}
-	total, err := decodeCount(countBody)
-	if err != nil {
-		return nil, 0, err
-	}
-	data, err := r.query(ctx, fmt.Sprintf(`SELECT toUnixTimestamp64Milli(ts) AS timestamp, properties.%s AS value, message_id AS messageId FROM iot_telemetry WHERE %s ORDER BY ts DESC, message_id DESC LIMIT %d OFFSET %d FORMAT JSONEachRow`, property, where, limit, offset), nil)
-	if err != nil {
-		return r.Repository.PropertyHistoryPage(ctx, tenant, device, property, start, end, limit, offset)
-	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	items := make([]map[string]any, 0, limit)
-	for i := len(lines) - 1; i >= 0; i-- {
-		var item map[string]any
-		if lines[i] != "" && json.Unmarshal([]byte(lines[i]), &item) == nil {
-			items = append(items, item)
-		}
 	}
 	return items, total, nil
 }

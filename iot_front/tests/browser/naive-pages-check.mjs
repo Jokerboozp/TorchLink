@@ -111,9 +111,22 @@ try {
     let failedTask = { id:7, alarmId:'alarm-demo', policyName:'测试策略', channelId:'test-channel', status:'FAILED', stage:0, kind:'trigger', retryCount:0, retryable:true, lastError:'测试渠道超时' };
     let disposition = {result:'TEST',dispatchId:'dispatch-demo',notes:'现场测试'};
 
+    let inspection = { jobId:'inspection-interrupted',status:'interrupted',message:'智能巡检已中断',progress:50 };
+    const report={reportId:inspection.jobId,generatedAt:Date.now(),summary:'原快照已恢复',items:[],counts:{}};
+    const duty={id:'assignment-ui',version:1,stationId:'station-demo',shiftId:'shift-day',personnelIds:['person-a'],startAt:Date.now()-60000,endAt:Date.now()+60000};
     window.fetch = (input, options) => {
       const path = String(input);
-      if (path === '/api/v1/ai/health-inspection/progress') return Promise.resolve(new Response(JSON.stringify({ message:'暂无巡检任务' }), { status:404, headers:{ 'Content-Type':'application/json' } }));
+      if (path === '/api/v1/ai/health-inspection/run?resumeJobId=inspection-interrupted' && options?.method === 'POST')
+        inspection={...inspection,status:'succeeded',progress:100,report,message:'智能巡检已完成'};
+      if (path === '/api/v1/fire-safety/options') return originalFetch(input,options);
+      for (const action of ['takeover','handover']) {
+        if(path==='/api/v1/duty/assignments/assignment-ui/'+action && options?.method==='POST'){
+          const input=JSON.parse(options.body);
+          if(input.version!==duty.version || input.personnelId!=='person-a') return Promise.resolve(new Response('{}',{status:409}));
+          duty[action]={actor:'admin',at:Date.now(),...input};duty.version++;
+          return Promise.resolve(new Response(JSON.stringify(duty)));
+        }
+      }
       if (path === '/api/v1/alarms/alarm-demo/notifications/7/retry' && options?.method === 'POST') {
         if (!failedTask || JSON.parse(options.body).retryCount !== 0) return Promise.resolve(new Response('{}',{status:409}));
         failedTask = null;
@@ -124,6 +137,10 @@ try {
         return Promise.resolve(new Response(JSON.stringify({alarmId:'alarm-demo',status:'ACTIVE',disposition})));
       }
       const body = path === '/api/v1/auth/login' ? { accessToken: 'fixture-token', tenantId: 'fixture', role: 'admin', permissions: ['*'] }
+        : path.startsWith('/api/v1/ai/health-inspection/reports/') ? report
+        : path.startsWith('/api/v1/ai/health-inspection/') ? inspection
+        : path.startsWith('/api/v1/duty/assignments?') ? {items:[duty],total:1}
+        : path.startsWith('/api/v1/devices/device-demo/properties/history?property=temperature&') ? {items:[{timestamp:Date.now()-1000,value:21.5},{timestamp:Date.now(),value:23.5}],total:2}
         : path === '/api/v1/auth/me' ? { tenantId: 'fixture', role: 'admin', permissions: ['*'] }
         : path === '/api/v1/events' ? { permissions: ['*'], alarms: [], devices: [] }
         : path === '/api/v1/mqtt/token' ? { websocketUrl:'ws://127.0.0.1:1', username:'fixture', token:'fixture', subscriptions:[] }
@@ -149,7 +166,7 @@ try {
         : path === '/api/v1/access/roles' ? { items:[{ id:'viewer', name:'查看员', permissions:[] }] }
         : path === '/api/v1/access/permissions' ? { items:[{ id:'menu:devices', name:'设备管理', kind:'menu', menu:'devices' },{ id:'GET /api/v1/devices', name:'查看设备', kind:'action', menu:'devices' }] }
         : path === '/api/v1/access/device-options' ? { items:[{ id:'device-demo', name:'测试设备' }] }
-        : path === '/api/v1/device-registry/device-demo/connection' ? { device:{id:'device-demo',name:'一层走廊烟感',productId:'product-demo',deviceRole:'DIRECT',status:'ENABLED',createdAt:Date.now(),accessKey:'fixture-access-key',connector:'MQTT'},product:{id:'product-demo',name:'烟雾探测器',status:'ENABLED',transport:'MQTT',thingModel:{properties:[],commands:[]}},connector:'MQTT',protocolId:'iot-standard',protocolVersion:'1.0.0',connection:{connectionStatus:'CONNECTED',dataStatus:'FRESH',businessStatus:'ONLINE',lastSeenAt:Date.now()},accessInfo:{mqttBroker:'mqtts://devices.example.test:8883',clientId:'device-demo',username:'fixture-access-key',upTopic:'/iot/up/fixture/product-demo/device-demo/property',downTopic:'/iot/down/fixture/product-demo/device-demo/command',tokenEndpoint:'/api/v1/device-mqtt/token',sample:{temperature:22}},ingest:{configurationSaved:true,rawReceived:false,parsed:false,stage:'WAITING_FOR_DATA'},diagnosis:{stage:'ADDRESS_MISSING',tone:'warning',title:'平台对外地址未配置',nextAction:'请管理员配置设备接入的对外地址后，再按设备端信息连接。',checks:[]},profile:null,profiles:[],sessions:[],latestProperties:[],recentAlarms:[],revocations:[],credentialSupported:true,credentialEnabled:true }
+        : path === '/api/v1/device-registry/device-demo/connection' ? { device:{id:'device-demo',name:'一层走廊烟感',productId:'product-demo',deviceRole:'DIRECT',status:'ENABLED',createdAt:Date.now(),accessKey:'fixture-access-key',connector:'MQTT'},product:{id:'product-demo',name:'烟雾探测器',status:'ENABLED',transport:'MQTT',thingModel:{properties:[{identifier:'temperature',name:'现场温度',unit:'℃'}],commands:[]}},connector:'MQTT',protocolId:'iot-standard',protocolVersion:'1.0.0',connection:{connectionStatus:'CONNECTED',dataStatus:'FRESH',businessStatus:'ONLINE',lastSeenAt:Date.now()},accessInfo:{mqttBroker:'mqtts://devices.example.test:8883',clientId:'device-demo',username:'fixture-access-key',upTopic:'/iot/up/fixture/product-demo/device-demo/property',downTopic:'/iot/down/fixture/product-demo/device-demo/command',tokenEndpoint:'/api/v1/device-mqtt/token',sample:{temperature:22}},ingest:{configurationSaved:true,rawReceived:false,parsed:false,stage:'WAITING_FOR_DATA'},diagnosis:{stage:'ADDRESS_MISSING',tone:'warning',title:'平台对外地址未配置',nextAction:'请管理员配置设备接入的对外地址后，再按设备端信息连接。',checks:[]},profile:null,profiles:[],sessions:[],latestProperties:[],recentAlarms:[],revocations:[],credentialSupported:true,credentialEnabled:true }
         : path.startsWith('/api/v1/backups?') ? { items:[{ id:'backup-demo', type:'DEVICE_DAILY', status:'COMPLETED', startedAt:Date.now(), completedAt:Date.now() }], total:1 }
         : path === '/api/v1/backups/backup-demo' ? { id:'backup-demo', type:'DEVICE_DAILY', status:'COMPLETED', startedAt:Date.now(), completedAt:Date.now(), details:{}, objectKey:'backup/manifest.json' }
         : path.startsWith('/api/v1/backups/backup-demo/files?') ? { artifacts:[{ component:'原始报文', filename:'raw-messages.jsonl.gz', size:313, checksum:'fixture' }], total:1, components:{ rawMessages:{ records:1 } } }
@@ -175,6 +192,45 @@ try {
   await writeFile(join(tmpdir(), 'iot-brand-login.png'), Buffer.from(loginCapture.data, 'base64')) /* 保存登录页截图。 */
   await evaluate(fixtureLogin) /* 完成夹具登录。 */
   await until(() => evaluate("document.querySelectorAll('.nav-item').length >= 15")) /* 确认全部主菜单可见。 */
+  await openPage('智能巡检')
+  await until(() => clickListAction('恢复巡检'))
+  await until(() => evaluate("document.querySelector('.inspection-page')?.innerText.includes('原快照已恢复')"))
+  await openPage('排班')
+  await evaluate("[...document.querySelectorAll('.n-tabs-tab')].find(t=>t.innerText==='排班列表').click()")
+  await until(() => clickListAction('接班'))
+  await until(() =>
+    evaluate(
+      "(()=>{const b=[...document.querySelectorAll('.n-modal button')].find(b=>b.innerText.trim()==='确认接班');if(!b)return false;b.click();return true})()"
+    )
+  )
+  await until(() => evaluate("document.querySelector('.n-data-table-tbody')?.innerText.includes('值班中')"))
+  assert.ok(await clickListAction('交班'))
+  await until(() =>
+    evaluate(
+      "(()=>{const el=[...document.querySelectorAll('.n-modal textarea')].find(e=>e.getClientRects().length);if(!el)return false;el.value='检查北楼设备';el.dispatchEvent(new Event('input',{bubbles:true}));return true})()"
+    )
+  )
+  await evaluate("[...document.querySelectorAll('.n-modal button')].find(b=>b.innerText.trim()==='确认交班').click()")
+  await until(() => evaluate("document.querySelector('.n-data-table-tbody')?.innerText.includes('已交班')"))
+  await openPage('设备管理')
+  await until(() =>
+    evaluate("(()=>{const b=document.querySelector('.n-data-table-tbody .device-name');if(!b)return false;b.click();return true})()")
+  )
+  await until(() =>
+    evaluate(
+      "(()=>{const el=document.querySelector('.measurement-filters .n-base-selection');if(!el)return false;el.click();return true})()"
+    )
+  )
+  await until(() =>
+    evaluate(
+      "(()=>{const el=[...document.querySelectorAll('.n-base-select-option')].find(el=>el.innerText.includes('现场温度'));if(!el)return false;el.click();return true})()"
+    )
+  )
+  await until(() =>
+    evaluate("document.querySelector('.n-drawer')?.innerText.includes('23.5℃') && !!document.querySelector('.n-drawer figure polyline')")
+  )
+  await evaluate("document.querySelector('.n-drawer .n-base-close').click()")
+  await until(() => evaluate("!document.querySelector('.n-drawer')?.getClientRects().length"))
   const asideBrand = await evaluate(
     "(() => {const aside=document.querySelector('.app-sidebar'),menu=aside.querySelector('.nav-item:not(.is-active)'),logo=aside.querySelector('.app-sidebar__brand img');return {background:getComputedStyle(aside).backgroundColor,menu:getComputedStyle(menu).color,logo:logo?.naturalWidth||0}})()"
   ) /* 读取实际渲染的导航颜色。 */

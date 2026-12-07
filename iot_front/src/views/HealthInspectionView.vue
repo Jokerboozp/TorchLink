@@ -107,12 +107,15 @@ async function loadProgress() {
 async function run() {
   if (inspectionRunning.value) return
   error.value = ''
-  progress.value = null
+  const resume = progress.value?.status === 'interrupted' ? progress.value.jobId : ''
   loading.value = true
   stopProgressPolling()
   const token = viewToken
   try {
-    const job = await api('/api/v1/ai/health-inspection/run', { method: 'POST', body: '{}' })
+    const job = await api('/api/v1/ai/health-inspection/run' + (resume ? '?resumeJobId=' + encodeURIComponent(resume) : ''), {
+      method: 'POST',
+      body: '{}'
+    })
     handleProgress(job, token)
   } catch (exception) {
     if (token !== viewToken) return
@@ -189,7 +192,7 @@ onBeforeUnmount(() => {
             :disabled="inspectionRunning"
             :loading="loading"
             @click="run"
-            >{{ inspectionRunning ? '巡检进行中' : '立即巡检' }}</ui-button
+            >{{ inspectionRunning ? '巡检进行中' : progress?.status === 'interrupted' ? '恢复巡检' : '立即巡检' }}</ui-button
           >
         </div>
       </div>
@@ -209,7 +212,8 @@ onBeforeUnmount(() => {
       <ui-progress :percentage="progressPercentage" :status="progressStatus" :stroke-width="10" :show-text="false" />
       <div class="inspection-progress-meta">
         <span v-if="progress.status === 'running'">预计剩余 {{ formatRemaining(progress.estimatedRemainingMs) }}</span
-        ><span v-else-if="progress.status === 'failed'">请检查模型服务和设备数据后重试</span><span v-else>已完成</span
+        ><span v-else-if="progress.status === 'failed'">请检查模型服务和设备数据后重试</span
+        ><span v-else-if="progress.status === 'interrupted'">恢复后继续原巡检任务</span><span v-else>已完成</span
         ><span v-if="progress.updatedAt">更新时间：{{ formatTime(progress.updatedAt) }}</span>
       </div>
     </ui-card>

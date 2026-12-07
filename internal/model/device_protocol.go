@@ -286,6 +286,8 @@ type DeviceHealthReport struct {
 // It is stored so progress and the latest report survive restarts and are
 // visible from every API replica.
 type HealthInspectionJob struct {
+	Attempt int `json:"attempt,omitempty"`
+
 	CapacityRunID        string             `json:"capacityRunId,omitempty"`
 	ID                   string             `json:"jobId"`
 	TenantID             string             `json:"tenantId"`

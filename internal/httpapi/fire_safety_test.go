@@ -65,6 +65,17 @@ func TestFireSafetyHTTPWorkflowsAndPermissions(t *testing.T) {
 	user := map[string]any{"username": "duty_reader", "displayName": "排班查看", "password": "fire-reader-password", "enabled": true, "roleIds": []string{}, "permissions": []string{"menu:duty"}, "deviceScope": "none"}
 	req("POST", "/api/v1/access/users", root, user, 200)
 	reader := login("duty_reader", "fire-reader-password", "fire-a")
+	req("POST", "/api/v1/duty/assignments/"+aid+"/takeover", reader, map[string]any{"version": 1, "personnelId": pid1}, 403)
+	prev := req("POST", "/api/v1/duty/assignments", root, map[string]any{"stationId": sid, "shiftId": shift["id"], "personnelIds": []string{pid1}, "startAt": start - 48*3600000, "endAt": start - 24*3600000}, 201)
+	path := "/api/v1/duty/assignments/" + prev["id"].(string)
+	req("POST", path+"/takeover", other, map[string]any{"version": 1, "personnelId": pid1}, 404)
+	req("POST", path+"/takeover", root, map[string]any{"version": 1, "personnelId": pid1}, 200)
+	req("POST", path+"/handover", reader, map[string]any{"version": 2, "personnelId": pid1, "notes": "已巡视"}, 403)
+	req("POST", path+"/handover", root, map[string]any{"version": 2, "personnelId": pid1, "notes": "已巡视"}, 200)
+	pending := req("GET", "/api/v1/duty/assignments?handoverFor="+aid, reader, nil, 200)
+	if pending["total"] != float64(1) {
+		t.Fatalf("missing previous shift: %v", pending)
+	}
 	options := req("GET", "/api/v1/fire-safety/options", reader, nil, 200)
 	if len(options["stations"].([]any)) != 1 || len(options["personnel"].([]any)) != 2 {
 		t.Fatalf("missing shared options: %v", options)
@@ -174,7 +185,7 @@ func TestFireSafetyHTTPWorkflowsAndPermissions(t *testing.T) {
 	reader = login("duty_reader", "fire-reader-password", "fire-a")
 	req("GET", "/api/v1/fire-safety/options", reader, nil, 403)
 	stored, err := repo.LoadFireSafetyState(context.Background(), "fire-a")
-	if err != nil || len(stored.Dispatches) != 2 || len(stored.Inspections) != 2 || len(stored.Assignments) != 4 {
+	if err != nil || len(stored.Dispatches) != 2 || len(stored.Inspections) != 2 || len(stored.Assignments) != 2+len(days) {
 		t.Fatalf("decorated API did not persist: %+v %v", stored, err)
 	}
 }

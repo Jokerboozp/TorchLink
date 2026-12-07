@@ -81,9 +81,31 @@ func TestTelemetryPropertiesRestoredFromClickHouse(t *testing.T) {
 	if err != nil || len(recent["d"]) != 2 || !reflect.DeepEqual(recent["d"][0].Properties, properties) || recent["d"][1].Properties["kept"] != true {
 		t.Fatalf("recent device messages: %+v %v", recent, err)
 	}
+	other := msg
+	other.MessageID = "m3"
+	other.Properties = map[string]any{"unrelated": true}
+	if err = repo.ensureTelemetry(ctx, other, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, property := range []string{"temperature", "empty"} {
+		rows, n, e := repo.PropertyHistoryPage(ctx, "t", "d", property, now-1000, now+1000, 1, 0)
+		if e != nil || n != 1 || len(rows) != 1 || rows[0]["messageId"] != "m1" || rows[0]["value"] != properties[property] {
+			t.Fatalf("sparse %s: %v %d %v", property, rows, n, e)
+		}
+	}
 	// A property name that is not a plain identifier is read from the text.
 	history, total, err := repo.PropertyHistoryPage(ctx, "t", "d", "温度-1", now-1000, now+1000, 10, 0)
 	if err != nil || total != 1 || len(history) != 1 || history[0]["value"] != "高" || history[0]["timestamp"] != now {
 		t.Fatalf("text history: %+v %d %v", history, total, err)
 	}
+	// Legacy rows did not store properties_text. They remain visible alongside new rows.
+	legacyQuery := fmt.Sprintf(`INSERT INTO iot_telemetry (tenant_id,device_id,product_id,message_id,ts,properties) VALUES ('t','d','p','legacy',fromUnixTimestamp64Milli(%d),'{"temperature":18.5}')`, now-5)
+	if _, err = repo.query(ctx, legacyQuery, nil); err != nil {
+		t.Fatal(err)
+	}
+	older, n, e := repo.PropertyHistoryPage(ctx, "t", "d", "temperature", now-1000, now+1000, 1, 1)
+	if e != nil || n != 2 || len(older) != 1 || older[0]["messageId"] != "legacy" || older[0]["value"] != 18.5 {
+		t.Fatalf("legacy page: %v %d %v", older, n, e)
+	}
+
 }

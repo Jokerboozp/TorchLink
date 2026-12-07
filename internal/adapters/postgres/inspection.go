@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"iot-platform/internal/model"
 )
 
@@ -22,7 +23,7 @@ func (r *Repository) saveInspection(ctx context.Context, v model.HealthInspectio
 		return false, err
 	}
 	defer tx.Rollback(ctx)
-	query := `UPDATE health_inspection_job SET status=$3,started_at=$4,updated_at=$5,body=$6 WHERE tenant_id=$1 AND id=$2 AND status='running'`
+	query := `UPDATE health_inspection_job SET status=$3,started_at=$4,updated_at=$5,body=$6,checkpoint=CASE WHEN $3='running' THEN checkpoint END WHERE tenant_id=$1 AND id=$2 AND status='running' AND COALESCE((body->>'attempt')::int,0)=COALESCE(($6::jsonb->>'attempt')::int,0)`
 	if create {
 		query = `INSERT INTO health_inspection_job(tenant_id,id,status,started_at,updated_at,body) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`
 	}
@@ -108,4 +109,40 @@ func (r *Repository) LatestHealthInspectionJob(ctx context.Context, tenant, stat
 		v.Report.Items = append(v.Report.Items, page.Report.Items...)
 	}
 	return v, nil
+}
+
+func (r *Repository) TransitionHealthInspectionJob(ctx context.Context, v model.HealthInspectionJob, status string, observed int64) (*model.DeviceHealthReport, bool, error) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		return nil, false, err
+	}
+	var snapshot []byte
+	err = r.pool.QueryRow(ctx, `UPDATE health_inspection_job SET status=$3,updated_at=$4,body=$5 WHERE tenant_id=$1 AND id=$2 AND status=$6 AND updated_at=$7 AND ($3<>'running' OR NOT EXISTS(SELECT 1 FROM health_inspection_job other WHERE other.tenant_id=$1 AND other.id<>$2 AND (other.status='running' OR other.started_at > health_inspection_job.started_at))) RETURNING CASE WHEN $3='running' THEN checkpoint END`, v.TenantID, v.ID, v.Status, v.UpdatedAt, body, status, observed).Scan(&snapshot)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.ConstraintName == "health_inspection_job_one_running" {
+		return nil, false, nil
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil || snapshot == nil {
+		return nil, err == nil, err
+	}
+	var report model.DeviceHealthReport
+	if err = json.Unmarshal(snapshot, &report); err != nil {
+		return nil, false, err
+	}
+	return &report, true, nil
+}
+
+func (r *Repository) SaveInspectionCheckpoint(ctx context.Context, tenant, id string, attempt int, report model.DeviceHealthReport) (bool, error) {
+	if report.TenantID != tenant {
+		return false, nil
+	}
+	body, err := json.Marshal(report)
+	if err != nil {
+		return false, err
+	}
+	tag, err := r.pool.Exec(ctx, `UPDATE health_inspection_job SET checkpoint=$4 WHERE tenant_id=$1 AND id=$2 AND status='running' AND COALESCE((body->>'attempt')::int,0)=$3 AND checkpoint IS NULL`, tenant, id, attempt, body)
+	return tag.RowsAffected() == 1, err
 }

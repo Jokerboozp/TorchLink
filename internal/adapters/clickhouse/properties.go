@@ -157,12 +157,10 @@ func (r *Repository) fillChunk(ctx context.Context, tenant string, list []*model
 	return nil
 }
 
-// textPropertyHistory reads a property whose name is not a plain identifier
-// from the exact properties text, oldest first like the other history reads.
-// Rows written before properties_text existed are not found here; callers
-// fall back to PostgreSQL, which still holds those properties.
+// Count and page only messages containing this key. For older rows reconstruct
+// the JSON from ClickHouse's native column when the exact payload is absent.
 func (r *Repository) textPropertyHistory(ctx context.Context, tenant, device, property string, start, end int64, limit, offset int, count bool) ([]map[string]any, int, error) {
-	where := fmt.Sprintf(`tenant_id=%s AND device_id=%s AND ts >= fromUnixTimestamp64Milli(%d) AND ts <= fromUnixTimestamp64Milli(%d) AND JSONHas(properties_text, %s)`, quote(tenant), quote(device), start, end, quote(property))
+	where := fmt.Sprintf(`tenant_id=%s AND device_id=%s AND ts >= fromUnixTimestamp64Milli(%d) AND ts <= fromUnixTimestamp64Milli(%d) AND JSONHas(if(properties_text='',toJSONString(properties),properties_text), %s)`, quote(tenant), quote(device), start, end, quote(property))
 	total := 0
 	if count {
 		body, err := r.query(ctx, `SELECT count() AS total FROM iot_telemetry WHERE `+where+` FORMAT JSONEachRow`, nil)
@@ -173,7 +171,7 @@ func (r *Repository) textPropertyHistory(ctx context.Context, tenant, device, pr
 			return nil, total, err
 		}
 	}
-	body, err := r.query(ctx, fmt.Sprintf(`SELECT toUnixTimestamp64Milli(ts) AS timestamp, JSONExtractRaw(properties_text, %s) AS raw, message_id AS messageId FROM iot_telemetry WHERE %s ORDER BY ts DESC, message_id DESC LIMIT %d OFFSET %d FORMAT JSONEachRow`, quote(property), where, limit, offset), nil)
+	body, err := r.query(ctx, fmt.Sprintf(`SELECT toUnixTimestamp64Milli(ts) AS timestamp, JSONExtractRaw(if(properties_text='',toJSONString(properties),properties_text), %s) AS raw, message_id AS messageId FROM iot_telemetry WHERE %s ORDER BY ts DESC, message_id DESC LIMIT %d OFFSET %d FORMAT JSONEachRow`, quote(property), where, limit, offset), nil)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -185,13 +183,21 @@ func (r *Repository) textPropertyHistory(ctx context.Context, tenant, device, pr
 			Raw       string          `json:"raw"`
 			MessageID string          `json:"messageId"`
 		}
-		if lines[i] == "" || json.Unmarshal([]byte(lines[i]), &row) != nil {
+		if lines[i] == "" {
 			continue
 		}
+		if err = json.Unmarshal([]byte(lines[i]), &row); err != nil {
+			return nil, 0, err
+		}
 		var value any
-		_ = json.Unmarshal([]byte(row.Raw), &value)
+		if err = json.Unmarshal([]byte(row.Raw), &value); err != nil {
+			return nil, 0, err
+		}
 		// 64-bit integers come quoted in JSONEachRow by default.
-		ts, _ := strconv.ParseInt(strings.Trim(string(row.Timestamp), `"`), 10, 64)
+		ts, err := strconv.ParseInt(strings.Trim(string(row.Timestamp), `"`), 10, 64)
+		if err != nil {
+			return nil, 0, err
+		}
 		out = append(out, map[string]any{"timestamp": ts, "value": value, "messageId": row.MessageID})
 	}
 	if !count {

@@ -1,9 +1,12 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
+	"iot-platform/internal/devicescope"
 	"iot-platform/internal/model"
 )
 
@@ -58,8 +61,24 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 		problem(w, 422, "property name is invalid")
 		return
 	}
+	parseTime := func(key string) (int64, error) {
+		if q.Get(key) == "" {
+			return 0, nil
+		}
+		return strconv.ParseInt(q.Get(key), 10, 64)
+	}
+	start, startErr := parseTime("start")
+	end, endErr := parseTime("end")
+	if startErr != nil || endErr != nil || start < 0 || end < 0 || end != 0 && start > end {
+		problem(w, 422, "无效的测点历史时间范围")
+		return
+	}
 	pagination := parseListPagination(r)
-	items, total, err := s.engine.Repo.PropertyHistoryPage(r.Context(), claims(r).TenantID, r.PathValue("deviceId"), property, i64(q.Get("start")), i64(q.Get("end")), pagination.PageSize, pagination.Offset)
+	items, total, err := s.engine.Repo.PropertyHistoryPage(r.Context(), claims(r).TenantID, r.PathValue("deviceId"), property, start, end, pagination.PageSize, pagination.Offset)
+	if errors.Is(err, devicescope.ErrDenied) {
+		scopeDenied(w, r, "无权查询该设备的测点历史")
+		return
+	}
 	if err != nil {
 		s.fail(w, r, err, "")
 		return

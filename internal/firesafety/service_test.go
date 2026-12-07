@@ -425,3 +425,32 @@ func TestStorageOverlapIsReportedAsConflict(t *testing.T) {
 		t.Fatalf("storage overlap: %v", err)
 	}
 }
+
+func TestDutyHandover(t *testing.T) {
+	f := newFixture(t, 2)
+	p := f.people[0].ID
+	prev := call(t, f.s, "saveAssignment", "", f.assignment(p, f.now-2000, f.now-1000)).(model.DutyAssignment)
+	next := call(t, f.s, "saveAssignment", "", f.assignment(p, f.now-1000, f.now+1000)).(model.DutyAssignment)
+	in := map[string]any{"personnelId": p, "version": 1, "notes": "设备待复查"}
+	wantError(t, f.s, "a", "handover", prev.ID, in, ErrConflict)
+	wantError(t, f.s, "a", "takeover", prev.ID, map[string]any{"version": 1, "personnelId": f.people[1].ID}, ErrValidation)
+	forged := next
+	forged.Takeover = &model.DutySignoff{Actor: "spoof"}
+	wantError(t, f.s, "a", "createAssignments", "", map[string]any{"assignments": []model.DutyAssignment{forged}}, ErrValidation)
+	a := call(t, f.s, "takeover", prev.ID, in).(model.DutyAssignment)
+	wantError(t, f.s, "a", "takeover", prev.ID, in, ErrConflict)
+	in["version"] = a.Version
+	closed := call(t, f.s, "handover", a.ID, in).(model.DutyAssignment)
+	if closed.Handover.At != f.now || closed.Handover.Actor != "operator-a" {
+		t.Fatal(closed)
+	}
+	wantError(t, f.s, "a", "deleteAssignment", a.ID, map[string]any{"version": closed.Version}, ErrConflict)
+	in["version"], in["previousId"] = 1, a.ID
+	signed := call(t, f.s, "takeover", next.ID, in).(model.DutyAssignment)
+	if signed.PreviousNotes != "设备待复查" || signed.PreviousID != a.ID {
+		t.Fatal(signed)
+	}
+	other := call(t, f.s, "saveAssignment", "", f.assignment(f.people[1].ID, f.now-1000, f.now+1000)).(model.DutyAssignment)
+	in["personnelId"] = f.people[1].ID
+	wantError(t, f.s, "b", "takeover", other.ID, in, ErrConflict)
+}

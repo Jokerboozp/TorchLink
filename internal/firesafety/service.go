@@ -187,6 +187,8 @@ func mutate(v *model.FireSafetyState, actor, action, id string, body json.RawMes
 		return saveShift(v, id, body, now)
 	case "deleteShift":
 		return deleteShift(v, id, body)
+	case "takeover", "handover":
+		return signDuty(v, actor, action, id, body, now)
 	case "saveAssignment":
 		return saveAssignment(v, id, body, now)
 	case "deleteAssignment":
