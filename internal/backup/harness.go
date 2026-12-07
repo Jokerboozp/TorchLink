@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iot-platform/internal/netguard"
 	"net/http"
 	"net/url"
 	"path"
@@ -56,7 +57,7 @@ func (s *Service) fetchHarnessSnapshot(ctx context.Context, endpoint string) (ha
 		return result, errors.New("Harness snapshot service token is not configured")
 	}
 	// Do not follow a redirect with a service token to another endpoint.
-	client := http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := http.Client{Timeout: 90 * time.Second, Transport: netguard.Direct(), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	for attempt := 0; attempt < 3; attempt++ {
 		req, e := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 		if e != nil {

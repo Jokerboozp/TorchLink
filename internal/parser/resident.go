@@ -142,13 +142,18 @@ func (p *residentPool) reap() {
 	ticker := time.NewTicker(residentReapEvery)
 	defer ticker.Stop()
 	for range ticker.C {
+		type entry struct {
+			key string
+			g   *residentGroup
+		}
 		p.mu.Lock()
-		groups := make([]*residentGroup, 0, len(p.groups))
-		for _, g := range p.groups {
-			groups = append(groups, g)
+		entries := make([]entry, 0, len(p.groups))
+		for k, g := range p.groups {
+			entries = append(entries, entry{k, g})
 		}
 		p.mu.Unlock()
-		for _, g := range groups {
+		for _, item := range entries {
+			g := item.g
 			g.mu.Lock()
 			kept := g.idle[:0]
 			for _, proc := range g.idle {
@@ -159,25 +164,45 @@ func (p *residentPool) reap() {
 				}
 			}
 			g.idle = kept
+			emptyIdle := len(g.idle) == 0
 			g.mu.Unlock()
+			if emptyIdle {
+				p.mu.Lock()
+				g.mu.Lock()
+				if p.groups[item.key] == g && len(g.idle) == 0 && len(g.slots) == 0 {
+					delete(p.groups, item.key)
+				}
+				g.mu.Unlock()
+				p.mu.Unlock()
+			}
 		}
 	}
 }
 
-// StopResidentWorkers stops the resident Workers of artifacts under root and
-// waits until they have exited, so root can be removed; Windows cannot delete
-// a running executable. Calls in progress finish first, and a later call
-// starts a new Worker as usual.
+// StopResidentWorkers stops the resident Workers of artifacts under root (or all
+// artifacts when root is empty) and waits until they have exited, so root can
+// be removed; Windows cannot delete a running executable. Calls in progress
+// finish first, and a later call starts a new Worker as usual.
 func StopResidentWorkers(root string) {
-	root, err := filepath.Abs(root)
-	if err != nil {
-		return
+	var absRoot string
+	if root != "" {
+		var err error
+		absRoot, err = filepath.Abs(root)
+		if err != nil {
+			return
+		}
 	}
 	residentWorkers.mu.Lock()
 	var groups []*residentGroup
-	for _, g := range residentWorkers.groups {
-		if inside, err := filepath.Rel(root, g.path); err == nil && inside != ".." && !strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+	for key, g := range residentWorkers.groups {
+		if absRoot == "" {
 			groups = append(groups, g)
+			delete(residentWorkers.groups, key)
+			continue
+		}
+		if inside, err := filepath.Rel(absRoot, g.path); err == nil && inside != ".." && !strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+			groups = append(groups, g)
+			delete(residentWorkers.groups, key)
 		}
 	}
 	residentWorkers.mu.Unlock()

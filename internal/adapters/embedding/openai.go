@@ -10,13 +10,15 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"iot-platform/internal/netguard"
 	"iot-platform/internal/ports"
 )
 
@@ -24,6 +26,8 @@ const (
 	maxBatchInputs   = 10
 	maxResponseBytes = 64 << 20
 )
+
+var externalEmbeddingTransport = (netguard.Policy{}).Transport()
 
 type Config struct {
 	BaseURL          string
@@ -33,6 +37,7 @@ type Config struct {
 	Timeout          time.Duration
 	Dimensions       int
 	BatchSize        int
+	Transport        http.RoundTripper
 }
 
 type OpenAI struct {
@@ -67,8 +72,13 @@ func NewOpenAI(cfg Config) (*OpenAI, error) {
 	if timeout <= 0 {
 		timeout = time.Minute
 	}
+	transport := cfg.Transport
+	if transport == nil {
+		transport = netguard.Direct()
+	}
 	client := &http.Client{
-		Timeout: timeout,
+		Timeout:   timeout,
+		Transport: transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return errors.New("embedding service redirects are not followed")
 		},
@@ -275,14 +285,45 @@ func NormalizeConfig(cfg ports.EmbeddingConfig) ports.EmbeddingConfig {
 
 // localHosts lists the vector services the deployment runs itself
 // (IOT_LOCAL_AI_HOSTS); set once at startup.
-var localHosts = ports.DefaultLocalAIHosts
+var (
+	localHostsMu sync.RWMutex
+	localHosts   = ports.DefaultLocalAIHosts
+)
 
 // SetLocalHosts replaces the bundled service host list.
-func SetLocalHosts(hosts string) { localHosts = hosts }
+func SetLocalHosts(hosts string) {
+	localHostsMu.Lock()
+	localHosts = hosts
+	localHostsMu.Unlock()
+}
+
+func getLocalHosts() string {
+	localHostsMu.RLock()
+	hosts := localHosts
+	localHostsMu.RUnlock()
+	return hosts
+}
 
 // IsLocal reports whether cfg addresses the bundled vector service, which
 // needs no API key.
-func IsLocal(cfg ports.EmbeddingConfig) bool { return ports.LocalAIEndpoint(cfg.BaseURL, localHosts) }
+func IsLocal(cfg ports.EmbeddingConfig) bool {
+	return ports.LocalAIEndpoint(cfg.BaseURL, getLocalHosts())
+}
+
+func validExternalAIURL(baseURL string) bool {
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".orb.internal") {
+		return false
+	}
+	if addr, parseErr := netip.ParseAddr(host); parseErr == nil && !(netguard.Policy{}).AllowedAddr(addr) {
+		return false
+	}
+	return true
+}
 
 func ClientForConfig(cfg ports.EmbeddingConfig) (*OpenAI, error) {
 	cfg = NormalizeConfig(cfg)
@@ -293,22 +334,16 @@ func ClientForConfig(cfg ports.EmbeddingConfig) (*OpenAI, error) {
 		return nil, errors.New("embedding configuration is too long")
 	}
 	local := IsLocal(cfg)
+	transport := netguard.Direct()
 	// Only the bundled service may use plain HTTP or a private address; any
 	// other endpoint is an external HTTPS API, never an arbitrary internal URL.
 	if !local {
-		u, err := url.Parse(cfg.BaseURL)
-		if err != nil || u.Scheme != "https" {
+		if !validExternalAIURL(cfg.BaseURL) {
 			return nil, errors.New("embedding API must be the bundled vector service or an external HTTPS API")
 		}
-		host := strings.ToLower(u.Hostname())
-		if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".orb.internal") {
-			return nil, errors.New("embedding API must be the bundled vector service or an external HTTPS API")
-		}
-		if ip := net.ParseIP(host); ip != nil && (ip.IsPrivate() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast()) {
-			return nil, errors.New("embedding API must be the bundled vector service or an external HTTPS API")
-		}
+		transport = externalEmbeddingTransport
 	}
-	client, err := NewOpenAI(Config{BaseURL: cfg.BaseURL, Model: cfg.Model, APIKey: cfg.APIKey, Dimensions: cfg.Dimensions, BatchSize: cfg.BatchSize, QueryInstruction: cfg.QueryInstruction, Timeout: time.Duration(cfg.TimeoutSeconds) * time.Second})
+	client, err := NewOpenAI(Config{BaseURL: cfg.BaseURL, Model: cfg.Model, APIKey: cfg.APIKey, Dimensions: cfg.Dimensions, BatchSize: cfg.BatchSize, QueryInstruction: cfg.QueryInstruction, Timeout: time.Duration(cfg.TimeoutSeconds) * time.Second, Transport: transport})
 	if client != nil {
 		client.requireAPIKey = !local
 	}

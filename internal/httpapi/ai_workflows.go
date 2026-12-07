@@ -41,7 +41,7 @@ func (s *Server) healthInspection(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	report, err := s.ai.InspectDeviceHealth(aiRunContext(ctx, claims(r)), claims(r).TenantID)
 	if err != nil {
-		problem(w, http.StatusBadGateway, err.Error())
+		s.aiProblem(w, r, err)
 		return
 	}
 	job, err := s.rememberHealthInspection(ctx, claims(r).TenantID, claims(r).Username, report)
@@ -201,14 +201,11 @@ func (s *Server) generateProtocolAssistant(w http.ResponseWriter, r *http.Reques
 	defer cancel()
 	draft, err := s.ai.GenerateProtocolAssistant(aiRunContext(ctx, claims(r)), claims(r).TenantID, input)
 	if err != nil {
-		status := http.StatusBadGateway
 		if errors.Is(err, aiworkflow.ErrProtocolInput) {
-			status = http.StatusUnprocessableEntity
+			problem(w, http.StatusUnprocessableEntity, err.Error())
+			return
 		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			status = http.StatusGatewayTimeout
-		}
-		problem(w, status, err.Error())
+		s.aiProblem(w, r, err)
 		return
 	}
 	s.audit(r, "ai.protocol-assistant.generate", "protocol-draft", "draft", map[string]any{"filename": protocolAssistantFilename(r), "fields": len(draft.Fields), "payloadFormat": draft.PayloadFormat})

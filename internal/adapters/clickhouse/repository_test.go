@@ -480,3 +480,32 @@ func TestPropertyHistoryEscapesPropertyLiteral(t *testing.T) {
 		t.Fatalf("text property history query was not issued: %v", queries)
 	}
 }
+
+func TestQueryReturnsTruncatedBodyReadError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("query") != "SELECT 42" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			t.Fatal("ResponseWriter does not support Hijacker")
+		}
+		conn, buf, err := hj.Hijack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial")
+		_ = buf.Flush()
+		_ = conn.Close()
+	}))
+	defer srv.Close()
+
+	repo, err := New(context.Background(), srv.URL, memory.NewRepository())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.query(context.Background(), "SELECT 42", nil); err == nil {
+		t.Fatal("truncated ClickHouse response returned nil error")
+	}
+}

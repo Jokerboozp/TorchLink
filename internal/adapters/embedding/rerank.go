@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"iot-platform/internal/netguard"
 	"iot-platform/internal/ports"
 )
 
@@ -30,13 +31,18 @@ var _ ports.Reranker = (*Reranker)(nil)
 func NewReranker(baseURL string, timeout time.Duration) (*Reranker, error) {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	u, err := url.Parse(baseURL)
-	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && !ports.LocalAIEndpoint(baseURL, localHosts)) {
+	local := ports.LocalAIEndpoint(baseURL, getLocalHosts())
+	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && !local) || (!local && !validExternalAIURL(baseURL)) {
 		return nil, errors.New("rerank URL must be the bundled rerank service or an HTTPS API")
 	}
 	if timeout <= 0 {
 		timeout = 8 * time.Second
 	}
-	return &Reranker{baseURL: baseURL, http: &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error {
+	var transport http.RoundTripper = externalEmbeddingTransport
+	if local {
+		transport = netguard.Direct()
+	}
+	return &Reranker{baseURL: baseURL, http: &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return errors.New("rerank service redirects are not followed")
 	}}}, nil
 }

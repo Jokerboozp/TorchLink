@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/segmentio/kafka-go"
+
+	"iot-platform/internal/adapters/buscommon"
 )
 
 // Uses IOT_TEST_SECURED_KAFKA_* like the consumer admin tests, with topics
@@ -36,7 +38,7 @@ func TestDeadLettersListAndReplay(t *testing.T) {
 		if i == 2 {
 			payload = []byte{0xff, 0x00}
 		}
-		if err := bus.Publish(ctx, dlqTopic, fmt.Sprintf("device-%d", i), deadLetterPayload(target, "g", errors.New("boom"), payload)); err != nil {
+		if err := bus.Publish(ctx, dlqTopic, fmt.Sprintf("device-%d", i), buscommon.EncodeDeadLetter(target, "g", errors.New("boom"), payload)); err != nil {
 			t.Fatal(err)
 		}
 	}

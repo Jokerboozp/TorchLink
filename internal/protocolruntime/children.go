@@ -15,6 +15,11 @@ func (s *listenerSession) ingestChildren(p model.DeviceAccessProfile, parent mod
 	if len(children) > 256 {
 		return errors.New("too many child observations")
 	}
+	s.mu.Lock()
+	hasPending := len(s.pending) > 0
+	cmdChild := s.commandChild
+	cmdRelease := s.childRelease
+	s.mu.Unlock()
 	for index, child := range children {
 		var product string
 		for _, v := range p.ChildProducts {
@@ -34,8 +39,8 @@ func (s *listenerSession) ingestChildren(p model.DeviceAccessProfile, parent mod
 		if err != nil {
 			return err
 		}
-		if len(s.pending) > 0 && s.commandChild != nil && child.Address == s.commandChild.ChildAddress && product == s.commandChild.ProductID {
-			release = s.childRelease
+		if hasPending && cmdChild != nil && child.Address == cmdChild.ChildAddress && product == cmdChild.ProductID {
+			release = cmdRelease
 		}
 		if release.Status != "PUBLISHED" || !strings.EqualFold(release.PayloadFormat, "hex") {
 			return errors.New("子设备需要已发布的 HEX 解析协议")
@@ -61,13 +66,14 @@ func (s *listenerSession) ingestChildren(p model.DeviceAccessProfile, parent mod
 }
 
 // Child codecs encode the inner payload; the parent codec owns the envelope.
-func (s *listenerSession) encodeCommand(ctx context.Context, p model.DeviceAccessProfile, child *model.ManagedDevice, command map[string]any) (protocolworker.Response, error) {
+func (s *listenerSession) encodeCommand(ctx context.Context, p model.DeviceAccessProfile, release model.ProtocolRelease, state json.RawMessage, sessionDeviceID string, child *model.ManagedDevice, command map[string]any) (protocolworker.Response, model.ProtocolRelease, error) {
 	if child == nil {
-		return s.invoke(ctx, p, protocolworker.Request{Operation: "encode", Command: command})
+		res, err := s.invokeWith(ctx, p, release, state, sessionDeviceID, protocolworker.Request{Operation: "encode", Command: command})
+		return res, model.ProtocolRelease{}, err
 	}
 	empty := protocolworker.Response{}
 	if child.Status != "ENABLED" || child.DeviceRole != "CHILD" || child.ConnectorProfileID != p.ID {
-		return empty, errors.New("子设备不可控制或不属于接入实例")
+		return empty, model.ProtocolRelease{}, errors.New("子设备不可控制或不属于接入实例")
 	}
 	allowed := false
 	for _, mapping := range p.ChildProducts {
@@ -76,41 +82,37 @@ func (s *listenerSession) encodeCommand(ctx context.Context, p model.DeviceAcces
 		}
 	}
 	if !allowed {
-		return empty, errors.New("子设备产品映射已变更")
+		return empty, model.ProtocolRelease{}, errors.New("子设备产品映射已变更")
 	}
 	repo := s.host.owner.repo
 	product, err := repo.GetProduct(ctx, p.TenantID, child.ProductID)
 	if err != nil || product.Status != "ENABLED" {
-		return empty, errors.New("子设备产品不可用")
+		return empty, model.ProtocolRelease{}, errors.New("子设备产品不可用")
 	}
 	binding, err := repo.GetProductProtocolBinding(ctx, p.TenantID, child.ProductID)
 	if err != nil {
-		return empty, err
+		return empty, model.ProtocolRelease{}, err
 	}
-	release, err := repo.GetProtocolRelease(ctx, p.TenantID, binding.ProtocolID, binding.Version)
+	childRel, err := repo.GetProtocolRelease(ctx, p.TenantID, binding.ProtocolID, binding.Version)
 	if err != nil {
-		return empty, err
+		return empty, model.ProtocolRelease{}, err
 	}
-	if release.Status != "PUBLISHED" || !protocolworker.HasCapability(release, "encode") {
-		return empty, errors.New("子设备协议不支持命令")
+	if childRel.Status != "PUBLISHED" || !protocolworker.HasCapability(childRel, "encode") {
+		return empty, model.ProtocolRelease{}, errors.New("子设备协议不支持命令")
 	}
-	original, state := s.release, s.state
-	s.release, s.state = release, nil
-	inner, err := s.invoke(ctx, p, protocolworker.Request{Operation: "encode", Command: command, DeviceID: child.ID})
-	s.release, s.state = original, state
+	inner, err := s.invokeWith(ctx, p, childRel, nil, child.ID, protocolworker.Request{Operation: "encode", Command: command, DeviceID: child.ID})
 	if err != nil {
-		return empty, err
+		return empty, model.ProtocolRelease{}, err
 	}
 	if len(inner.State) > 0 && string(inner.State) != "null" && string(inner.State) != "{}" {
-		return empty, errors.New("子设备下行暂不支持独立会话状态，请在主协议维护会话")
+		return empty, model.ProtocolRelease{}, errors.New("子设备下行暂不支持独立会话状态，请在主协议维护会话")
 	}
 	if data, e := hex.DecodeString(inner.Reply); e != nil || len(data) == 0 {
-		return empty, errors.New("子设备命令报文无效")
+		return empty, model.ProtocolRelease{}, errors.New("子设备命令报文无效")
 	}
-	outer, err := s.invoke(ctx, p, protocolworker.Request{Operation: "encode", Command: map[string]any{"type": "child", "address": child.ChildAddress, "childType": child.ChildType, "payload": inner.Reply, "correlationId": inner.CorrelationID}})
-	if err == nil {
-		s.commandChild = child
-		s.childRelease = release
+	outer, err := s.invokeWith(ctx, p, release, state, sessionDeviceID, protocolworker.Request{Operation: "encode", Command: map[string]any{"type": "child", "address": child.ChildAddress, "childType": child.ChildType, "payload": inner.Reply, "correlationId": inner.CorrelationID}})
+	if err != nil {
+		return empty, model.ProtocolRelease{}, err
 	}
-	return outer, err
+	return outer, childRel, nil
 }

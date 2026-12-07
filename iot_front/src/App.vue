@@ -23,6 +23,8 @@ const PasswordChangeDialog = defineAsyncComponent(() => import('./components/Pas
 import { liveUsable, loadLiveStatus, resetLiveState } from './liveVideo'
 import { resetAIConversation } from './aiConversation'
 import { clearAIHistory } from './aiHistory'
+import { clearHealthInspection } from './healthInspectionState'
+import { resetOverviewCache } from './ops/overviewCache.js'
 import { api, notifyError, session } from './api'
 import { linkablePages, router } from './router'
 import { menuGroups, pages } from './router/navigation'
@@ -318,14 +320,24 @@ function logout() {
   stopRealtime()
   // 先关闭直播弹窗（卸载时释放播放会话），再清除身份与直播状态缓存。
   livePlayerVisible.value = false
-  // 对话记录含设备与告警问答，退出后不留在本浏览器。
+  const currentIdentity = {
+    tenant: identity.value.tenant || session.tenant,
+    user: identity.value.user || session.user
+  }
+  resetAIConversation({ persist: false })
+  resetOverviewCache()
+  sessionStore.signOut()
+  // 在 signOut() 触发的 resetHandlers 结束后再清浏览器历史，防止被 dispose() 重新写回。
   try {
-    // 用本页的身份：其他标签页退出时共享的会话键已被清空。
-    clearAIHistory(localStorage, { tenant: identity.value.tenant || session.tenant, user: identity.value.user || session.user })
+    clearAIHistory(localStorage, currentIdentity)
   } catch {
     /* 存储不可用时没有可清理的记录。 */
   }
-  sessionStore.signOut()
+  try {
+    clearHealthInspection(window.sessionStorage, currentIdentity)
+  } catch {
+    /* 存储不可用时没有可清理的记录。 */
+  }
 }
 
 const themeOptions = [

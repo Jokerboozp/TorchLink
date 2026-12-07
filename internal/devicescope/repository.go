@@ -63,6 +63,14 @@ func (r *Repository) GetStandardMessagesByRawIDs(ctx context.Context, tenant str
 	return items, nil
 }
 
+func (r *Repository) ListRecentDeviceMessages(ctx context.Context, tenant string, deviceIDs []string, perDeviceLimit int) (map[string][]model.StandardMessage, error) {
+	allowed := r.scopedIDs(ctx, tenant, deviceIDs)
+	if len(allowed) == 0 {
+		return map[string][]model.StandardMessage{}, nil
+	}
+	return r.Repository.ListRecentDeviceMessages(ctx, tenant, allowed, perDeviceLimit)
+}
+
 func (r *Repository) ListVideoCameraMappingsByDeviceIDs(ctx context.Context, tenant string, ids []string) (map[string][]model.VideoCameraMapping, error) {
 	return r.Repository.ListVideoCameraMappingsByDeviceIDs(ctx, tenant, r.scopedIDs(ctx, tenant, ids))
 }

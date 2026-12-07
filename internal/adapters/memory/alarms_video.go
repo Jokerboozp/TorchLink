@@ -199,7 +199,47 @@ func matchesAlarmFilter(v model.Alarm, f ports.AlarmFilter) bool {
 		(f.Start <= 0 || v.LastTriggeredAt >= f.Start) &&
 		(f.End <= 0 || v.LastTriggeredAt <= f.End) &&
 		(f.AlarmType == "" || v.AlarmType == f.AlarmType) &&
-		(len(f.AlarmTypes) == 0 || slices.Contains(f.AlarmTypes, v.AlarmType))
+		(len(f.AlarmTypes) == 0 || slices.Contains(f.AlarmTypes, v.AlarmType)) &&
+		(f.VideoEventID == "" || alarmHasVideoEventID(v, f.VideoEventID))
+}
+
+func alarmHasVideoEventID(v model.Alarm, eventID string) bool {
+	if eventID == "" || len(v.Details) == 0 {
+		return false
+	}
+	for _, slot := range []string{"videoEvent", "latestVideoEvent", "videoConfirmation"} {
+		if slotVideoEventID(v.Details[slot]) == eventID {
+			return true
+		}
+	}
+	return false
+}
+
+func slotVideoEventID(raw any) string {
+	switch ev := raw.(type) {
+	case nil:
+		return ""
+	case model.VideoAlarmEvent:
+		return ev.EventID
+	case *model.VideoAlarmEvent:
+		if ev != nil {
+			return ev.EventID
+		}
+	case map[string]any:
+		if id, ok := ev["eventId"].(string); ok {
+			return id
+		}
+	default:
+		if data, err := json.Marshal(raw); err == nil {
+			var decoded struct {
+				EventID string `json:"eventId"`
+			}
+			if json.Unmarshal(data, &decoded) == nil {
+				return decoded.EventID
+			}
+		}
+	}
+	return ""
 }
 func (r *Repository) UpdateAlarm(_ context.Context, v model.Alarm) error {
 	r.mu.Lock()

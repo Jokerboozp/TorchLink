@@ -1,15 +1,15 @@
 <script setup>
 // 仪表盘中心：仪表盘、文件夹与数据源保存在 Grafana，平台原生渲染与编辑；收藏按账户保存在平台。
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Folder, FolderPlus, Import, LayoutGrid, Pencil, Plus, Star, Trash2 } from '@lucide/vue'
 import { can } from '../permissions'
 import { UiMessage } from '../ui/feedback.js'
 import { emptyDashboard } from '../ops/dashboard.js'
 import { latest, opsErrorText, opsGet, opsSend } from '../ops/opsApi.js'
 import { takeNavigation } from '../router/paths'
-import DashboardImport from '../components/ops/DashboardImport.vue'
-import DashboardViewer from '../components/ops/DashboardViewer.vue'
-import DataSourcesPanel from '../components/ops/DataSourcesPanel.vue'
+const DashboardImport = defineAsyncComponent(() => import('../components/ops/DashboardImport.vue'))
+const DashboardViewer = defineAsyncComponent(() => import('../components/ops/DashboardViewer.vue'))
+const DataSourcesPanel = defineAsyncComponent(() => import('../components/ops/DataSourcesPanel.vue'))
 import { usePageState } from '../composables/usePageState.js'
 import { confirmed } from '../deleteAction'
 
@@ -324,6 +324,7 @@ onBeforeUnmount(() => {
     </ui-tabs>
 
     <DashboardImport
+      v-if="importVisible"
       v-model="importVisible"
       :folders="folders"
       :data-sources="dataSources"

@@ -28,3 +28,12 @@ services:
   # 可选摄像头直播媒体服务；仅在离线包包含视频组件且启用 profile "video" 时使用。
   zlmediakit:
     image: iot-zlmediakit:offline
+
+  protocol-runner:
+    image: iot-platform-api:offline
+
+  ops-init:
+    image: iot-platform-backup:offline
+
+  capacity:
+    image: iot-platform-api:offline

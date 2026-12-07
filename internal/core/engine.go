@@ -11,6 +11,7 @@ import (
 	"iot-platform/internal/logkey"
 	"iot-platform/internal/netguard"
 	"log/slog"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -77,7 +78,10 @@ type Engine struct {
 	ChatRunTimeout time.Duration
 	// MediaOutbound limits which addresses third-party media downloads may
 	// reach (zero value: public addresses only).
-	MediaOutbound netguard.Policy
+	MediaOutbound       netguard.Policy
+	mediaMu             sync.Mutex
+	mediaTransportCache *http.Transport
+	mediaTransportKey   string
 }
 
 func New(repo ports.Repository, archive ports.Archive, bus ports.EventBus, realtime ports.RealtimePublisher, parsers *parser.Registry, log *slog.Logger) *Engine {
@@ -390,10 +394,7 @@ func (e *Engine) handleRaw(ctx context.Context, b []byte) error {
 	}
 	parseError := ""
 	if err != nil {
-		parseError = err.Error()
-		if len(parseError) > 512 {
-			parseError = parseError[:512]
-		}
+		parseError = model.TruncateRunes(model.SanitizePGText(err.Error()), 512)
 	}
 	if storeErr := e.Repo.MarkRawParseResult(ctx, raw.TenantID, raw.MessageID, raw.ReceivedAt, e.Clock.Now().UnixMilli(), parseError); storeErr != nil {
 		return storeErr

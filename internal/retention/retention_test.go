@@ -160,3 +160,48 @@ func TestTickRunsOncePerDayAfterConfiguredTime(t *testing.T) {
 		t.Fatal("did not run the next day")
 	}
 }
+
+type partitionTrackingStore struct {
+	fakeStore
+	ensured []time.Time
+}
+
+func (p *partitionTrackingStore) EnsurePartitions(_ context.Context, at time.Time) error {
+	p.ensured = append(p.ensured, at)
+	return nil
+}
+func (p *partitionTrackingStore) ExpiredPartitions(context.Context, string, time.Time) ([]model.TablePartition, error) {
+	return nil, nil
+}
+func (p *partitionTrackingStore) DropPartition(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+func (p *partitionTrackingStore) DropEmptyLegacy(context.Context, string) (bool, error) {
+	return false, nil
+}
+
+func TestTickMaintainsPartitionsEvenWhenRetentionDisabled(t *testing.T) {
+	cfg := testConfig()
+	cfg.Enabled = false
+	store := &partitionTrackingStore{fakeStore: fakeStore{rows: map[string]int64{model.RetentionStandardMessages: 5}}}
+	s := New(cfg, store, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), time.UTC)
+	now := time.Date(2026, 10, 3, 4, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return now }
+
+	if err := s.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.ensured) != 1 || len(store.calls) != 0 {
+		t.Fatalf("ensured=%d purgeCalls=%d, want ensured=1 purgeCalls=0", len(store.ensured), len(store.calls))
+	}
+	s.now = func() time.Time { return now.AddDate(0, 0, 1) }
+	if err := s.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.ensured) != 2 || len(store.calls) != 0 {
+		t.Fatalf("next day ensured=%d purgeCalls=%d, want ensured=2 purgeCalls=0", len(store.ensured), len(store.calls))
+	}
+}

@@ -276,3 +276,81 @@ func TestNextServesFirstReceptionOrderAcrossRestart(t *testing.T) {
 		t.Fatalf("order after restart %v, want %v", got, sent[5:])
 	}
 }
+
+func TestQueueRejectedAndCorruptCountersStayConsistentWithoutDirRescan(t *testing.T) {
+	root := t.TempDir()
+	// Pre-populate disk with one rejected and one corrupt entry before OpenQueue.
+	if err := os.WriteFile(filepath.Join(root, "pre.json.rejected"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "pre.json.corrupt"), []byte("bad"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	q, err := OpenQueue(root, 1<<20, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.Rejected() != 1 || q.Corrupt() != 1 {
+		t.Fatalf("initial counters rejected=%d corrupt=%d want 1/1", q.Rejected(), q.Corrupt())
+	}
+
+	raw := model.RawMessage{TenantID: "t", MessageID: "r1", DeviceID: "fixture", Payload: json.RawMessage(`1`)}
+	if err := q.Put(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Reject(raw); err != nil {
+		t.Fatal(err)
+	}
+	if q.Rejected() != 2 || q.Depth() != 0 {
+		t.Fatalf("after Reject rejected=%d depth=%d", q.Rejected(), q.Depth())
+	}
+
+	// Corrupt one entry during Next().
+	bad := model.RawMessage{TenantID: "t", MessageID: "bad1", DeviceID: "fixture", Payload: json.RawMessage(`1`)}
+	if err := q.Put(bad); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, queueName(bad)), []byte("{invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := q.Next(); err == nil || ok {
+		t.Fatal("expected corrupt detection")
+	}
+	if q.Corrupt() != 2 || q.Rejected() != 2 {
+		t.Fatalf("after corrupt Next rejected=%d corrupt=%d want 2/2", q.Rejected(), q.Corrupt())
+	}
+
+	// DiscardMatching removes only the matching valid rejected file ("r1").
+	removed, _, err := q.DiscardMatching(context.Background(), func(m model.RawMessage) bool { return m.MessageID == "r1" })
+	if err != nil || removed != 1 || q.Rejected() != 1 || q.Corrupt() != 2 {
+		t.Fatalf("after DiscardMatching removed=%d rejected=%d corrupt=%d err=%v", removed, q.Rejected(), q.Corrupt(), err)
+	}
+
+	// Put & reject another, then RetryRejected moves all *.json.rejected back to active.
+	retryable := model.RawMessage{TenantID: "t", MessageID: "r2", DeviceID: "fixture", Payload: json.RawMessage(`2`)}
+	if err := q.Put(retryable); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Reject(retryable); err != nil {
+		t.Fatal(err)
+	}
+	if q.Rejected() != 2 {
+		t.Fatalf("expected rejected=2 before retry, got %d", q.Rejected())
+	}
+	if err := q.RetryRejected(); err != nil {
+		t.Fatal(err)
+	}
+	if q.Rejected() != 0 || q.Depth() != 2 {
+		t.Fatalf("after RetryRejected rejected=%d depth=%d want 0/2", q.Rejected(), q.Depth())
+	}
+
+	q.Close()
+	reopened, err := OpenQueue(root, 1<<20, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if reopened.Rejected() != 0 || reopened.Corrupt() != 2 || reopened.Depth() != 2 {
+		t.Fatalf("reopened counters rejected=%d corrupt=%d depth=%d want 0/2/2", reopened.Rejected(), reopened.Corrupt(), reopened.Depth())
+	}
+}

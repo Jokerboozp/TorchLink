@@ -8,15 +8,6 @@ narrowQuery?.addEventListener?.('change', event => {
   narrow.value = event.matches
 })
 
-export const UiTableColumn = defineComponent({
-  /* 列声明只向父表格提供配置，不单独产生页面节点。 */
-  name: 'UiTableColumn',
-  props: ['type', 'prop', 'label', 'width', 'minWidth', 'align', 'fixed', 'showOverflowTooltip'],
-  setup() {
-    return () => null
-  }
-})
-
 function collectColumns(nodes, result = []) {
   /* 展开 v-for 与条件节点，保持列定义顺序。 */
   for (const node of nodes || []) {
@@ -29,7 +20,7 @@ function collectColumns(nodes, result = []) {
       collectColumns(node.children, result)
       continue
     }
-    if (node.type === UiTableColumn || node.type?.name === 'UiTableColumn') result.push(node)
+    if (node.type?.name === 'UiTableColumn') result.push(node)
   }
   return result
 }

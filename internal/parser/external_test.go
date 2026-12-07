@@ -281,3 +281,19 @@ func TestProbeServeAcceptsOnlyServingWorkers(t *testing.T) {
 		t.Fatal("a single-shot worker must not be marked resident")
 	}
 }
+
+func TestStopResidentWorkersRemovesGroupEntries(t *testing.T) {
+	p, config := residentConfig(t, residentTestWorker, true)
+	if _, err := residentPID(t, p, config, ""); err != nil {
+		t.Fatal(err)
+	}
+	StopResidentWorkers(p.Root)
+	residentWorkers.mu.Lock()
+	for k, g := range residentWorkers.groups {
+		if strings.HasPrefix(k, p.Root) || g.path == "" {
+			residentWorkers.mu.Unlock()
+			t.Fatalf("resident group %q was not removed by StopResidentWorkers", k)
+		}
+	}
+	residentWorkers.mu.Unlock()
+}

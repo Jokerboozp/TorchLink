@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"iot-platform/internal/model"
+	"iot-platform/internal/parser"
 )
 
 func (s *Server) deletionRoutes() {
@@ -70,6 +71,7 @@ func (s *Server) deleteResource(kind string) endpointHandler {
 			s.fail(w, r, err, "delete failed")
 		default:
 			if kind == "protocol" {
+				s.engine.ProtocolsChanged(claims(r).TenantID)
 				if err := s.removeProtocolArtifacts(claims(r).TenantID, id); err != nil {
 					s.fail(w, r, err, "protocol deleted but artifact cleanup failed")
 					return
@@ -112,5 +114,6 @@ func (s *Server) removeProtocolArtifactPath(tenant, id string, version ...string
 	if err != nil || rel != relative {
 		return fmt.Errorf("protocol artifact path leaves data directory")
 	}
+	parser.StopResidentWorkers(target)
 	return os.RemoveAll(target)
 }

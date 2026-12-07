@@ -1690,7 +1690,9 @@ func TestAIFailuresMapToActionableStatuses(t *testing.T) {
 		code   string
 	}{
 		{ports.AIRejected(http.StatusForbidden, "无智能助手访问权限"), 403, "AI_REQUEST_REJECTED"},
+		{ports.AIRejected(http.StatusServiceUnavailable, "请填写 DeepSeek API Key"), 503, "AI_REQUEST_REJECTED"},
 		{fmt.Errorf("run: %w", ports.ErrAIWorkflowBusy), 429, "AI_BUSY"},
+		{fmt.Errorf("run: %w", ports.ErrAIWorkflowStopped), 409, "RUN_STOPPED"},
 		{aiworkflow.ErrAIWorkflowsUnavailable, 503, "AI_UNAVAILABLE"},
 		{fmt.Errorf("prompt: %w", core.ErrAIInputTooLarge), 422, "AI_INPUT_TOO_LARGE"},
 		{errors.New("upstream 500"), 502, "AI_WORKFLOW_FAILED"},
@@ -1744,5 +1746,46 @@ func TestAIQuotaLimitsRunsAndDailyTokens(t *testing.T) {
 	engine.AIRuns = usageRuns{tokens: 1000}
 	if err := quota.AdmitAIRun(ctx, "t3"); !errors.As(err, &rejected) || rejected.Status != 429 {
 		t.Fatalf("daily budget reached must refuse, got %v", err)
+	}
+}
+
+type capacityCtxRepo struct {
+	ports.Repository
+	seen chan string
+}
+
+func (r capacityCtxRepo) EachAlarm(ctx context.Context, f ports.AlarmFilter, fn func(model.Alarm) error) error {
+	select {
+	case r.seen <- ports.CapacityRunID(ctx):
+	default:
+	}
+	return r.Repository.EachAlarm(ctx, f, fn)
+}
+
+func TestHealthInspectionJobPropagatesCapacityRunID(t *testing.T) {
+	gotRunID := make(chan string, 1)
+	repo := capacityCtxRepo{Repository: memory.NewRepository(), seen: gotRunID}
+	archive, err := local.NewArchive(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	engine.AIWorkflows, engine.HarnessTokens = &aitest.Workflows{}, aitest.Tokens()
+	s := New(config.Config{DevMode: true}, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx := ports.WithCapacityRunID(context.Background(), "cap-run-42")
+	job, err := s.startHealthInspectionJob(ctx, "tenant-a", "inspector", testRunIdentity("inspector"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.CapacityRunID != "cap-run-42" {
+		t.Fatalf("job.CapacityRunID = %q, want cap-run-42", job.CapacityRunID)
+	}
+	select {
+	case runID := <-gotRunID:
+		if runID != "cap-run-42" {
+			t.Fatalf("workflow received CapacityRunID = %q, want cap-run-42", runID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for InspectDeviceHealth workflow")
 	}
 }

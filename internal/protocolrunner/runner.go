@@ -190,6 +190,8 @@ func (s *Server) Serve(ctx context.Context, socket string) error {
 		s.Log.Info("protocol runner listening", "socket", socket)
 	}
 	err = server.Serve(listener)
+	parser.StopResidentWorkers(s.Dir)
+	_ = os.Remove(socket)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
@@ -205,7 +207,7 @@ type Client struct {
 func NewClient(socket string) *Client {
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-	}, MaxIdleConnsPerHost: 64}
+	}, MaxIdleConns: 128, MaxIdleConnsPerHost: 64, IdleConnTimeout: 90 * time.Second}
 	return &Client{http: &http.Client{Transport: transport, Timeout: 5 * time.Minute}}
 }
 

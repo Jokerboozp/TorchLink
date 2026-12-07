@@ -1,6 +1,6 @@
 <script setup>
 import { takeNavigation } from '../router/paths'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, toRef, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, toRef, watch } from 'vue'
 import { UiMessage } from '../ui/feedback.js'
 import { api, apiAll, formatTime, isAbort, notifyError } from '../api'
 import { useListLoader } from '../composables/useListLoader'
@@ -26,11 +26,11 @@ import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
 import StatusDot from '../components/layout/StatusDot.vue'
-import DeviceConnection from '../components/DeviceConnection.vue'
+const DeviceConnection = defineAsyncComponent(() => import('../components/DeviceConnection.vue'))
 import DeviceCredentialDialog from '../components/devices/DeviceCredentialDialog.vue'
 import DeviceEditDialog from '../components/devices/DeviceEditDialog.vue'
-import DeviceOnboarding from '../components/DeviceOnboarding.vue'
-import DeviceBatchOnboarding from '../components/DeviceBatchOnboarding.vue'
+const DeviceOnboarding = defineAsyncComponent(() => import('../components/DeviceOnboarding.vue'))
+const DeviceBatchOnboarding = defineAsyncComponent(() => import('../components/DeviceBatchOnboarding.vue'))
 import { copyText } from '../clipboard'
 import { useRealtime } from '../composables/useRealtime'
 

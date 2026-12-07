@@ -159,10 +159,7 @@ func boundItems(items []string) []string {
 }
 
 func truncateRunes(s string, limit int) string {
-	if runes := []rune(s); len(runes) > limit {
-		return string(runes[:limit])
-	}
-	return s
+	return model.TruncateRunes(s, limit)
 }
 
 func normalizeAIConfidence(raw json.RawMessage) json.RawMessage {

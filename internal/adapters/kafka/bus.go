@@ -2,9 +2,9 @@ package kafkaadapter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -20,25 +20,20 @@ type Bus struct {
 	dialer    *kafka.Dialer
 	transport *kafka.Transport
 	tracker   *buscommon.Tracker
+	state     *buscommon.ConsumerTracker
 	mu        sync.Mutex
 	writers   map[string]*kafka.Writer
 	// readers holds the live reader of each running subscription.
-	readers map[messageSource]struct{}
-	closed  bool
-	// consumerErrors records subscriptions whose reader failed and is being
-	// replaced; Health reports them until they fetch again.
-	consumerErrors map[string]error
-	log            *slog.Logger
+	readers    map[messageSource]struct{}
+	subCancels map[uint64]context.CancelFunc
+	wg         sync.WaitGroup
+	closed     bool
+	log        *slog.Logger
 	// newSource creates a subscription reader; tests replace it.
 	newSource func(topic, group string) messageSource
-	// progress tracks, per consumer group, messages in flight and the last
-	// completion, so Health can report a consumer that stopped finishing work.
-	progress map[string]*groupProgress
-	now      func() time.Time
+	now       func() time.Time
 	// lanes bounds the parallel handlers of each subscription.
 	lanes int
-	// subscriptions lists the consumer groups whose backlog ConsumerLag reports.
-	subscriptions []subscription
 	// noAutoCreate makes publishing to a missing topic fail instead of
 	// creating it with the broker defaults (for example one replica).
 	noAutoCreate bool
@@ -80,7 +75,7 @@ func NewWithSecurity(brokers []string, security SecurityConfig) (*Bus, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &Bus{brokers: append([]string(nil), brokers...), dialer: dialer, transport: transport, tracker: buscommon.NewTracker(), writers: map[string]*kafka.Writer{}, readers: map[messageSource]struct{}{}, consumerErrors: map[string]error{}, progress: map[string]*groupProgress{}, now: time.Now, retryDelay: buscommon.Backoff}
+	b := &Bus{brokers: append([]string(nil), brokers...), dialer: dialer, transport: transport, tracker: buscommon.NewTracker(), state: buscommon.NewConsumerTracker(), writers: map[string]*kafka.Writer{}, readers: map[messageSource]struct{}{}, subCancels: map[uint64]context.CancelFunc{}, now: time.Now, retryDelay: buscommon.Backoff}
 	b.publishDLQ = b.Publish
 	b.newSource = func(topic, group string) messageSource {
 		return kafka.NewReader(kafka.ReaderConfig{Brokers: b.brokers, Dialer: b.dialer, Topic: topic, GroupID: "iot-platform-" + group, MinBytes: 1, MaxBytes: 10e6, CommitInterval: 0})
@@ -114,51 +109,6 @@ func (b *Bus) trackReader(source messageSource, live bool) {
 	}
 }
 
-func (b *Bus) setConsumerError(group string, err error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if err == nil {
-		delete(b.consumerErrors, group)
-		return
-	}
-	if !b.closed {
-		b.consumerErrors[group] = err
-	}
-}
-
-// consumerStallAfter is how long fetched messages may wait without any of the
-// group's messages finishing before Health reports the group as stalled.
-const consumerStallAfter = 2 * time.Minute
-
-type groupProgress struct {
-	inFlight int64
-	lastDone time.Time
-}
-
-func (b *Bus) startedMessage(group string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	p := b.progress[group]
-	if p == nil {
-		p = &groupProgress{lastDone: b.now()}
-		b.progress[group] = p
-	}
-	if p.inFlight == 0 {
-		// Idle time before this message is not a stall.
-		p.lastDone = b.now()
-	}
-	p.inFlight++
-}
-
-func (b *Bus) finishedMessage(group string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if p := b.progress[group]; p != nil {
-		p.inFlight--
-		p.lastDone = b.now()
-	}
-}
-
 func (b *Bus) isClosed() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -177,18 +127,29 @@ func (b *Bus) writer(topic string) *kafka.Writer {
 func (b *Bus) Publish(ctx context.Context, topic, key string, payload []byte) error {
 	return b.writer(topic).WriteMessages(ctx, kafka.Message{Key: []byte(key), Value: payload})
 }
-func deadLetterPayload(topic, group string, cause error, payload []byte) []byte {
-	return buscommon.EncodeDeadLetter(topic, group, cause, payload)
-}
-func retryUntilSuccess(ctx context.Context, delay time.Duration, operation func() error) error {
-	return buscommon.RetryUntilSuccess(ctx, delay, operation)
-}
 func (b *Bus) Subscribe(ctx context.Context, topic, group string, h ports.Handler) error {
 	b.mu.Lock()
-	b.subscriptions = append(b.subscriptions, subscription{topic: topic, group: "iot-platform-" + group})
+	if b.closed {
+		b.mu.Unlock()
+		return errors.New("kafka event bus is closed")
+	}
+	subCtx, subCancel := context.WithCancel(ctx)
+	subID := b.state.AddSubscription(topic, "iot-platform-"+group)
+	b.subCancels[subID] = subCancel
 	lanes := max(b.lanes, 1)
+	b.wg.Add(1)
 	b.mu.Unlock()
-	go b.supervise(ctx, topic, group, lanes, h)
+	go func() {
+		defer b.wg.Done()
+		defer subCancel()
+		defer func() {
+			b.state.RemoveSubscription(subID)
+			b.mu.Lock()
+			delete(b.subCancels, subID)
+			b.mu.Unlock()
+		}()
+		b.supervise(subCtx, topic, group, lanes, h)
+	}()
 	return nil
 }
 
@@ -202,21 +163,8 @@ func (b *Bus) Health(ctx context.Context) error {
 	if len(b.brokers) == 0 {
 		return fmt.Errorf("no kafka brokers")
 	}
-	b.mu.Lock()
-	failed := make([]string, 0, len(b.consumerErrors))
-	for group, err := range b.consumerErrors {
-		failed = append(failed, group+": "+err.Error())
-	}
-	now := b.now()
-	for group, p := range b.progress {
-		if p.inFlight > 0 && now.Sub(p.lastDone) > consumerStallAfter {
-			failed = append(failed, fmt.Sprintf("%s: %d messages without progress for %s", group, p.inFlight, now.Sub(p.lastDone).Round(time.Second)))
-		}
-	}
-	b.mu.Unlock()
-	if len(failed) > 0 {
-		sort.Strings(failed)
-		return fmt.Errorf("kafka consumer unhealthy: %s", strings.Join(failed, "; "))
+	if err := b.state.Health("kafka consumer unhealthy", b.now()); err != nil {
+		return err
 	}
 	conn, err := b.dialer.DialContext(ctx, "tcp", b.brokers[0])
 	if err != nil {
@@ -233,21 +181,40 @@ func (b *Bus) Health(ctx context.Context) error {
 }
 func (b *Bus) Close() error {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.closed = true
-	var errs []string
+	cancels := make([]context.CancelFunc, 0, len(b.subCancels))
+	for _, cancel := range b.subCancels {
+		cancels = append(cancels, cancel)
+	}
+	b.subCancels = map[uint64]context.CancelFunc{}
+	readers := make([]messageSource, 0, len(b.readers))
 	for r := range b.readers {
+		readers = append(readers, r)
+	}
+	writers := make([]*kafka.Writer, 0, len(b.writers))
+	for _, w := range b.writers {
+		writers = append(writers, w)
+	}
+	transport := b.transport
+	b.mu.Unlock()
+
+	for _, cancel := range cancels {
+		cancel()
+	}
+	var errs []string
+	for _, r := range readers {
 		if err := r.Close(); err != nil {
 			errs = append(errs, err.Error())
 		}
 	}
-	for _, w := range b.writers {
+	b.wg.Wait()
+	for _, w := range writers {
 		if err := w.Close(); err != nil {
 			errs = append(errs, err.Error())
 		}
 	}
-	if b.transport != nil {
-		b.transport.CloseIdleConnections()
+	if transport != nil {
+		transport.CloseIdleConnections()
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("%s", strings.Join(errs, "; "))

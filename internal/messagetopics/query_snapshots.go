@@ -38,12 +38,16 @@ func (s *Service) QuerySamples(ctx context.Context, tenant string, query model.M
 		if err != nil {
 			return nil, err
 		}
+		deviceIDs := make([]string, len(devices))
+		for i, device := range devices {
+			deviceIDs[i] = device.ID
+		}
+		byDevice, err := s.repo.ListRecentDeviceMessages(ctx, tenant, deviceIDs, 5)
+		if err != nil {
+			return nil, err
+		}
 		for _, device := range devices {
-			messages, _, err := s.repo.ListDeviceMessages(ctx, tenant, device.ID, "", 5, 0)
-			if err != nil {
-				return nil, err
-			}
-			for _, message := range messages {
+			for _, message := range byDevice[device.ID] {
 				if message.TenantID != tenant || message.DeviceID != device.ID {
 					return nil, errors.New("设备上报样本范围不一致")
 				}

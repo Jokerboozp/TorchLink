@@ -415,3 +415,72 @@ func TestPostgresBusCompactionDrainsMultipleBatchesAndPreservesUnread(t *testing
 		t.Fatal("failed observation retained a stale backlog")
 	}
 }
+
+func TestPostgresBusCancelSubscriptionDrainsInFlightAndDedupesLag(t *testing.T) {
+	store := newMemoryBusStore()
+	now := time.Unix(1000, 0)
+	bus := newBusWithStore(store)
+	bus.pollInterval = 10 * time.Millisecond
+	bus.retryDelay = func(int) time.Duration { return time.Millisecond }
+	bus.now = func() time.Time { return now }
+	bus.SetConsumerConcurrency(1)
+	defer bus.Close()
+
+	ctx := context.Background()
+	for i := 0; i < 6; i++ {
+		if err := bus.Publish(ctx, "t.snap", "same-key", []byte(`{}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	entered := make(chan struct{})
+	subCtx, cancel := context.WithCancel(ctx)
+	if err := bus.Subscribe(subCtx, "t.snap", "alarm-snapshots", func(hctx context.Context, _ []byte) error {
+		select {
+		case <-entered:
+		default:
+			close(entered)
+		}
+		<-hctx.Done()
+		return context.Canceled
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	cancel()
+
+	// Wait for the cancelled subscription to finish draining its buffered lane.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if p, ok := bus.state.Progress("alarm-snapshots"); ok && p.InFlight == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if p, _ := bus.state.Progress("alarm-snapshots"); p.InFlight != 0 {
+		t.Fatalf("leaked inFlight after cancel: %d", p.InFlight)
+	}
+	now = now.Add(10 * time.Minute)
+	if err := bus.Health(ctx); err != nil {
+		t.Fatalf("Health reported false stall after cancel: %v", err)
+	}
+
+	// Re-subscribing multiple times for the same topic/group must not multiply ConsumerLag.
+	for range 3 {
+		sCtx, sCancel := context.WithCancel(ctx)
+		if err := bus.Subscribe(sCtx, "t.snap", "alarm-snapshots", func(context.Context, []byte) error {
+			<-sCtx.Done()
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		defer sCancel()
+	}
+	lags, err := bus.ConsumerLag(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := lags["iot-platform-alarm-snapshots"]; got > 6 {
+		t.Fatalf("ConsumerLag multiplied duplicate subscriptions: got=%d want<=6", got)
+	}
+}

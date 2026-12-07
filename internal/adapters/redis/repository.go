@@ -64,9 +64,33 @@ end
 redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
 return 1`)
 
+// setLatestScript stores the latest message only when the cached copy is
+// missing or has an older timestamp, so out-of-order replays never regress it.
+var setLatestScript = redis.NewScript(`
+local cur = redis.call('GET', KEYS[1])
+if cur then
+  local ok, obj = pcall(cjson.decode, cur)
+  if ok and type(obj) == 'table' and obj.timestamp and tonumber(obj.timestamp) > tonumber(ARGV[1]) then return 0 end
+end
+redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[3])
+return 1`)
+
 func (r *Repository) cacheState(ctx context.Context, v model.DeviceState, version int64) error {
+	if r.client == nil {
+		return nil
+	}
 	b, _ := json.Marshal(cachedState{Version: version, State: v})
 	return setStateScript.Run(ctx, r.client, []string{stateKey(v.TenantID, v.DeviceID)}, version, b, stateTTL.Milliseconds()).Err()
+}
+
+func (r *Repository) cacheLatest(ctx context.Context, v model.StandardMessage) {
+	if r.client == nil {
+		return
+	}
+	b, _ := json.Marshal(v)
+	if err := setLatestScript.Run(ctx, r.client, []string{latestKey(v.TenantID, v.DeviceID)}, v.Timestamp, b, stateTTL.Milliseconds()).Err(); err != nil {
+		_ = r.client.Del(ctx, latestKey(v.TenantID, v.DeviceID)).Err()
+	}
 }
 
 func decodeCachedState(b []byte) (model.DeviceState, bool) {
@@ -92,12 +116,16 @@ func latestKey(tenant, device string) string {
 }
 
 // UpsertDeviceState does not know the resulting version, so it drops the
-// cached copy; the next read falls through to the repository.
+// cached copy; the next read falls through to the repository. Cache errors
+// never fail the durable write.
 func (r *Repository) UpsertDeviceState(ctx context.Context, v model.DeviceState) error {
 	if err := r.Repository.UpsertDeviceState(ctx, v); err != nil {
 		return err
 	}
-	return r.client.Del(ctx, stateKey(v.TenantID, v.DeviceID)).Err()
+	if r.client != nil {
+		_ = r.client.Del(ctx, stateKey(v.TenantID, v.DeviceID)).Err()
+	}
+	return nil
 }
 
 func (r *Repository) UpsertDeviceStateIf(ctx context.Context, v model.DeviceState) (bool, error) {
@@ -151,30 +179,34 @@ func (r *Repository) SaveStandardMessageIfAbsent(ctx context.Context, v model.St
 	if err != nil || !created {
 		return created, err
 	}
-	b, _ := json.Marshal(v)
-	return true, r.client.Set(ctx, latestKey(v.TenantID, v.DeviceID), b, 7*24*time.Hour).Err()
+	r.cacheLatest(ctx, v)
+	return true, nil
 }
 func (r *Repository) ClaimStandardMessage(ctx context.Context, v model.StandardMessage, owner string, lease time.Duration) (model.StandardClaim, error) {
 	claim, err := r.Repository.ClaimStandardMessage(ctx, v, owner, lease)
 	if err != nil || !claim.ShouldProcess {
 		return claim, err
 	}
-	b, _ := json.Marshal(v)
-	return claim, r.client.Set(ctx, latestKey(v.TenantID, v.DeviceID), b, 7*24*time.Hour).Err()
+	r.cacheLatest(ctx, v)
+	return claim, nil
 }
 func (r *Repository) GetLatestMessage(ctx context.Context, tenant, device string) (model.StandardMessage, error) {
-	var v model.StandardMessage
-	b, err := r.client.Get(ctx, latestKey(tenant, device)).Bytes()
-	if err == nil && json.Unmarshal(b, &v) == nil {
-		return v, nil
+	if r.client != nil {
+		var v model.StandardMessage
+		b, err := r.client.Get(ctx, latestKey(tenant, device)).Bytes()
+		if err == nil && json.Unmarshal(b, &v) == nil {
+			return v, nil
+		}
 	}
 	return r.Repository.GetLatestMessage(ctx, tenant, device)
 }
 func (r *Repository) GetDeviceState(ctx context.Context, tenant, device string) (model.DeviceState, error) {
-	b, err := r.client.Get(ctx, stateKey(tenant, device)).Bytes()
-	if err == nil {
-		if cached, ok := decodeCachedState(b); ok {
-			return cached, nil
+	if r.client != nil {
+		b, err := r.client.Get(ctx, stateKey(tenant, device)).Bytes()
+		if err == nil {
+			if cached, ok := decodeCachedState(b); ok {
+				return cached, nil
+			}
 		}
 	}
 	return r.Repository.GetDeviceState(ctx, tenant, device)

@@ -278,10 +278,7 @@ func (s *Service) retry(ctx context.Context, t Task, cause error) error {
 }
 
 func truncate(v string, n int) string {
-	if len(v) <= n {
-		return v
-	}
-	return v[:n]
+	return model.TruncateRunes(v, n)
 }
 
 // render builds the message and resolves the stage's recipients.

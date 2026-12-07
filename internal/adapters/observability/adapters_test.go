@@ -212,3 +212,34 @@ func TestLokiPushBatchesByLevel(t *testing.T) {
 		t.Fatalf("pushed = %v", bodies)
 	}
 }
+
+func TestLokiPushConcurrentWriteAndCloseDoesNotPanic(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	p := NewLokiPush(srv.URL, "", "platform-api")
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_, _ = p.Write([]byte(`{"level":"INFO","msg":"concurrent"}` + "\n"))
+				}
+			}
+		}()
+	}
+	time.Sleep(10 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	p.Close(ctx)
+	_, _ = p.Write([]byte(`{"level":"INFO","msg":"after close"}` + "\n"))
+	close(stop)
+	wg.Wait()
+}

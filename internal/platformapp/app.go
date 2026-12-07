@@ -23,6 +23,7 @@ import (
 	"time"
 
 	aiadapter "iot-platform/internal/adapters/ai"
+	"iot-platform/internal/adapters/buscommon"
 	clickhouseadapter "iot-platform/internal/adapters/clickhouse"
 	"iot-platform/internal/adapters/embedding"
 	kafkaadapter "iot-platform/internal/adapters/kafka"
@@ -126,6 +127,9 @@ func Run(forcedRole string) {
 	fatal(log, "validate configuration", cfg.Validate())
 	useProtocolRunner(cfg, log)
 	a := &app{cfg: cfg, log: log}
+	if cfg.ProtocolRunnerSocket == "" {
+		a.closers = append(a.closers, func() { parser.StopResidentWorkers(cfg.DataDir) })
+	}
 	if cfg.Ops.LogPushURL != "" {
 		// Host-run processes (local source debugging) ship their own logs; containers
 		// are collected by the log collector and leave this unset.
@@ -139,6 +143,8 @@ func Run(forcedRole string) {
 	a.openStorage()
 	a.openMessaging()
 	a.buildEngine()
+	embedding.SetLocalHosts(cfg.LocalAIHosts)
+	aiadapter.SetLocalHosts(cfg.LocalAIHosts)
 	a.startAI()
 	a.startKnowledge()
 	a.startOps()
@@ -320,7 +326,7 @@ func (a *app) openMessaging() {
 			var total int64
 			for group, lag := range lags {
 				total += lag
-				a.registry.Set("kafka_lag_"+strings.NewReplacer("iot-platform-", "", "-", "_", ".", "_").Replace(group), float64(lag))
+				a.registry.Set("kafka_lag_"+buscommon.MetricGroup(group), float64(lag))
 			}
 			a.registry.Set("kafka_lag", float64(total))
 		})
@@ -559,8 +565,6 @@ func (a *app) startAI() {
 
 func (a *app) startKnowledge() {
 	cfg, log, postgresRepo := a.cfg, a.log, a.postgresRepo
-	embedding.SetLocalHosts(cfg.LocalAIHosts)
-	aiadapter.SetLocalHosts(cfg.LocalAIHosts)
 	if !cfg.Runs(config.ComponentManagement) || postgresRepo == nil {
 		a.deps.KB = knowledge.NewLocal()
 		return
@@ -766,7 +770,7 @@ func (a *app) storageStats() {
 
 func (a *app) startJobs() {
 	cfg, ctx, engine, api := a.cfg, a.ctx, a.engine, a.api
-	if cfg.Runs(config.ComponentJobs) && a.postgresRepo != nil && cfg.Retention.Enabled {
+	if cfg.Runs(config.ComponentJobs) && a.postgresRepo != nil {
 		location, err := time.LoadLocation(cfg.Retention.Timezone)
 		if err != nil {
 			location = time.Local
@@ -839,6 +843,7 @@ func (a *app) startVideo() {
 	}
 	if cfg.NodeURL == "" {
 		liveVideo := newVideo()
+		a.closers = append(a.closers, liveVideo.Close)
 		api.SetVideo(liveVideo)
 		liveVideo.Start(a.ctx)
 		if cfg.Video.Deployed() {
@@ -847,17 +852,29 @@ func (a *app) startVideo() {
 	} else {
 		// Several API instances: one holds video/control and runs the
 		// module; the others forward live routes to it.
+		var liveMu sync.Mutex
+		var activeLive *video.Service
 		api.SetVideo(newVideo())
 		control := &videoControl{}
 		api.SetVideoRouting(control.state)
 		go control.run(a.ctx, a.repo, cfg.InstanceID+"-"+idgen.NewString(), cfg.NodeURL, func(leaderCtx context.Context) {
 			live := newVideo()
+			liveMu.Lock()
+			activeLive = live
+			liveMu.Unlock()
 			api.SetVideo(live)
 			live.Start(leaderCtx)
 			if cfg.Video.Deployed() {
 				a.startAlarmSnapshots(leaderCtx, live)
 			}
-		}, func() { api.SetVideo(newVideo()) }, log, videoControlRenew)
+		}, func() {
+			liveMu.Lock()
+			prev := activeLive
+			activeLive = nil
+			liveMu.Unlock()
+			prev.Close()
+			api.SetVideo(newVideo())
+		}, log, videoControlRenew)
 	}
 	if cfg.Video.Deployed() {
 		log.Info("camera live module configured", "mediaApi", cfg.Video.MediaAPIURL, "transcode", cfg.Video.Transcode)

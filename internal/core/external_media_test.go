@@ -261,4 +261,14 @@ func TestExternalMediaRetriesAlarmLinkFailure(t *testing.T) {
 	if len(pending) != 0 || !strings.HasPrefix(a.Details["videoEvent"].(model.VideoAlarmEvent).SnapshotURL, "local://") {
 		t.Fatal("link retry did not finish")
 	}
+
+	// Verify mediaTransport reuses its Transport and refreshes if MediaOutbound changes.
+	first := e.mediaTransport()
+	if second := e.mediaTransport(); first != second {
+		t.Fatal("mediaTransport allocated a new Transport for unchanged policy")
+	}
+	e.MediaOutbound = netguard.Policy{}
+	if refreshed := e.mediaTransport(); refreshed == first {
+		t.Fatal("mediaTransport did not refresh after MediaOutbound changed")
+	}
 }

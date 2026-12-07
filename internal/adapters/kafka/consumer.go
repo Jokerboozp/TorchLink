@@ -2,7 +2,6 @@ package kafkaadapter
 
 import (
 	"context"
-	"hash/fnv"
 	"sync"
 	"time"
 
@@ -42,13 +41,16 @@ func (b *Bus) consume(ctx context.Context, source messageSource, topic, group st
 		workers.Add(1)
 		go func(queue <-chan kafka.Message) {
 			defer workers.Done()
+			aborted := false
 			for m := range queue {
-				settled := b.handle(ctx, topic, group, h, m)
-				b.finishedMessage(group)
-				if !settled {
-					return
+				if !aborted {
+					if b.handle(ctx, topic, group, h, m) {
+						tracker.finish(m)
+					} else {
+						aborted = true
+					}
 				}
-				tracker.finish(m)
+				b.state.Finished(group, b.now())
 			}
 		}(queues[i])
 	}
@@ -83,12 +85,15 @@ func (b *Bus) consume(ctx context.Context, source messageSource, topic, group st
 			}
 			break
 		}
+		if ctx.Err() != nil {
+			break
+		}
 		tracker.start(m)
-		b.startedMessage(group)
+		b.state.Started(group, b.now())
 		select {
-		case queues[laneFor(m, lanes)] <- m:
+		case queues[buscommon.LaneFor(string(m.Key), int64(m.Partition), lanes)] <- m:
 		case <-ctx.Done():
-			b.finishedMessage(group)
+			b.state.Finished(group, b.now())
 		}
 		if ctx.Err() != nil {
 			break
@@ -109,27 +114,14 @@ func (b *Bus) consume(ctx context.Context, source messageSource, topic, group st
 // topic silently unconsumed; the failure is logged and reported by Health
 // until a new reader fetches again.
 func (b *Bus) supervise(ctx context.Context, topic, group string, lanes int, h ports.Handler) {
-	delay := time.Second
-	for ctx.Err() == nil {
+	buscommon.Supervise(ctx, topic, group, maxRestartDelay, b.logger, "kafka", b.isClosed, b.state, func() error {
 		source := b.newSource(topic, group)
 		b.trackReader(source, true)
-		err := b.consume(ctx, &healthySource{messageSource: source, onFetch: func() { b.setConsumerError(group, nil) }}, topic, group, lanes, h)
+		err := b.consume(ctx, &healthySource{messageSource: source, onFetch: func() { b.state.ClearError(group) }}, topic, group, lanes, h)
 		b.trackReader(source, false)
 		_ = source.Close()
-		if err == nil || ctx.Err() != nil || b.isClosed() {
-			return
-		}
-		b.setConsumerError(group, err)
-		b.logger().Error("kafka consumer stopped; restarting", "topic", topic, "group", group, "retryIn", delay.String(), "error", err)
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-		delay = min(delay*2, maxRestartDelay)
-	}
+		return err
+	})
 }
 
 const maxRestartDelay = 30 * time.Second
@@ -176,23 +168,11 @@ func commitReady(ctx context.Context, source messageSource, tracker *offsetTrack
 	if len(ready) == 0 {
 		return true
 	}
-	if err := retryUntilSuccess(ctx, 250*time.Millisecond, func() error { return source.CommitMessages(ctx, ready...) }); err != nil {
+	if err := buscommon.RetryUntilSuccess(ctx, 250*time.Millisecond, func() error { return source.CommitMessages(ctx, ready...) }); err != nil {
 		return false
 	}
 	tracker.committed(ready)
 	return true
-}
-
-func laneFor(m kafka.Message, lanes int) int {
-	if lanes == 1 {
-		return 0
-	}
-	if len(m.Key) == 0 {
-		return m.Partition % lanes
-	}
-	hash := fnv.New32a()
-	_, _ = hash.Write(m.Key)
-	return int(hash.Sum32() % uint32(lanes))
 }
 
 // offsetTracker records fetched offsets per partition in fetch order and the

@@ -260,6 +260,11 @@ func (s *Service) VerifyDevice(ctx context.Context, tenant, deviceID string) (mo
 	if s.LoadRaw == nil {
 		return v, errors.New("原文读取服务未配置，不能生成现场验收")
 	}
+	rawIDs := make([]string, len(indexes))
+	for i, idx := range indexes {
+		rawIDs[i] = idx.MessageID
+	}
+	standards, stdErr := s.Repo.GetStandardMessagesByRawIDs(ctx, tenant, rawIDs)
 	types, props, events := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	times := []int64{}
 	received := false
@@ -280,7 +285,14 @@ func (s *Service) VerifyDevice(ctx context.Context, tenant, deviceID string) (mo
 			continue
 		}
 		received = true
-		msg, e := s.Repo.GetStandardMessageByRaw(ctx, tenant, idx.MessageID)
+		var msg model.StandardMessage
+		if stdErr != nil {
+			msg, e = s.Repo.GetStandardMessageByRaw(ctx, tenant, idx.MessageID)
+		} else if found, ok := standards[idx.MessageID]; ok {
+			msg, e = found, nil
+		} else {
+			e = model.ErrNotFound
+		}
 		if idx.ReceivedAt > latestAt {
 			latestAt = idx.ReceivedAt
 			latestParseFailed = e != nil
@@ -379,10 +391,24 @@ func (s *Service) verifyParentEvidence(ctx context.Context, tenant, id string, s
 	if err != nil {
 		return false, err
 	}
+	rawIDs := make([]string, len(indexes))
+	for i, idx := range indexes {
+		rawIDs[i] = idx.MessageID
+	}
+	standards, stdErr := s.Repo.GetStandardMessagesByRawIDs(ctx, tenant, rawIDs)
 	for _, idx := range indexes {
 		raw, e := s.LoadRaw(ctx, idx)
 		if e == nil && raw.TenantID == tenant && raw.DeviceID == id && raw.ProductID == d.ProductID && raw.ProtocolID == candidate.ProtocolID && raw.ProtocolVersion == candidate.Version && (d.ConnectorProfileID == "" || (raw.Metadata["profileId"] == d.ConnectorProfileID && raw.Metadata["profileFingerprint"] == profileFingerprint)) && fieldEvidenceSource(raw.Source) {
-			if standard, parseErr := s.Repo.GetStandardMessageByRaw(ctx, tenant, idx.MessageID); parseErr == nil && standard.TenantID == tenant && standard.DeviceID == id && standard.ProductID == d.ProductID && standard.RawMessageID == idx.MessageID {
+			var standard model.StandardMessage
+			var parseErr error
+			if stdErr != nil {
+				standard, parseErr = s.Repo.GetStandardMessageByRaw(ctx, tenant, idx.MessageID)
+			} else if found, ok := standards[idx.MessageID]; ok {
+				standard = found
+			} else {
+				parseErr = model.ErrNotFound
+			}
+			if parseErr == nil && standard.TenantID == tenant && standard.DeviceID == id && standard.ProductID == d.ProductID && standard.RawMessageID == idx.MessageID {
 				return true, nil
 			}
 		}

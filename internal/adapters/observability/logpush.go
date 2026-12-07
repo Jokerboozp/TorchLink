@@ -29,6 +29,10 @@ type LokiPush struct {
 	queue   chan pushedLine
 	client  *http.Client
 	dropped atomic.Int64
+	closed  atomic.Bool
+	ctx     context.Context
+	cancel  context.CancelFunc
+	stop    chan context.Context
 	done    chan struct{}
 	once    sync.Once
 }
@@ -42,12 +46,16 @@ var levelPattern = regexp.MustCompile(`"level":"([A-Za-z]+)"`)
 
 func NewLokiPush(baseURL, tenant, service string) *LokiPush {
 	host, _ := os.Hostname()
+	ctx, cancel := context.WithCancel(context.Background())
 	p := &LokiPush{
 		url:    strings.TrimRight(baseURL, "/") + "/loki/api/v1/push",
 		tenant: tenant,
 		labels: map[string]string{"service_name": service, "host": host, "source": "push"},
 		queue:  make(chan pushedLine, 20000),
 		client: &http.Client{Timeout: 10 * time.Second, Transport: netguard.Direct()},
+		ctx:    ctx,
+		cancel: cancel,
+		stop:   make(chan context.Context, 1),
 		done:   make(chan struct{}),
 	}
 	go p.run()
@@ -56,6 +64,9 @@ func NewLokiPush(baseURL, tenant, service string) *LokiPush {
 
 // Write receives exactly one JSON log line per call from slog.JSONHandler.
 func (p *LokiPush) Write(b []byte) (int, error) {
+	if p.closed.Load() {
+		return len(b), nil
+	}
 	line := strings.TrimRight(string(b), "\n")
 	select {
 	case p.queue <- pushedLine{ts: time.Now().UnixNano(), line: line}:
@@ -67,42 +78,60 @@ func (p *LokiPush) Write(b []byte) (int, error) {
 
 // Close flushes queued lines until ctx expires.
 func (p *LokiPush) Close(ctx context.Context) {
-	p.once.Do(func() { close(p.queue) })
+	p.once.Do(func() {
+		p.closed.Store(true)
+		p.stop <- ctx
+	})
 	select {
 	case <-p.done:
 	case <-ctx.Done():
+		p.cancel()
+		<-p.done
 	}
 }
 
 func (p *LokiPush) run() {
 	defer close(p.done)
+	defer p.cancel()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	batch := make([]pushedLine, 0, 500)
-	flush := func() {
+	flush := func(ctx context.Context) {
 		if len(batch) > 0 {
-			p.send(batch)
+			p.send(ctx, batch)
 			batch = batch[:0]
 		}
 	}
 	for {
 		select {
-		case line, ok := <-p.queue:
-			if !ok {
-				flush()
-				return
+		case flushCtx := <-p.stop:
+			for {
+				select {
+				case line := <-p.queue:
+					batch = append(batch, line)
+					if len(batch) >= 500 {
+						flush(flushCtx)
+						if flushCtx.Err() != nil {
+							return
+						}
+					}
+				default:
+					flush(flushCtx)
+					return
+				}
 			}
+		case line := <-p.queue:
 			batch = append(batch, line)
 			if len(batch) >= 500 {
-				flush()
+				flush(p.ctx)
 			}
 		case <-ticker.C:
-			flush()
+			flush(p.ctx)
 		}
 	}
 }
 
-func (p *LokiPush) send(batch []pushedLine) {
+func (p *LokiPush) send(ctx context.Context, batch []pushedLine) {
 	streams := map[string][][2]string{}
 	for _, item := range batch {
 		level := "unknown"
@@ -121,7 +150,10 @@ func (p *LokiPush) send(batch []pushedLine) {
 	}
 	body, _ := json.Marshal(payload)
 	for attempt := 0; attempt < 3; attempt++ {
-		req, err := http.NewRequest(http.MethodPost, p.url, bytes.NewReader(body))
+		if ctx.Err() != nil {
+			break
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.url, bytes.NewReader(body))
 		if err != nil {
 			break
 		}
@@ -140,7 +172,13 @@ func (p *LokiPush) send(batch []pushedLine) {
 				break
 			}
 		}
-		time.Sleep(time.Duration(attempt+1) * time.Second)
+		timer := time.NewTimer(time.Duration(attempt+1) * time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
 	}
 	if p.dropped.Add(int64(len(batch))) == int64(len(batch)) {
 		// Report the first loss on stderr only; logging through slog would loop.

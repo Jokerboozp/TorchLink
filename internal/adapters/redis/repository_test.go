@@ -36,6 +36,36 @@ func (c *cleanupRedis) Del(_ context.Context, keys ...string) *redis.IntCmd {
 	}
 	return redis.NewIntResult(n, nil)
 }
+
+func (c *cleanupRedis) Eval(_ context.Context, _ string, _ []string, _ ...any) *redis.Cmd {
+	return redis.NewCmdResult(nil, errors.New("cache unavailable"))
+}
+func (c *cleanupRedis) EvalSha(_ context.Context, _ string, _ []string, _ ...any) *redis.Cmd {
+	return redis.NewCmdResult(nil, errors.New("cache unavailable"))
+}
+func (c *cleanupRedis) EvalRO(_ context.Context, _ string, _ []string, _ ...any) *redis.Cmd {
+	return redis.NewCmdResult(nil, errors.New("cache unavailable"))
+}
+func (c *cleanupRedis) EvalShaRO(_ context.Context, _ string, _ []string, _ ...any) *redis.Cmd {
+	return redis.NewCmdResult(nil, errors.New("cache unavailable"))
+}
+
+func TestDurableWritesDegradeWhenRedisUnavailable(t *testing.T) {
+	ctx := context.Background()
+	base := memory.NewRepository()
+	r := New(base, &cleanupRedis{keys: map[string]bool{}, fail: true})
+	if err := r.UpsertDeviceState(ctx, model.DeviceState{TenantID: "t", DeviceID: "d", BusinessStatus: "ONLINE"}); err != nil {
+		t.Fatalf("UpsertDeviceState failed on Redis outage: %v", err)
+	}
+	msg1 := model.StandardMessage{TenantID: "t", DeviceID: "d", MessageID: "m1", MessageType: model.PropertyReport, Timestamp: 1000, Properties: map[string]any{"temp": 20}}
+	if created, err := r.SaveStandardMessageIfAbsent(ctx, msg1); err != nil || !created {
+		t.Fatalf("SaveStandardMessageIfAbsent failed on Redis outage: created=%v err=%v", created, err)
+	}
+	msg2 := model.StandardMessage{TenantID: "t", DeviceID: "d", MessageID: "m2", MessageType: model.PropertyReport, Timestamp: 2000, Properties: map[string]any{"temp": 21}}
+	if claim, err := r.ClaimStandardMessage(ctx, msg2, "w1", time.Minute); err != nil || !claim.ShouldProcess {
+		t.Fatalf("ClaimStandardMessage failed on Redis outage: claim=%+v err=%v", claim, err)
+	}
+}
 func TestCapacityCleanupInvalidatesOnlyScopedCacheAndRetries(t *testing.T) {
 	ctx := context.Background()
 	base := memory.NewRepository()
@@ -145,5 +175,26 @@ func TestDeviceStateCacheExpiresAndFollowsDeletion(t *testing.T) {
 	}
 	if n, _ := client.Exists(ctx, stateKey(tenant, "d")).Result(); n != 0 {
 		t.Fatal("deleted device kept its cached state")
+	}
+
+	// An out-of-order older timestamp must not overwrite a newer latest-message cache entry.
+	newer := model.StandardMessage{TenantID: tenant, DeviceID: "d", MessageID: "m-new", MessageType: model.PropertyReport, Timestamp: 2000, Properties: map[string]any{"temp": 22}}
+	older := model.StandardMessage{TenantID: tenant, DeviceID: "d", MessageID: "m-old", MessageType: model.PropertyReport, Timestamp: 1000, Properties: map[string]any{"temp": 11}}
+	if claim, claimErr := r.ClaimStandardMessage(ctx, newer, "w1", time.Minute); claimErr != nil || !claim.ShouldProcess {
+		t.Fatalf("claim newer failed: %+v %v", claim, claimErr)
+	}
+	if claim, claimErr := r.ClaimStandardMessage(ctx, older, "w1", time.Minute); claimErr != nil || !claim.ShouldProcess {
+		t.Fatalf("claim older failed: %+v %v", claim, claimErr)
+	}
+	latest, latestErr := r.GetLatestMessage(ctx, tenant, "d")
+	if latestErr != nil || latest.MessageID != "m-new" {
+		t.Fatalf("older message overwrote newer latest cache: latest=%+v err=%v", latest, latestErr)
+	}
+	if created, saveErr := r.SaveStandardMessageIfAbsent(ctx, model.StandardMessage{TenantID: tenant, DeviceID: "d", MessageID: "m-older-2", MessageType: model.PropertyReport, Timestamp: 500}); saveErr != nil || !created {
+		t.Fatalf("save older failed: created=%v err=%v", created, saveErr)
+	}
+	latest, latestErr = r.GetLatestMessage(ctx, tenant, "d")
+	if latestErr != nil || latest.MessageID != "m-new" {
+		t.Fatalf("older SaveStandardMessageIfAbsent overwrote newer latest cache: latest=%+v err=%v", latest, latestErr)
 	}
 }

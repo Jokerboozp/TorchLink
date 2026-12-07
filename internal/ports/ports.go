@@ -51,6 +51,9 @@ type AlarmFilter struct {
 	AlarmType string
 	// AlarmTypes, when non-empty, restricts results to these alarm types.
 	AlarmTypes []string
+	// VideoEventID, when set, matches alarms whose videoEvent, latestVideoEvent,
+	// or videoConfirmation details carry this eventId.
+	VideoEventID string
 }
 
 // ObjectCleanupStore queues object storage files whose records are gone,

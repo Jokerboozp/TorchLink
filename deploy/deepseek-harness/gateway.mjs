@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { constants as fsConstants } from 'node:fs'
-import { access, lstat, mkdir, open, opendir, readFile, readdir, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { access, lstat, mkdir, open, opendir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { Readable } from 'node:stream'
@@ -42,6 +42,7 @@ const BODY_KEYS = new Set([
   'mcpUrl',
   'model',
   'maxTokens',
+  'oneShot',
 ])
 const PROVIDER_KEYS = new Set(['provider', 'baseUrl', 'model', 'apiKey'])
 // deepseek-official: DeepSeek cloud API; openai-compatible: external
@@ -447,6 +448,9 @@ function validatedBody(raw, plugins, allowedOrigins, modelOverride) {
   if (!Number.isSafeInteger(maxTokens) || maxTokens < 1 || maxTokens > 262144) {
     throw new HttpError(422, 'MAX_TOKENS_INVALID', 'maxTokens must be an integer from 1 to 262144')
   }
+  if (raw.oneShot !== undefined && typeof raw.oneShot !== 'boolean') {
+    throw new HttpError(422, 'INVALID_REQUEST', 'oneShot must be a boolean')
+  }
   return {
     runId,
     tenantId: raw.tenantId === undefined ? '' : text(raw.tenantId, 'tenantId', 128, ID_PATTERN),
@@ -458,6 +462,7 @@ function validatedBody(raw, plugins, allowedOrigins, modelOverride) {
     model,
     // Provider settings are shared across workflows; each plugin retains its ceiling.
     maxTokens: Math.min(maxTokens, plugin.maxTokens),
+    oneShot: raw.oneShot === true,
     plugin,
   }
 }
@@ -690,6 +695,8 @@ function childEnvironment(spec) {
   const inherited = [
     'DEEPSEEK_API_KEY',
     'DEEPSEEK_BASE_URL',
+    'DSH_CONTEXT_WINDOW',
+    'IOT_HARNESS_THINKING',
     'IOT_HARNESS_MODEL',
     'IOT_HARNESS_OPENAI_BASE_URL',
     'IOT_HARNESS_OPENAI_API_KEY',
@@ -887,8 +894,103 @@ export function createGateway(options = {}) {
   const conversationLocks = new Map()
   const conversations = new Map()
   const runtimeRoutes = new Map()
+  const activeSessionIds = new Set()
   const pendingCloses = new Set()
   const unconfirmedCloses = new Set()
+
+  const SESSION_MAX_FILES = 2048
+  const SESSION_MAX_BYTES = 48 * 1024 * 1024
+  const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
+
+  const removeHarnessHome = async (sessionId) => {
+    if (!sessionId) return
+    await rm(join(harnessHome, sessionId), { recursive: true, force: true }).catch(() => {})
+  }
+
+  const removeSessionDir = async (sessionId) => {
+    if (!sessionId) return
+    let rootStat
+    try { rootStat = await lstat(sessionRoot) } catch { return }
+    if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return
+    const projects = await readdir(sessionRoot).catch(() => [])
+    for (const project of projects) {
+      const projectPath = join(sessionRoot, project)
+      let pStat
+      try { pStat = await lstat(projectPath) } catch { continue }
+      if (!pStat.isDirectory() || pStat.isSymbolicLink()) continue
+      await rm(join(projectPath, sessionId), { recursive: true, force: true }).catch(() => {})
+    }
+  }
+
+  const cleanupOrphanedHarnessHomes = async () => {
+    let entries
+    try { entries = await readdir(harnessHome, { withFileTypes: true }) } catch { return }
+    for (const entry of entries) {
+      if (entry.isDirectory() && !entry.isSymbolicLink() && entry.name.startsWith('iot-') && !activeSessionIds.has(entry.name)) {
+        await removeHarnessHome(entry.name)
+      }
+    }
+  }
+
+  const pruneStaleSessions = async () => {
+    let rootStat
+    try { rootStat = await lstat(sessionRoot) } catch { return }
+    if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return
+    const now = Date.now()
+    const projects = await readdir(sessionRoot).catch(() => [])
+    const candidates = []
+    let totalFiles = 0
+    let totalBytes = 0
+    for (const project of projects) {
+      if (!safeBackupSegment(project)) continue
+      const projectPath = join(sessionRoot, project)
+      let pStat
+      try { pStat = await lstat(projectPath) } catch { continue }
+      if (!pStat.isDirectory() || pStat.isSymbolicLink()) continue
+      const sessions = await readdir(projectPath).catch(() => [])
+      for (const sessionId of sessions) {
+        if (!safeBackupSegment(sessionId) || activeSessionIds.has(sessionId)) continue
+        const sessionPath = join(projectPath, sessionId)
+        let sStat
+        try { sStat = await lstat(sessionPath) } catch { continue }
+        if (!sStat.isDirectory() || sStat.isSymbolicLink()) continue
+        const children = await readdir(sessionPath).catch(() => [])
+        let dirFiles = 0
+        let dirBytes = 0
+        let newestMtime = sStat.mtimeMs
+        let safe = true
+        for (const name of children) {
+          let fStat
+          try { fStat = await lstat(join(sessionPath, name)) } catch { safe = false; break }
+          if (fStat.isSymbolicLink() || !fStat.isFile()) { safe = false; break }
+          dirFiles++
+          dirBytes += fStat.size
+          if (fStat.mtimeMs > newestMtime) newestMtime = fStat.mtimeMs
+        }
+        if (!safe) continue
+        totalFiles += dirFiles
+        totalBytes += dirBytes
+        candidates.push({ sessionPath, dirFiles, dirBytes, newestMtime })
+      }
+    }
+    candidates.sort((left, right) => left.newestMtime - right.newestMtime)
+    const kept = []
+    for (const item of candidates) {
+      if (now - item.newestMtime > SESSION_MAX_AGE_MS) {
+        await rm(item.sessionPath, { recursive: true, force: true }).catch(() => {})
+        totalFiles -= item.dirFiles
+        totalBytes -= item.dirBytes
+      } else {
+        kept.push(item)
+      }
+    }
+    for (const item of kept) {
+      if (totalFiles <= SESSION_MAX_FILES && totalBytes <= SESSION_MAX_BYTES) break
+      await rm(item.sessionPath, { recursive: true, force: true }).catch(() => {})
+      totalFiles -= item.dirFiles
+      totalBytes -= item.dirBytes
+    }
+  }
   const proxyServer = createLoopbackMcpProxy(runtimeRoutes, {
     maximumBodyBytes: proxyMaximumBodyBytes,
     timeoutMs: proxyTimeoutMs,
@@ -945,7 +1047,7 @@ export function createGateway(options = {}) {
 
   const closeEntry = async (cacheKey, entry) => {
     if (entry.closing !== undefined) return entry.closing
-    if (conversations.get(cacheKey) === entry) conversations.delete(cacheKey)
+    if (!entry.oneShot && conversations.get(cacheKey) === entry) conversations.delete(cacheKey)
     runtimeRoutes.delete(entry.routeDigest)
     // The SDK owns its EOF/SIGTERM/SIGKILL reap ladder. Share the close promise
     // so stopping never releases capacity before process teardown completes.
@@ -953,7 +1055,12 @@ export function createGateway(options = {}) {
       entry.closeError = error
       unconfirmedCloses.add(entry)
     })
-      .finally(() => pendingCloses.delete(entry.closing))
+      .finally(async () => {
+        await removeHarnessHome(entry.sessionId)
+        if (entry.oneShot) await removeSessionDir(entry.sessionId)
+        activeSessionIds.delete(entry.sessionId)
+        pendingCloses.delete(entry.closing)
+      })
     pendingCloses.add(entry.closing)
     return entry.closing
   }
@@ -969,14 +1076,16 @@ export function createGateway(options = {}) {
 
   const acquireHarness = async (run, mcpToken, cacheKey) => {
     const key = runtimeKey(run)
-    let entry = conversations.get(cacheKey)
+    let entry = run.oneShot ? undefined : conversations.get(cacheKey)
     if (entry !== undefined && entry.key !== key) {
       await closeEntry(cacheKey, entry)
       entry = undefined
     }
     if (entry === undefined) {
-      while (conversations.size >= maxCachedConversations) {
-        if (!await evictOne()) throw new HttpError(429, 'CONVERSATION_CAPACITY_EXCEEDED', 'conversation cache is full')
+      if (!run.oneShot) {
+        while (conversations.size >= maxCachedConversations) {
+          if (!await evictOne()) throw new HttpError(429, 'CONVERSATION_CAPACITY_EXCEEDED', 'conversation cache is full')
+        }
       }
       if (proxyMcpUrl === undefined) throw new Error('MCP loopback proxy is not listening')
       const runtimeAccessKey = randomBytes(32).toString('base64url')
@@ -984,6 +1093,7 @@ export function createGateway(options = {}) {
       const route = { runtimeAccessKey, mcpUrl: run.mcpUrl, mcpToken, lastUsed: Date.now() }
       runtimeRoutes.set(routeDigest, route)
       const sessionId = `iot-${hash(run.conversationId).slice(0, 16)}-${randomBytes(12).toString('hex')}`
+      activeSessionIds.add(sessionId)
       let harness
       try {
         harness = await harnessFactory({
@@ -1005,10 +1115,12 @@ export function createGateway(options = {}) {
         })
       } catch (error) {
         runtimeRoutes.delete(routeDigest)
+        activeSessionIds.delete(sessionId)
+        await removeHarnessHome(sessionId)
         throw error
       }
-      entry = { harness, key, lastUsed: Date.now(), route, routeDigest, sessionId }
-      conversations.set(cacheKey, entry)
+      entry = { harness, key, lastUsed: Date.now(), route, routeDigest, sessionId, oneShot: run.oneShot }
+      if (!run.oneShot) conversations.set(cacheKey, entry)
     } else {
       // The short-lived bearer changes independently of the resident Harness
       // process. Only the loopback route sees it; child env and JSONL never do.
@@ -1028,6 +1140,9 @@ export function createGateway(options = {}) {
       const stale = [...conversations.entries()]
         .filter(([key, entry]) => !conversationLocks.has(key) && entry.lastUsed < cutoff)
       await Promise.all(stale.map(([key, entry]) => closeEntry(key, entry)))
+      if (!snapshotInProgress && !closing && managedRuns.size === 0) {
+        await pruneStaleSessions()
+      }
     } finally {
       sweeping = false
     }
@@ -1191,7 +1306,7 @@ export function createGateway(options = {}) {
       configuredModel,
     )
     if (modelProvider === 'deepseek-official' && !configuredAPIKey) {
-      throw new HttpError(503, 'API_KEY_REQUIRED', '请在模型管理中填写 DeepSeek API Key，测试并应用后启用 AI 功能')
+      throw new HttpError(503, 'API_KEY_REQUIRED', '请在模型管理中填写并保存 DeepSeek API Key 后启用 AI 功能')
     }
     const cacheKey = run.conversationId
     if (reservedRunIds.has(run.runId)) throw new HttpError(409, 'RUN_ALREADY_ACTIVE', 'runId is already active')
@@ -1327,6 +1442,7 @@ export function createGateway(options = {}) {
       } else {
         emit('run.failed', { code: failure, message: 'Harness run did not complete successfully', ...accounting() })
       }
+      if (entry.oneShot) await closeEntry(cacheKey, entry)
     } catch (error) {
       if (entry !== undefined) await closeEntry(cacheKey, entry)
       stopFailed = controller.signal.aborted && entry?.closeError !== undefined
@@ -1399,6 +1515,7 @@ export function createGateway(options = {}) {
   return {
     server,
     async listen(port = 8091, host = '0.0.0.0') {
+      await cleanupOrphanedHarnessHomes()
       if (!proxyServer.listening) {
         await new Promise((resolveListen, reject) => {
           const onError = error => {

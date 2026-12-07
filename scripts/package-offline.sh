@@ -69,48 +69,6 @@ random_hex() {
   fi
 }
 
-sha256_file() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | awk '{print tolower($1)}'
-  elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$1" | awk '{print tolower($1)}'
-  else
-    die "找不到 sha256sum 或 shasum，无法校验镜像包"
-  fi
-}
-
-env_value() {
-  local key="$1"
-  local file="$2"
-  awk -v key="$key" '
-    $0 ~ "^[[:space:]]*" key "[[:space:]]*=" {
-      sub("^[[:space:]]*" key "[[:space:]]*=[[:space:]]*", "")
-      sub(/\r$/, ""); sub(/[[:space:]]+$/, "")
-      if (($0 ~ /^".*"$/) || ($0 ~ /^\047.*\047$/)) $0=substr($0,2,length($0)-2)
-      value=$0
-    }
-    END { print value }
-  ' "$file"
-}
-
-set_env_value() {
-  local file="$1"
-  local key="$2"
-  local value="$3"
-  local tmp
-  tmp="$(mktemp "${file}.tmp.XXXXXX")"
-  awk -v key="$key" -v value="$value" '
-    BEGIN { replaced = 0 }
-    $0 ~ "^[[:space:]]*" key "[[:space:]]*=" {
-      if (!replaced) { print key "=" value; replaced = 1 }
-      next
-    }
-    { print }
-    END { if (!replaced) print key "=" value }
-  ' "$file" > "$tmp"
-  mv "$tmp" "$file"
-}
-
 validate_env() {
   local file="$1"
   local key value
@@ -124,7 +82,7 @@ validate_env() {
     IOT_AI_HARNESS_TOKEN
   )
   for key in "${required_keys[@]}"; do
-    value="$(env_value "$key" "$file")"
+    value="$(get_deployment_env_file_value "$file" "$key")"
     [[ -n "${value//[[:space:]]/}" ]] || die "EnvFile 缺少必填安全配置：$key"
   done
   if awk -F= '$1 != "IOT_ADMIN_PASSWORD"' "$file" | grep -Eq '^[A-Za-z_][A-Za-z0-9_]*=.*(change-this|local-iot-|public-change-me|change-me)'; then
@@ -138,25 +96,29 @@ validate_env() {
 write_env() {
   local destination="$1"
   local generated=0
-  if [[ -n "$env_file" ]]; then
-    [[ -f "$env_file" ]] || die "指定的 EnvFile 不存在：$env_file"
-    cp "$env_file" "$destination"
-  else
-    generated=1
-    local postgres_password="admin123"
-    local redis_password="admin123"
-    local clickhouse_password="admin123"
-    local minio_password="admin123"
-    local minio_dr_password="admin123"
-    local jwt_secret="$(random_hex 32)"
-    local admin_password="admin123"
-    local harness_token="$(random_hex 32)"
-    local backup_token="$(random_hex 32)"
-    local emqx_password="admin123"
-    local grafana_password="admin123"
-    local ai_provider="deepseek"
-    local harness_url="http://deepseek-harness:8091"
-    cat > "$destination" <<EOF
+  (
+    local staged
+    staged="$(mktemp "${destination}.tmp.XXXXXX")"
+    trap 'rm -f -- "$staged"' EXIT
+    if [[ -n "$env_file" ]]; then
+      [[ -f "$env_file" ]] || die "指定的 EnvFile 不存在：$env_file"
+      cp "$env_file" "$staged"
+    else
+      generated=1
+      local postgres_password="admin123"
+      local redis_password="admin123"
+      local clickhouse_password="admin123"
+      local minio_password="admin123"
+      local minio_dr_password="admin123"
+      local jwt_secret="$(random_hex 32)"
+      local admin_password="admin123"
+      local harness_token="$(random_hex 32)"
+      local backup_token="$(random_hex 32)"
+      local emqx_password="admin123"
+      local grafana_password="admin123"
+      local ai_provider="deepseek"
+      local harness_url="http://deepseek-harness:8091"
+      cat > "$staged" <<EOF
 # 自动生成的离线部署配置，请限制此文件权限。
 SERVICE_ADMIN_USER=admin
 SERVICE_ADMIN_PASSWORD=admin123
@@ -215,7 +177,7 @@ IOT_EMQX_API_SECRET=$(random_hex 32)
 GRAFANA_ADMIN_USER=admin
 GRAFANA_ADMIN_PASSWORD=$grafana_password
 EOF
-    cat > "$(dirname -- "$destination")/OFFLINE-CREDENTIALS.txt" <<EOF
+      cat > "$(dirname -- "$destination")/OFFLINE-CREDENTIALS.txt" <<EOF
 # 离线部署凭据
 # 请将本文件视为密码文件，不要提交 Git 或公开传输。
 平台管理员：admin
@@ -228,71 +190,74 @@ Redis 密码：$redis_password
 ClickHouse 密码：$clickhouse_password
 RustFS（对象存储）密码：$minio_password
 EOF
-  fi
-
-  set_env_value "$destination" IOT_PLATFORM_API_IMAGE iot-platform-api:offline
-  set_env_value "$destination" IOT_PLATFORM_WEB_IMAGE iot-platform-web:offline
-  set_env_value "$destination" IOT_BACKUP_IMAGE iot-platform-backup:offline
-  set_env_value "$destination" IOT_DEEPSEEK_HARNESS_IMAGE iot-deepseek-harness:offline
-  set_env_value "$destination" IOT_LOCAL_AI_IMAGE iot-local-ai:offline
-  if (( include_reranker )); then
-    set_env_value "$destination" IOT_LOCAL_RERANKER_IMAGE iot-local-reranker:offline
-  fi
-  if (( include_video )); then
-    set_env_value "$destination" IOT_ZLMEDIAKIT_IMAGE iot-zlmediakit:offline
-    [[ -n "$(env_value IOT_VIDEO_MEDIA_SECRET "$destination")" ]] || set_env_value "$destination" IOT_VIDEO_MEDIA_SECRET "$(random_hex 32)"
-    [[ -n "$(env_value IOT_VIDEO_HOOK_SECRET "$destination")" ]] || set_env_value "$destination" IOT_VIDEO_HOOK_SECRET "$(random_hex 32)"
-    [[ -n "$(env_value IOT_VIDEO_CREDENTIAL_KEY "$destination")" ]] || set_env_value "$destination" IOT_VIDEO_CREDENTIAL_KEY "$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
-    [[ -n "$(env_value IOT_VIDEO_TRANSCODE_ENABLED "$destination")" ]] || set_env_value "$destination" IOT_VIDEO_TRANSCODE_ENABLED true
-    [[ -n "$(env_value IOT_VIDEO_RTC_EXTERN_IP "$destination")" ]] || set_env_value "$destination" IOT_VIDEO_RTC_EXTERN_IP ''
-    if [[ "$(env_value IOT_VIDEO_MODULE "$destination")" == off ]]; then
-      set_env_value "$destination" IOT_VIDEO_MEDIA_API_URL ''
-    else
-      set_env_value "$destination" IOT_VIDEO_MEDIA_API_URL http://zlmediakit:80
-      set_env_value "$destination" IOT_VIDEO_MODULE on
     fi
-  else
-    set_env_value "$destination" IOT_VIDEO_MEDIA_API_URL ''
-    set_env_value "$destination" IOT_VIDEO_MODULE off
-  fi
-  ensure_emqx_admin_env "$destination" "http://emqx:18083"
-  ensure_metrics_token "$destination"
-  ensure_service_tokens "$destination"
-  ensure_kafka_bind_address "$destination"
-  configure_deepseek_env "$destination" "$deepseek_model"
-  configure_embedding_env "$destination"
-  set_env_value "$destination" IOT_POSTGRES_IMAGE iot-platform-postgres:17-pgvector-0.8.1
 
-  local ops_state=off clickhouse_state=off kafka_state=off rustfs_state=off redis_state=off reranker_state=off
-  if (( include_ops )) && [[ "$(env_value IOT_OPS_MODULE "$destination")" != off ]]; then ops_state=on; fi
-  if (( include_clickhouse )) && [[ "$(env_value IOT_CLICKHOUSE_MODULE "$destination")" != off ]]; then clickhouse_state=on; fi
-  if (( include_kafka )) && [[ "$(env_value IOT_KAFKA_MODULE "$destination")" != off ]]; then kafka_state=on; fi
-  if (( include_rustfs )) && [[ "$(env_value IOT_RUSTFS_MODULE "$destination")" != off ]]; then rustfs_state=on; fi
-  if (( include_redis )); then redis_state=on; fi
-  if (( include_reranker )); then reranker_state=on; fi
+    set_deployment_env_value "$staged" IOT_PLATFORM_API_IMAGE iot-platform-api:offline
+    set_deployment_env_value "$staged" IOT_PLATFORM_WEB_IMAGE iot-platform-web:offline
+    set_deployment_env_value "$staged" IOT_BACKUP_IMAGE iot-platform-backup:offline
+    set_deployment_env_value "$staged" IOT_DEEPSEEK_HARNESS_IMAGE iot-deepseek-harness:offline
+    set_deployment_env_value "$staged" IOT_LOCAL_AI_IMAGE iot-local-ai:offline
+    if (( include_reranker )); then
+      set_deployment_env_value "$staged" IOT_LOCAL_RERANKER_IMAGE iot-local-reranker:offline
+    fi
+    if (( include_video )); then
+      set_deployment_env_value "$staged" IOT_ZLMEDIAKIT_IMAGE iot-zlmediakit:offline
+      [[ -n "$(get_deployment_env_file_value "$staged" IOT_VIDEO_MEDIA_SECRET)" ]] || set_deployment_env_value "$staged" IOT_VIDEO_MEDIA_SECRET "$(random_hex 32)"
+      [[ -n "$(get_deployment_env_file_value "$staged" IOT_VIDEO_HOOK_SECRET)" ]] || set_deployment_env_value "$staged" IOT_VIDEO_HOOK_SECRET "$(random_hex 32)"
+      [[ -n "$(get_deployment_env_file_value "$staged" IOT_VIDEO_CREDENTIAL_KEY)" ]] || set_deployment_env_value "$staged" IOT_VIDEO_CREDENTIAL_KEY "$(head -c 32 /dev/urandom | base64 | tr -d '\n')"
+      [[ -n "$(get_deployment_env_file_value "$staged" IOT_VIDEO_TRANSCODE_ENABLED)" ]] || set_deployment_env_value "$staged" IOT_VIDEO_TRANSCODE_ENABLED true
+      [[ -n "$(get_deployment_env_file_value "$staged" IOT_VIDEO_RTC_EXTERN_IP)" ]] || set_deployment_env_value "$staged" IOT_VIDEO_RTC_EXTERN_IP ''
+      if [[ "$(get_deployment_env_file_value "$staged" IOT_VIDEO_MODULE)" == off ]]; then
+        set_deployment_env_value "$staged" IOT_VIDEO_MEDIA_API_URL ''
+      else
+        set_deployment_env_value "$staged" IOT_VIDEO_MEDIA_API_URL http://zlmediakit:80
+        set_deployment_env_value "$staged" IOT_VIDEO_MODULE on
+      fi
+    else
+      set_deployment_env_value "$staged" IOT_VIDEO_MEDIA_API_URL ''
+      set_deployment_env_value "$staged" IOT_VIDEO_MODULE off
+    fi
+    ensure_emqx_admin_env "$staged" "http://emqx:18083"
+    ensure_metrics_token "$staged"
+    ensure_service_tokens "$staged"
+    ensure_kafka_bind_address "$staged" >/dev/null
+    configure_deepseek_env "$staged" "$deepseek_model"
+    configure_embedding_env "$staged"
+    set_deployment_env_value "$staged" IOT_POSTGRES_IMAGE iot-platform-postgres:17-pgvector-0.8.1
 
-  apply_ops_module "$destination" "$ops_state"
-  apply_clickhouse_module "$destination" "$clickhouse_state" 2>/dev/null
-  apply_kafka_module "$destination" "$kafka_state"
-  apply_rustfs_module "$destination" "$rustfs_state"
-  apply_redis_module "$destination" "$redis_state"
-  apply_reranker_module "$destination" "$reranker_state"
+    local ops_state=off clickhouse_state=off kafka_state=off rustfs_state=off redis_state=off reranker_state=off
+    if (( include_ops )) && [[ "$(get_deployment_env_file_value "$staged" IOT_OPS_MODULE)" != off ]]; then ops_state=on; fi
+    if (( include_clickhouse )) && [[ "$(get_deployment_env_file_value "$staged" IOT_CLICKHOUSE_MODULE)" != off ]]; then clickhouse_state=on; fi
+    if (( include_kafka )) && [[ "$(get_deployment_env_file_value "$staged" IOT_KAFKA_MODULE)" != off ]]; then kafka_state=on; fi
+    if (( include_rustfs )) && [[ "$(get_deployment_env_file_value "$staged" IOT_RUSTFS_MODULE)" != off ]]; then rustfs_state=on; fi
+    if (( include_redis )); then redis_state=on; fi
+    if (( include_reranker )); then reranker_state=on; fi
 
-  if [[ "$(env_value IOT_CAPACITY_MODULE "$destination")" == on ]]; then
-    bash "$script_dir/capacity-module.sh" prepare --mode offline --env-file "$destination" >/dev/null
-  else
-    bash "$script_dir/capacity-module.sh" unprepare --mode offline --env-file "$destination" >/dev/null
-  fi
-  annotate_deployment_env_file "$destination"
+    apply_ops_module "$staged" "$ops_state"
+    apply_clickhouse_module "$staged" "$clickhouse_state" 2>/dev/null
+    apply_kafka_module "$staged" "$kafka_state"
+    apply_rustfs_module "$staged" "$rustfs_state"
+    apply_redis_module "$staged" "$redis_state"
+    apply_reranker_module "$staged" "$reranker_state"
 
-  if (( ! generated )); then
-    cat > "$(dirname -- "$destination")/OFFLINE-CREDENTIALS.txt" <<EOF
+    if [[ "$(get_deployment_env_file_value "$staged" IOT_CAPACITY_MODULE)" == on ]]; then
+      bash "$script_dir/capacity-module.sh" prepare --mode offline --env-file "$staged" >/dev/null
+    else
+      bash "$script_dir/capacity-module.sh" unprepare --mode offline --env-file "$staged" >/dev/null
+    fi
+    annotate_deployment_env_file "$staged"
+
+    if (( ! generated )); then
+      cat > "$(dirname -- "$destination")/OFFLINE-CREDENTIALS.txt" <<EOF
 凭据来自外部 EnvFile：$env_file
 本文件不复制外部 EnvFile 的内容，请单独保管原始凭据。
 EOF
-  fi
-  validate_env "$destination"
-  printf '%s\n' "$generated"
+    fi
+    validate_env "$staged"
+    mv -- "$staged" "$destination"
+    trap - EXIT
+    printf '%s\n' "$generated"
+  )
 }
 
 while [[ $# -gt 0 ]]; do
@@ -440,7 +405,7 @@ archive_path="$bundle_root/images.tar.gz"
 run_docker save -o "$raw_archive_path" "${images[@]}"
 gzip -c -6 "$raw_archive_path" > "$archive_path"
 rm -f -- "$raw_archive_path"
-archive_hash="$(sha256_file "$archive_path")"
+archive_hash="$(deployment_sha256_file "$archive_path")"
 printf '%s  images.tar.gz\n' "$archive_hash" > "$bundle_root/images.tar.gz.sha256"
 printf '%s\n' "${profiles[@]}" > "$bundle_root/profiles.txt"
 
@@ -492,7 +457,7 @@ if (( ! skip_bundle_archive )); then
   bundle_hash_partial="${bundle_tar}.sha256.partial"
   echo "正在归档完整离线包：$bundle_tar"
   tar -cf "$bundle_tar_partial" -C "$output_parent" "$(basename -- "$bundle_root")"
-  bundle_tar_hash="$(sha256_file "$bundle_tar_partial")"
+  bundle_tar_hash="$(deployment_sha256_file "$bundle_tar_partial")"
   printf '%s  %s\n' "$bundle_tar_hash" "$(basename -- "$bundle_tar")" > "$bundle_hash_partial"
   mv -- "$bundle_tar_partial" "$bundle_tar"
   mv -- "$bundle_hash_partial" "${bundle_tar}.sha256"

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iot-platform/internal/netguard"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -93,7 +94,7 @@ type zlmClient struct {
 const zlmVhost = "__defaultVhost__"
 
 func newZLM(base, secret string) *zlmClient {
-	return &zlmClient{base: strings.TrimRight(base, "/"), secret: secret, http: &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+	return &zlmClient{base: strings.TrimRight(base, "/"), secret: secret, http: &http.Client{Timeout: 20 * time.Second, Transport: netguard.Direct(), CheckRedirect: func(*http.Request, []*http.Request) error {
 		return errors.New("media API redirects are not followed")
 	}}}
 }

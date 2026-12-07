@@ -27,6 +27,7 @@ type Store interface {
 	GetDeviceAccessProfile(context.Context, string, string) (model.DeviceAccessProfile, error)
 	ListDeviceAccessProfiles(context.Context, string) ([]model.DeviceAccessProfile, error)
 	GetStandardMessageByRaw(context.Context, string, string) (model.StandardMessage, error)
+	GetStandardMessagesByRawIDs(context.Context, string, []string) (map[string]model.StandardMessage, error)
 	ListRawIndexes(context.Context, ports.RawFilter) ([]model.RawArchiveIndex, error)
 	AcquireExecutionLease(context.Context, string, string, string, string, time.Duration) (model.ExecutionLease, bool, error)
 	ReleaseExecutionLease(context.Context, model.ExecutionLease) error

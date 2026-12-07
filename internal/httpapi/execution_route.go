@@ -17,6 +17,7 @@ const proxyCacheCapacity = 64
 var sharedProxyTransport = func() *http.Transport {
 	if base, ok := http.DefaultTransport.(*http.Transport); ok {
 		cloned := base.Clone()
+		cloned.Proxy = nil
 		cloned.MaxIdleConns = 128
 		cloned.MaxIdleConnsPerHost = 32
 		cloned.IdleConnTimeout = 90 * time.Second

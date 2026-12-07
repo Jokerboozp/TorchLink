@@ -267,13 +267,19 @@ watch(page, () => {
 })
 onMounted(async () => {
   try {
-    if (props.batchId) await refresh()
-    else products.value = ((await apiAll('/api/v1/products')).items || []).filter(p => p.reusable === true && p.status === 'ENABLED')
+    if (props.batchId) {
+      await refresh()
+    } else {
+      const loaded = ((await apiAll('/api/v1/products')).items || []).filter(p => p.reusable === true && p.status === 'ENABLED')
+      if (!currentIdentity()) return
+      products.value = loaded
+    }
+    if (!currentIdentity()) return
     timer = setInterval(() => {
       if (awaiting.value && document.visibilityState !== 'hidden') refresh()
     }, 3000)
   } catch (cause) {
-    error.value = cause.message
+    if (active) error.value = cause.message
   }
 })
 onBeforeUnmount(() => {

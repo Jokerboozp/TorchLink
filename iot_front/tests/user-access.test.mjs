@@ -89,7 +89,14 @@ function realtime(api, options = {}) {
   const delays = [],
     timers = [],
     messages = [],
-    permissionState = { items: [] }
+    permissionState = {
+      items: [],
+      setPermissionsCalls: 0,
+      setPermissions(values) {
+        this.setPermissionsCalls++
+        this.items = values
+      }
+    }
   const source = stripTypeScriptTypes(fs.readFileSync(new URL('../src/realtime.ts', import.meta.url), 'utf8'))
     .replace(/^import\s[^'"]*['"][^'"]+['"];?$/gm, '')
     .replace("import('mqtt')", 'Promise.resolve({ default: mqtt })')
@@ -161,6 +168,7 @@ test('受限用户按服务端范围接收新告警，不重播历史告警', as
   snapshot = { alarms: [], devices: [], permissions: [] }
   await r.timers.shift()()
   assert.equal(r.permissionState.items.length, 0)
+  assert.ok(r.permissionState.setPermissionsCalls >= 2)
 })
 test('事件轮询失败时逐次退避，恢复后回到常规间隔', async () => {
   let failing = true

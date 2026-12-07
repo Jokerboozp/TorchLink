@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iot-platform/internal/netguard"
 	"net/http"
 	"net/url"
 	"strings"
@@ -38,7 +39,7 @@ func (a *Admin) request(ctx context.Context, method, path string, body any, out 
 	}
 	req.SetBasicAuth(a.Key, a.Secret)
 	req.Header.Set("Content-Type", "application/json")
-	c := http.Client{Timeout: 10 * time.Second}
+	c := http.Client{Timeout: 10 * time.Second, Transport: netguard.Direct()}
 	if a.Client != nil {
 		c = *a.Client
 	}

@@ -42,6 +42,20 @@ func (r *Repository) ListDeviceMessages(ctx context.Context, tenant, device stri
 	return out, total, r.fillProperties(ctx, refs)
 }
 
+func (r *Repository) ListRecentDeviceMessages(ctx context.Context, tenant string, deviceIDs []string, perDeviceLimit int) (map[string][]model.StandardMessage, error) {
+	out, err := r.Repository.ListRecentDeviceMessages(ctx, tenant, deviceIDs, perDeviceLimit)
+	if err != nil {
+		return out, err
+	}
+	var refs []*model.StandardMessage
+	for _, list := range out {
+		for i := range list {
+			refs = append(refs, &list[i])
+		}
+	}
+	return out, r.fillProperties(ctx, refs)
+}
+
 func (r *Repository) GetStandardMessagesByRawIDs(ctx context.Context, tenant string, ids []string) (map[string]model.StandardMessage, error) {
 	out, err := r.Repository.GetStandardMessagesByRawIDs(ctx, tenant, ids)
 	if err != nil {

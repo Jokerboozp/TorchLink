@@ -220,7 +220,10 @@ for entry in "${defaults[@]}"; do
     case "$key" in IOT_LOCAL_*|IOT_POSTGRES_DSN|IOT_CLICKHOUSE_URL|IOT_MINIO_ENDPOINT|IOT_KAFKA_BROKERS|IOT_KAFKA_ADMIN_URL|IOT_KAFKA_ADVERTISED_HOST|IOT_KAFKA_PUBLIC_BROKERS|IOT_MQTT_BROKER|IOT_MQTT_WEBSOCKET_PUBLIC_URL|IOT_DEVICE_MQTT_PUBLIC_URL|IOT_BACKUP_URL|IOT_BACKUP_HARNESS_SNAPSHOT_URLS|IOT_AI_HARNESS_MCP_URL|IOT_HARNESS_MCP_ALLOWED_ORIGINS) replace=true;; esac
   fi
   case "$key" in
-    IOT_KAFKA_SASL_USERNAME|IOT_KAFKA_SASL_PASSWORD|IOT_KAFKA_SASL_MECHANISM|IOT_KAFKA_ADMIN_USERNAME|IOT_KAFKA_ADMIN_PASSWORD|IOT_KAFKA_ADMIN_URL|IOT_KAFKA_ADVERTISED_HOST|IOT_KAFKA_PUBLIC_BROKERS|IOT_DEVICE_MQTT_PUBLIC_URL|IOT_MQTT_TOOL_USERNAME|IOT_MQTT_TOOL_PASSWORD)
+    IOT_DEVICE_MQTT_PUBLIC_URL|IOT_MQTT_TOOL_USERNAME|IOT_MQTT_TOOL_PASSWORD)
+      fill_empty=true
+      ;;
+    IOT_KAFKA_SASL_USERNAME|IOT_KAFKA_SASL_PASSWORD|IOT_KAFKA_SASL_MECHANISM|IOT_KAFKA_ADMIN_USERNAME|IOT_KAFKA_ADMIN_PASSWORD|IOT_KAFKA_ADMIN_URL|IOT_KAFKA_ADVERTISED_HOST|IOT_KAFKA_PUBLIC_BROKERS)
       [ "$kafka" = off ] || fill_empty=true
       ;;
   esac
@@ -265,7 +268,6 @@ if [ "$reranker" = on ]; then
   rerank_url="http://${dependency_host}:18094"
 fi
 [ "$video" = on ] && local_profiles+=(video)
-set_local_env_value COMPOSE_PROFILES "$(IFS=,; printf '%s' "${local_profiles[*]+"${local_profiles[*]}"}")" true
 
 set_local_env_value IOT_LOCAL_API_HOST "$api_host" true
 set_local_env_value IOT_BACKUP_URL 'http://127.0.0.1:8092' true
@@ -326,8 +328,6 @@ if [ "$include_ops" = true ]; then
   fi
 fi
 
-annotate_deployment_env_file "$env_file"
-
 cd -- "$project_root"
 if [ "$skip_code_deps" = false ]; then
   echo '准备 Go 依赖……'
@@ -343,8 +343,11 @@ if [ "$include_backup" = true ] || [ "$include_ops" = true ]; then
 fi
 if [ "$include_backup" = true ]; then compose+=(--profile backup); fi
 if [ "$include_ops" = true ]; then compose+=(--profile ops); fi
-if [ "$video" = off ]; then
+if [ "$video" = on ]; then
+  bash "$script_dir/video-module.sh" prepare --mode local --env-file "$env_file" ${video_args[@]+"${video_args[@]}"}
+else
   bash "$script_dir/video-module.sh" disable --mode local --env-file "$env_file"
+  annotate_deployment_env_file "$env_file"
 fi
 if [ "$include_backup" = false ]; then
   backup_compose=(compose --project-name iot-platform-local --env-file "$env_file" -f compose.local.yaml --profile backup)
@@ -365,11 +368,6 @@ if [ "$include_ops" = true ]; then
   wait_deployment_http http://127.0.0.1:13100/ready 180
   wait_deployment_http http://127.0.0.1:19093/-/ready 180
 fi
-if [ "$video" = on ]; then
-  bash "$script_dir/video-module.sh" enable --mode local --env-file "$env_file" ${video_args[@]+"${video_args[@]}"}
-fi
-set_local_env_value COMPOSE_PROFILES "$(IFS=,; printf '%s' "${local_profiles[*]+"${local_profiles[*]}"}")" true
-annotate_deployment_env_file "$env_file"
 printf '本地依赖已就绪。配置和管理员账号保存在：%s（凭据不输出）。\n' "$env_file"
 echo '在源码机仓库根目录启动后端：go run ./cmd/iot-platform --env-file .env.local'
 if [ "$capacity" = on ]; then echo '本地容量测试随 API 启动，在“运维中心 → 容量测试”使用；不会自动开始发压。'; fi

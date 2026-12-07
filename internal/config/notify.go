@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -21,21 +22,23 @@ type NotifyConfig struct {
 
 func loadNotify() NotifyConfig {
 	c := NotifyConfig{Enabled: boolValue("IOT_NOTIFY_ENABLED", true), WebURL: strings.TrimRight(strings.TrimSpace(get("IOT_PUBLIC_WEB_URL", "")), "/")}
+	var errs []error
 	for _, item := range strings.Split(get("IOT_NOTIFY_ALLOWED_CIDRS", ""), ",") {
 		if item = strings.TrimSpace(item); item == "" {
 			continue
 		}
 		_, network, err := net.ParseCIDR(item)
 		if err != nil {
-			c.loadErr = fmt.Errorf("IOT_NOTIFY_ALLOWED_CIDRS contains an invalid CIDR %q", item)
+			errs = append(errs, fmt.Errorf("IOT_NOTIFY_ALLOWED_CIDRS contains an invalid CIDR %q", item))
 			continue
 		}
 		c.AllowedCIDRs = append(c.AllowedCIDRs, network)
 	}
 	if c.WebURL != "" {
 		if u, err := url.Parse(c.WebURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
-			c.loadErr = fmt.Errorf("IOT_PUBLIC_WEB_URL must be an HTTP(S) address")
+			errs = append(errs, fmt.Errorf("IOT_PUBLIC_WEB_URL must be an HTTP(S) address"))
 		}
 	}
+	c.loadErr = errors.Join(errs...)
 	return c
 }

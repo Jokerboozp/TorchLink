@@ -407,7 +407,8 @@ func (h *HarnessClient) StreamChat(ctx context.Context, in ports.AIWorkflowReque
 		MCPURL         string `json:"mcpUrl"`
 		Model          string `json:"model"`
 		MaxTokens      int    `json:"maxTokens"`
-	}{in.TenantID, in.Actor, in.RunID, in.ConversationID, in.WorkflowID, in.Question, in.MCPURL, in.Model, in.MaxTokens})
+		OneShot        bool   `json:"oneShot,omitempty"`
+	}{in.TenantID, in.Actor, in.RunID, in.ConversationID, in.WorkflowID, in.Question, in.MCPURL, in.Model, in.MaxTokens, in.OneShot})
 	if err != nil {
 		return ports.AIWorkflowResult{}, err
 	}
@@ -439,8 +440,16 @@ func (h *HarnessClient) StreamChat(ctx context.Context, in ports.AIWorkflowReque
 		body, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
 		var failure struct {
 			Error struct {
-				Code string `json:"code"`
+				Code    string `json:"code"`
+				Message string `json:"message"`
 			} `json:"error"`
+		}
+		if res.StatusCode == http.StatusServiceUnavailable && json.Unmarshal(body, &failure) == nil && failure.Error.Code == "API_KEY_REQUIRED" {
+			msg := strings.TrimSpace(failure.Error.Message)
+			if msg == "" {
+				msg = "请在模型管理中填写并保存 DeepSeek API Key 后启用 AI 功能"
+			}
+			return ports.AIWorkflowResult{}, ports.AIRejected(http.StatusServiceUnavailable, msg)
 		}
 		if res.StatusCode == http.StatusConflict && json.Unmarshal(body, &failure) == nil && failure.Error.Code == "RUN_STOPPED" {
 			if emit != nil {

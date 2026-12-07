@@ -81,6 +81,10 @@ type Service struct {
 	reconcileCh    chan struct{}
 	reapCh         chan struct{}
 	now            func() time.Time
+	stopMu         sync.Mutex
+	closed         bool
+	cancel         context.CancelFunc
+	wg             sync.WaitGroup
 	started        atomic.Bool
 	transcodeCap   bool
 }
@@ -154,8 +158,17 @@ func (s *Service) Start(ctx context.Context) {
 	if !s.active() || !s.started.CompareAndSwap(false, true) {
 		return
 	}
+	loopCtx, cancel := context.WithCancel(ctx)
+	s.stopMu.Lock()
+	if s.closed {
+		s.stopMu.Unlock()
+		cancel()
+		return
+	}
+	s.cancel = cancel
+	s.stopMu.Unlock()
 	if s.gb != nil {
-		err := s.gb.sip.Start(ctx)
+		err := s.gb.sip.Start(loopCtx)
 		s.gb.mu.Lock()
 		s.gb.running = err == nil
 		if err != nil {
@@ -164,11 +177,44 @@ func (s *Service) Start(ctx context.Context) {
 		}
 		s.gb.mu.Unlock()
 	}
-	if err := s.mgr.restore(ctx); err != nil {
+	if err := s.mgr.restore(loopCtx); err != nil {
 		s.log.Warn("restore video sessions failed", "error", err)
 	}
-	s.checkHealth(ctx)
-	go s.loop(ctx)
+	s.checkHealth(loopCtx)
+	s.stopMu.Lock()
+	if s.closed {
+		s.stopMu.Unlock()
+		return
+	}
+	s.wg.Add(1)
+	s.stopMu.Unlock()
+	go func() {
+		defer s.wg.Done()
+		s.loop(loopCtx)
+	}()
+}
+
+// Close synchronously stops background maintenance and closes the GB28181 SIP
+// server so ports are freed before leadership handover or shutdown completes.
+func (s *Service) Close() {
+	if s == nil {
+		return
+	}
+	s.stopMu.Lock()
+	s.closed = true
+	cancel := s.cancel
+	s.cancel = nil
+	s.stopMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if s.gb != nil && s.gb.sip != nil {
+		s.gb.mu.Lock()
+		s.gb.running = false
+		s.gb.mu.Unlock()
+		s.gb.sip.Close()
+	}
+	s.wg.Wait()
 }
 
 func (s *Service) loop(ctx context.Context) {

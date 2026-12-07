@@ -138,9 +138,6 @@ func (r *Registry) SetProcessInfo(role, instance, version string) {
 }
 func (r *Registry) Add(name string, v uint64)  { r.mu.Lock(); r.counters[name] += v; r.mu.Unlock() }
 func (r *Registry) Set(name string, v float64) { r.mu.Lock(); r.gauges[name] = v; r.mu.Unlock() }
-func (r *Registry) ObserveMS(name string, start time.Time) {
-	r.Set(name, float64(time.Since(start).Microseconds())/1000)
-}
 func (r *Registry) Prometheus() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()

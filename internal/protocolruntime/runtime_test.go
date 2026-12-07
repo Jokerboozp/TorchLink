@@ -615,3 +615,91 @@ func TestTCPReconnectedIdentityReplacesOldSocket(t *testing.T) {
 	}
 	t.Fatal("duplicate identified sessions")
 }
+
+func TestListenerCommandPanicDoesNotDeadlockAndCloseDoesNotBlockOnWorker(t *testing.T) {
+	r, _, conn, p := listenerFixture(t, func(context.Context, model.RawMessage) error { return nil })
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	_, _ = conn.Write([]byte{0xaa, 0xbb})
+	var b [1]byte
+	if _, err := io.ReadFull(conn, b[:]); err != nil {
+		t.Fatal(err)
+	}
+
+	origCall := r.call
+	blockEncode := make(chan struct{})
+	encodeStarted := make(chan struct{})
+	r.call = func(ctx context.Context, root string, rel model.ProtocolRelease, q protocolworker.Request) (protocolworker.Response, error) {
+		if q.Operation == "encode" {
+			select {
+			case <-encodeStarted:
+			default:
+				close(encodeStarted)
+			}
+			<-blockEncode
+		}
+		return origCall(ctx, root, rel, q)
+	}
+
+	// Verify session close does not block waiting on s.mu while encode is slow.
+	cmdDone := make(chan error, 1)
+	go func() {
+		_, err := r.Command(context.Background(), p.TenantID, p.ID, "device", map[string]any{"type": "test"})
+		cmdDone <- err
+	}()
+	<-encodeStarted
+
+	r.mu.Lock()
+	h := r.hosts[listenerKey(p.TenantID, p.ID)]
+	r.mu.Unlock()
+	h.mu.Lock()
+	var sess *listenerSession
+	for _, s := range h.sessions {
+		sess = s
+	}
+	h.mu.Unlock()
+	if sess == nil {
+		t.Fatal("expected active session")
+	}
+
+	closedDone := make(chan struct{})
+	go func() {
+		sess.close()
+		close(closedDone)
+	}()
+	select {
+	case <-closedDone:
+	case <-time.After(time.Second):
+		close(blockEncode)
+		t.Fatal("session close blocked on s.mu during worker encode")
+	}
+	close(blockEncode)
+	<-cmdDone
+
+	// Now verify a panic in encodeCommand does not self-deadlock on s.mu.
+	r2, _, conn2, p2 := listenerFixture(t, func(context.Context, model.RawMessage) error { return nil })
+	_ = conn2.SetDeadline(time.Now().Add(2 * time.Second))
+	_, _ = conn2.Write([]byte{0xaa, 0xbb})
+	if _, err := io.ReadFull(conn2, b[:]); err != nil {
+		t.Fatal(err)
+	}
+	r2.call = func(ctx context.Context, root string, rel model.ProtocolRelease, q protocolworker.Request) (protocolworker.Response, error) {
+		if q.Operation == "encode" {
+			panic("simulated panic")
+		}
+		return origCall(ctx, root, rel, q)
+	}
+	panicked := false
+	func() {
+		defer func() {
+			if recover() != nil {
+				panicked = true
+			}
+		}()
+		_, _ = r2.Command(context.Background(), p2.TenantID, p2.ID, "device", map[string]any{"type": "test"})
+	}()
+	if !panicked {
+		t.Fatal("expected panic to propagate")
+	}
+	// Session must remain lockable (not self-deadlocked) and reject or handle subsequent calls.
+	r2.stop()
+}
