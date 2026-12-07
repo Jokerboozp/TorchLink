@@ -20,6 +20,11 @@ export async function startBrowser({ args = [], timeout = 10000, interval = 100,
     failure,
     sequence = 0
 
+  let startupLog = ''
+  function captureStartupLog(chunk) {
+    startupLog = (startupLog + chunk).slice(-4096)
+  }
+
   function fail(error) {
     failure ||= error
     for (const request of pending.values()) request.reject(failure)
@@ -99,8 +104,10 @@ export async function startBrowser({ args = [], timeout = 10000, interval = 100,
         `--user-data-dir=${profile}`,
         'about:blank'
       ],
-      { windowsHide: true, stdio: 'ignore' }
+      { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] }
     )
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', captureStartupLog)
     exited = new Promise(resolve => {
       child.once('error', error => {
         fail(error)
@@ -111,13 +118,17 @@ export async function startBrowser({ args = [], timeout = 10000, interval = 100,
         resolve()
       })
     })
-    const port = await until(async () => {
-      try {
-        return (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]
-      } catch (error) {
-        if (error.code !== 'ENOENT') throw error
-      }
-    }, 'DevToolsActivePort')
+    const port = await until(
+      async () => {
+        try {
+          return (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error
+        }
+      },
+      'DevToolsActivePort',
+      Math.max(timeout, 60000)
+    )
     const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(10000) })).json()
     socket = new WebSocket(pages.find(page => page.type === 'page').webSocketDebuggerUrl)
     await new Promise((resolve, reject) => {
@@ -154,9 +165,11 @@ export async function startBrowser({ args = [], timeout = 10000, interval = 100,
         fail(new Error(`Browser page disconnected: ${message.params.reason || message.method}`))
       onEvent(message)
     }
+    child.stderr.off('data', captureStartupLog)
     return { call, evaluate, until, errors, warnings, close }
   } catch (error) {
     await close()
+    if (startupLog.trim()) throw new Error(`Browser startup failed: ${error.message}\n${startupLog.trim()}`, { cause: error })
     throw error
   }
 }
