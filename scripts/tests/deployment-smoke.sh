@@ -396,8 +396,9 @@ echo 'PASS local: dependency preparation and unchanged configuration on rerun'
   minimal_backup_compose="$test_root/minimal-backup-compose.yaml"
   bash "$scripts/setup-local.sh" --env-file "$local_minimal" --minimal --skip-code-deps
   "$TEST_COMPOSE" --project-name iot-platform-local --env-file "$local_minimal" -f "$scripts/../compose.local.yaml" --profile backup config > "$minimal_backup_compose"
-  awk '/^  backup-service:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$minimal_backup_compose" | grep -q 'IOT_CLICKHOUSE_URL: ""'
-  awk '/^  backup-service:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$minimal_backup_compose" | grep -q 'IOT_MINIO_ENDPOINT: ""'
+  # Drain piped input even after a match to avoid SIGPIPE under pipefail.
+  awk '/^  backup-service:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$minimal_backup_compose" | grep 'IOT_CLICKHOUSE_URL: ""' >/dev/null
+  awk '/^  backup-service:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$minimal_backup_compose" | grep 'IOT_MINIO_ENDPOINT: ""' >/dev/null
 )
 echo 'PASS local minimal: disable Kafka endpoints, retain credentials, keep MQTT defaults and clear backup endpoints'
 
@@ -482,11 +483,11 @@ if grep -q '^  backup-service:' "$remote_compose"; then echo 'Local default Comp
 backup_compose="$test_root/remote-backup-compose.yaml"
 "$TEST_COMPOSE" --project-name iot-platform-local --env-file "$test_root/.env.remote" -f "$scripts/../compose.local.yaml" --profile backup config > "$backup_compose"
 backup_svc_yaml="$(awk '/^  backup-service:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$backup_compose")"
-printf '%s\n' "$backup_svc_yaml" | grep -q 'IOT_MINIO_ENDPOINT: rustfs:9000'
-printf '%s\n' "$backup_svc_yaml" | grep -Eq 'IOT_CLICKHOUSE_URL: http://iot:[^@]+@clickhouse:8123\?database=iot'
-printf '%s\n' "$backup_svc_yaml" | grep -q 'IOT_BACKUP_OBJECTS_DIR: /app/platform-data/objects'
-printf '%s\n' "$backup_svc_yaml" | grep -q 'target: /app/platform-data'
-if printf '%s\n' "$backup_svc_yaml" | grep -Eq 'IOT_(MINIO_ENDPOINT|CLICKHOUSE_URL):.*(127\.0\.0\.1|192\.168\.24\.133)'; then
+printf '%s\n' "$backup_svc_yaml" | grep 'IOT_MINIO_ENDPOINT: rustfs:9000' >/dev/null
+printf '%s\n' "$backup_svc_yaml" | grep -E 'IOT_CLICKHOUSE_URL: http://iot:[^@]+@clickhouse:8123\?database=iot' >/dev/null
+printf '%s\n' "$backup_svc_yaml" | grep 'IOT_BACKUP_OBJECTS_DIR: /app/platform-data/objects' >/dev/null
+printf '%s\n' "$backup_svc_yaml" | grep 'target: /app/platform-data' >/dev/null
+if printf '%s\n' "$backup_svc_yaml" | grep -E 'IOT_(MINIO_ENDPOINT|CLICKHOUSE_URL):.*(127\.0\.0\.1|192\.168\.24\.133)' >/dev/null; then
   echo 'Local container backup-service resolved host-facing addresses' >&2; exit 1
 fi
 echo 'PASS local remote-host: published dependencies, container backup endpoints and advertised addresses'
@@ -509,8 +510,8 @@ grep -Eq "^IOT_VIDEO_MEDIA_SECRET=.{16,}$" "$vm_env"
 grep -Eq "^IOT_VIDEO_HOOK_SECRET=.{16,}$" "$vm_env"
 vm_rendered="$test_root/vm-rendered.yaml"
 "$TEST_COMPOSE" --project-name iot-platform-local --env-file "$vm_env" -f "$scripts/../compose.local.yaml" config > "$vm_rendered"
-awk '/^  zlmediakit:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$vm_rendered" | grep -Eq "IOT_VIDEO_MEDIA_SECRET: .{16,}"
-awk '/^  zlmediakit:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$vm_rendered" | grep -Eq "IOT_VIDEO_HOOK_SECRET: .{16,}"
+awk '/^  zlmediakit:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$vm_rendered" | grep -E "IOT_VIDEO_MEDIA_SECRET: .{16,}" >/dev/null
+awk '/^  zlmediakit:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$vm_rendered" | grep -E "IOT_VIDEO_HOOK_SECRET: .{16,}" >/dev/null
 cp "$vm_env" "$test_root/vm-enabled"
 bash "$scripts/setup-local.sh" --env-file "$vm_env" --dependencies-only --video off
 grep -q "^IOT_BACKUP_URL='http://127.0.0.1:8092'$" "$vm_env"
@@ -525,9 +526,19 @@ printf "IOT_LOCAL_OPS_DIR='%s/shared ops'\n" "$test_root" >> "$vm_env"
 bash "$scripts/setup-local.sh" --env-file "$vm_env" --dependencies-only --dependency-host 127.0.0.1 --api-host host.orb.internal
 test -f "$test_root/shared ops/alertmanager/alertmanager.yml"
 grep -Fq "IOT_OPS_ALERTMANAGER_CONFIG_FILE='$test_root/shared ops/alertmanager/alertmanager.yml'" "$vm_env"
-"$TEST_COMPOSE" --env-file "$vm_env" -f "$scripts/../compose.local.yaml" --profile ops config > "$test_root/vm-ops.yaml"
-grep -Fq "$test_root/shared ops/alertmanager" "$test_root/vm-ops.yaml"
-if grep -q '^  backup-service:' "$test_root/vm-ops.yaml"; then echo 'VM dependencies unexpectedly include backup-service' >&2; exit 1; fi
+"$TEST_COMPOSE" --env-file "$vm_env" -f "$scripts/../compose.local.yaml" --profile ops config --format json > "$test_root/vm-ops.json"
+python3 - "$test_root/vm-ops.json" "$test_root/shared ops/alertmanager" <<'PYTHON'
+import json
+import sys
+
+with open(sys.argv[1]) as config:
+    services = json.load(config)["services"]
+mounts = services["alertmanager"]["volumes"]
+if not any(m["source"] == sys.argv[2] and m["target"] == "/etc/alertmanager/ops" for m in mounts):
+    sys.exit("Alertmanager shared configuration directory is not mounted")
+if "backup-service" in services:
+    sys.exit("VM dependencies unexpectedly include backup-service")
+PYTHON
 grep -q "^IOT_LOCAL_BACKUP_METRICS_TARGET='host.orb.internal:8092'$" "$vm_env"
 # Containers remain an explicit opt-in; rerunning the default releases its port.
 : > "$TEST_CALLS"
@@ -634,7 +645,7 @@ offline_all_yaml="$test_root/offline-all-services.yaml"
 for pin_pair in "protocol-runner:iot-platform-api:offline" "ops-init:iot-platform-backup:offline" "capacity:iot-platform-api:offline"; do
   svc="${pin_pair%%:*}"
   img="${pin_pair#*:}"
-  awk -v s="  $svc:" '$0 == s {f=1; next} f && /^  [^ ]/{exit} f{print}' "$offline_all_yaml" | grep -q "image: $img"
+  awk -v s="  $svc:" '$0 == s {f=1; next} f && /^  [^ ]/{exit} f{print}' "$offline_all_yaml" | grep "image: $img" >/dev/null
 done
 [ ! -e "$bundle/embedding-models.tgz" ]
 grep -q '"arch": "x86_64"' "$bundle/manifest.json"
@@ -764,7 +775,7 @@ grep -q 'published: "5060"' "$test_root/video-online.yaml"
 grep -q 'published: "30063"' "$test_root/video-online.yaml"
 # Management consoles and Kafka's external listener stay on the host by default.
 for port in 18083 9001 19092; do
-  grep -B1 "target: $port\$" "$test_root/video-online.yaml" | grep -q 'host_ip: 127.0.0.1'
+  grep -B1 "target: $port\$" "$test_root/video-online.yaml" | grep 'host_ip: 127.0.0.1' >/dev/null
 done
 cp "$test_root/.env.online-video" "$test_root/.env.online-kafka"
 set_env_for_test() { grep -v "^$2=" "$1" > "$1.tmp"; printf '%s=%s\n' "$2" "$3" >> "$1.tmp"; mv "$1.tmp" "$1"; }
@@ -957,20 +968,20 @@ profiles_are "$mbundle/.env.offline" ''
 grep -q '/prometheus/targets-redpanda.json' "$scripts/../ops/prometheus/prometheus.yml"
 prom_online_on="$test_root/prom-online-on.yaml"
 "$TEST_COMPOSE" --env-file "$test_root/.env.online" -f "$scripts/../compose.yaml" --profile ops config > "$prom_online_on"
-awk '/^  prometheus:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$prom_online_on" | grep -q 'IOT_KAFKA_MODULE: "on"'
-awk '/^  prometheus:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$prom_online_on" | grep -q 'iot.prometheus.kafka-module: "on"'
+awk '/^  prometheus:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$prom_online_on" | grep 'IOT_KAFKA_MODULE: "on"' >/dev/null
+awk '/^  prometheus:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$prom_online_on" | grep 'iot.prometheus.kafka-module: "on"' >/dev/null
 prom_online_off_env="$test_root/.env.online-prom-kafka-off"
 cp "$test_root/.env.online" "$prom_online_off_env"
 bash "$scripts/deploy-online.sh" --env-file "$prom_online_off_env" --kafka off --ops on > /dev/null 2>&1
 prom_online_off="$test_root/prom-online-off.yaml"
 "$TEST_COMPOSE" --env-file "$prom_online_off_env" -f "$scripts/../compose.yaml" --profile ops config > "$prom_online_off"
-awk '/^  prometheus:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$prom_online_off" | grep -q 'IOT_KAFKA_MODULE: "off"'
-awk '/^  prometheus:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$prom_online_off" | grep -q 'iot.prometheus.kafka-module: "off"'
+awk '/^  prometheus:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$prom_online_off" | grep 'IOT_KAFKA_MODULE: "off"' >/dev/null
+awk '/^  prometheus:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$prom_online_off" | grep 'iot.prometheus.kafka-module: "off"' >/dev/null
 prom_local_off_env="$test_root/.env.local-prom-kafka-off"
 cp "$test_root/.env.local" "$prom_local_off_env"
 bash "$scripts/setup-local.sh" --env-file "$prom_local_off_env" --include-ops --kafka off --skip-code-deps > /dev/null
 prom_local_off="$test_root/prom-local-off.yaml"
 "$TEST_COMPOSE" --project-name iot-platform-local --env-file "$prom_local_off_env" -f "$scripts/../compose.local.yaml" --profile ops config > "$prom_local_off"
-awk '/^  prometheus:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$prom_local_off" | grep -q 'IOT_KAFKA_MODULE: "off"'
+awk '/^  prometheus:/{f=1; next} f && /^  [^ ]/{exit} f{print}' "$prom_local_off" | grep 'IOT_KAFKA_MODULE: "off"' >/dev/null
 grep -q '/prometheus/targets-redpanda.json' "$prom_local_off"
 echo 'PASS minimal preset & Prometheus redpanda file_sd_configs across online, local and offline'
