@@ -397,13 +397,8 @@ func TestDurableMQTTRealBrokerAuthenticationRestartAndOfflineDelivery(t *testing
 			t.Fatal(err)
 		}
 	}
-	write("mosquitto.conf", "listener 1883\nallow_anonymous false\npassword_file /mosquitto/config/password\nacl_file /mosquitto/config/acl\npersistence true\npersistence_location /mosquitto/data/\nautosave_interval 1\n")
+	write("mosquitto.conf", "listener 1883\nallow_anonymous false\npassword_file /tmp/mqtt-password\nacl_file /mosquitto/config/acl\npersistence true\npersistence_location /mosquitto/data/\nautosave_interval 1\n")
 	write("acl", "user receiver\ntopic read /iot/up/test/#\nuser sender\ntopic write /iot/up/test/p/d/#\n")
-	run("run", "--rm", "--user", "0", "-v", root+":/mosquitto/config", "--entrypoint", "mosquitto_passwd", "eclipse-mosquitto:2", "-b", "-c", "/mosquitto/config/password", "receiver", "test-receiver-password")
-	run("run", "--rm", "--user", "0", "-v", root+":/mosquitto/config", "--entrypoint", "mosquitto_passwd", "eclipse-mosquitto:2", "-b", "/mosquitto/config/password", "sender", "test-sender-password")
-	if err := os.Chmod(filepath.Join(root, "password"), 0644); err != nil {
-		t.Fatal(err)
-	}
 	name := fmt.Sprintf("iot-mqtt-receive-test-%d", time.Now().UnixNano())
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -411,7 +406,11 @@ func TestDurableMQTTRealBrokerAuthenticationRestartAndOfflineDelivery(t *testing
 	}
 	hostPort := listener.Addr().String()
 	listener.Close()
-	run("run", "-d", "--name", name, "-p", hostPort+":1883", "-v", root+":/mosquitto/config", "eclipse-mosquitto:2")
+	run("run", "-d", "--name", name, "-p", hostPort+":1883", "--user", "mosquitto", "--tmpfs", "/tmp", "-v", root+":/mosquitto/config:ro", "eclipse-mosquitto:2", "sh", "-ec", `
+mosquitto_passwd -b -c /tmp/mqtt-password receiver test-receiver-password
+mosquitto_passwd -b /tmp/mqtt-password sender test-sender-password
+exec mosquitto -c /mosquitto/config/mosquitto.conf
+`)
 	t.Cleanup(func() {
 		if t.Failed() {
 			out, _ := exec.Command("docker", "logs", name).CombinedOutput()
