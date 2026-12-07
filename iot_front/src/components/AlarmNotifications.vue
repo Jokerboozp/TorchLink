@@ -53,6 +53,7 @@ defineExpose({ load })
         <small class="subline"
           >{{ item.status === 'SENT' ? `发送于 ${time(item.sentAt)}` : item.status === 'PENDING' ? `计划 ${time(item.nextAt)}` : ''
           }}<template v-if="item.recipients?.length"> · 接收人：{{ item.recipients.join('、') }}</template
+          ><template v-if="item.retriedBy"> · 最近补发：{{ item.retriedBy }}（{{ time(item.retriedAt) }}）</template
           ><template v-if="item.lastError"> · {{ item.lastError }}</template></small
         >
       </li>

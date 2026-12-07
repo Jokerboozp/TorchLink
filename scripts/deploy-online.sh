@@ -159,7 +159,7 @@ pull_services=()
 while IFS= read -r service; do
   service="${service%$'\r'}"
   case "$service" in
-    platform-api|protocol-runner|platform-web|backup-service|ops-init|deepseek-harness|postgres|postgres-wal-init|postgres-tool-admin|embedding|reranker|capacity|'') ;;
+    platform-api|protocol-runner|platform-web|backup-service|ops-init|deepseek-harness|postgres|postgres-tool-admin|embedding|reranker|capacity|'') ;;
     zlmediakit) build_services+=(zlmediakit) ;;
     *) pull_services+=("$service");;
   esac

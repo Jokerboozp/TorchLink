@@ -108,9 +108,21 @@ try {
     source: `
     localStorage.clear();
     const originalFetch = window.fetch.bind(window);
+    let failedTask = { id:7, alarmId:'alarm-demo', policyName:'测试策略', channelId:'test-channel', status:'FAILED', stage:0, kind:'trigger', retryCount:0, retryable:true, lastError:'测试渠道超时' };
+    let disposition = {result:'TEST',dispatchId:'dispatch-demo',notes:'现场测试'};
+
     window.fetch = (input, options) => {
       const path = String(input);
       if (path === '/api/v1/ai/health-inspection/progress') return Promise.resolve(new Response(JSON.stringify({ message:'暂无巡检任务' }), { status:404, headers:{ 'Content-Type':'application/json' } }));
+      if (path === '/api/v1/alarms/alarm-demo/notifications/7/retry' && options?.method === 'POST') {
+        if (!failedTask || JSON.parse(options.body).retryCount !== 0) return Promise.resolve(new Response('{}',{status:409}));
+        failedTask = null;
+      }
+      if (path === '/api/v1/alarms/alarm-demo/disposition' && options?.method === 'POST') {
+        const data = JSON.parse(options.body);
+        disposition = {...disposition, ...data};
+        return Promise.resolve(new Response(JSON.stringify({alarmId:'alarm-demo',status:'ACTIVE',disposition})));
+      }
       const body = path === '/api/v1/auth/login' ? { accessToken: 'fixture-token', tenantId: 'fixture', role: 'admin', permissions: ['*'] }
         : path === '/api/v1/auth/me' ? { tenantId: 'fixture', role: 'admin', permissions: ['*'] }
         : path === '/api/v1/events' ? { permissions: ['*'], alarms: [], devices: [] }
@@ -124,7 +136,9 @@ try {
         : path.startsWith('/api/v1/raw-messages?') ? { items: [{ messageId: 'raw-demo', receivedAt: Date.now(), productId: 'product-demo', deviceId: 'device-demo', protocol: 'MQTT', parsed: true, parsedMessageType: 'PROPERTY_REPORT', payloadSize: 4, payloadHash: 'fixture-hash' }], total: 1 }
         : path === '/api/v1/raw-messages/raw-demo' ? { parseStatus: 'PARSED', message: { messageId: 'raw-demo', deviceId: 'device-demo', productId: 'product-demo', payload: 'AA01', receivedAt: Date.now(), protocol: 'MQTT', payloadFormat: 'hex' }, standardMessage: { messageType: 'PROPERTY_REPORT', properties: { temperature: 42 } }, archive: { payloadHash: 'fixture-hash' } }
         : path.startsWith('/api/v1/alarms?') ? { items: [{ alarmId:'alarm-demo', deviceId:'device-demo', deviceName:'测试设备', alarmType:'MANUAL_ALARM', alarmLevel:'HIGH', status:'ACTIVE', source:'device', lastTriggeredAt:Date.now() }], total:1 }
-        : path === '/api/v1/alarms/alarm-demo' ? { alarmId:'alarm-demo', deviceId:'device-demo', deviceName:'测试设备', alarmType:'MANUAL_ALARM', alarmLevel:'HIGH', status:'ACTIVE', source:'device', firstTriggeredAt:Date.now(), lastTriggeredAt:Date.now(), triggerCount:1, diagnosticLines:Array.from({length:80},(_,index)=>'第 '+(index+1)+' 条诊断记录') }
+        : path === '/api/v1/alarms/notifications/failed' ? {items:failedTask ? [failedTask] : []}
+        : path === '/api/v1/fire-dispatches/dispatch-demo' ? {id:'dispatch-demo', title:'现场出勤测试',location:'北楼',startedAt:Date.now()}
+        : path === '/api/v1/alarms/alarm-demo' ? { disposition, alarmId:'alarm-demo', deviceId:'device-demo', deviceName:'测试设备', alarmType:'MANUAL_ALARM', alarmLevel:'HIGH', status:'ACTIVE', source:'device', firstTriggeredAt:Date.now(), lastTriggeredAt:Date.now(), triggerCount:1, diagnosticLines:Array.from({length:80},(_,index)=>'第 '+(index+1)+' 条诊断记录') }
         : path === '/api/v1/ai/alarm-analysis/alarm-demo' ? { summary:'设备多次触发故障告警，需要检查现场状态', riskLevel:'MEDIUM', confidence:0.85, possibleReasons:['设备状态异常','通信链路抖动'], suggestions:['检查设备电源和网络','核对告警历史'], model:'fixture', createdAt:Date.now() }
         : path.startsWith('/api/v1/ai/workflows/admin?') ? { items:[{ id:'ops-assistant', name:'内置运维助手', description:'只读配置清单', enabled:true, version:'1.0.0' },{ id:'custom-assistant', name:'示例智能体', description:'可编辑的智能体', enabled:true, version:'1.0.0', persona:'只依据工具结果回答', defaultModel:'deepseek-chat', maxTokens:1024, capabilities:['知识检索'], allowedTools:['mcp__iot__query_knowledge_base'] }], total:2, allowedTools:['mcp__iot__query_alarm_list','mcp__iot__query_knowledge_base'], builtinIds:['ops-assistant'] }
         : path.startsWith('/api/v1/ai/workflows?') ? { items:[{ id:'ops-assistant', name:'内置运维助手', description:'使用当前租户的设备、告警、属性历史和知识库数据辅助故障排查，并提供可复核的运维建议。', enabled:true, capabilities:['告警查询'], allowedTools:['mcp__iot__query_alarm_list'] },{ id:'custom-assistant', name:'示例智能体', description:'检索处置知识', enabled:true, capabilities:['知识检索'], allowedTools:['mcp__iot__query_knowledge_base'] }], total:2, healthy:true }
@@ -788,6 +802,28 @@ try {
     "[...document.querySelectorAll('.n-modal')].find(m=>m.getClientRects().length).querySelector('.n-base-close').click()"
   ) /* 关闭告警详情。 */
   await until(() => evaluate("![...document.querySelectorAll('.n-modal')].some(m=>m.getClientRects().length)")) /* 等待详情关闭。 */
+  assert.ok(await clickListAction('失败通知'))
+  await until(() => evaluate("document.querySelector('.failed-notifications-dialog')?.innerText.includes('测试渠道超时')"))
+  await evaluate("[...document.querySelectorAll('.failed-notifications-dialog button')].find(b=>b.innerText.trim()==='补发').click()")
+  await until(() => evaluate("document.querySelector('.failed-notifications-dialog')?.innerText.includes('没有失败通知')"))
+  await evaluate("document.querySelector('.failed-notifications-dialog .n-base-close').click()")
+  await until(() => evaluate("!document.querySelector('.failed-notifications-dialog')?.getClientRects().length"))
+  await clickListAction('查看详情')
+  await until(() => evaluate("document.querySelector('.alarm-detail-dialog')?.innerText.includes('现场出勤测试')"))
+  await evaluate("[...document.querySelectorAll('.alarm-detail-dialog button')].find(b=>b.innerText.trim()==='修改').click()")
+  await evaluate(
+    "(()=>{const el=document.querySelector('.alarm-detail-dialog textarea');el.value='现场复查完成';el.dispatchEvent(new Event('input',{bubbles:true}))})()"
+  )
+  await evaluate("[...document.querySelectorAll('.alarm-detail-dialog button')].find(b=>b.innerText.trim()==='保存核实结论').click()")
+  await until(() => evaluate("document.querySelector('.alarm-detail-dialog')?.innerText.includes('现场复查完成')"))
+  await evaluate("document.querySelector('.alarm-detail-dialog .n-base-close').click()")
+  await until(() => evaluate("!document.querySelector('.alarm-detail-dialog')?.getClientRects().length"))
+  await clickListAction('查看详情')
+  await until(() =>
+    evaluate("['现场出勤测试','现场复查完成'].every(text=>document.querySelector('.alarm-detail-dialog')?.innerText.includes(text))")
+  )
+  await evaluate("document.querySelector('.alarm-detail-dialog .n-base-close').click()")
+  await until(() => evaluate("!document.querySelector('.alarm-detail-dialog')?.getClientRects().length"))
   await openPage('设备模板')
   await until(() =>
     evaluate("Boolean([...document.querySelectorAll('.product-name')].find(button=>button.innerText.includes('用户信息传输装置')))")

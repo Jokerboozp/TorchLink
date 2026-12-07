@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"iot-platform/internal/devicescope"
 	"iot-platform/internal/model"
+	"iot-platform/internal/notify"
 	"iot-platform/internal/notify/notifytest"
 )
 
@@ -120,6 +122,27 @@ func TestBackupWindows(t *testing.T) {
 
 func TestNotificationStoreContract(t *testing.T) {
 	notifytest.StoreContract(t, testRepository(t).NotificationStore())
+}
+
+func TestFailedNotificationsDeviceScope(t *testing.T) {
+	ctx := context.Background()
+	r := testRepository(t)
+	store := r.NotificationStore()
+	for _, device := range []string{"one", "two"} {
+		alarm, _, err := r.UpsertAlarm(ctx, model.Alarm{TenantID: "t", ID: "alarm-" + device, DeviceID: device, RuleID: "rule", Status: "ACTIVE"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = store.EnqueueTasks(ctx, []notify.Task{{TenantID: "t", AlarmID: alarm.ID, PolicyID: "p", Kind: notify.KindTrigger, ChannelID: "c", Status: notify.StatusFailed}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	scoped := devicescope.With(ctx, devicescope.Scope{Tenant: "t", IDs: map[string]bool{"one": true}})
+	got, err := store.ListFailedTasks(scoped, "t", 0, 1)
+	if err != nil || len(got) != 1 || got[0].AlarmID != "alarm-one" {
+		t.Fatalf("scope must filter before pagination: %v %v", got, err)
+	}
 }
 
 func TestOfflineDueFollowsDeviceStateWrites(t *testing.T) {

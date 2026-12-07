@@ -246,7 +246,7 @@ func fireSafetyFilter(rows []map[string]any, kind string, r *http.Request, state
 		if status := q.Get("status"); status != "" && status != fireString(row, "status") {
 			continue
 		}
-		if keyword != "" {
+		if keyword != "" && !(kind == "dispatches" && strings.EqualFold(keyword, fireString(row, "id"))) {
 			// Search only user-visible text, never field names, IDs or timestamps.
 			fields := map[string][]string{
 				"stations": {"code", "name", "address", "contact", "notes"}, "personnel": {"name", "position", "notes"},

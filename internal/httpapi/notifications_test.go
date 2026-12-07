@@ -3,12 +3,14 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"iot-platform/internal/devicescope"
 	"log/slog"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"iot-platform/internal/adapters/memory"
 	"iot-platform/internal/config"
@@ -97,6 +99,36 @@ func TestNotificationManagementAndRecipientScope(t *testing.T) {
 	}
 	limited := req("POST", "/api/v1/auth/login", "", map[string]any{"username": "limited-user", "password": "notify-user-password", "tenantId": "t"}, 200)["accessToken"].(string)
 	req("GET", "/api/v1/alarms/a1/notifications", limited, nil, 404)
+	// Only an authorized user of the alarm can requeue its failed task.
+	due, err := store.ClaimDueTasks(ctx, time.Now().UnixMilli()+1000, 60000, 1)
+	if err != nil || len(due) != 1 {
+		t.Fatal("claim", due, err)
+	}
+	task := due[0]
+	task.Status, task.LastError = notify.StatusFailed, "渠道不可用"
+	if err := store.FinishTask(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	if rows := req("GET", notificationFailuresPath, limited, nil, 200)["items"].([]any); len(rows) != 0 {
+		t.Fatal("returned out-of-scope notification")
+	}
+	visible := req("GET", notificationFailuresPath, root, nil, 200)["items"].([]any)
+	if len(visible) != 1 || visible[0].(map[string]any)["retryable"] != true {
+		t.Fatalf("failed queue %v", visible)
+	}
+	retryPath := fmt.Sprintf("/api/v1/alarms/a1/notifications/%d/retry", task.ID)
+	retry := map[string]any{"retryCount": 0}
+	req("POST", retryPath, limited, retry, 403)
+	req("POST", retryPath, root, retry, 202)
+	req("POST", retryPath, root, retry, 409)
+	if rows := req("GET", notificationFailuresPath, root, nil, 200)["items"].([]any); len(rows) != 0 {
+		t.Fatal("requeued task still marked failed")
+	}
+	timeline = req("GET", "/api/v1/alarms/a1/notifications", root, nil, 200)["items"].([]any)
+	entry := timeline[0].(map[string]any)
+	if entry["status"] != notify.StatusPending || entry["retriedBy"] != "root" || entry["retryCount"] != float64(1) {
+		t.Fatal("missing retry trace", entry)
+	}
 	// Managing notifications is tenant-wide and needs the full device scope.
 	req("GET", "/api/v1/notifications/policies", limited, nil, 403)
 }

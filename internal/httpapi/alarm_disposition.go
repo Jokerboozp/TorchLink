@@ -33,7 +33,10 @@ func (s *Server) alarmDispositionRoutes() {
 }
 
 func (s *Server) verifyAlarm(w http.ResponseWriter, r *http.Request) {
-	var in model.AlarmDisposition
+	var in struct {
+		model.AlarmDisposition
+		DispatchID *string `json:"dispatchId"`
+	}
 	if decode(w, r, &in) != nil {
 		return
 	}
@@ -47,18 +50,26 @@ func (s *Server) verifyAlarm(w http.ResponseWriter, r *http.Request) {
 		problem(w, 422, "处置说明不超过 2000 字")
 		return
 	}
-	if in.DispatchID != "" {
+	if in.DispatchID != nil && !requestAllows(r, "GET", "/api/v1/fire-dispatches/:id") {
+		problem(w, 403, "关联或解除出勤记录需要消防站查看权限")
+		return
+	}
+	if in.DispatchID != nil && *in.DispatchID != "" {
 		state, err := s.fireSafety.Snapshot(r.Context(), claims(r).TenantID)
+		if err != nil {
+			s.fireSafetyError(w, r, err)
+			return
+		}
 		found := false
 		for _, d := range state.Dispatches {
-			found = found || d.ID == in.DispatchID
+			found = found || d.ID == *in.DispatchID
 		}
-		if err != nil || !found {
+		if !found {
 			problem(w, 422, "关联的出勤记录不存在")
 			return
 		}
 	}
-	a, err := s.engine.VerifyAlarm(r.Context(), claims(r).TenantID, r.PathValue("id"), in, claims(r).Username)
+	a, err := s.engine.VerifyAlarm(r.Context(), claims(r).TenantID, r.PathValue("id"), in.AlarmDisposition, in.DispatchID, claims(r).Username)
 	switch {
 	case errors.Is(err, devicescope.ErrDenied):
 		scopeDenied(w, r, "无权处置该设备的告警")

@@ -90,7 +90,7 @@ Invoke-DockerChecked -Arguments ($compose + @('config', '--quiet'))
 $allServices = @(& docker @($compose + @('config', '--services')))
 if ($LASTEXITCODE -ne 0) { throw '无法读取 Compose 服务列表。' }
 if (@($allServices | ForEach-Object { $_.Trim() }) -contains 'zlmediakit') { $buildServices += 'zlmediakit' }
-$skipPull = $buildServices + @('protocol-runner', 'ops-init', 'postgres-wal-init', 'postgres-tool-admin', 'capacity')
+$skipPull = $buildServices + @('protocol-runner', 'ops-init', 'postgres-tool-admin', 'capacity')
 $pullServices = @($allServices | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notin $skipPull })
 if ($pullServices.Count -gt 0) {
     Write-Host '拉取运行依赖镜像……'

@@ -284,13 +284,13 @@ func TestAlarmCannotBeAcknowledgedTwice(t *testing.T) {
 	if _, err = e.SetAlarmStatus(ctx, "t1", alarm.ID, "CLOSED", "operator"); !errors.Is(err, model.ErrDispositionRequired) {
 		t.Fatalf("closing an unverified fire alarm: %v", err)
 	}
-	if _, err = e.VerifyAlarm(ctx, "t1", alarm.ID, model.AlarmDisposition{Result: model.DispositionFalseAlarm, Notes: "探头积尘"}, "operator"); err != nil {
+	if _, err = e.VerifyAlarm(ctx, "t1", alarm.ID, model.AlarmDisposition{Result: model.DispositionFalseAlarm, Notes: "探头积尘"}, nil, "operator"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = e.SetAlarmStatus(ctx, "t1", alarm.ID, "CLOSED", "operator"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = e.VerifyAlarm(ctx, "t1", alarm.ID, model.AlarmDisposition{Result: model.DispositionRealFire}, "operator"); err == nil {
+	if _, err = e.VerifyAlarm(ctx, "t1", alarm.ID, model.AlarmDisposition{Result: model.DispositionRealFire}, nil, "operator"); err == nil {
 		t.Fatal("a closed alarm was verified again")
 	}
 	state, err = repo.GetDeviceState(ctx, "t1", "device_1")
@@ -905,7 +905,7 @@ func TestVerifyAlarmSnapshotsTheAIAnalysis(t *testing.T) {
 		"a-failed":   {},
 		"a-none":     {},
 	} {
-		a, err := e.VerifyAlarm(ctx, "t1", id, forged, "operator")
+		a, err := e.VerifyAlarm(ctx, "t1", id, forged, nil, "operator")
 		if err != nil {
 			t.Fatal(err)
 		}

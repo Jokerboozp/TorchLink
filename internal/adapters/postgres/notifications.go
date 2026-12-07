@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"iot-platform/internal/devicescope"
 	"iot-platform/internal/notify"
 )
 
@@ -179,12 +180,12 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`, t.TenantID, t.Al
 	return inserted, nil
 }
 
-const taskColumns = `id,tenant_id,alarm_id,policy_id,policy_name,stage,kind,channel_id,status,attempts,next_at,last_error,recipients,created_at,sent_at`
+const taskColumns = `id,tenant_id,alarm_id,policy_id,policy_name,stage,kind,channel_id,status,attempts,next_at,last_error,recipients,created_at,sent_at,retry_count,retried_by,retried_at,lease_until`
 
 func scanTask(row pgx.Row) (notify.Task, error) {
 	var t notify.Task
 	var recipients []byte
-	err := row.Scan(&t.ID, &t.TenantID, &t.AlarmID, &t.PolicyID, &t.PolicyName, &t.Stage, &t.Kind, &t.ChannelID, &t.Status, &t.Attempts, &t.NextAt, &t.LastError, &recipients, &t.CreatedAt, &t.SentAt)
+	err := row.Scan(&t.ID, &t.TenantID, &t.AlarmID, &t.PolicyID, &t.PolicyName, &t.Stage, &t.Kind, &t.ChannelID, &t.Status, &t.Attempts, &t.NextAt, &t.LastError, &recipients, &t.CreatedAt, &t.SentAt, &t.RetryCount, &t.RetriedBy, &t.RetriedAt, &t.LeaseUntil)
 	if err == nil {
 		err = json.Unmarshal(recipients, &t.Recipients)
 	}
@@ -192,7 +193,7 @@ func scanTask(row pgx.Row) (notify.Task, error) {
 }
 
 func (s notificationStore) ClaimDueTasks(ctx context.Context, now, leaseMillis int64, limit int) ([]notify.Task, error) {
-	rows, err := s.r.pool.Query(ctx, `UPDATE notification_task SET status='SENDING', lease_until=$1+$2
+	rows, err := s.r.pool.Query(ctx, `UPDATE notification_task SET status='SENDING', lease_until=$1::bigint+$2::bigint
 WHERE id IN (
   SELECT id FROM notification_task
   WHERE (status='PENDING' AND next_at<=$1) OR (status='SENDING' AND lease_until<=$1)
@@ -218,15 +219,38 @@ func (s notificationStore) FinishTask(ctx context.Context, t notify.Task) error 
 		t.Recipients = []string{}
 	}
 	recipients, _ := json.Marshal(t.Recipients)
-	tag, err := s.r.pool.Exec(ctx, `UPDATE notification_task SET status=$2, attempts=$3, next_at=$4, last_error=$5, recipients=$6, sent_at=$7, lease_until=0 WHERE id=$1`, t.ID, t.Status, t.Attempts, t.NextAt, t.LastError, recipients, t.SentAt)
+	tag, err := s.r.pool.Exec(ctx, `UPDATE notification_task SET status=$2, attempts=$3, next_at=$4, last_error=$5, recipients=$6, sent_at=$7, lease_until=0 WHERE id=$1 AND status='SENDING' AND lease_until=$8 AND retry_count=$9`, t.ID, t.Status, t.Attempts, t.NextAt, t.LastError, recipients, t.SentAt, t.LeaseUntil, t.RetryCount)
 	if err == nil && tag.RowsAffected() == 0 {
-		return notify.ErrNotFound
+		return notify.ErrConflict
 	}
 	return err
 }
 
 func (s notificationStore) ListAlarmTasks(ctx context.Context, tenant, alarmID string) ([]notify.Task, error) {
 	rows, err := s.r.pool.Query(ctx, `SELECT `+taskColumns+` FROM notification_task WHERE tenant_id=$1 AND alarm_id=$2 ORDER BY id`, tenant, alarmID)
+	return collectNotificationTasks(rows, err)
+}
+
+func (s notificationStore) ListFailedTasks(ctx context.Context, tenant string, before int64, limit int) ([]notify.Task, error) {
+	query := `SELECT ` + taskColumns + ` FROM notification_task t WHERE tenant_id=$1 AND status='FAILED' AND ($2::bigint=0 OR id<$2)`
+	args := []any{tenant, before, limit}
+	if scope, ok := devicescope.FromContext(ctx); ok && !scope.All {
+		query += ` AND EXISTS (SELECT 1 FROM alarm_record a WHERE a.tenant_id=t.tenant_id AND a.id=t.alarm_id AND a.device_id=ANY($4::text[]))`
+		args = append(args, scope.DeviceIDs())
+	}
+	return collectNotificationTasks(s.r.pool.Query(ctx, query+" ORDER BY id DESC LIMIT $3", args...))
+}
+
+func (s notificationStore) RequeueFailedTask(ctx context.Context, tenant, alarm string, id int64, expectedCount int, actor string, now int64) error {
+	tag, err := s.r.pool.Exec(ctx, `UPDATE notification_task SET status='PENDING', attempts=0, next_at=$1, retry_count=retry_count+1, retried_by=$2,retried_at=$1
+        WHERE tenant_id=$3 AND alarm_id=$4 AND id=$5 AND status='FAILED' AND retry_count=$6`, now, actor, tenant, alarm, id, expectedCount)
+	if err == nil && tag.RowsAffected() == 0 {
+		return notify.ErrConflict
+	}
+	return err
+}
+
+func collectNotificationTasks(rows pgx.Rows, err error) ([]notify.Task, error) {
 	if err != nil {
 		return nil, err
 	}

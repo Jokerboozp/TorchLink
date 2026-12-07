@@ -175,7 +175,7 @@ func (s *Service) Run(ctx context.Context, interval time.Duration) {
 // DeliverDue sends every task that is due now.
 func (s *Service) DeliverDue(ctx context.Context) error {
 	for {
-		tasks, err := s.Store.ClaimDueTasks(ctx, s.now().UnixMilli(), 60_000, 20)
+		tasks, err := s.Store.ClaimDueTasks(ctx, s.now().UnixMilli(), 60_000, 1)
 		if err != nil || len(tasks) == 0 {
 			return err
 		}
@@ -209,6 +209,9 @@ func (s *Service) deliver(ctx context.Context, t Task) error {
 	if err != nil {
 		return s.retry(ctx, t, err)
 	}
+	if t.RetryCount > 0 && !t.RetryRelevant(alarm) {
+		return finish(StatusCancelled, "告警状态已变化，停止补发")
+	}
 	// Escalation stops once someone handles the alarm.
 	if t.Kind == KindTrigger && t.Stage > 0 && alarm.Status != "ACTIVE" {
 		return finish(StatusCancelled, "告警已被处理，停止升级通知")
@@ -232,6 +235,21 @@ func (s *Service) deliver(ctx context.Context, t Task) error {
 		return finish(StatusFailed, err.Error())
 	}
 	stage := policy.Stages[t.Stage]
+	if !slices.Contains(stage.ChannelIDs, t.ChannelID) || t.Kind == KindRecovery && !policy.NotifyRecovery {
+		return finish(StatusCancelled, "当前策略已取消该通知")
+	}
+	if t.RetryCount > 0 {
+		product := ""
+		if len(policy.ProductIDs) > 0 {
+			product, err = s.Directory.DeviceProduct(ctx, t.TenantID, alarm.DeviceID)
+			if err != nil && !errors.Is(err, model.ErrNotFound) {
+				return s.retry(ctx, t, err)
+			}
+		}
+		if !policy.Matches(alarm, product) {
+			return finish(StatusCancelled, "告警已不匹配当前策略")
+		}
+	}
 	msg, recipients, err := s.render(ctx, alarm, policy, stage, t)
 	if err != nil {
 		return s.retry(ctx, t, err)
@@ -373,4 +391,9 @@ func (s *Service) Test(ctx context.Context, tenant, channelID string, emails, mo
 	sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	return s.Sender.Send(sendCtx, channel, secret, msg)
+}
+
+// RetryRelevant checks an operator retry against the current alarm lifecycle.
+func (t Task) RetryRelevant(a model.Alarm) bool {
+	return t.Kind == KindTrigger && a.Status == "ACTIVE" || t.Kind == KindRecovery && a.Status == "RECOVERED"
 }

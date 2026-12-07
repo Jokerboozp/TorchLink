@@ -16,12 +16,11 @@ type MemoryStore struct {
 	secrets  map[string]string
 	policies map[string]Policy
 	tasks    []Task
-	leases   map[int64]int64
 	seq      int64
 }
 
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{channels: map[string]Channel{}, secrets: map[string]string{}, policies: map[string]Policy{}, leases: map[int64]int64{}}
+	return &MemoryStore{channels: map[string]Channel{}, secrets: map[string]string{}, policies: map[string]Policy{}}
 }
 
 func key(tenant, id string) string { return tenant + "\x00" + id }
@@ -156,12 +155,12 @@ func (m *MemoryStore) ClaimDueTasks(_ context.Context, now, leaseMillis int64, l
 	out := []Task{}
 	for i := range m.tasks {
 		t := &m.tasks[i]
-		due := t.Status == StatusPending && t.NextAt <= now || t.Status == StatusSending && m.leases[t.ID] <= now
+		due := t.Status == StatusPending && t.NextAt <= now || t.Status == StatusSending && t.LeaseUntil <= now
 		if !due || len(out) >= limit {
 			continue
 		}
 		t.Status = StatusSending
-		m.leases[t.ID] = now + leaseMillis
+		t.LeaseUntil = now + leaseMillis
 		out = append(out, *t)
 	}
 	return out, nil
@@ -172,8 +171,11 @@ func (m *MemoryStore) FinishTask(_ context.Context, t Task) error {
 	defer m.mu.Unlock()
 	for i := range m.tasks {
 		if m.tasks[i].ID == t.ID {
+			if m.tasks[i].Status != StatusSending || m.tasks[i].LeaseUntil != t.LeaseUntil || m.tasks[i].RetryCount != t.RetryCount {
+				return ErrConflict
+			}
+			t.LeaseUntil = 0
 			m.tasks[i] = t
-			delete(m.leases, t.ID)
 			return nil
 		}
 	}
@@ -191,4 +193,32 @@ func (m *MemoryStore) ListAlarmTasks(_ context.Context, tenant, alarmID string) 
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
+}
+
+func (m *MemoryStore) ListFailedTasks(_ context.Context, tenant string, before int64, limit int) ([]Task, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []Task{}
+	for i := len(m.tasks) - 1; i >= 0 && len(out) < limit; i-- {
+		t := m.tasks[i]
+		if t.TenantID == tenant && t.Status == StatusFailed && (before == 0 || t.ID < before) {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+func (m *MemoryStore) RequeueFailedTask(_ context.Context, tenant, alarm string, id int64, expectedCount int, actor string, now int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.tasks {
+		t := &m.tasks[i]
+		if t.ID == id && t.TenantID == tenant && t.AlarmID == alarm && t.Status == StatusFailed && t.RetryCount == expectedCount {
+			t.Status, t.Attempts, t.NextAt = StatusPending, 0, now
+			t.RetryCount++
+			t.RetriedBy, t.RetriedAt = actor, now
+			return nil
+		}
+	}
+	return ErrConflict
 }

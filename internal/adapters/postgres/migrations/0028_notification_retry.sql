@@ -1,0 +1,4 @@
+ALTER TABLE notification_task
+  ADD COLUMN IF NOT EXISTS retry_count integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS retried_by text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS retried_at bigint NOT NULL DEFAULT 0;

@@ -82,7 +82,7 @@ func (e *Engine) SetAlarmStatus(ctx context.Context, tenant, alarmID, status, ac
 
 // VerifyAlarm records the on-site verification of an alarm. It can be
 // corrected until the alarm is closed.
-func (e *Engine) VerifyAlarm(ctx context.Context, tenant, alarmID string, d model.AlarmDisposition, actor string) (model.Alarm, error) {
+func (e *Engine) VerifyAlarm(ctx context.Context, tenant, alarmID string, d model.AlarmDisposition, dispatchID *string, actor string) (model.Alarm, error) {
 	if !model.ValidDispositionResult(d.Result) {
 		return model.Alarm{}, fmt.Errorf("unknown verification result %q", d.Result)
 	}
@@ -101,13 +101,18 @@ func (e *Engine) VerifyAlarm(ctx context.Context, tenant, alarmID string, d mode
 			return false, fmt.Errorf("arrival time must be between the alarm and now")
 		}
 		disposition := d
+		if dispatchID != nil {
+			disposition.DispatchID = *dispatchID
+		} else if a.Disposition != nil {
+			disposition.DispatchID = a.Disposition.DispatchID
+		}
 		a.Disposition = &disposition
 		return true, nil
 	})
 	if err != nil {
 		return a, err
 	}
-	e.RecordAudit(ctx, model.AuditLog{TenantID: tenant, Actor: actor, Action: "alarm.verify", TargetType: "alarm", TargetID: alarmID, Details: map[string]any{"result": d.Result, "dispatchId": d.DispatchID}, CreatedAt: now})
+	e.RecordAudit(ctx, model.AuditLog{TenantID: tenant, Actor: actor, Action: "alarm.verify", TargetType: "alarm", TargetID: alarmID, Details: map[string]any{"result": d.Result, "dispatchId": a.Disposition.DispatchID}, CreatedAt: now})
 	return a, nil
 }
 

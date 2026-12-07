@@ -6,6 +6,7 @@ import (
 	"iot-platform/internal/devicescope"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -87,6 +88,9 @@ func (d notificationDirectory) OnDutyContacts(ctx context.Context, tenant string
 	return out, nil
 }
 
+const notificationFailuresPath = "/api/v1/alarms/notifications/failed"
+const notificationRetryPath = "/api/v1/alarms/:id/notifications/:taskId/retry"
+
 func (s *Server) notificationRoutes() {
 	a := s.authorize("admin")
 	r, e := s.router, s.endpoint
@@ -99,6 +103,8 @@ func (s *Server) notificationRoutes() {
 	r.POST("/api/v1/notifications/policies", a, e(s.saveNotificationPolicy))
 	r.PUT("/api/v1/notifications/policies/:id", a, e(s.saveNotificationPolicy, "id"))
 	r.DELETE("/api/v1/notifications/policies/:id", a, e(s.deleteNotificationPolicy, "id"))
+	r.GET(notificationFailuresPath, s.authorize("viewer"), e(s.failedNotifications))
+	r.POST(notificationRetryPath, s.authorize("operator"), e(s.retryNotification, "id", "taskId"))
 	r.GET("/api/v1/notifications/options", a, e(s.notificationOptions))
 	r.GET("/api/v1/alarms/:id/notifications", s.authorize("viewer"), e(s.alarmNotifications, "id"))
 }
@@ -398,4 +404,111 @@ func (s *Server) alarmNotifications(w http.ResponseWriter, r *http.Request) {
 		out = append(out, item{Task: t, ChannelName: names[t.ChannelID]})
 	}
 	write(w, 200, map[string]any{"items": out, "enabled": true})
+}
+
+// failedNotifications pages over failed deliveries, returning only alarms readable
+// by this request. The continuation points to the last visible task.
+func (s *Server) failedNotifications(w http.ResponseWriter, r *http.Request) {
+	svc, ok := s.notificationService(w)
+	if !ok {
+		return
+	}
+	before := int64(0)
+	if v := r.URL.Query().Get("before"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			problem(w, 422, "无效的通知分页位置")
+			return
+		}
+		before = n
+	}
+	tenant := claims(r).TenantID
+	type item struct {
+		notify.Task
+		DeviceName string `json:"deviceName"`
+		Retryable  bool   `json:"retryable"`
+	}
+	const pageSize = 25
+	items := make([]item, 0, pageSize)
+	for {
+		batch, err := svc.Store.ListFailedTasks(r.Context(), tenant, before, 100)
+		if err != nil {
+			s.notificationProblem(w, r, err)
+			return
+		}
+		for _, t := range batch {
+			before = t.ID
+			alarm, err := s.engine.Repo.GetAlarm(r.Context(), tenant, t.AlarmID)
+			if errors.Is(err, model.ErrNotFound) || errors.Is(err, devicescope.ErrDenied) {
+				continue
+			}
+			if err != nil {
+				s.fail(w, r, err, "读取通知对应告警失败")
+				return
+			}
+			if len(items) == pageSize {
+				write(w, 200, map[string]any{"items": items, "nextBefore": items[len(items)-1].ID})
+				return
+			}
+			items = append(items, item{Task: t, DeviceName: alarm.DeviceName, Retryable: t.RetryRelevant(alarm)})
+		}
+		if len(batch) < 100 {
+			break
+		}
+	}
+	write(w, 200, map[string]any{"items": items})
+}
+
+func (s *Server) retryNotification(w http.ResponseWriter, r *http.Request) {
+	svc, ok := s.notificationService(w)
+	if !ok {
+		return
+	}
+	taskID, err := strconv.ParseInt(r.PathValue("taskId"), 10, 64)
+	if err != nil || taskID <= 0 {
+		problem(w, 422, "通知记录编号无效")
+		return
+	}
+	var in struct {
+		RetryCount *int `json:"retryCount"`
+	}
+	if decode(w, r, &in) != nil {
+		return
+	}
+	if in.RetryCount == nil || *in.RetryCount < 0 {
+		problem(w, 422, "缺少有效的补发版本")
+		return
+	}
+	c := claims(r)
+	alarm, err := s.engine.Repo.GetAlarm(r.Context(), c.TenantID, r.PathValue("id"))
+	if errors.Is(err, model.ErrNotFound) || errors.Is(err, devicescope.ErrDenied) {
+		problem(w, 404, "告警不存在")
+		return
+	}
+	if err != nil {
+		s.fail(w, r, err, "读取通知对应告警失败")
+		return
+	}
+	tasks, err := svc.Store.ListAlarmTasks(r.Context(), c.TenantID, alarm.ID)
+	if err != nil {
+		s.notificationProblem(w, r, err)
+		return
+	}
+	for _, t := range tasks {
+		if t.ID != taskID {
+			continue
+		}
+		if t.Status != notify.StatusFailed || !t.RetryRelevant(alarm) {
+			problem(w, 409, "通知已处理或告警状态已变化")
+			return
+		}
+		if err = svc.Store.RequeueFailedTask(r.Context(), c.TenantID, alarm.ID, taskID, *in.RetryCount, c.Username, time.Now().UnixMilli()); err != nil {
+			s.notificationProblem(w, r, err)
+			return
+		}
+		s.audit(r, "notification.retry", "alarm", alarm.ID, map[string]any{"taskId": taskID, "retryCount": *in.RetryCount + 1, "channelId": t.ChannelID})
+		write(w, 202, map[string]string{"status": notify.StatusPending})
+		return
+	}
+	problem(w, 404, "通知记录不存在")
 }
