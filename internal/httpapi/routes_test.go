@@ -3,7 +3,6 @@ package httpapi
 import (
 	"fmt"
 	"io"
-	"iot-platform/internal/devicescope"
 	"log/slog"
 	"os"
 	"sort"
@@ -13,41 +12,25 @@ import (
 	"iot-platform/internal/adapters/memory"
 	"iot-platform/internal/config"
 	"iot-platform/internal/core"
+	"iot-platform/internal/devicescope"
 	"iot-platform/internal/metrics"
 )
 
-// The registered routes are pinned so reorganizing route registration cannot
-// add, drop or change a route unnoticed. Set IOT_UPDATE_ROUTES=1 to rewrite
-// testdata/routes.txt after an intended route change.
+// docs/API.md pins every registered method, path and its displayed permissions.
 func TestRegisteredRoutesMatchSnapshot(t *testing.T) {
 	api := New(config.Config{DevMode: true}, &core.Engine{Repo: devicescope.Wrap(memory.NewRepository())}, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	routes := []string{}
-	for _, r := range api.router.Routes() {
-		routes = append(routes, r.Method+" "+r.Path)
-	}
-	sort.Strings(routes)
-	got := strings.Join(routes, "\n") + "\n"
-	if os.Getenv("IOT_UPDATE_ROUTES") == "1" {
-		if err := os.WriteFile("testdata/routes.txt", []byte(got), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	want, err := os.ReadFile("testdata/routes.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != string(want) {
-		t.Fatalf("registered routes changed; run with IOT_UPDATE_ROUTES=1 if intended\n%s", diffLines(string(want), got))
-	}
-	// docs/API.md is generated from the same routes and the permission catalog.
 	doc := apiReference(api)
 	if os.Getenv("IOT_UPDATE_ROUTES") == "1" {
 		if err := os.WriteFile("../../docs/API.md", []byte(doc), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if current, err := os.ReadFile("../../docs/API.md"); err != nil || string(current) != doc {
-		t.Fatal("docs/API.md is out of date; run with IOT_UPDATE_ROUTES=1")
+	current, err := os.ReadFile("../../docs/API.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(current) != doc {
+		t.Fatalf("docs/API.md is out of date; run with IOT_UPDATE_ROUTES=1 if intended\n%s", diffLines(string(current), doc))
 	}
 }
 

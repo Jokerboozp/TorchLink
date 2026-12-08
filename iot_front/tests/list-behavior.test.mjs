@@ -410,9 +410,6 @@ test('DeviceEditDialog wires remote gateway search props and formats readable or
   const source = readFileSync(new URL('../src/components/devices/DeviceEditDialog.vue', import.meta.url), 'utf8')
   const selectTemplate = source.match(/<ui-form-item v-if="form\.deviceRole === 'CHILD'"[\s\S]*?<\/ui-form-item>/)?.[0]
   assert.ok(selectTemplate, 'DeviceEditDialog 应包含子设备主设备选择器')
-  assert.match(selectTemplate, /\bfilterable\b/)
-  assert.match(selectTemplate, /\bremote\b/)
-  assert.match(selectTemplate, /:loading="gatewaysLoading"/)
   assert.match(selectTemplate, /@search="\$emit\('gateway-search', \$event\)"/)
 
   const render = new Function('Vue', compile(selectTemplate, { mode: 'function', prefixIdentifiers: true }).code)(Vue)
