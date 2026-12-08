@@ -47,32 +47,18 @@ case "$env_file" in /*|[A-Za-z]:[\\/]*) ;; *) env_file="$project_root/$env_file"
 
 compose=(compose --project-name "$project_name" --env-file "$env_file" "${compose_files[@]}" --profile capacity)
 
-# Add or remove "capacity" in COMPOSE_PROFILES while keeping other profiles.
-set_profile() {
-  local want="$1" current next='' item
-  current="$(get_deployment_env_value "$env_file" COMPOSE_PROFILES)"
-  local items=()
-  IFS=',' read -r -a items <<< "$current"
-  for item in ${items[@]+"${items[@]}"}; do
-    item="${item// /}"
-    [ -n "$item" ] && [ "$item" != capacity ] && next="${next:+$next,}$item"
-  done
-  [ "$want" = on ] && next="${next:+$next,}capacity"
-  set_deployment_env_value "$env_file" COMPOSE_PROFILES "$next"
-}
-
 prepare_config() {
   [ -n "$(get_deployment_env_value "$env_file" IOT_OPS_CAPACITY_TOKEN)" ] || set_deployment_env_value "$env_file" IOT_OPS_CAPACITY_TOKEN "$(deployment_secret)"
   set_deployment_env_value "$env_file" IOT_OPS_CAPACITY_URL http://capacity:7080
   set_deployment_env_value "$env_file" IOT_CAPACITY_MODULE on
-  set_profile on
+  set_deployment_profile "$env_file" capacity on
   annotate_deployment_env_file "$env_file"
 }
 
 disable_config() {
   set_deployment_env_value "$env_file" IOT_OPS_CAPACITY_URL ''
   set_deployment_env_value "$env_file" IOT_CAPACITY_MODULE off
-  set_profile off
+  set_deployment_profile "$env_file" capacity off
   annotate_deployment_env_file "$env_file"
 }
 

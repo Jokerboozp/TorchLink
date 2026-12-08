@@ -1,10 +1,13 @@
-// 与 compose.yaml 中的内联配置保持一致，供其他部署方式参考。
+// Alloy 自身只记录 warn 及以上，避免采集器日志占用日志量。
+logging {
+  level = "warn"
+}
+
 discovery.docker "compose" {
   host = "unix:///var/run/docker.sock"
-  // compose.yaml 中按实际 Compose 项目名（COMPOSE_PROJECT_NAME）替换。
   filter {
     name   = "label"
-    values = ["com.docker.compose.project=iot-platform"]
+    values = [sys.env("ALLOY_PROJECT_FILTER")]
   }
 }
 

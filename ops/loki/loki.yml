@@ -1,7 +1,9 @@
-# 与 compose.yaml 中的内联配置保持一致，供其他部署方式参考。
 auth_enabled: false
 server:
   http_listen_port: 3100
+  # Loki 在 info 级别为每次查询及其拆分的子查询写多行日志，这些日志又被 Alloy 采回 Loki，
+  # 查询越多日志越多；只保留 warn 及以上。
+  log_level: warn
 common:
   path_prefix: /loki
   storage:
@@ -40,7 +42,7 @@ compactor:
   retention_enabled: true
   delete_request_store: filesystem
 limits_config:
-  retention_period: 744h
+  retention_period: ${LOKI_RETENTION}
 runtime_config:
   file: /etc/loki/ops/runtime.yaml
   period: 10s

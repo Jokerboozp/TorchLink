@@ -39,11 +39,12 @@ try {
       if (message.method === 'Page.javascriptDialogOpening') console.log('JS 对话框：', JSON.stringify(message.params).slice(0, 300))
     }
   })
-  const { call: browserCall, evaluate, until, errors: failures, warnings } = browser
-  const skipScreenshots = process.env.IOT_UI_SKIP_SCREENSHOTS === '1'
-  const blankPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
-  const call = (method, params = {}) =>
-    skipScreenshots && method === 'Page.captureScreenshot' ? Promise.resolve({ data: blankPng }) : browserCall(method, params)
+  const { call, evaluate, until, errors: failures, warnings } = browser
+  const saveScreenshot = async name => {
+    if (process.env.IOT_UI_SKIP_SCREENSHOTS === '1') return
+    const { data } = await call('Page.captureScreenshot', { format: 'png' })
+    await writeFile(join(tmpdir(), name), Buffer.from(data, 'base64'))
+  }
   const auditControls = async rootSelector =>
     evaluate(
       `(() => {const root=[...document.querySelectorAll(${JSON.stringify(rootSelector)})].find(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden');if(!root)return {missing:true};const visible=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden'};const controls=[...root.querySelectorAll('button,.n-form-item-label,.n-base-selection-label,.n-card-header__main')].filter(visible),labeled=controls.filter(e=>e.innerText?.trim());return {clipped:labeled.filter(e=>e.scrollWidth>e.clientWidth+3&&getComputedStyle(e).overflowX!=='visible').map(e=>({text:e.innerText.trim().slice(0,36),width:e.clientWidth,content:e.scrollWidth})),emptyButtons:controls.filter(e=>e.tagName==='BUTTON'&&!e.innerText.trim()&&!e.getAttribute('aria-label')&&!e.getAttribute('title')&&!e.closest('.n-input__suffix')).map(e=>e.outerHTML.slice(0,120))}})()`
@@ -188,8 +189,7 @@ try {
     loginBrand.clay === '#b8573a' && loginBrand.primary === '#b8573a' && loginBrand.button === 'rgb(184, 87, 58)',
     `登录页未使用品牌陶土主色：${JSON.stringify(loginBrand)}`
   ) /* 登录按钮与主题变量都应采用品牌陶土色。 */
-  const loginCapture = await call('Page.captureScreenshot', { format: 'png' }) /* 留存登录页视觉检查截图。 */
-  await writeFile(join(tmpdir(), 'iot-brand-login.png'), Buffer.from(loginCapture.data, 'base64')) /* 保存登录页截图。 */
+  await saveScreenshot('iot-brand-login.png')
   await evaluate(fixtureLogin) /* 完成夹具登录。 */
   await until(() => evaluate("document.querySelectorAll('.nav-item').length >= 15")) /* 确认全部主菜单可见。 */
   await openPage('智能巡检')
@@ -310,10 +310,7 @@ try {
         ),
         '智能巡检说明与主操作没有占满页面或层级不清'
       )
-    {
-      const capture = await call('Page.captureScreenshot', { format: 'png' })
-      await writeFile(join(tmpdir(), `iot-naive-${pages.indexOf(name)}.png`), Buffer.from(capture.data, 'base64'))
-    } /* 留存每个主页面的临时截图供逐页复核。 */
+    await saveScreenshot(`iot-naive-${pages.indexOf(name)}.png`)
   } /* 结束页面遍历。 */
   const overlayCases = [
     ['运行总览', '详情'],
@@ -387,8 +384,7 @@ try {
         await evaluate("document.querySelectorAll('.device-connection-drawer .connection-status-grid > div').length===6"),
         '设备连接详情未优先展示六项接入状态'
       )
-      const topShot = await call('Page.captureScreenshot', { format: 'png' })
-      await writeFile(join(tmpdir(), 'iot-device-connection-top.png'), Buffer.from(topShot.data, 'base64'))
+      await saveScreenshot('iot-device-connection-top.png')
     }
     const overlay = await evaluate(
       `(() => {const m=[...document.querySelectorAll('.n-modal,.n-drawer')].find(item=>item.getClientRects().length&&getComputedStyle(item).visibility!=='hidden'),r=m.getBoundingClientRect(),body=m.querySelector('.n-card-content,.n-drawer-body-content-wrapper'),footer=m.querySelector('.n-card__footer'),b=body?.getBoundingClientRect(),f=footer?.getBoundingClientRect(),fields=[...m.querySelectorAll('.n-form-item,.n-input,.n-select,.n-alert')].filter(e=>e.getClientRects().length),outside=fields.filter(e=>{const x=e.getBoundingClientRect();return x.left<r.left-2||x.right>r.right+2}).map(e=>e.innerText.slice(0,25));let reachable=true;if(body&&body.scrollHeight>body.clientHeight+2){body.scrollTop=body.scrollHeight;reachable=body.scrollTop>0}return {title:m.querySelector('.n-card-header__main,.n-drawer-header__main')?.innerText||'',rect:{left:r.left,right:r.right,top:r.top,bottom:r.bottom},viewport:{width:innerWidth,height:innerHeight},withinViewport:r.left>=-1&&r.right<=innerWidth+1&&r.top>=-1&&r.bottom<=innerHeight+1,footerSeparate:!f||!b||b.bottom<=f.top+2,reachable,outside}})()`
@@ -453,13 +449,8 @@ try {
         3,
         '角色弹窗应分开显示角色信息、可用功能与设备范围'
       )
-    const capture = await call('Page.captureScreenshot', { format: 'png' })
-    await writeFile(
-      join(
-        tmpdir(),
-        `iot-overlay-${overlayCases.indexOf(overlayCases.find(item => item[0] === pageName && item[1] === actionName && item[2] === tabName))}.png`
-      ),
-      Buffer.from(capture.data, 'base64')
+    await saveScreenshot(
+      `iot-overlay-${overlayCases.indexOf(overlayCases.find(item => item[0] === pageName && item[1] === actionName && item[2] === tabName))}.png`
     )
     await evaluate(
       "(() => {const overlay=[...document.querySelectorAll('.n-modal,.n-drawer')].find(item=>item.getClientRects().length&&getComputedStyle(item).visibility!=='hidden'),close=[...overlay.querySelectorAll('.n-card__footer button')].find(button=>button.getClientRects().length&&['关闭','取消','关闭详情','关闭弹窗'].includes(button.innerText.trim())&&!button.disabled);(close||overlay.querySelector('.n-base-close'))?.click()})()"
@@ -530,8 +521,7 @@ try {
     '用户附加权限无法展开'
   )
   await delay(300)
-  const userCapture = await call('Page.captureScreenshot', { format: 'png' })
-  await writeFile(join(tmpdir(), 'iot-user-add.png'), Buffer.from(userCapture.data, 'base64'))
+  await saveScreenshot('iot-user-add.png')
   await evaluate("document.querySelector('.user-editor').closest('.n-modal').querySelector('.n-base-close').click()")
   await until(() => evaluate("![...document.querySelectorAll('.n-modal')].some(modal=>modal.getClientRects().length)"))
   await evaluate("[...document.querySelectorAll('.n-data-table-tbody button')].find(button=>button.innerText==='编辑').click()")
@@ -555,8 +545,7 @@ try {
     '知识上传步骤或字段说明出现重叠'
   )
   await delay(300)
-  const uploadCapture = await call('Page.captureScreenshot', { format: 'png' })
-  await writeFile(join(tmpdir(), 'iot-knowledge-upload.png'), Buffer.from(uploadCapture.data, 'base64'))
+  await saveScreenshot('iot-knowledge-upload.png')
   await evaluate("document.querySelector('.knowledge-upload-form .n-select .n-base-selection').click()")
   await until(() =>
     evaluate("Boolean([...document.querySelectorAll('.n-base-select-option')].find(option=>option.getClientRects().length))")
@@ -662,8 +651,7 @@ try {
     `源码上传应独立校验并保留模板下载：${JSON.stringify(sourceLayout)}`
   )
   await delay(300) /* 等待弹窗动画结束，截图应呈现最终布局。 */
-  const sourceCapture = await call('Page.captureScreenshot', { format: 'png' }) /* 留存弹窗的合成数据截图供布局复核。 */
-  await writeFile(join(tmpdir(), 'iot-source-upload-desktop.png'), Buffer.from(sourceCapture.data, 'base64')) /* 保存桌面视口截图。 */
+  await saveScreenshot('iot-source-upload-desktop.png')
   await evaluate(
     "[...document.querySelectorAll('.n-modal')].find(m=>m.getClientRects().length).querySelector('.n-collapse-item__header-main').click()"
   ) /* 展开额外目标。 */
@@ -936,10 +924,7 @@ try {
   ) /* 等待工作流切换与对话区。 */
   await until(() => evaluate("document.querySelector('.chat-log')?.innerText.includes('A 专属对话')"))
   assert.deepEqual(await auditContrast('.message-row.user'), [], '智能助手用户消息文字与气泡背景对比不足')
-  {
-    const capture = await call('Page.captureScreenshot', { format: 'png' })
-    await writeFile(join(tmpdir(), 'iot-ai-user-message.png'), Buffer.from(capture.data, 'base64'))
-  }
+  await saveScreenshot('iot-ai-user-message.png')
   await evaluate("document.querySelector('.chat-workflow-select .n-base-selection').click()")
   await until(() =>
     evaluate("Boolean([...document.querySelectorAll('.n-base-select-option')].find(option=>option.innerText.includes('示例智能体')))")
@@ -1096,8 +1081,7 @@ try {
     '告警提醒设置缺少静默时段说明'
   ) /* 提示标题必须显示。 */
   await delay(250) /* 等待弹窗动画结束后检查布局。 */
-  const settingsCapture = await call('Page.captureScreenshot', { format: 'png' })
-  await writeFile(join(tmpdir(), 'iot-naive-settings.png'), Buffer.from(settingsCapture.data, 'base64')) /* 留存设置弹窗的合成数据截图。 */
+  await saveScreenshot('iot-naive-settings.png')
   await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }) /* 检查窄屏设置。 */
   assert.ok(
     await evaluate(
@@ -1121,8 +1105,7 @@ try {
       width.document <= width.viewport + 2 && width.content <= width.viewport + 2,
       `${name} 手机视图横向溢出：${JSON.stringify(width)}`
     )
-    const shot = await call('Page.captureScreenshot', { format: 'png' })
-    await writeFile(join(tmpdir(), `iot-mobile-${pages.indexOf(name)}.png`), Buffer.from(shot.data, 'base64'))
+    await saveScreenshot(`iot-mobile-${pages.indexOf(name)}.png`)
   }
   console.log(`PASS: ${pages.length} 个主页面手机视图无横向溢出`)
   let mobileOverlayPage = ''
@@ -1160,8 +1143,7 @@ try {
     }
     await delay(550)
     if (pageName === '设备管理' && actionName === '详情') {
-      const topShot = await call('Page.captureScreenshot', { format: 'png' })
-      await writeFile(join(tmpdir(), 'iot-device-connection-mobile-top.png'), Buffer.from(topShot.data, 'base64'))
+      await saveScreenshot('iot-device-connection-mobile-top.png')
     }
     const layout = await evaluate(
       "(()=>{const m=[...document.querySelectorAll('.n-modal,.n-drawer')].find(item=>item.getClientRects().length&&getComputedStyle(item).visibility!=='hidden'),r=m.getBoundingClientRect(),body=m.querySelector('.n-card-content,.n-drawer-body-content-wrapper'),fields=[...m.querySelectorAll('.n-form-item,.n-input,.n-select,.n-alert')].filter(e=>e.getClientRects().length),outside=fields.filter(e=>{const x=e.getBoundingClientRect();return x.left<r.left-2||x.right>r.right+2}).map(e=>e.innerText.slice(0,25));let reachable=true;if(body&&body.scrollHeight>body.clientHeight+2){body.scrollTop=body.scrollHeight;reachable=body.scrollTop>0}return {rect:{left:r.left,right:r.right,top:r.top,bottom:r.bottom},viewport:{width:innerWidth,height:innerHeight},reachable,outside,bodyOverflow:body?body.scrollWidth>body.clientWidth+2:false}})()"
@@ -1176,13 +1158,8 @@ try {
         !layout.bodyOverflow,
       `${pageName} / ${actionName} 手机弹层溢出：${JSON.stringify(layout)}`
     )
-    const shot = await call('Page.captureScreenshot', { format: 'png' })
-    await writeFile(
-      join(
-        tmpdir(),
-        `iot-mobile-overlay-${overlayCases.findIndex(item => item[0] === pageName && item[1] === actionName && item[2] === tabName)}.png`
-      ),
-      Buffer.from(shot.data, 'base64')
+    await saveScreenshot(
+      `iot-mobile-overlay-${overlayCases.findIndex(item => item[0] === pageName && item[1] === actionName && item[2] === tabName)}.png`
     )
     await evaluate(
       "[...document.querySelectorAll('.n-modal,.n-drawer')].find(item=>item.getClientRects().length&&getComputedStyle(item).visibility!=='hidden')?.querySelector('.n-base-close')?.click()"

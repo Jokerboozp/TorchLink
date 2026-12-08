@@ -1,0 +1,56 @@
+# Shared one-shot initialization services for local and packaged deployments.
+services:
+  postgres-tool-admin:
+    image: ${IOT_POSTGRES_IMAGE:-iot-platform-postgres:17-pgvector-0.8.1}
+    restart: "no"
+    entrypoint: ["/bin/sh", "/init/postgres.sh"]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: iot
+      PGUSER: iot
+      PGPASSWORD: ${POSTGRES_PASSWORD:-admin123}
+      SERVICE_ADMIN_USER: ${SERVICE_ADMIN_USER:-admin}
+      SERVICE_ADMIN_PASSWORD: ${SERVICE_ADMIN_PASSWORD:-admin123}
+    volumes: ["./toolaccounts/postgres.sh:/init/postgres.sh:ro"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [iot]
+
+  clickhouse-tool-admin:
+    profiles: [clickhouse]
+    image: clickhouse/clickhouse-server:25.7-alpine
+    restart: "no"
+    entrypoint: ["/bin/sh", "/init/clickhouse.sh"]
+    environment:
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: "9000"
+      CLICKHOUSE_USER: iot
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-admin123}
+      SERVICE_ADMIN_USER: ${SERVICE_ADMIN_USER:-admin}
+      SERVICE_ADMIN_PASSWORD: ${SERVICE_ADMIN_PASSWORD:-admin123}
+    volumes: ["./toolaccounts/clickhouse.sh:/init/clickhouse.sh:ro"]
+    depends_on:
+      clickhouse: {condition: service_healthy}
+    networks: [iot]
+
+  redpanda-init:
+    profiles: [kafka]
+    image: redpandadata/redpanda:v25.2.11
+    restart: "no"
+    depends_on: {redpanda: {condition: service_healthy}}
+    environment:
+      RPK_USER: ${IOT_KAFKA_ADMIN_USERNAME:-admin}
+      RPK_PASS: ${IOT_KAFKA_ADMIN_PASSWORD:-admin123}
+      RPK_SASL_MECHANISM: ${IOT_KAFKA_SASL_MECHANISM:-SCRAM-SHA-256}
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        for topic in iot.raw.message iot.parse.failed iot.parsed.message iot.property.report iot.event.report iot.device.state iot.alarm.raised iot.alarm.reported iot.alarm.recovered iot.alarm.confirmed iot.alarm.ai-analysis iot.ui-action iot.replay.request iot.device.business iot.dlq.parser iot.dlq.processor iot.dlq.external-dispatch iot.dlq.state iot.dlq.device-alarm-notifications iot.dlq.alarm-notifications iot.dlq.alarm-recovery-notifications; do
+          # Describe succeeds only with a live authenticated broker. Existing
+          # topics retain partitions, replicas and log data on repeated startup.
+          if ! rpk -X brokers=redpanda:9092 topic describe "$$topic" >/dev/null 2>&1; then
+            rpk -X brokers=redpanda:9092 topic create "$$topic" --partitions 12 --replicas 1
+          fi
+        done
+    networks: [iot]

@@ -109,8 +109,7 @@ if [[ "$video" == on ]]; then
 elif [[ "$video" == off ]]; then
   set_deployment_env_value "$staged_env" IOT_VIDEO_MEDIA_API_URL ''
   set_deployment_env_value "$staged_env" IOT_VIDEO_MODULE off
-  vprofiles="$(get_deployment_env_value "$staged_env" COMPOSE_PROFILES | tr ',' '\n' | tr -d ' ' | grep -vx video | paste -sd, - || true)"
-  set_deployment_env_value "$staged_env" COMPOSE_PROFILES "$vprofiles"
+  set_deployment_profile "$staged_env" video off
 fi
 
 if [[ "$ops" == keep ]]; then

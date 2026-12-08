@@ -225,6 +225,8 @@ PostgreSQL 17 镜像包含固定版本 pgvector 0.8.1，沿用原 PostgreSQL 数
 
 单机在线与离线部署的监控组件（Prometheus、Loki、Alloy、Grafana、Alertmanager、node-exporter，Compose profile `ops`）默认部署；`--ops off`（PowerShell `-Ops off`）移除这些服务并清空运维中心的组件地址（页面显示未部署），之后不带参数的部署保持关闭，`--ops on` 恢复。开关写入 `IOT_OPS_MODULE`，离线包始终包含监控镜像。关闭后平台接入、告警和通知不受影响，但不再有指标、日志检索与 Alertmanager 告警（包括死信、消费阻塞、通知失败等平台自身告警），正式环境建议保留或接入已有监控。
 
+本地、在线和离线部署共用 `ops/loki/loki.yml` 和 `ops/alloy/config.alloy`。Loki 的日志保留期由 `LOKI_RETENTION` 设置，默认本地 168 小时、在线和离线 744 小时。Alloy 只采集当前 Compose 项目的容器日志。
+
 部署脚本首次运行时生成 `IOT_METRICS_TOKEN`（已有配置缺少该项时补齐），平台 `/metrics` 随之要求 `Authorization: Bearer <令牌>`；Prometheus 启动时把同一令牌写入数据卷内的私有文件后抓取，容量测试模块也会携带。自建监控抓取平台指标时使用同一令牌；把该项置空则不校验（不建议在开放网络使用）。集群部署在 `secrets.yaml` 的 `metricsToken` 中设置（可选，至少 32 字符）。
 
 `--dependencies-only` 包含运维基础环境，普通本地准备可加 `--include-ops` / `-IncludeOps`。源码与容器共用 `IOT_LOCAL_OPS_DIR`（默认 `data/ops`）；源码 API 须能写、组件须能读。普通远程虚拟机没有共享目录时，规则与通知配置为只读。将 `IOT_OPS_TENANTS` 设置为可授权运维的租户；Grafana 告警关闭，统一使用 Alertmanager。

@@ -107,38 +107,10 @@ services:
       retries: 10
 
   postgres-tool-admin:
-    image: ${IOT_POSTGRES_IMAGE:-iot-platform-postgres:17-pgvector-0.8.1}
-    restart: "no"
-    entrypoint: ["/bin/sh", "/init/postgres.sh"]
-    environment:
-      PGHOST: postgres
-      PGPORT: "5432"
-      PGDATABASE: iot
-      PGUSER: iot
-      PGPASSWORD: ${POSTGRES_PASSWORD:-admin123}
-      SERVICE_ADMIN_USER: ${SERVICE_ADMIN_USER:-admin}
-      SERVICE_ADMIN_PASSWORD: ${SERVICE_ADMIN_PASSWORD:-admin123}
-    volumes: ["./deploy/toolaccounts/postgres.sh:/init/postgres.sh:ro"]
-    depends_on:
-      postgres: {condition: service_healthy}
-    networks: [iot]
+    extends: {file: ./deploy/compose-init.yaml, service: postgres-tool-admin}
 
   clickhouse-tool-admin:
-    profiles: [clickhouse]
-    image: clickhouse/clickhouse-server:25.7-alpine
-    restart: "no"
-    entrypoint: ["/bin/sh", "/init/clickhouse.sh"]
-    environment:
-      CLICKHOUSE_HOST: clickhouse
-      CLICKHOUSE_PORT: "9000"
-      CLICKHOUSE_USER: iot
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-admin123}
-      SERVICE_ADMIN_USER: ${SERVICE_ADMIN_USER:-admin}
-      SERVICE_ADMIN_PASSWORD: ${SERVICE_ADMIN_PASSWORD:-admin123}
-    volumes: ["./deploy/toolaccounts/clickhouse.sh:/init/clickhouse.sh:ro"]
-    depends_on:
-      clickhouse: {condition: service_healthy}
-    networks: [iot]
+    extends: {file: ./deploy/compose-init.yaml, service: clickhouse-tool-admin}
 
   redis:
     <<: *service-defaults
@@ -196,25 +168,7 @@ services:
       retries: 15
 
   redpanda-init:
-    profiles: [kafka]
-    image: redpandadata/redpanda:v25.2.11
-    restart: "no"
-    depends_on: {redpanda: {condition: service_healthy}}
-    environment:
-      RPK_USER: ${IOT_KAFKA_ADMIN_USERNAME:-admin}
-      RPK_PASS: ${IOT_KAFKA_ADMIN_PASSWORD:-admin123}
-      RPK_SASL_MECHANISM: ${IOT_KAFKA_SASL_MECHANISM:-SCRAM-SHA-256}
-    entrypoint: ["/bin/bash", "-ec"]
-    command:
-      - |
-        for topic in iot.raw.message iot.parse.failed iot.parsed.message iot.property.report iot.event.report iot.device.state iot.alarm.raised iot.alarm.reported iot.alarm.recovered iot.alarm.confirmed iot.alarm.ai-analysis iot.ui-action iot.replay.request iot.device.business iot.dlq.parser iot.dlq.processor iot.dlq.external-dispatch iot.dlq.state iot.dlq.device-alarm-notifications iot.dlq.alarm-notifications iot.dlq.alarm-recovery-notifications; do
-          # Describe succeeds only with a live authenticated broker. Existing
-          # topics retain partitions, replicas and log data on repeated startup.
-          if ! rpk -X brokers=redpanda:9092 topic describe "$$topic" >/dev/null 2>&1; then
-            rpk -X brokers=redpanda:9092 topic create "$$topic" --partitions 12 --replicas 1
-          fi
-        done
-    networks: [iot]
+    extends: {file: ./deploy/compose-init.yaml, service: redpanda-init}
 
   clickhouse:
     <<: *service-defaults
@@ -388,7 +342,9 @@ services:
     <<: *service-defaults
     profiles: [ops]
     image: grafana/loki:3.5.3
-    command: ["-config.file=/etc/loki/local-config.yaml"]
+    environment:
+      LOKI_RETENTION: ${LOKI_RETENTION:-168h}
+    command: ["-config.file=/etc/loki/local-config.yaml", "-config.expand-env=true"]
     ports:
       - "${IOT_LOCAL_BIND_ADDRESS:-127.0.0.1}:13100:3100"
     configs:
@@ -443,6 +399,8 @@ services:
     <<: *service-defaults
     profiles: [ops]
     image: grafana/alloy:v1.20.0
+    environment:
+      ALLOY_PROJECT_FILTER: com.docker.compose.project=${COMPOSE_PROJECT_NAME:-iot-platform-local}
     command: ["run", "--server.http.listen-addr=0.0.0.0:12345", "--storage.path=/var/lib/alloy/data", "/etc/alloy/config.alloy"]
     configs:
       - {source: alloy-local, target: /etc/alloy/config.alloy}
@@ -615,103 +573,6 @@ configs:
   grafana-local-datasources:
     file: ./ops/grafana/provisioning/datasources/datasources.yml
   loki-local:
-    content: |
-      auth_enabled: false
-      server:
-        http_listen_port: 3100
-        # Loki 在 info 级别为每次查询及其拆分的子查询写多行日志，这些日志又被 Alloy 采回 Loki，
-        # 查询越多日志越多；只保留 warn 及以上。
-        log_level: warn
-      common:
-        path_prefix: /loki
-        storage:
-          filesystem:
-            chunks_directory: /loki/chunks
-            rules_directory: /loki/rules
-        replication_factor: 1
-        ring:
-          kvstore:
-            store: inmemory
-      schema_config:
-        configs:
-          - from: "2024-01-01"
-            store: tsdb
-            object_store: filesystem
-            schema: v13
-            index:
-              prefix: index_
-              period: 24h
-      ruler:
-        storage:
-          type: local
-          local:
-            directory: /etc/loki/ops/rules
-        rule_path: /loki/rules-temp
-        alertmanager_url: http://alertmanager:9093
-        enable_api: true
-        poll_interval: 10s
-        ring:
-          kvstore:
-            store: inmemory
-      compactor:
-        working_directory: /loki/compactor
-        retention_enabled: true
-        delete_request_store: filesystem
-      limits_config:
-        retention_period: ${LOKI_RETENTION:-168h}
-      runtime_config:
-        file: /etc/loki/ops/runtime.yaml
-        period: 10s
+    file: ./ops/loki/loki.yml
   alloy-local:
-    content: |
-      // Alloy 自身只记录 warn 及以上，避免采集器日志占用日志量。
-      logging {
-        level = "warn"
-      }
-
-      discovery.docker "compose" {
-        host = "unix:///var/run/docker.sock"
-        filter {
-          name   = "label"
-          values = ["com.docker.compose.project=${COMPOSE_PROJECT_NAME:-iot-platform-local}"]
-        }
-      }
-
-      discovery.relabel "compose" {
-        targets = discovery.docker.compose.targets
-        rule {
-          source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
-          target_label  = "service_name"
-        }
-        rule {
-          source_labels = ["__meta_docker_container_name"]
-          regex         = "/(.*)"
-          target_label  = "container"
-        }
-      }
-
-      loki.source.docker "compose" {
-        host       = "unix:///var/run/docker.sock"
-        targets    = discovery.relabel.compose.output
-        forward_to = [loki.process.levels.receiver]
-      }
-
-      loki.process "levels" {
-        stage.regex {
-          expression = "(?i)(?:\"level\"\\s*:\\s*\"|\\blevel=\"?)(?P<level>[a-z]+)"
-        }
-        stage.template {
-          source   = "level"
-          template = "{{ $$l := ToLower .Value }}{{ if or (eq $$l \"warn\") (eq $$l \"warning\") }}warn{{ else if or (eq $$l \"error\") (eq $$l \"err\") }}error{{ else if or (eq $$l \"fatal\") (eq $$l \"panic\") (eq $$l \"crit\") (eq $$l \"critical\") }}fatal{{ else if or (eq $$l \"debug\") (eq $$l \"trace\") }}debug{{ else if or (eq $$l \"info\") (eq $$l \"notice\") }}info{{ else }}unknown{{ end }}"
-        }
-        stage.labels {
-          values = { level = "" }
-        }
-        forward_to = [loki.write.default.receiver]
-      }
-
-      loki.write "default" {
-        endpoint {
-          url = "http://loki:3100/loki/api/v1/push"
-        }
-      }
+    file: ./ops/alloy/config.alloy

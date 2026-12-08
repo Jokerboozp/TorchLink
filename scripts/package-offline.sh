@@ -380,8 +380,8 @@ cp "$project_root/compose.access.yaml" "$bundle_root/"
 cp "$project_root/README.md" "$bundle_root/"
 cp -R "$project_root/docs" "$bundle_root/"
 mkdir -p "$bundle_root/deploy"
+cp "$project_root/deploy/compose-init.yaml" "$bundle_root/deploy/"
 cp -R "$project_root/deploy/toolaccounts" "$bundle_root/deploy/"
-# compose.yaml top-level configs reference ops/ Prometheus & Grafana config files.
 cp -R "$project_root/ops" "$bundle_root/"
 for lib_name in deployment.sh deployment.ps1 env-comments.sh env-comments.tsv; do
   cp "$script_dir/lib/$lib_name" "$bundle_root/scripts/lib/"

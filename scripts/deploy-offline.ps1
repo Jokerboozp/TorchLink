@@ -93,8 +93,7 @@ try {
     } elseif ($Video -eq 'off') {
         Set-DeploymentEnvValue -Path $stagedEnv -Key 'IOT_VIDEO_MEDIA_API_URL' -Value ''
         Set-DeploymentEnvValue -Path $stagedEnv -Key 'IOT_VIDEO_MODULE' -Value 'off'
-        $vProfiles = @(@("$(Get-DeploymentEnvValue -Path $stagedEnv -Key 'COMPOSE_PROFILES')" -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'video' })
-        Set-DeploymentEnvValue -Path $stagedEnv -Key 'COMPOSE_PROFILES' -Value ($vProfiles -join ',')
+        Set-DeploymentProfile -Path $stagedEnv -Profile 'video' -Enabled $false
     }
 
     if ($Ops -eq "keep") { $Ops = if ((Get-DeploymentEnvValue -Path $stagedEnv -Key 'IOT_OPS_MODULE') -eq 'off') { "off" } else { "on" } }
