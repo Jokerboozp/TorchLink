@@ -78,55 +78,9 @@ defineEmits(['update:modelValue', 'update:sample', 'update:range', 'update:previ
   </ui-dialog>
 </template>
 
+<style scoped src="./external-dialog.css"></style>
 <style scoped>
-.intro {
-  font-size: 13px;
-  color: var(--text-muted);
-  line-height: 1.7;
-  margin: 0 0 16px;
-}
-.failure {
-  color: var(--danger-text);
-  overflow-wrap: anywhere;
-}
-.raw-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
-}
-.raw-grid section,
 .preview-result {
   min-width: 0;
-}
-pre {
-  color: var(--text);
-  max-height: 380px;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--surface-muted, var(--surface));
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-size: 12px;
-  line-height: 1.6;
-}
-h3 {
-  font-size: 13px;
-  margin: 16px 0 8px;
-}
-summary {
-  cursor: pointer;
-  color: var(--text-muted);
-  font-size: 13px;
-  margin-top: 16px;
-}
-@media (max-width: 640px) {
-  .raw-grid {
-    grid-template-columns: 1fr;
-  }
-  .intro {
-    font-size: 12px;
-  }
 }
 </style>

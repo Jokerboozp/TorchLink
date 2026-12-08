@@ -407,6 +407,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $projectRoot "README.md") -Destination $bundleRoot
     Copy-Item -LiteralPath (Join-Path $projectRoot "docs") -Destination $bundleRoot -Recurse
     New-Item -ItemType Directory -Force -Path (Join-Path $bundleRoot "deploy") | Out-Null
+    Copy-Item -LiteralPath (Join-Path $projectRoot "deploy/compose-init.yaml") -Destination (Join-Path $bundleRoot "deploy")
     Copy-Item -LiteralPath (Join-Path $projectRoot "deploy/toolaccounts") -Destination (Join-Path $bundleRoot "deploy/toolaccounts") -Recurse
     Copy-Item -LiteralPath (Join-Path $projectRoot "ops") -Destination $bundleRoot -Recurse
     New-Item -ItemType Directory -Force -Path (Join-Path $bundleRoot "scripts/lib") | Out-Null

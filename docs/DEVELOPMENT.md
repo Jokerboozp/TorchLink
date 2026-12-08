@@ -33,19 +33,7 @@ Kafka 消费失败三次后写入 `iot.dlq.<消费组>`，写入成功并提交�
 
 ### 脚本入口
 
-同一操作使用 `.sh`（Linux / macOS）与 `.ps1`（Windows PowerShell），公共逻辑放在 `scripts/lib/`。Harness 始终准备，云端模型密钥由用户配置；本地临时备份容器使用 `--include-backup` / `-IncludeBackup`。参数以脚本帮助为准，部署步骤见 [部署指南](DEPLOYMENT.md)。
-
-| 入口 | 用途 |
-| --- | --- |
-| `scripts/setup-local.*` | 准备本地开发依赖，支持 VM 依赖、直播与本地容量模块开关 |
-| `scripts/deploy-online.*` | 单机在线构建、部署和健康检查 |
-| `scripts/package-offline.*`、`deploy-offline.*` | 离线包生成、校验、安装与升级 |
-| `scripts/cluster-up.*`、`cluster-deploy.*` | 集群向导全流程；按已渲染配置分步部署 |
-| `scripts/video-module.*`、`capacity-module.*` | 已部署环境的模块开关与状态 |
-| `scripts/init-offline-env.*`、`prepare-public-bundle.py`、`next-release-version.py` | 公开离线包移除现场凭据、保留工具账号默认值，目标机生成内部密钥及 Release 版本生成 |
-| `scripts/repair-offline-openeuler.sh` | openEuler 离线 Docker / SELinux 修复 |
-| `scripts/fetch-deepseek-harness.sh`、`scripts/lib/` | 固定版本 Harness 获取及各入口复用的部署/云 API/演示实现 |
-| `scripts/generate-demo-data.mjs`、`scripts/tests/` | 演示入口、协议模拟器与按场景启用的冒烟；前端浏览器用例见下节 |
+部署、打包和模块开关的命令见[部署指南](DEPLOYMENT.md)。Bash 和 PowerShell 的公共逻辑分别在 `scripts/lib/deployment.sh` 和 `scripts/lib/deployment.ps1`。
 
 专项回归按对应改动运行：`python3 scripts/tests/public-bundle-test.py` 与 PowerShell 同名脚本检查公开包凭据；`python3 scripts/tests/release-version-test.py` 检查版本生成。`nginx-protocol-routing-smoke.mjs` 用 `IOT_TEST_NGINX` 指定 nginx 可执行文件，启动并清理隔离 HTTP/nginx 进程；`platform-data-permissions-smoke.sh` 需要真实 Docker 与本地镜像，创建并清理自己的测试容器。它们不属于纯源码检查。
 
@@ -60,29 +48,25 @@ go test -race ./internal/adapters/memory ./internal/protocolruntime -run 'Test(T
 node --test iot_front/tests/onboarding-workflow.test.mjs iot_front/tests/protocol-generation.test.mjs iot_front/tests/list-behavior.test.mjs
 ```
 
-覆盖模板草稿与首台通过正式上报入口的验证、隔离候选配置的应用与回滚、过期验收证据拒绝、批量重试和凭据交付、用户权限，以及只读样本不写业务数据。`internal/repositorytest/` 的共享用例同时检查 memory / PostgreSQL 的修订冲突、准备快照竞态和完整配置原子提交；Modbus 回归检查切换时归档实际使用的版本。
-
-真实 PostgreSQL 通过私有进程环境设置 `IOT_TEST_POSTGRES_DSN`，指向独立测试数据库，然后执行：
+仓储契约由内存和 PostgreSQL 共用。设置 `IOT_TEST_POSTGRES_DSN` 后可在独立测试库验证修订冲突与原子切换。
 
 ```bash
 go test -race ./internal/adapters/postgres -run 'Test(TemplateSwitch|PreparedEnrollment|Onboarding)' -count=1
 ```
 
-这些仓储用例在连接目标中创建并清理临时 schema；未设置 DSN 会跳过，不能写成持久化联调通过。浏览器条件与用例见[浏览器验证](#浏览器验证)。源码、模拟设备和隔离数据库测试不代替现场设备验收；另起临时 API 时按[进程交接](DEPLOY_LOCAL.md#本地-api-进程交接)释放端口与收件箱锁，结束后不留下后台实例。
+测试会创建并清理临时 schema。浏览器用例见[浏览器验证](#浏览器验证)，启动临时 API 前先按[进程交接](DEPLOY_LOCAL.md#本地-api-进程交接)释放端口与收件箱锁。
 
 ### 接口路由
 
-HTTP 路由按业务区域注册：各区域的 `xxxRoutes()` 写在对应处理文件或 `internal/httpapi/routes.go`，`routeModules` 决定注册顺序，`routes()` 只遍历模块并设置兜底处理。`TestRegisteredRoutesMatchSnapshot` 将已注册的方法、路径、菜单和操作权限与[接口清单](API.md)逐项比对。变更路由时核对权限目录，并用 `IOT_UPDATE_ROUTES=1 go test ./internal/httpapi -run TestRegisteredRoutesMatchSnapshot` 更新清单。
+路由与授权变更后，运行 `IOT_UPDATE_ROUTES=1 go test ./internal/httpapi -run TestRegisteredRoutesMatchSnapshot` 更新[接口清单](API.md)。
 
 ### 测试辅助
 
-`internal/httpapi/helpers_test.go` 提供 `newTestAPI`（内置管理员、固定签名密钥、开发模式，测试结束自动关闭服务器；可传入函数调整配置）以及 `adminToken`、`login`、`request`；同一用例需在内存与 PostgreSQL 上各跑一遍时用 `forEachStore`。仓储语义的契约用例写在 `internal/repositorytest/`，由 memory 与 postgres 的测试分别调用。涉及定时器、租约、心跳或提交间隔的用例用 `testing/synctest` 的虚拟时间，不写固定 `time.Sleep`；只有经真实网络确认“某事不应发生”时保留短暂等待。
+HTTP 测试复用 [helpers_test.go](../internal/httpapi/helpers_test.go)，双仓储用例使用 `forEachStore`。仓储共享契约在 `internal/repositorytest/`，定时器、租约与退避优先使用 `testing/synctest`。
 
 ### AI 与知识库回归
 
-源码回归使用 `go test ./internal/core ./internal/httpapi ./internal/adapters/embedding ./internal/adapters/knowledge ./internal/backup`，Harness 使用 `node --test deploy/deepseek-harness/gateway.test.mjs`。知识任务测试覆盖进度、失败重试、重启恢复、删除、租户/Agent 范围和向量空间原子切换。
-
-业务工作流的提示词与版本号集中在 `internal/aiprompt`（`versions.go`、`prompts.go`），聊天与业务运行共用的知识策略与证据文案在 `knowledge.go`；修改提示词或研判上下文时同步提升对应版本号，运行记录与研判质量统计按版本区分。`go test ./internal/aiprompt` 不调用真实模型：`testdata/samples.json` 中每条样例以固定上下文生成提示词，经 `internal/aitest` 的脚本化 Harness 返回录制的答案，再用 `internal/aioutput` 解码并核对风险等级、列表与规则字段；同时校验提示词中的输出契约与解码器一致、版本号互不相同。新增工作流或输出格式时补充样例。`cmd/harness-mock` 的固定答案与真实网关同样携带 `usage`，其测试用同一解码器校验。
+工作流与索引回归运行 `go test ./internal/aiprompt ./internal/core ./internal/httpapi ./internal/adapters/embedding ./internal/adapters/knowledge ./internal/backup`，Harness 网关运行 `node --test deploy/deepseek-harness/gateway.test.mjs`。提示词或研判上下文变更时，同步更新 `internal/aiprompt` 中的版本号和 `testdata/samples.json`；样例使用脚本化 Harness，无需模型密钥。
 
 | 联调 | 配置与命令 | 验证范围 |
 | --- | --- | --- |
@@ -100,9 +84,7 @@ go test ./internal/adapters/postgres -run FireSafety -count=1
 node --test iot_front/tests/duty.test.mjs iot_front/tests/fire-safety-management.test.mjs
 ```
 
-业务及 HTTP 用例覆盖排班冲突与换班审批、巡检整改复核、出勤库存占用、过期版本、租户与菜单权限，以及仓储装饰链。真实 PostgreSQL 用例须通过进程环境提供 `IOT_TEST_POSTGRES_DSN`；测试自行创建并清理临时 schema，核对 revision 并发提交、重复迁移和重新连接后的持久化。未配置时跳过，memory 测试不能代替持久化联调。
-
-浏览器核对须使用两个分别获授申请与审批操作的账户，检查跨午夜排班、整改驳回后重提、出勤归队、刷新后的记录和窄屏滚动。现有演示数据脚本和容量模块场景未覆盖这三项现场管理业务；流程与接口见 [消防管理](FIRE_SAFETY.md)。
+PostgreSQL 用例通过 `IOT_TEST_POSTGRES_DSN` 启用。浏览器验收用申请与审批两个账户，核对跨午夜排班、整改驳回重提、出勤归队和刷新后的记录。流程见[消防管理](FIRE_SAFETY.md)。
 
 ### 外部数据接入回归
 
@@ -115,11 +97,11 @@ PostgreSQL 与备份集成测试沿用 `IOT_TEST_POSTGRES_DSN`，使用隔离 sc
 
 ### PostgreSQL 消息队列回归
 
-仓库根目录执行 `go test -race ./internal/adapters/postgres -run '^TestPostgresBus' -count=1`。通过私有环境变量 `IOT_TEST_POSTGRES_DSN` 指向测试数据库，真实用例自行创建并清理 schema；覆盖同主题提交顺序、不同主题独立发布、取消后恢复、游标与 lag，以及多批清理保留未读消息、死信和宽限期内数据。未配置数据库时真实用例跳过，内存测试不能验证提交顺序。
+设置 `IOT_TEST_POSTGRES_DSN` 后，运行 `go test -race ./internal/adapters/postgres -run '^TestPostgresBus' -count=1` 验证提交顺序、消费恢复与保留清理。
 
 ### 消息主题回归
 
-仓库根目录执行 `go test -race ./internal/messagetopics` 和 `go test -race ./internal/adapters/memory ./internal/adapters/postgres ./internal/httpapi -run 'TestMessageTopic'`，验证主题与查询、订阅密钥的原子保存、SQL 与表单往返、字段投影、类型及条件比较、真实数据预览、定时快照完整性、设备范围、历史授权、临时凭据、密钥轮换与删除、撤销重试及并发冲突。解析主链路由 `go test ./internal/core -run 'TestParsedMessageFanoutRequiresSuccessfulParsing|TestProcessorOnlyEngineConsumesBusinessStream'` 验证，包括成功解析后按查询条件向 MQTT / Kafka 发布，以及不匹配或解析失败不发送。PostgreSQL 测试通过私有环境变量 `IOT_TEST_POSTGRES_DSN` 连接现有依赖，自行创建并清理隔离 schema。
+主题与授权运行 `go test -race ./internal/messagetopics` 和 `go test -race ./internal/adapters/memory ./internal/adapters/postgres ./internal/httpapi -run TestMessageTopic`。解析成功后的分发另由 `go test ./internal/core -run 'TestParsedMessageFanoutRequiresSuccessfulParsing|TestProcessorOnlyEngineConsumesBusinessStream'` 覆盖。
 
 真实 Broker 测试为 `go test -race ./internal/messagetopics -run TestMessageTopicsExisting -v`，仅在明确配置以下私有进程环境时执行：
 
@@ -162,7 +144,7 @@ Vue 3 + Vite，沿用 Naive UI、Tailwind CSS 和 Lucide；依赖与 Node 版本
 | --- | --- |
 | 合成界面、弹层、窄屏 | 在 `iot_front` 启动 `node tests/browser/ui-preview.mjs`，另开终端运行 `naive-pages-check.mjs`、`onboarding-modes-check.mjs`、`protocol-actions-check.mjs`（均在 `tests/browser/`）；只访问回环夹具 |
 | 告警手动研判、AI 工作流停止 | 仓库根目录运行 `node iot_front/tests/browser/alarm-http-check.mjs`、`node iot_front/tests/browser/ai-workflow-runs-check.mjs`；各自启动合成 API，覆盖手动发起研判、停止确认、停止中状态和手动刷新，无须真实模型服务 |
-| 用户管理与设备范围 | 仓库根目录运行 `node iot_front/tests/browser/access-management-check.mjs` 或 `device-scope-check.mjs`；先启动前后端并按脚本配置管理员环境，创建后清理临时账户；设备范围用例需至少两台设备，且一个独立设备已有告警 |
+| 用户管理与设备范围 | 仓库根目录运行 `node iot_front/tests/browser/access-management-check.mjs` 或 `device-scope-check.mjs`；前端默认使用本机 5173 端口，可用 `IOT_ACCESS_TEST_PORT` 指定测试端口；管理员配置取自 `.env.local` 和进程环境。用例创建临时账户并完成首次改密，设备范围测试需要两台设备，其中一台独立设备已有告警 |
 | 接入、通信与命令 | 根目录运行 `go test ./internal/httpapi -run 'Test(OnboardingBrowser\|DeviceOnboardingBrowser\|GoFunctionsUploadAndListener\|TCPParentChildSourceChain)$' -count=1`；Go 用例负责隔离 API 与浏览器生命周期 |
 | 摄像头真实播放 | `node iot_front/tests/browser/camera-live-check.mjs`；需 API、前端、媒体服务与已配置的摄像头，见 [摄像头](PLATFORM.md#摄像头) |
 | 重构前后样式不变 | 以 `IOT_UI_PREVIEW_NOW=1790000000000` 启动 `ui-preview.mjs`，改动前后各运行 `node tests/browser/visual-baseline.mjs capture <目录>`，再 `compare <目录A> <目录B>`；15 个主页面的浅色、深色与窄屏截图逐像素比较（16 像素以内视为渲染噪声），并比较去掉作用域样式哈希后的 DOM |

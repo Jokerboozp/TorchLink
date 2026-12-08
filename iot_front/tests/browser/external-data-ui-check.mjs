@@ -47,12 +47,14 @@ try {
   await until(() => evaluate(`Boolean(document.querySelector('.nav-item[aria-label="外部数据接入"]'))`), 'external menu')
   await evaluate(`document.querySelector('.nav-item[aria-label="外部数据接入"]').click()`)
   await until(() => evaluate(`document.querySelector('.external-data-view')?.innerText.includes('视频分析平台')`), 'source list')
-  const click = async text => {
-    const found = await evaluate(
-      `(() => {const b=[...document.querySelectorAll('button')].find(b=>b.getClientRects().length&&b.innerText.trim()===${JSON.stringify(text)});if(!b)return false;b.click();return true})()`
+  const click = (text, scope = 'document') =>
+    until(
+      () =>
+        evaluate(
+          `(() => {const b=[...${scope}.querySelectorAll('button, .n-radio-button')].find(b=>b.getClientRects().length&&b.innerText.trim()===${JSON.stringify(text)});if(!b)return false;b.click();return true})()`
+        ),
+      text
     )
-    assert.equal(found, true, `button ${text}`)
-  }
   const fill = async (label, value) => {
     const found = await evaluate(
       `(() => {const item=[...document.querySelectorAll('.n-form-item')].find(e=>e.getClientRects().length&&e.querySelector('.n-form-item-label')?.innerText.includes(${JSON.stringify(label)}));const input=item?.querySelector('input,textarea');if(!input)return false;input.value=${JSON.stringify(value)};input.dispatchEvent(new Event('input',{bubbles:true}));return true})()`
@@ -68,9 +70,9 @@ try {
   assert.equal(saved.revision, 1)
   assert.equal(saved.auth.secretSet, true)
   assert.ok(!saved.auth.secret)
-  await click('接入接口')
+  await evaluate(`document.querySelector('.external-data-view .n-data-table-expand-trigger').click()`)
   await until(() => evaluate(`document.querySelector('.external-data-view')?.innerText.includes('视频分析告警')`))
-  await click('编辑')
+  await click('编辑', `document.querySelector('.source-endpoints')`)
   await until(() => evaluate(`Boolean(document.querySelector('.editor-steps'))`))
   await click('下一步')
   await until(() => evaluate(`document.querySelector('.external-editor')?.innerText.includes('添加字段')`))
@@ -78,7 +80,7 @@ try {
   await click('下一步')
   await click('保存配置')
   await until(() => evaluate(`!document.querySelector('.external-editor')?.getClientRects().length`))
-  await click('接收记录')
+  await click('运行记录')
   await until(() => evaluate(`document.querySelector('.external-data-view')?.innerText.includes('等待编号绑定')`))
   await click('查看详情')
   await until(() => evaluate(`Boolean(document.querySelector('.raw-grid'))`))

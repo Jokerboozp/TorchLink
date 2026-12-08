@@ -372,7 +372,7 @@ try {
     Assert (Test-Path (Join-Path $bundle 'deploy/toolaccounts/clickhouse.sh')) 'Bundle omitted ClickHouse tool-account initialization'
     Assert-CommentedEnv (Join-Path $bundle '.env.offline')
     $manifest = Get-Content (Join-Path $bundle 'manifest.json') -Raw | ConvertFrom-Json
-    $offlineAllModel = & $global:IotTest_composeParser --env-file (Join-Path $bundle '.env.offline') -f (Join-Path $scripts '../compose.yaml') -f (Join-Path $scripts '../compose.offline.yaml') --profile '*' config --format json | ConvertFrom-Json
+    $offlineAllModel = & $global:IotTest_composeParser --env-file (Join-Path $bundle '.env.offline') -f (Join-Path $bundle 'compose.yaml') -f (Join-Path $bundle 'compose.offline.yaml') --profile '*' config --format json | ConvertFrom-Json
     Assert ($LASTEXITCODE -eq 0) 'Offline full Compose model failed'
     Assert ($offlineAllModel.services.'protocol-runner'.image -eq 'iot-platform-api:offline') 'protocol-runner lacks offline image override'
     Assert ($offlineAllModel.services.'ops-init'.image -eq 'iot-platform-backup:offline') 'ops-init lacks offline image override'

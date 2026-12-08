@@ -526,13 +526,20 @@ printf "IOT_LOCAL_OPS_DIR='%s/shared ops'\n" "$test_root" >> "$vm_env"
 bash "$scripts/setup-local.sh" --env-file "$vm_env" --dependencies-only --dependency-host 127.0.0.1 --api-host host.orb.internal
 test -f "$test_root/shared ops/alertmanager/alertmanager.yml"
 grep -Fq "IOT_OPS_ALERTMANAGER_CONFIG_FILE='$test_root/shared ops/alertmanager/alertmanager.yml'" "$vm_env"
-"$TEST_COMPOSE" --env-file "$vm_env" -f "$scripts/../compose.local.yaml" --profile ops config --format json > "$test_root/vm-ops.json"
+"$TEST_COMPOSE" --env-file "$vm_env" -f "$scripts/../compose.local.yaml" --profile ops --profile kafka --profile clickhouse config --format json > "$test_root/vm-ops.json"
 python3 - "$test_root/vm-ops.json" "$test_root/shared ops/alertmanager" <<'PYTHON'
 import json
 import sys
 
 with open(sys.argv[1]) as config:
     services = json.load(config)["services"]
+jobs = {name for name, service in services.items() if service.get("restart") == "no"}
+if not {"postgres-tool-admin", "clickhouse-tool-admin", "redpanda-init"} <= jobs:
+    sys.exit(f"Missing local initialization services in rendered Compose: {sorted(jobs)}")
+completed = {name for service in services.values() for name, dependency in service.get("depends_on", {}).items()
+             if dependency["condition"] == "service_completed_successfully"}
+if jobs - completed:
+    sys.exit(f"Compose --wait needs a completion dependency for {sorted(jobs - completed)}")
 mounts = services["alertmanager"]["volumes"]
 if not any(m["source"] == sys.argv[2] and m["target"] == "/etc/alertmanager/ops" for m in mounts):
     sys.exit("Alertmanager shared configuration directory is not mounted")
@@ -640,7 +647,7 @@ done
 grep -q '"knowledgeStore": "postgres-pgvector"' "$bundle/manifest.json"
 grep -q 'iot-platform-postgres:17-pgvector-0.8.1' "$bundle/manifest.json"
 offline_all_yaml="$test_root/offline-all-services.yaml"
-"$TEST_COMPOSE" --env-file "$bundle/.env.offline" -f "$scripts/../compose.yaml" -f "$scripts/../compose.offline.yaml" --profile '*' config > "$offline_all_yaml"
+"$TEST_COMPOSE" --env-file "$bundle/.env.offline" -f "$bundle/compose.yaml" -f "$bundle/compose.offline.yaml" --profile '*' config > "$offline_all_yaml"
 for pin_pair in "protocol-runner:iot-platform-api:offline" "ops-init:iot-platform-backup:offline" "capacity:iot-platform-api:offline"; do
   svc="${pin_pair%%:*}"
   img="${pin_pair#*:}"

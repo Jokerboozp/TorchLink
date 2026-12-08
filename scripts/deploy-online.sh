@@ -93,8 +93,7 @@ if [ "$video" = on ]; then
 else
   set_deployment_env_value "$env_file" IOT_VIDEO_MEDIA_API_URL ''
   set_deployment_env_value "$env_file" IOT_VIDEO_MODULE off
-  profiles="$(get_deployment_env_value "$env_file" COMPOSE_PROFILES | tr ',' '\n' | tr -d ' ' | grep -vx video | paste -sd, - || true)"
-  set_deployment_env_value "$env_file" COMPOSE_PROFILES "$profiles"
+  set_deployment_profile "$env_file" video off
 fi
 
 if [ "$ops" = keep ]; then
@@ -142,8 +141,7 @@ if [ "$capacity" = on ]; then
 else
   set_deployment_env_value "$env_file" IOT_OPS_CAPACITY_URL ''
   set_deployment_env_value "$env_file" IOT_CAPACITY_MODULE off
-  profiles="$(get_deployment_env_value "$env_file" COMPOSE_PROFILES | tr ',' '\n' | tr -d ' ' | grep -vx capacity | paste -sd, - || true)"
-  set_deployment_env_value "$env_file" COMPOSE_PROFILES "$profiles"
+  set_deployment_profile "$env_file" capacity off
 fi
 
 annotate_deployment_env_file "$env_file"

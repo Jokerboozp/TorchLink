@@ -45,33 +45,4 @@ defineEmits(['update:modelValue', 'copy', 'rotate'])
   </ui-dialog>
 </template>
 
-<style scoped>
-.intro {
-  font-size: 13px;
-  color: var(--text-muted);
-  line-height: 1.7;
-  margin: 0 0 16px;
-}
-pre {
-  color: var(--text);
-  max-height: 380px;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--surface-muted, var(--surface));
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-size: 12px;
-  line-height: 1.6;
-}
-h3 {
-  font-size: 13px;
-  margin: 16px 0 8px;
-}
-@media (max-width: 640px) {
-  .intro {
-    font-size: 12px;
-  }
-}
-</style>
+<style scoped src="./external-dialog.css"></style>

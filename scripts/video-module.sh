@@ -59,21 +59,6 @@ case "$env_file" in /*|[A-Za-z]:[\\/]*) ;; *) env_file="$project_root/$env_file"
 
 compose=(compose --project-name "$project_name" --env-file "$env_file" "${compose_files[@]}" --profile video)
 
-# Add or remove "video" in COMPOSE_PROFILES while keeping other profiles.
-set_profile() {
-  local want="$1" current next='' item
-  current="$(get_deployment_env_value "$env_file" COMPOSE_PROFILES)"
-  local items=()
-  IFS=',' read -r -a items <<< "$current"
-  # ${arr[@]+...} keeps bash 3.2 (macOS) from failing on an empty array under set -u.
-  for item in ${items[@]+"${items[@]}"}; do
-    item="${item// /}"
-    [ -n "$item" ] && [ "$item" != video ] && next="${next:+$next,}$item"
-  done
-  [ "$want" = on ] && next="${next:+$next,}video"
-  set_deployment_env_value "$env_file" COMPOSE_PROFILES "$next"
-}
-
 ensure_secret() {
   local key="$1" value
   value="$(get_deployment_env_value "$env_file" "$key")"
@@ -108,7 +93,7 @@ prepare_config() {
   [ -n "$cidrs" ] && set_deployment_env_value "$env_file" IOT_VIDEO_ALLOWED_CIDRS "$cidrs"
   set_deployment_env_value "$env_file" IOT_VIDEO_MEDIA_API_URL "$(api_url)"
   set_deployment_env_value "$env_file" IOT_VIDEO_MODULE on
-  set_profile on
+  set_deployment_profile "$env_file" video on
   annotate_deployment_env_file "$env_file"
 }
 
@@ -138,7 +123,7 @@ case "$action" in
     assert_docker_available
     set_deployment_env_value "$env_file" IOT_VIDEO_MEDIA_API_URL ''
     set_deployment_env_value "$env_file" IOT_VIDEO_MODULE off
-    set_profile off
+    set_deployment_profile "$env_file" video off
     run_docker "${compose[@]}" stop zlmediakit || true
     run_docker "${compose[@]}" rm -f zlmediakit || true
     if [ "$mode" != local ]; then

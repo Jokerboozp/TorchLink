@@ -47,13 +47,6 @@ if ($Transcode -and $NoTranscode) { throw '-Transcode 与 -NoTranscode 不能同
 
 $compose = @('compose', '--project-name', $ProjectName, '--env-file', $EnvFile) + $composeFiles + @('--profile', 'video')
 
-function Set-VideoProfile([bool]$On) {
-    $current = Get-DeploymentEnvValue -Path $EnvFile -Key 'COMPOSE_PROFILES'
-    $items = @(@("$current" -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'video' })
-    if ($On) { $items += 'video' }
-    Set-DeploymentEnvValue -Path $EnvFile -Key 'COMPOSE_PROFILES' -Value ($items -join ',')
-}
-
 function Ensure-VideoSecret([string]$Key) {
     if (-not [string]::IsNullOrWhiteSpace((Get-DeploymentEnvValue -Path $EnvFile -Key $Key))) { return }
     if ($Key -eq 'IOT_VIDEO_CREDENTIAL_KEY') {
@@ -90,7 +83,7 @@ function Write-VideoConfig {
     if ($AllowedCidrs) { Set-DeploymentEnvValue -Path $EnvFile -Key 'IOT_VIDEO_ALLOWED_CIDRS' -Value $AllowedCidrs }
     Set-DeploymentEnvValue -Path $EnvFile -Key 'IOT_VIDEO_MEDIA_API_URL' -Value (Get-VideoApiUrl)
     Set-DeploymentEnvValue -Path $EnvFile -Key 'IOT_VIDEO_MODULE' -Value 'on'
-    Set-VideoProfile $true
+    Set-DeploymentProfile -Path $EnvFile -Profile 'video' -Enabled $true
     Add-DeploymentEnvComments -Path $EnvFile
 }
 
@@ -121,7 +114,7 @@ switch ($Action) {
         Assert-DockerAvailable
         Set-DeploymentEnvValue -Path $EnvFile -Key 'IOT_VIDEO_MEDIA_API_URL' -Value ''
         Set-DeploymentEnvValue -Path $EnvFile -Key 'IOT_VIDEO_MODULE' -Value 'off'
-        Set-VideoProfile $false
+        Set-DeploymentProfile -Path $EnvFile -Profile 'video' -Enabled $false
         & docker @($compose + @('stop', 'zlmediakit'))
         & docker @($compose + @('rm', '-f', 'zlmediakit'))
         if ($Mode -ne 'local') {

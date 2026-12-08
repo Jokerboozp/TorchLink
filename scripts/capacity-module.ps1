@@ -36,12 +36,6 @@ if (-not [IO.Path]::IsPathRooted($EnvFile)) { $EnvFile = Join-Path $projectRoot 
 if (-not (Test-Path -LiteralPath $EnvFile -PathType Leaf)) { throw "配置文件不存在：$EnvFile（请先完成部署）" }
 $compose = @('compose', '--project-name', $ProjectName, '--env-file', $EnvFile) + $composeFiles + @('--profile', 'capacity')
 
-function Set-CapacityProfile([bool]$On) {
-    $current = Get-DeploymentEnvValue -Path $EnvFile -Key 'COMPOSE_PROFILES'
-    $items = @(@("$current" -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'capacity' })
-    if ($On) { $items += 'capacity' }
-    Set-DeploymentEnvValue -Path $EnvFile -Key 'COMPOSE_PROFILES' -Value ($items -join ',')
-}
 function Write-CapacityConfig([bool]$On) {
     if ($On) {
         if ([string]::IsNullOrWhiteSpace((Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_OPS_CAPACITY_TOKEN'))) {
@@ -53,7 +47,7 @@ function Write-CapacityConfig([bool]$On) {
         Set-DeploymentEnvValue -Path $EnvFile -Key 'IOT_OPS_CAPACITY_URL' -Value ''
         Set-DeploymentEnvValue -Path $EnvFile -Key 'IOT_CAPACITY_MODULE' -Value 'off'
     }
-    Set-CapacityProfile $On
+    Set-DeploymentProfile -Path $EnvFile -Profile 'capacity' -Enabled $On
     Add-DeploymentEnvComments -Path $EnvFile
 }
 

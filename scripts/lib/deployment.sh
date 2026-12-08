@@ -319,15 +319,27 @@ ensure_emqx_admin_env() {
   [ -n "$(get_deployment_env_value "$env_path" IOT_EMQX_API_URL)" ] || set_deployment_env_value "$env_path" IOT_EMQX_API_URL "$default_url"
 }
 
+set_deployment_profile() {
+  local env_file="$1" profile="$2" want="$3" current next='' item
+  current="$(get_deployment_env_value "$env_file" COMPOSE_PROFILES)"
+  local items=()
+  IFS=',' read -r -a items <<< "$current"
+  # ${arr[@]+...} keeps bash 3.2 (macOS) from failing on an empty array under set -u.
+  for item in ${items[@]+"${items[@]}"}; do
+    item="${item// /}"
+    [ -n "$item" ] && [ "$item" != "$profile" ] && next="${next:+$next,}$item"
+  done
+  [ "$want" = on ] && next="${next:+$next,}$profile"
+  set_deployment_env_value "$env_file" COMPOSE_PROFILES "$next"
+}
+
 # apply_ops_module turns the monitoring stack (compose profile "ops":
 # Prometheus, Loki, Alloy, Grafana, Alertmanager, node-exporter) on or off.
 # Off clears the API's component URLs, so the operations center reports the
 # components as not deployed instead of unreachable.
 apply_ops_module() {
-  local env_file="$1" state="$2" profiles key
-  profiles="$(get_deployment_env_value "$env_file" COMPOSE_PROFILES | tr ',' '\n' | tr -d ' ' | grep -vx ops | grep -v '^$' || true)"
+  local env_file="$1" state="$2" key
   if [ "$state" = on ]; then
-    profiles="$(printf '%s\nops\n' "$profiles" | grep -v '^$')"
     set_deployment_env_value "$env_file" IOT_OPS_MODULE on
     for key in IOT_OPS_PROMETHEUS_URL:http://prometheus:9090 IOT_OPS_LOKI_URL:http://loki:3100 IOT_OPS_GRAFANA_URL:http://grafana:3000 IOT_OPS_ALERTMANAGER_URL:http://alertmanager:9093; do
       [ -n "$(get_deployment_env_value "$env_file" "${key%%:*}")" ] || set_deployment_env_value "$env_file" "${key%%:*}" "${key#*:}"
@@ -338,7 +350,7 @@ apply_ops_module() {
       set_deployment_env_value "$env_file" "$key" ''
     done
   fi
-  set_deployment_env_value "$env_file" COMPOSE_PROFILES "$(printf '%s' "$profiles" | paste -sd, -)"
+  set_deployment_profile "$env_file" ops "$state"
 }
 
 unset_deployment_env_value() {
@@ -357,11 +369,9 @@ unset_deployment_env_value() {
 # and telemetry in PostgreSQL; on drops an empty URL so Compose supplies the
 # bundled server's address again (a custom URL is kept).
 apply_clickhouse_module() {
-  local env_file="$1" state="$2" profiles previous
+  local env_file="$1" state="$2" previous
   previous="$(get_deployment_env_value "$env_file" IOT_CLICKHOUSE_MODULE)"
-  profiles="$(get_deployment_env_value "$env_file" COMPOSE_PROFILES | tr ',' '\n' | tr -d ' ' | grep -vx clickhouse | grep -v '^$' || true)"
   if [ "$state" = on ]; then
-    profiles="$(printf '%s\nclickhouse\n' "$profiles" | grep -v '^$')"
     set_deployment_env_value "$env_file" IOT_CLICKHOUSE_MODULE on
     [ -n "$(get_deployment_env_value "$env_file" IOT_CLICKHOUSE_URL)" ] || unset_deployment_env_value "$env_file" IOT_CLICKHOUSE_URL
   else
@@ -371,44 +381,38 @@ apply_clickhouse_module() {
       echo '提示：关闭 ClickHouse 后，已存入 ClickHouse 的高频原文、遥测历史与属性上报的属性不再可读（数据卷保留，重新开启后恢复）；新数据写入 PostgreSQL。' >&2
     fi
   fi
-  set_deployment_env_value "$env_file" COMPOSE_PROFILES "$(printf '%s' "$profiles" | paste -sd, -)"
+  set_deployment_profile "$env_file" clickhouse "$state"
 }
 
 apply_reranker_module() {
-  local env_file="$1" state="$2" default_url="${3:-http://reranker:8080}" profiles current
-  profiles="$(get_deployment_env_value "$env_file" COMPOSE_PROFILES | tr ',' '\n' | tr -d ' ' | grep -vx reranker | grep -v '^$' || true)"
+  local env_file="$1" state="$2" default_url="${3:-http://reranker:8080}" current
   current="$(get_deployment_env_value "$env_file" IOT_RERANK_URL)"
   if [ "$state" = on ]; then
-    profiles="$(printf '%s\nreranker\n' "$profiles" | grep -v '^$')"
     set_deployment_env_value "$env_file" IOT_RERANKER_MODULE on
     case "$current" in ''|http://reranker:8080|http://*:18094) set_deployment_env_value "$env_file" IOT_RERANK_URL "$default_url" ;; esac
   else
     set_deployment_env_value "$env_file" IOT_RERANKER_MODULE off
     case "$current" in ''|http://reranker:8080|http://*:18094) set_deployment_env_value "$env_file" IOT_RERANK_URL '' ;; esac
   fi
-  set_deployment_env_value "$env_file" COMPOSE_PROFILES "$(printf '%s' "$profiles" | paste -sd, -)"
+  set_deployment_profile "$env_file" reranker "$state"
 }
 
 apply_redis_module() {
-  local env_file="$1" state="$2" default_addr="${3:-redis:6379}" profiles current
-  profiles="$(get_deployment_env_value "$env_file" COMPOSE_PROFILES | tr ',' '\n' | tr -d ' ' | grep -vx redis | grep -v '^$' || true)"
+  local env_file="$1" state="$2" default_addr="${3:-redis:6379}" current
   current="$(get_deployment_env_value "$env_file" IOT_REDIS_ADDR)"
   if [ "$state" = on ]; then
-    profiles="$(printf '%s\nredis\n' "$profiles" | grep -v '^$')"
     set_deployment_env_value "$env_file" IOT_REDIS_MODULE on
     [ -n "$current" ] || set_deployment_env_value "$env_file" IOT_REDIS_ADDR "$default_addr"
   else
     set_deployment_env_value "$env_file" IOT_REDIS_MODULE off
     set_deployment_env_value "$env_file" IOT_REDIS_ADDR ''
   fi
-  set_deployment_env_value "$env_file" COMPOSE_PROFILES "$(printf '%s' "$profiles" | paste -sd, -)"
+  set_deployment_profile "$env_file" redis "$state"
 }
 
 apply_kafka_module() {
-  local env_file="$1" state="$2" default_brokers="${3:-}" default_admin="${4:-http://redpanda:9644}" profiles
-  profiles="$(get_deployment_env_value "$env_file" COMPOSE_PROFILES | tr ',' '\n' | tr -d ' ' | grep -vx kafka | grep -v '^$' || true)"
+  local env_file="$1" state="$2" default_brokers="${3:-}" default_admin="${4:-http://redpanda:9644}"
   if [ "$state" = on ]; then
-    profiles="$(printf '%s\nkafka\n' "$profiles" | grep -v '^$')"
     set_deployment_env_value "$env_file" IOT_KAFKA_MODULE on
     if [ -z "$(get_deployment_env_value "$env_file" IOT_KAFKA_BROKERS)" ]; then
       if [ -n "$default_brokers" ]; then
@@ -423,14 +427,12 @@ apply_kafka_module() {
     set_deployment_env_value "$env_file" IOT_KAFKA_BROKERS ''
     set_deployment_env_value "$env_file" IOT_KAFKA_ADMIN_URL ''
   fi
-  set_deployment_env_value "$env_file" COMPOSE_PROFILES "$(printf '%s' "$profiles" | paste -sd, -)"
+  set_deployment_profile "$env_file" kafka "$state"
 }
 
 apply_rustfs_module() {
-  local env_file="$1" state="$2" default_endpoint="${3:-}" profiles
-  profiles="$(get_deployment_env_value "$env_file" COMPOSE_PROFILES | tr ',' '\n' | tr -d ' ' | grep -vx rustfs | grep -v '^$' || true)"
+  local env_file="$1" state="$2" default_endpoint="${3:-}"
   if [ "$state" = on ]; then
-    profiles="$(printf '%s\nrustfs\n' "$profiles" | grep -v '^$')"
     set_deployment_env_value "$env_file" IOT_RUSTFS_MODULE on
     if [ -z "$(get_deployment_env_value "$env_file" IOT_MINIO_ENDPOINT)" ]; then
       if [ -n "$default_endpoint" ]; then
@@ -443,5 +445,5 @@ apply_rustfs_module() {
     set_deployment_env_value "$env_file" IOT_RUSTFS_MODULE off
     set_deployment_env_value "$env_file" IOT_MINIO_ENDPOINT ''
   fi
-  set_deployment_env_value "$env_file" COMPOSE_PROFILES "$(printf '%s' "$profiles" | paste -sd, -)"
+  set_deployment_profile "$env_file" rustfs "$state"
 }
