@@ -81,7 +81,15 @@ func TestComposeFilesMatchAllTopics(t *testing.T) {
 		}
 		matches := composeTopicLoopPattern.FindStringSubmatch(string(data))
 		if len(matches) != 2 {
-			t.Fatalf("%s: redpanda-init topic loop not found", name)
+			path = filepath.Join("..", "..", "deploy", "compose-init.yaml")
+			data, err = os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read shared initialization services for %s: %v", name, err)
+			}
+			matches = composeTopicLoopPattern.FindStringSubmatch(string(data))
+		}
+		if len(matches) != 2 {
+			t.Fatalf("%s: redpanda-init topic loop not found in Compose or shared initialization services", name)
 		}
 		got := strings.Fields(matches[1])
 		seen := make(map[string]bool, len(got))
