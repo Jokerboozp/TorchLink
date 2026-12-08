@@ -1,6 +1,6 @@
 # 设备接入、协议与开放接口
 
-[设备接入](#设备接入) · [模板验收](#设备模板准备验收与更新) · [草稿与批量](#持久接入草稿与批量登记) · [标准报文](#http--mqtt-标准报文) · [Go 协议](#go-协议) · [解析预览](#协议解析预览) · [映射](#配置驱动协议) · [主子设备](#tcp-与主子设备接入) · [消息主题](#消息主题管理) · [开放接口](#开放接口) · [协议示例](#内置协议示例)
+[设备接入](#设备接入) · [模板验收](#设备模板准备验收与更新) · [草稿与批量](#持久接入草稿与批量登记) · [标准报文](#http--mqtt-标准报文) · [Go 协议](#go-协议) · [解析预览](#协议解析预览) · [映射](#配置驱动协议) · [主子设备](#tcp-与主子设备接入) · [消息主题](#消息主题管理) · [开放接口](#开放接口)
 
 ## 设备接入
 
@@ -246,13 +246,12 @@ Go 源码与制品包会在平台上编译和执行，`source-releases`、`packa
 
 ### Worker 契约
 
-以 `protocol-packages/gb26875-dahua` 为独立 module 示例，可复制到任何 Git 仓库。目录结构：
+在“协议开发 → 上传源码”可以下载 Go 函数模板。自行实现 Worker 的完整 Go 项目使用以下结构：
 
 ```text
 go.mod
 protocol.json
 main.go
-gb26875/...
 samples/cases.json
 samples/operations.json
 ```
@@ -260,7 +259,7 @@ samples/operations.json
 `protocol.json` 示例：
 
 ```json
-{"id":"gb26875-dahua","name":"GB26875 大华消防终端","version":"1.0.0","runtime":"go-protocol-v2","transport":"TCP_UDP","payloadFormat":"hex","capabilities":["decode","ingress","encode"],"entrypoint":"."}
+{"id":"fire-terminal","name":"消防终端","version":"1.0.0","runtime":"go-protocol-v2","transport":"TCP_UDP","payloadFormat":"hex","capabilities":["decode","ingress","encode"],"entrypoint":"."}
 ```
 
 `TCP` / `UDP` 只支持对应网络，`TCP_UDP` 支持两种网络实例。每个平台连接配置固定一个租户和产品；同一网络监听端口只允许一个启用实例，TCP 主动连接不占用监听端口。新增版本须继续支持产品上所有已启用实例的网络。
@@ -272,7 +271,7 @@ Worker 有两种运行方式，请求与结果格式相同，日志都写 stderr
 - **单次调用**：未设置 `IOT_PROTOCOL_WORKER_MODE` 时，从 stdin 读取一个 JSON 请求，向 stdout 输出一个 JSON 结果并退出。
 - **常驻服务**：环境变量 `IOT_PROTOCOL_WORKER_MODE=serve` 时，逐行读取请求（每行一个 JSON），每个请求向 stdout 写一行 JSON 结果，并原样带回请求中的 `requestId`；stdin 关闭后退出。stdout 不能输出结果以外的内容，否则平台判定应答错位并重启该进程。请求之间不得依赖进程内存，状态只通过 `state` 传递；平台可能随时重启或回收进程。
 
-平台生成的函数模板适配代码、解析模板和 GB26875 示例已同时支持两种方式。发布校验在全部样例通过后，用同一 decode 请求对一个常驻进程连续调用两次，结果都与单次调用一致时才在制品上记录 `workerMode: "serve"`；未声明 `workerMode: "serve"` 的版本按单次调用启动。常驻进程按制品路径和 SHA-256 分组，不同租户、协议或版本不共用进程；每个制品最多 4 个进程，空闲 2 分钟回收。单次请求超时、进程退出、输出超过 1 MiB 或 `requestId` 不匹配时，结束该进程并在下次调用时重新启动。
+平台生成的函数模板适配代码和解析模板已同时支持两种方式。发布校验在全部样例通过后，用同一 decode 请求对一个常驻进程连续调用两次，结果都与单次调用一致时才在制品上记录 `workerMode: "serve"`；未声明 `workerMode: "serve"` 的版本按单次调用启动。常驻进程按制品路径和 SHA-256 分组，不同租户、协议或版本不共用进程；每个制品最多 4 个进程，空闲 2 分钟回收。单次请求超时、进程退出、输出超过 1 MiB 或 `requestId` 不匹配时，结束该进程并在下次调用时重新启动。
 
 `version` 固定为 2，操作如下：
 
@@ -705,23 +704,6 @@ POST /api/open/v1/ai/chat
 - 可选 `workflowId` 选择聊天智能体，可用列表见 `GET /ai/workflows`。模型由平台模型管理决定，请求不能覆盖。
 - 问答作为 Harness 工作流运行，启用知识时在首次模型请求前附带授权检索证据；检索和工具均受绑定用户的当前权限及设备范围限制，权限变化使待发送输入失效。Harness 不可用时返回 503，完整知识策略见 [AI 与知识库](PLATFORM.md#ai-与知识库)。
 - `conversationId` 由对方系统为其每个终端用户生成，平台按租户、绑定用户和该值隔离多轮会话；不同终端用户须使用不同值。
-
-## 内置协议示例
-
-各目录都是独立 Go module，进入目录运行 `go test ./...`，打包源码上传平台；根 module 测试不覆盖它们。修改后递增版本，先校验再切换产品，源码更新不会改写已经发布的 Worker。
-
-| 目录 | 识别与连接 | 重点 |
-| --- | --- | --- |
-| `protocol-packages/gb26875-dahua` | TCP/UDP；`gb26875_<6 字节源地址小写HEX>` | 注册、保活、部件火警/故障、校时；BCD 按 UTC+08:00 |
-| `dev/fb2018` | TCP；6 字节小端源地址，`fb2018_<十进制>` | 系统/部件/传输装置状态、火警及故障 |
-| `dev/fb2024` | TCP；6 字节小端源地址，`fb_<十进制>` | 开关、模拟量及传输装置状态，不把非零值一律当火警 |
-| `dev/fb-hydraulic` / `dev/fb-liquid-level` | TCP；15 位 IMEI | 压力/液位、电池、信号、阈值、历史值、报警及写参数 |
-| `dev/kuka-modbus` | 主动 TCP，预先绑定设备 ID | `coil-0/3001/3002/3003/3013/3042` 六个查询，功能码 01、站号 1 |
-| `dev/sp-cannon` | 主动 TCP，预先绑定设备 ID | `host`、`fault-1`～`fault-8`、`status-1`～`status-8`，功能码 04、站号 1 |
-
-FB/液压/液位用监听模式，不同协议不能共用监听端口；全零源地址会造成身份冲突，须先配置唯一地址或独立主动连接身份。液压/液位校验 RTU CRC，支持 IMEI 后多个连续帧；参数单位沿用原寄存器的百分之一单位。KUKA/水炮使用保持连接的串行查询，设备必须支持，目标地址受白名单限制。多对象放在 `properties.objects`，独立部件报警/恢复使用 `event.components`，不是跨设备授权。
-
-GB26875 用模板接入点监听 26875（TCP/UDP 分别配置），普通报文归档成功后回复同流水号 ACK，ACK 不再触发 ACK。设备在线时可发送 `{"type":"time-sync","confirmed":true}`，可选 `timestamp` 为 Unix 毫秒。在示例目录执行 `go run ./cmd/simulator --address 127.0.0.1:26875 --network tcp --hold 1m` 验证注册、火警与校时；会产生测试告警，只用测试产品。多部件报文不以首个对象代表整帧位置；已有版本需发布新 Worker，历史无部件 ID 的告警不自动拆分。
 
 ## 验证入口
 

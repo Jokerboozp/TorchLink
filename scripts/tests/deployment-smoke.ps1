@@ -340,7 +340,6 @@ try {
     $extractedBundle = Join-Path $extractRoot (Split-Path $bundle -Leaf)
     $projectRoot = Split-Path -Parent $scripts
     Assert ((Get-FileHash (Join-Path $projectRoot 'README.md')).Hash -eq (Get-FileHash (Join-Path $bundle 'README.md')).Hash) 'Bundle changed README'
-    Assert ((Get-FileHash (Join-Path $projectRoot 'docs/assets/torchlink-logo.png')).Hash -eq (Get-FileHash (Join-Path $bundle 'docs/assets/torchlink-logo.png')).Hash) 'Bundle omitted or changed README logo'
     $docsRoot = Join-Path $projectRoot 'docs'
     $docs = @(Get-ChildItem -LiteralPath $docsRoot -Recurse -File)
     $bundledDocs = @(Get-ChildItem -LiteralPath (Join-Path $bundle 'docs') -Recurse -File)

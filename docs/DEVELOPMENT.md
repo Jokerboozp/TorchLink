@@ -4,20 +4,7 @@
 
 ## 源码与开发检查
 
-| 入口 | 职责 |
-| --- | --- |
-| `cmd/iot-platform/`、`internal/platformapp/` | API 启动和依赖装配 |
-| `internal/httpapi/`、`internal/core/`、`internal/adapters/` | 接口、业务、外部存储与服务 |
-| `internal/onboarding/`、`internal/httpapi/template_preparation.go`、`internal/httpapi/onboarding_tasks.go` | 模板准备与验收、持久草稿、批量任务及完整配置切换 |
-| `internal/firesafety/`、`internal/httpapi/fire_safety.go` | [消防管理](FIRE_SAFETY.md)：租户业务状态、排班、巡检整改、出勤与 API |
-| `internal/protocolbuild/`、`internal/protocolruntime/`、`internal/protocolworker/` | 协议编译、连接运行时和 Worker |
-| `internal/opscenter/`、`internal/adapters/observability/` | [运维中心](PLATFORM.md#运维中心) 业务与 Prometheus / Loki / Grafana / Alertmanager 适配 |
-| `internal/capacity/`、`cmd/capacity-test/` | 容量计划、Controller / Agent、采集核对、报告与控制服务 |
-| `internal/clusterplan/`、`cmd/cluster-*` | 集群清单、配置渲染、初始化与 SSH 准备 |
-| `internal/video/`、`internal/backup/` | 摄像头直播/GB28181 与设备数据备份/恢复验证 |
-| `iot_front/` | [Vue 管理端](#管理端开发)；[列表与分页](#列表与分页) |
-| `protocol-packages/gb26875-dahua/` | 可独立维护的协议 module |
-| `scripts/`、`deploy/`、`compose*.yaml` | 准备、部署与打包配置 |
+源码目录与职责见 [仓库协作规范](../AGENTS.md#3-项目定位与源码入口)。
 
 按改动范围执行，不必为文档变更运行全套服务：
 
@@ -25,8 +12,6 @@
 | --- | --- | --- |
 | 仓库根目录 | `go test ./cmd/... ./internal/... ./deploy/toolaccounts` | 正式后端与工具账号初始化，避免把本地生成目录纳入测试 |
 | 仓库根目录 | `golangci-lint run ./cmd/... ./internal/... ./deploy/toolaccounts` | 静态检查，规则见 `.golangci.yml`；需 golangci-lint v2 且以 Go 1.26 构建 |
-| `protocol-packages/gb26875-dahua` | `go test ./...` | 独立协议及模拟器 |
-| `dev/` 下各协议 module 目录 | `go test ./...` | 对应厂商协议；与根 module 分开执行 |
 | `iot_front` | `npm run lint`、`npm run format:check`、`npm test`、`npm run build` | ESLint、Prettier 格式、前端测试及构建（构建前先执行 `vue-tsc` 类型检查，也可单独 `npm run typecheck`）；`npm run format` 自动格式化 |
 | 仓库根目录 | `git diff --check` | 空白错误 |
 
@@ -38,11 +23,11 @@ Kafka 消费失败三次后写入 `iot.dlq.<消费组>`，写入成功并提交�
 
 部署脚本修改使用独立 Compose 可执行文件（不能传 `docker compose` 子命令）：Bash 运行 `bash scripts/tests/deployment-smoke.sh /path/to/docker-compose`，PowerShell 运行 `pwsh -File scripts/tests/deployment-smoke.ps1 -ComposeExe /path/to/docker-compose`。它们使用真实 Compose 解析，模拟 Docker/HTTP 操作，不部署服务。安装器用例集中于 `scripts/tests/docker-bootstrap-smoke.sh`，openEuler 打包用例集中于 `scripts/tests/openeuler-smoke.sh`，PowerShell 对应 `openeuler-packaging-smoke.ps1`。
 
-未设置 `IOT_KAFKA_BROKERS` 时平台使用进程内事件总线（`internal/adapters/local/bus.go`）：发布时按订阅顺序同步调用全部订阅者，第一个订阅者出错即中止本次发布并把错误返回给发布方，不重试、不进入死信，消费组参数被忽略。单元测试和不带 Kafka 的精简运行受此影响；`scripts/setup-local.sh` 生成的 `.env.local` 已配置 Kafka。在精简运行中复现的“消费失败”“重复处理”等现象不能代表线上 Kafka 的重试、死信和分区顺序行为。
+轻量部署关闭 Kafka 时使用 PostgreSQL 持久事件队列，验证入口见 [PostgreSQL 消息队列回归](#postgresql-消息队列回归)。单元测试可使用进程内事件总线。
 
 ### 持续集成
 
-`.github/workflows/ci.yml` 在推送到 main 与 Pull Request 时运行：`gofmt`、`go vet`、`go mod tidy` 无差异、golangci-lint，以真实 PostgreSQL（pgvector 0.8.1 / PG17）、ClickHouse 25.7、Redis 7.4 服务容器执行 `go test ./cmd/... ./internal/... ./deploy/toolaccounts`（依赖 `IOT_TEST_POSTGRES_DSN` 等的仓储与迁移测试不再跳过），对核心、协议运行时、持久队列、MQTT / Kafka、外部数据、内存仓储、视频、运维中心、进程装配、通知、消息主题、单位点位与设备接入包加 `-race`，`protocol-packages/` 与 `dev/` 下各独立协议 module 的 vet 与测试，根 module 及各协议 module 的 `govulncheck`；前端 ESLint、Prettier 格式检查、`npm test`、`npm run build` 与提示性 `npm audit`；Bash 与 PowerShell 部署脚本冒烟与 Prometheus 规则 `promtool` 校验。本地可用相同变量指向一次性数据库复现。
+推送到 main 或提交 Pull Request 会运行后端、前端及部署检查。完整命令和服务版本见 [CI 配置](../.github/workflows/ci.yml)。本地复现集成用例时，将对应的 `IOT_TEST_*` 变量指向一次性测试服务。
 
 `.github/workflows/nightly.yml` 每天北京时间 02:17 运行（也可手动触发）：对 HTTP 接口、容量测试与 PostgreSQL 仓储加 `-race`；`scripts/ci/nightly-integration.sh` 用 `compose.yaml` 中的 EMQX（JWT / ACL 与部署一致）和 Redpanda（SASL，额外发布管理端口）、一个无认证的 Redpanda 开发容器、测试自带的 Mosquitto 和平台镜像的协议运行器，在备用端口上执行真实 MQTT、Kafka、拆分进程恢复与运行器隔离测试，结束后删除容器和数据卷。本地有 Docker 和 Go 时可在仓库根目录直接执行 `bash scripts/ci/nightly-integration.sh`（设置 `IOT_TEST_POSTGRES_DSN` 时包含拆分进程用例，`IOT_NIGHTLY_PLATFORM_IMAGE` 可指定已构建的平台镜像以跳过构建）。
 
@@ -70,7 +55,7 @@ Kafka 消费失败三次后写入 `iot.dlq.<消费组>`，写入成功并提交�
 
 ```bash
 go test ./internal/onboarding -count=1
-go test ./internal/httpapi -run 'Test(Template|Onboarding|StandardProtocolReadOnlyPreview|GoFunctionsUploadAndListener|GoProtocolListenerSourceHotSwitch|SourcePublication)' -count=1
+go test ./internal/httpapi -run 'Test(Template|Onboarding|StandardProtocolReadOnlyPreview|GoFunctionsUploadAndListener|GoSourceUploadHotSwitchFailureAndRollback|SourcePublication)' -count=1
 go test -race ./internal/adapters/memory ./internal/protocolruntime -run 'Test(TemplateSwitch|PreparedEnrollment|Onboarding|PollingBinding)' -count=1
 node --test iot_front/tests/onboarding-workflow.test.mjs iot_front/tests/protocol-generation.test.mjs iot_front/tests/list-behavior.test.mjs
 ```
@@ -87,7 +72,7 @@ go test -race ./internal/adapters/postgres -run 'Test(TemplateSwitch|PreparedEnr
 
 ### 接口路由
 
-HTTP 路由按业务区域注册：各区域的 `xxxRoutes()` 写在对应处理文件或 `internal/httpapi/routes.go`，`routeModules` 决定注册顺序，`routes()` 只遍历模块并设置兜底处理。`TestRegisteredRoutesMatchSnapshot` 把全部“方法 + 路径”固定在 `internal/httpapi/testdata/routes.txt`；有意新增或删除路由时用 `IOT_UPDATE_ROUTES=1 go test ./internal/httpapi -run TestRegisteredRoutesMatchSnapshot` 更新快照，并同步权限目录（`access_control.go` 的 `routeMenu` / `routeAction` / `protectedRead`）。
+HTTP 路由按业务区域注册：各区域的 `xxxRoutes()` 写在对应处理文件或 `internal/httpapi/routes.go`，`routeModules` 决定注册顺序，`routes()` 只遍历模块并设置兜底处理。`TestRegisteredRoutesMatchSnapshot` 将已注册的方法、路径、菜单和操作权限与[接口清单](API.md)逐项比对。变更路由时核对权限目录，并用 `IOT_UPDATE_ROUTES=1 go test ./internal/httpapi -run TestRegisteredRoutesMatchSnapshot` 更新清单。
 
 ### 测试辅助
 

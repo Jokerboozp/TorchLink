@@ -47,7 +47,6 @@
 | `internal/netguard/`、`internal/ratelimit/` | 平台主动出站请求的地址守卫；集群共享的限流预算 |
 | `internal/backup/`、`cmd/backup-service/`、`internal/retention/` | 备份逻辑与独立备份服务；PostgreSQL 过期数据清理 |
 | `internal/video/`、`deploy/zlmediakit/` | 摄像头直播模块：直播配置、连接测试、播放会话与媒体任务生命周期；`internal/video/gb28181/` 为 GB28181 SIP 信令；固定版本 ZLMediaKit 媒体服务 |
-| `protocol-packages/gb26875-dahua/` | 可独立维护的完整 Go 协议 module 示例 |
 | `cmd/gb26875-gateway/`、`cmd/gb26875-virtual-device/`、`cmd/loadgen/` | 专用网关、虚拟设备与负载工具；按任务使用 |
 | `internal/capacity/`、`cmd/capacity-test/`、`cmd/capacity-check/`、`cmd/harness-mock/` | 容量测试模块（计划、发压 Agent、核对、报告与控制服务）、只读容量检查和 Harness 调度模拟 |
 | `internal/clusterplan/`、`cmd/cluster-render/`、`cmd/cluster-init/`、`cmd/cluster-ssh/`、`deploy/cluster/` | 集群清单校验、按节点渲染、初始化与 SSH 准备 |
@@ -93,7 +92,7 @@
 
 - 项目按从零开发推进，Go 协议统一使用 `go-protocol-v2`，不维护旧 Worker 契约、兼容上传入口或解析回退。Go 函数模板和完整 Go 项目遵守同一契约。
 - 当前自定义协议入口为独立 Go 源码包。通用 JSON、路径映射、固定长度 HEX / 校验和 / 固定偏移外的新专用协议，优先由外部 Go 包维护，不继续向平台堆叠内置厂商解析器。
-- 保留现有 Modbus 等兼容能力；历史支持不等于继续扩展旧路线的授权。新接入参考 `docs/INTEGRATION.md` 和独立协议示例。
+- 保留现有 Modbus 等兼容能力；历史支持不等于继续扩展旧路线的授权。新接入参考 `docs/INTEGRATION.md`。
 - Go 源码与制品包上传仅限平台级账户（内置管理员或 `IOT_OPS_TENANTS` 运维租户内获授权用户），业务租户只使用已发布协议。
 - Go 源码上传经过校验、构建和样例试跑，发布与用于设备模板是独立操作；不默认发布或切换运行模板。保留源码和制品哈希、不可变版本；构建或样例失败不得替换当前有效版本。
 - 设备模板准备、首台验收、批量登记和配置回滚统一遵守 `docs/INTEGRATION.md`。草稿不启动正式连接；已有设备的模板变更须经隔离试验和修订校验，原子更新完整配置。验收证据须对应当前协议、配置与设备连接，历史成功、候选模板的试验证据或样本预览不能直接充当正式模板的当前现场验收。
@@ -139,7 +138,6 @@
 |---|---|---|
 | 仓库根目录 | `go test ./internal/core ./internal/httpapi` | 示例：业务及 API 相关包；按改动选择实际包 |
 | 仓库根目录 | `go test ./cmd/... ./internal/... ./deploy/toolaccounts` | 正式后端及工具账号初始化测试，避免扫描运行数据目录中的临时程序 |
-| `protocol-packages/gb26875-dahua` | `go test ./...` | 独立协议 module；根 module 测试不能代替此项 |
 | `iot_front` | `npm test` | 现有前端测试 |
 | `iot_front` | `npm run build` | 前端构建 |
 | 仓库根目录 | `git diff --check` | 空白错误检查，不能代替功能验证 |

@@ -531,7 +531,7 @@ onBeforeUnmount(() => {
       </section>
       <section class="login-form-panel">
         <form class="login-form" @submit.prevent="login">
-          <img class="login-form__logo" :src="isDark ? '/torchlink-login-dark.svg' : '/torchlink-login.svg'" alt="炬联 TorchLink" />
+          <img class="login-form__logo" :src="isDark ? '/torchlink-sidebar-dark.svg' : '/torchlink-sidebar.svg'" alt="炬联 TorchLink" />
           <h2>欢迎使用炬联</h2>
           <p class="login-form__lead">登录账户，进入消防物联网工作台</p>
           <div class="login-fields">
