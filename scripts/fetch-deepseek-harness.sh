@@ -20,10 +20,17 @@ configure_target() {
   # Git < 2.10 treats upstream's `text=auto eol=lf` as forced text,
   # making binary CRLF bytes look modified even after a hard reset.
   # Keep exact repository bytes with a local override, without editing source.
+  # Upstream CMD scripts are the exception: cmd.exe requires CRLF after checkout.
   mkdir -p "$target/.git/info"
   attributes="$target/.git/info/attributes"
+  attributes_updated=0
   if [ ! -f "$attributes" ] || ! grep -qxF '# TorchLink: preserve Harness repository bytes' "$attributes"; then
     printf '\n# TorchLink: preserve Harness repository bytes\n* -text -eol\n' >> "$attributes"
+    attributes_updated=1
+  fi
+  if ! grep -qxF '*.cmd text eol=crlf' "$attributes"; then
+    printf '*.cmd text eol=crlf\n' >> "$attributes"
+    attributes_updated=1
   fi
 }
 
@@ -46,9 +53,10 @@ fi
 if [ ! -d "$target/.git" ]; then
   clone_target
 fi
+changes="$(target_git status --porcelain)"
 configure_target
 
-if [ -n "$(target_git status --porcelain)" ]; then
+if [ -n "$changes" ]; then
   backup="${target}.backup-$(date +%Y%m%d-%H%M%S)"
   suffix=0
   while [ -e "$backup" ]; do
@@ -58,6 +66,13 @@ if [ -n "$(target_git status --porcelain)" ]; then
   mv -- "$target" "$backup"
   echo "DeepSeek Harness 源码目录存在修改，已备份到：$backup"
   clone_target
+elif [ "$attributes_updated" -eq 1 ]; then
+  # Refresh only a clean tree so newly added checkout attributes take effect.
+  # Git may otherwise skip an existing file even with checkout-index --force.
+  target_git ls-files -- '*.cmd' | while IFS= read -r file; do
+    rm -f -- "$target/$file"
+  done
+  target_git checkout-index --force --all
 fi
 
 current_revision="$(target_git rev-parse HEAD)"

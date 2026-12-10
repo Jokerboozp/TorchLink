@@ -44,8 +44,8 @@ case "${1:-} ${2:-}" in
     fi
     exit 0 ;;
   "rev-parse HEAD") printf '%s\n' "$EXPECTED_REVISION" ;;
-  "config core.autocrlf"|"config core.fileMode"|"clean -fd") exit 0 ;;
-  "reset --hard") rm -f .fresh-clone-dirty; exit 0 ;;
+  "config core.autocrlf"|"config core.fileMode"|"clean -fd"|"ls-files --") exit 0 ;;
+  "reset --hard"|"checkout-index --force") rm -f .fresh-clone-dirty; exit 0 ;;
   "-c http.version=HTTP/1.1")
     destination=''
     for argument in "$@"; do destination="$argument"; done
@@ -112,9 +112,11 @@ git init -q "$origin"
   git config core.autocrlf false
   # Store original bytes, then simulate the legacy client's read attributes.
   printf '* -text -eol\n' > .git/info/attributes
-  printf '* text eol=lf\n' > .gitattributes
+  printf '* text eol=lf\n*.cmd text eol=crlf\n' > .gitattributes
   printf '\211PNG\r\n\000pinned\r\n' > icon.png
   printf 'pinned\n' > source.txt
+  mkdir -p apps/desktop/scripts
+  printf '@echo off\nsetlocal\n' > apps/desktop/scripts/windows-sign.cmd
   git add .
   git commit -qm pinned
   git rev-parse HEAD > "$fixture/deploy/deepseek-harness/REVISION"
@@ -133,13 +135,23 @@ sh "$fixture/scripts/fetch-deepseek-harness.sh" > "$test_root/output.log" 2>&1 |
 }
 target="$fixture/upstream/deepseek-harness"
 expected="$(cat "$fixture/deploy/deepseek-harness/REVISION")"
+printf '@echo off\r\nsetlocal\r\n' > "$test_root/expected.cmd"
 (
   cd "$target"
   [ "$(git rev-parse HEAD)" = "$expected" ]
   [ -z "$(git status --porcelain)" ]
   git show HEAD:icon.png > "$test_root/expected.png"
   cmp icon.png "$test_root/expected.png"
+  cmp apps/desktop/scripts/windows-sign.cmd "$test_root/expected.cmd"
 )
+# Existing clones must gain the CMD exception and refresh clean working files.
+printf '\n# TorchLink: preserve Harness repository bytes\n* -text -eol\n' > "$target/.git/info/attributes"
+(
+  cd "$target"
+  git reset --hard HEAD >/dev/null
+)
+sh "$fixture/scripts/fetch-deepseek-harness.sh" > "$test_root/migrate.log" 2>&1
+cmp "$target/apps/desktop/scripts/windows-sign.cmd" "$test_root/expected.cmd"
 # Genuine user changes must still be preserved before rebuilding the source.
 printf 'user edit\n' >> "$target/source.txt"
 printf 'user file\n' > "$target/user.txt"
@@ -183,7 +195,15 @@ EOF
     [ "$(git rev-parse HEAD)" = "$expected" ]
     [ -z "$(git status --porcelain)" ]
     cmp icon.png "$test_root/expected.png"
+    cmp apps/desktop/scripts/windows-sign.cmd "$test_root/expected.cmd"
   )
+  printf '\n# TorchLink: preserve Harness repository bytes\n* -text -eol\n' > "$ps_target/.git/info/attributes"
+  (
+    cd "$ps_target"
+    git reset --hard HEAD >/dev/null
+  )
+  "$ps_runner" -NoProfile -File "$ps_test" > "$test_root/powershell-migrate.log" 2>&1 || { cat "$test_root/powershell-migrate.log" >&2; exit 1; }
+  cmp "$ps_target/apps/desktop/scripts/windows-sign.cmd" "$test_root/expected.cmd"
   printf 'user edit\n' >> "$ps_target/source.txt"
   printf 'user file\n' > "$ps_target/user.txt"
   "$ps_runner" -NoProfile -File "$ps_test" > "$test_root/powershell-dirty.log" 2>&1 || { cat "$test_root/powershell-dirty.log" >&2; exit 1; }
