@@ -738,6 +738,11 @@ function rowActions(row) {
 .pending-verify {
   color: var(--danger);
 }
+@media (max-width: 480px) {
+  .alarm-stats > div:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
 .analysis-grid {
   display: grid;
   gap: 9px;
