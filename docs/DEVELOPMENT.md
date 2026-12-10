@@ -138,7 +138,7 @@ Vue 3 + Vite，沿用 Naive UI、Tailwind CSS 和 Lucide；依赖与 Node 版本
 
 ### 浏览器验证
 
-先在 `iot_front` 执行 `npm run build`，用 `IOT_TEST_BROWSER` 指定 Chrome / Edge 可执行文件。专项脚本位于 `iot_front/tests/browser/`，使用 Node.js 22.12+ 的原生 WebSocket，不包含在 `npm test` 中；共用 `tests/helpers/browser.mjs` 管理独立浏览器、CDP 超时和临时目录清理，场景断言留在各脚本中：
+先在 `iot_front` 执行 `npm run build`，用 `IOT_TEST_BROWSER` 指定 Chrome / Edge 可执行文件。专项脚本位于 `iot_front/tests/browser/`，使用 Node.js 22.13+ 的原生 WebSocket，不包含在 `npm test` 中；共用 `tests/helpers/browser.mjs` 管理独立浏览器、CDP 超时和临时目录清理，场景断言留在各脚本中：
 
 | 场景 | 入口与条件 |
 | --- | --- |
@@ -191,7 +191,7 @@ macOS 若提前结束无头 Chrome，检查系统的后台运行授权；浏览�
 
 ## 演示数据与功能检查
 
-`node scripts/generate-demo-data.mjs --help` 查看参数；需 Node.js 22.12+ 和前端 npm 依赖。先用 `--dry-run` 查看计划：
+`node scripts/generate-demo-data.mjs --help` 查看参数；需 Node.js 22.13+ 和前端 npm 依赖。先用 `--dry-run` 查看计划：
 
 ```bash
 npm --prefix iot_front ci
