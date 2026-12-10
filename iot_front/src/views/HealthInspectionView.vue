@@ -55,7 +55,7 @@ function formatRemaining(value) {
 function handleProgress(value, token, announce = false) {
   if (token !== viewToken || !value) return
   const previous = progress.value
-  progress.value = value
+  progress.value = value.status === 'idle' ? null : value
   if (value.status === 'running') {
     error.value = ''
     loading.value = true
