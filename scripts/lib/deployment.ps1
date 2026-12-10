@@ -165,20 +165,29 @@ function Ensure-HarnessSource {
         & git -C $target config core.fileMode false
         if ($LASTEXITCODE -ne 0) { throw '无法配置 Harness 文件权限检查。' }
         # Preserve exact blobs, including with Git < 2.10's text=auto/eol bug.
+        # Upstream CMD scripts are the exception: cmd.exe requires CRLF after checkout.
         $info = Join-Path $target '.git/info'
         [IO.Directory]::CreateDirectory($info) | Out-Null
         $attributes = Join-Path $info 'attributes'
         $marker = '# TorchLink: preserve Harness repository bytes'
+        $cmdRule = '*.cmd text eol=crlf'
         $existing = if (Test-Path -LiteralPath $attributes) { [IO.File]::ReadAllText($attributes) } else { '' }
+        $updated = $false
         if ($existing -notmatch ('(?m)^' + [Regex]::Escape($marker) + '\r?$')) {
             [IO.File]::AppendAllText($attributes, "`n$marker`n* -text -eol`n", (New-Object Text.UTF8Encoding($false)))
+            $updated = $true
         }
+        if ($existing -notmatch ('(?m)^' + [Regex]::Escape($cmdRule) + '\r?$')) {
+            [IO.File]::AppendAllText($attributes, "$cmdRule`n", (New-Object Text.UTF8Encoding($false)))
+            $updated = $true
+        }
+        return $updated
     }
     $cloneTarget = {
         [IO.Directory]::CreateDirectory((Split-Path -Parent $target)) | Out-Null
         & git -c http.version=HTTP/1.1 -c core.autocrlf=false -c core.fileMode=false clone --no-checkout --depth 1 'https://github.com/deepseek-ai/deepseek-harness.git' $target
         if ($LASTEXITCODE -ne 0) { throw 'Harness 源码下载失败。' }
-        & $configureTarget
+        & $configureTarget | Out-Null
         & git -C $target reset --hard HEAD *> $null
         if ($LASTEXITCODE -ne 0) { throw 'Harness 源码检出失败。' }
         & git -C $target clean -fd *> $null
@@ -187,9 +196,9 @@ function Ensure-HarnessSource {
     if (-not (Test-Path -LiteralPath (Join-Path $target '.git'))) {
         & $cloneTarget
     }
-    & $configureTarget
     $changes = @(& git -C $target status --porcelain)
     if ($LASTEXITCODE -ne 0) { throw '无法检查 Harness 源码状态。' }
+    $attributesUpdated = & $configureTarget
     if ($changes.Count -gt 0) {
         $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
         $backup = "$target.backup-$timestamp"
@@ -201,6 +210,16 @@ function Ensure-HarnessSource {
         Move-Item -LiteralPath $target -Destination $backup
         Write-Host "DeepSeek Harness 源码目录存在修改，已备份到：$backup"
         & $cloneTarget
+    } elseif ($attributesUpdated) {
+        # Refresh only a clean tree so newly added checkout attributes take effect.
+        # Git may otherwise skip an existing file even with checkout-index --force.
+        $cmdFiles = & git -C $target ls-files -- '*.cmd'
+        if ($LASTEXITCODE -ne 0) { throw '无法枚举需要刷新换行的 Harness 脚本。' }
+        foreach ($cmdFile in $cmdFiles) {
+            Remove-Item -LiteralPath (Join-Path $target $cmdFile) -Force
+        }
+        & git -C $target checkout-index --force --all *> $null
+        if ($LASTEXITCODE -ne 0) { throw 'Harness 换行属性更新后检出失败。' }
     }
     $current = & git -C $target rev-parse HEAD
     if ($LASTEXITCODE -ne 0) { throw '无法读取 Harness 提交。' }
