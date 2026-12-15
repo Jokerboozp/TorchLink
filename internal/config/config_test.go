@@ -636,8 +636,8 @@ func TestKafkaAdminRequiresBrokersAndReadDSNInheritsPassword(t *testing.T) {
 		t.Fatalf("invalid IOT_OPS_CAPACITY_URL accepted: %v", err)
 	}
 	prod := Config{
-		PostgresDSN:    "postgres://iot:p@db:5432/iot",
-		JWTSecret:      strings.Repeat("j", 48),
+		PostgresDSN:   "postgres://iot:p@db:5432/iot",
+		JWTSecret:     strings.Repeat("j", 48),
 		AdminPassword: "p",
 		EmbeddingURL:  "https://api.example.com/v1",
 		Ops: OpsConfig{
