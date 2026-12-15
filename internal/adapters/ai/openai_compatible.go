@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cloudwego/eino-ext/components/model/deepseek"
 	"github.com/cloudwego/eino-ext/components/model/openai"
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -24,9 +23,10 @@ const maxAIProviderResponseBytes = 4 << 20
 
 var errProviderResponseTooLarge = errors.New("response exceeded the size limit")
 
-// OpenAICompatible wraps CloudWeGo Eino's DeepSeek and OpenAI ChatModel
-// components behind the platform's netguard HTTP client for model management
-// health checks and connection tests.
+// OpenAICompatible wraps CloudWeGo Eino's OpenAI-compatible ChatModel
+// component (supporting DeepSeek and generic OpenAI-compatible endpoints)
+// behind the platform's netguard HTTP client for model management health
+// checks and connection tests.
 type OpenAICompatible struct {
 	providerID, providerName, baseURL, model, apiKey string
 	http                                             *http.Client
@@ -140,28 +140,19 @@ func NewOpenAICompatible(providerID, providerName, baseURL, modelName, apiKey st
 	}
 
 	ctx := context.Background()
-	var cm einomodel.ToolCallingChatModel
-	if strings.EqualFold(strings.TrimSpace(providerID), "deepseek") {
-		cm, err = deepseek.NewChatModel(ctx, &deepseek.ChatModelConfig{
-			APIKey:     trimmedKey,
-			BaseURL:    baseURL + "/",
-			Path:       "chat/completions",
-			Model:      modelName,
-			Timeout:    2 * time.Minute,
-			HTTPClient: client,
-		})
-	} else {
-		keyForSDK := trimmedKey
-		if keyForSDK == "" {
-			keyForSDK = "not-required"
-		}
-		cm, err = openai.NewChatModel(ctx, &openai.ChatModelConfig{
-			APIKey:     keyForSDK,
-			BaseURL:    baseURL,
-			Model:      modelName,
-			HTTPClient: client,
-		})
+	keyForSDK := trimmedKey
+	if strings.EqualFold(strings.TrimSpace(providerID), "deepseek") && keyForSDK == "" {
+		return nil, fmt.Errorf("initialize %s client: apiKey is required", providerName)
 	}
+	if keyForSDK == "" {
+		keyForSDK = "not-required"
+	}
+	cm, err := openai.NewChatModel(ctx, &openai.ChatModelConfig{
+		APIKey:     keyForSDK,
+		BaseURL:    baseURL,
+		Model:      modelName,
+		HTTPClient: client,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("initialize %s client: %w", providerName, err)
 	}
