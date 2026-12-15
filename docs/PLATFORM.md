@@ -170,24 +170,9 @@ Harness 并发与驻留上限以 `IOT_HARNESS_MAX_CONCURRENCY`、`IOT_HARNESS_MA
 
 Prometheus 指标：`ai_run_total{workflow,status}`、`ai_run_duration_seconds{workflow}`（直方图）、`ai_tokens_total{workflow,kind}`；“炬联平台运行”看板的“AI 工作流”分组展示每小时词元用量、运行次数与 P90 耗时。
 
-### Harness 维护
+### 内嵌 Eino 工作流引擎
 
-侧车源码在 `deploy/deepseek-harness/`，上游固定于 `REVISION`；构建上下文为仓库根目录：
-
-```bash
-bash scripts/fetch-deepseek-harness.sh
-docker build -f deploy/deepseek-harness/Dockerfile -t iot-deepseek-harness:local .
-node --test deploy/deepseek-harness/gateway.test.mjs
-docker run --rm --network none --entrypoint node iot-deepseek-harness:local /harness/examples/iot-ops-agent/runtime-smoke.mjs
-```
-
-构建检查模拟模型/MCP、真实 SDK 导入、白名单和最终非 root 用户的依赖权限，不代表真实 Provider 验收。`cordis.yml` 使用 `sdk-minimal`；升级核对版本、提示词和流事件契约。
-
-内部 HTTP 默认 8091，回环 MCP 代理默认 8092；除 `/health` 外需 `X-IOT-Harness-Token`，聊天另带短期 MCP JWT。`/v1/plugins` 返回公开元数据，`/v1/plugins/admin` 返回完整 Manifest，POST/DELETE 管理自定义项，`PUT /v1/provider` 同步模型（`deepseek-official` 或 `openai-compatible`），`POST /v1/chat/stream` 执行工作流。`mcpUrl` 只能匹配允许的精确 origin 与 `/mcp/harness`，不得含凭据、查询或 fragment。
-
-内部运行管理接口为 `GET /v1/runs`、`POST /v1/runs/:id/stop`，均额外要求 `X-IOT-Tenant-ID`，仅由平台后端携带服务令牌调用。运行归属由工作流请求中的 `tenantId` / `actor` 确定；缺失归属的任务不向租户管理页开放。`GET /v1/backup/snapshot` 以服务令牌导出允许的 Agent/会话文件，供 [FULL 备份](DEPLOYMENT.md#设备数据备份) 使用。
-
-Manifest 位于 `deploy/deepseek-harness/plugins/`，包含 schemaVersion、id、persona、defaultModel、maxTokens、capabilities 与 allowedTools。Harness 接受 1–262144 的整数 maxTokens，实际取请求值与插件上限的较小值；平台创建的自定义 Agent 和单次请求上限为 8192；Manifest 不能扩大代码白名单。网关、Cordis 与 MCP 服务端共同拒绝 shell、文件系统、jobs、goal、skills、subagent 及设备控制工具，MCP 发现失败即拒绝创建 Agent。
+AI 工作流运行时由 `internal/adapters/ai/eino/` 内嵌在 Go 进程中提供，无需外部侧车容器。6 个只读内置 Agent 清单通过 `//go:embed` 内置在 `internal/adapters/ai/eino/builtins/`，动态 Agent 持久化于 PostgreSQL `ai_workflow_manifest` 表。多步探索与对话场景使用 `react.NewAgent` + `internal/aitools` 进程内受控工具，结构化生成（`rule-drafter`、`protocol-assistant`）使用 `compose.Graph` 校验自纠错图；多副本活跃运行管理通过 `ai_workflow_active_run` 表与 PostgreSQL `LISTEN/NOTIFY` 协调。
 
 ## 运维中心
 

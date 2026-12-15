@@ -46,9 +46,6 @@ New-Item -ItemType Directory -Force -Path (Join-Path $projectRoot 'tls') | Out-N
 Set-DeepSeekDeploymentEnv -Path $EnvFile
 Set-EmbeddingDeploymentEnv -Path $EnvFile
 
-if ([string]::IsNullOrWhiteSpace((Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_AI_HARNESS_URL'))) { Set-DeploymentEnvValue -Path $EnvFile -Key 'IOT_AI_HARNESS_URL' -Value 'http://deepseek-harness:8091' }
-if ([string]::IsNullOrWhiteSpace((Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_AI_HARNESS_MCP_URL'))) { Set-DeploymentEnvValue -Path $EnvFile -Key 'IOT_AI_HARNESS_MCP_URL' -Value 'http://platform-api:8080/mcp/harness' }
-
 if ($Video -eq 'keep') { $Video = if ((Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_VIDEO_MODULE') -eq 'off') { 'off' } else { 'on' } }
 if ($Video -eq 'on') {
     & (Join-Path $scriptDir 'video-module.ps1') prepare -Mode online -EnvFile $EnvFile -ProjectName $ProjectName
@@ -82,9 +79,8 @@ $capacityAction = if ($Capacity -eq 'on') { 'prepare' } else { 'unprepare' }
 
 Add-DeploymentEnvComments -Path $EnvFile
 $compose = @('compose', '--project-name', $ProjectName, '--env-file', $EnvFile, '-f', (Join-Path $projectRoot 'compose.yaml'))
-$buildServices = @('platform-api', 'platform-web', 'backup-service', 'postgres', 'deepseek-harness', 'embedding')
+$buildServices = @('platform-api', 'platform-web', 'backup-service', 'postgres', 'embedding')
 if ($Reranker -eq 'on') { $buildServices += 'reranker' }
-Ensure-HarnessSource -ProjectRoot $projectRoot
 Invoke-DockerChecked -Arguments ($compose + @('config', '--quiet'))
 $allServices = @(& docker @($compose + @('config', '--services')))
 if ($LASTEXITCODE -ne 0) { throw '无法读取 Compose 服务列表。' }
@@ -123,11 +119,6 @@ Wait-DeploymentHttp -Url "http://127.0.0.1:$webPort/health/live" -TimeoutSeconds
 $backupPort = Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_BACKUP_HTTP_PORT'
 if (-not $backupPort) { $backupPort = '8092' }
 Wait-DeploymentHttp -Url "http://127.0.0.1:$backupPort/health/ready" -TimeoutSeconds $HealthTimeoutSeconds
-$harnessPort = Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_AI_HARNESS_PORT'
-if (-not $harnessPort) { $harnessPort = '8091' }
-Wait-DeploymentHttp -Url "http://127.0.0.1:$harnessPort/health" -TimeoutSeconds $HealthTimeoutSeconds
-$harnessModel = Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_AI_HARNESS_MODEL'
-Write-Host "Harness 已启动；工作流模型为 $harnessModel。"
 Invoke-DockerChecked -Arguments ($compose + @('ps'))
 Remove-OldDeploymentRollback -Commands $rollbackCommands
 Write-Host "在线部署完成：http://127.0.0.1:$webPort/；登录账号和密码查看 $EnvFile 中 IOT_ADMIN_USER / IOT_ADMIN_PASSWORD。"

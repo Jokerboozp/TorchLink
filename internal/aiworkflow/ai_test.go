@@ -12,7 +12,6 @@ import (
 	"iot-platform/internal/metrics"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,7 +22,6 @@ import (
 
 	"github.com/ledongthuc/pdf"
 
-	aiadapter "iot-platform/internal/adapters/ai"
 	"iot-platform/internal/adapters/knowledge"
 	"iot-platform/internal/adapters/local"
 	"iot-platform/internal/adapters/memory"
@@ -177,32 +175,15 @@ func (k *businessKnowledgeIndex) Requests() []ports.KnowledgeSearchRequest {
 func installBusinessHarnessHTTP(t *testing.T, engine *testEngine, beforeRun func(ports.AIWorkflowRequest)) <-chan ports.AIWorkflowRequest {
 	t.Helper()
 	received := make(chan ports.AIWorkflowRequest, 8)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/chat/stream" || r.Method != http.MethodPost {
-			t.Errorf("unexpected Harness request: %s %s", r.Method, r.URL.Path)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		var request ports.AIWorkflowRequest
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			t.Error(err)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		request.MCPToken = auth.Bearer(r.Header.Get("Authorization"))
-		if beforeRun != nil {
-			beforeRun(request)
-		}
-		received <- request
-		w.Header().Set("Content-Type", "application/x-ndjson")
-		_ = json.NewEncoder(w).Encode(ports.AIWorkflowEvent{Type: "run.completed", RunID: request.RunID, Answer: "已接收知识证据"})
-	}))
-	t.Cleanup(server.Close)
-	harness, err := aiadapter.NewHarness(server.URL, aitest.Secret, "https://platform.example/mcp/harness", "test-model", time.Second)
-	if err != nil {
-		t.Fatal(err)
+	engine.AIWorkflows = &aitest.Workflows{
+		Answer: func(request ports.AIWorkflowRequest) (string, error) {
+			if beforeRun != nil {
+				beforeRun(request)
+			}
+			received <- request
+			return "已接收知识证据", nil
+		},
 	}
-	engine.AIWorkflows = harness
 	return received
 }
 

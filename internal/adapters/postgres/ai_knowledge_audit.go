@@ -479,11 +479,19 @@ func (r *Repository) LoadAIProviderConfig(ctx context.Context) (ports.AIPluginCo
 			return ports.AIPluginConfig{}, false, err
 		}
 	}
-	return ports.AIPluginConfig{Provider: provider, BaseURL: values.BaseURL, Model: modelName, APIKey: values.APIKey, MaxTokens: values.MaxTokens}, true, nil
+	apiKey, err := r.decryptAISecret(values.APIKey)
+	if err != nil {
+		return ports.AIPluginConfig{}, false, err
+	}
+	return ports.AIPluginConfig{Provider: provider, BaseURL: values.BaseURL, Model: modelName, APIKey: apiKey, MaxTokens: values.MaxTokens}, true, nil
 }
 func (r *Repository) SaveAIProviderConfig(ctx context.Context, v ports.AIPluginConfig) error {
-	raw, _ := json.Marshal(map[string]any{"baseUrl": v.BaseURL, "apiKey": v.APIKey, "maxTokens": v.MaxTokens})
-	_, err := r.pool.Exec(ctx, `
+	storedKey, err := r.encryptAISecret(v.APIKey)
+	if err != nil {
+		return err
+	}
+	raw, _ := json.Marshal(map[string]any{"baseUrl": v.BaseURL, "apiKey": storedKey, "maxTokens": v.MaxTokens})
+	_, err = r.pool.Exec(ctx, `
 		INSERT INTO ai_model_config(id,tenant_id,provider,model,config,enabled,updated_at)
 		VALUES('__active__','__global__',$1,$2,$3,true,now())
 		ON CONFLICT(id) DO UPDATE SET tenant_id=EXCLUDED.tenant_id,provider=EXCLUDED.provider,model=EXCLUDED.model,config=EXCLUDED.config,enabled=true,updated_at=now()

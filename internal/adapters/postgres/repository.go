@@ -26,6 +26,8 @@ type Repository struct {
 	// externalProperties stores telemetry messages without properties,
 	// which ClickHouse keeps instead.
 	externalProperties atomic.Bool
+	// aiSecretKey encrypts AI provider API keys stored in ai_model_config.
+	aiSecretKey []byte
 }
 
 // SetExternalTelemetryProperties stores the properties of telemetry

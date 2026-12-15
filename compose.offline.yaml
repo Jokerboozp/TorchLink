@@ -12,9 +12,6 @@ services:
   platform-web:
     image: iot-platform-web:offline
 
-  deepseek-harness:
-    image: iot-deepseek-harness:offline
-
   backup-service:
     image: iot-platform-backup:offline
 

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	aiadapter "iot-platform/internal/adapters/ai"
+	einoruntime "iot-platform/internal/adapters/ai/eino"
 	"iot-platform/internal/adapters/buscommon"
 	clickhouseadapter "iot-platform/internal/adapters/clickhouse"
 	"iot-platform/internal/adapters/embedding"
@@ -199,8 +200,8 @@ type app struct {
 	// deps collects the engine's collaborators until startAPI installs them.
 	deps              core.Deps
 	runtimeAI         *aiadapter.RuntimeProvider
-	harness           *aiadapter.HarnessPool
-	aiSync            *aiadapter.ProviderSync
+	einoRuntime       *einoruntime.Runtime
+	harnessTokens     *auth.Manager
 	knowledgeRuntime  *core.KnowledgeRuntime
 	opsService        *opscenter.Service
 	stopCapacity      func()
@@ -233,6 +234,7 @@ func (a *app) openStorage() {
 	if cfg.PostgresDSN != "" {
 		r, err := postgres.NewWithOptions(a.ctx, cfg.PostgresDSN, postgres.PoolOptions{MaxConns: int32(positiveOr(cfg.PostgresMaxConns, 64)), MaxConnLifetime: cfg.PostgresMaxConnLifetime, HealthCheckPeriod: cfg.PostgresHealthCheckPeriod, ConnectTimeout: cfg.PostgresConnectTimeout, ReadDSN: cfg.PostgresReadDSN, MaxReplicaLag: cfg.PostgresMaxReplicaLag})
 		fatal(log, "initialize postgres", err)
+		r.SetAISecretKey(cfg.JWTSecret)
 		a.repo, a.postgresRepo = r, r
 		log.Info("repository enabled", "adapter", "postgres")
 	}
@@ -419,9 +421,10 @@ func (a *app) buildEngine() {
 	a.deps.SignalOptions = core.DeviceSignalOptions{Window: cfg.DeviceSignalWindow, RaiseAlarms: cfg.DeviceSignalAlarm}
 	a.deps.PublishExternalTopics = cfg.PublishExternalTopics
 	a.deps.MediaOutbound = netguard.Policy{Allowed: cfg.ExternalDataAllowedCIDRs}
-	// Chat and business AI runs sign their MCP credentials with the Harness
-	// key, which /mcp/harness verifies with this same issuer.
-	a.deps.HarnessTokens = auth.New(auth.HarnessSecret(cfg.JWTSecret, cfg.HarnessJWTSecret))
+	// Chat and business AI runs sign their scoped tool credentials with this
+	// issuer; both in-process Eino tools and /mcp/harness verify with it.
+	a.harnessTokens = auth.New(auth.HarnessSecret(cfg.JWTSecret, cfg.HarnessJWTSecret))
+	a.deps.HarnessTokens = a.harnessTokens
 	a.registry.SetProcessInfo(cfg.ProcessRole, cfg.InstanceID, version.Version)
 	log.Info("platform build", "version", version.Version, "revision", version.Commit(), "role", cfg.ProcessRole)
 	if a.lagBus != nil && cfg.IngestMaxBacklog > 0 {
@@ -541,26 +544,32 @@ func (a *app) startAI() {
 	a.runtimeAI, err = aiadapter.NewRuntimeProvider(aiPlugins, providerConfig)
 	fatal(log, "initialize AI provider plugin", err)
 	a.deps.AI = a.runtimeAI
-	if cfg.AIHarnessURL != "" {
-		harnessModel := cfg.AIHarnessModel
-		if providerConfig.Model != "" {
-			harnessModel = providerConfig.Model
-		}
-		a.harness, err = aiadapter.NewHarnessPool(cfg.AIHarnessURL, cfg.AIHarnessToken, cfg.AIHarnessMCPURL, harnessModel, cfg.AIHarnessTimeout)
-		fatal(log, "initialize AI workflow harness", err)
-		if providerConfig.Provider == "deepseek" && strings.TrimSpace(providerConfig.APIKey) == "" {
-			log.Warn("DeepSeek API key is not configured; enter it in model management")
-		}
-		a.deps.AIWorkflows = a.harness
-		a.deps.BusinessRunTimeout = cfg.AIBusinessTimeout
-		a.deps.ChatRunTimeout = cfg.AIHarnessTimeout
-		log.Info("AI workflow harness enabled", "urls", cfg.AIHarnessURL, "instances", a.harness.Size(), "model", providerConfig.Model)
+
+	var activeRuns einoruntime.ActiveRunStore
+	if a.postgresRepo != nil {
+		activeRuns = einoruntime.NewPostgresActiveRunStore(a.postgresRepo.Pool(), cfg.InstanceID, log)
 	}
-	a.aiSync = aiadapter.NewProviderSync(a.runtimeAI, a.harness, a.stores.aiProviderStore, a.stores.manifestStore, completeProvider)
-	// Compose starts the Harness after the API (it calls the platform MCP
-	// endpoint), so the first pass may fail; later passes also follow
-	// settings saved on other replicas and Harness restarts.
-	go reconcileAI(a.ctx, a.aiSync, log)
+	a.einoRuntime, err = einoruntime.New(einoruntime.Options{
+		Engine:            a.engine,
+		ManifestStore:     a.stores.manifestStore,
+		ConversationStore: a.stores.conversationStore,
+		ActiveRuns:        activeRuns,
+		TokenVerifier:     a.harnessTokens,
+		ProviderConfig:    providerConfig,
+		LocalAIHosts:      cfg.LocalAIHosts,
+		DefaultTimeout:    cfg.AIHarnessTimeout,
+		Metrics:           a.registry,
+		Log:               log,
+	})
+	fatal(log, "initialize embedded Eino AI workflow runtime", err)
+	a.einoRuntime.StartStopListener(a.ctx)
+	if providerConfig.Provider == "deepseek" && strings.TrimSpace(providerConfig.APIKey) == "" {
+		log.Warn("DeepSeek API key is not configured; enter it in model management")
+	}
+	a.deps.AIWorkflows = a.einoRuntime
+	a.deps.BusinessRunTimeout = cfg.AIBusinessTimeout
+	a.deps.ChatRunTimeout = cfg.AIHarnessTimeout
+	log.Info("embedded Eino AI workflow runtime enabled", "provider", providerConfig.Provider, "model", providerConfig.Model)
 }
 
 func (a *app) startKnowledge() {
@@ -818,12 +827,10 @@ func (a *app) wireAPI() {
 		api.SetKnowledgeJobs(a.postgresRepo)
 	}
 	api.SetAIProviderStore(a.stores.aiProviderStore)
-	if a.harness != nil {
-		api.SetAIWorkflowProvider(a.harness)
+	if a.einoRuntime != nil {
+		api.SetAIWorkflowProvider(a.einoRuntime)
 	}
-	if a.aiSync != nil {
-		api.SetAISync(a.aiSync, a.stores.manifestStore)
-	}
+	api.SetAISync(nil, a.stores.manifestStore)
 	api.SetProtocolListeners(a.protocolListeners)
 	if cfg.Runs(config.ComponentManagement) {
 		api.SetOpsCenter(a.opsService)
@@ -990,34 +997,6 @@ func fatal(log *slog.Logger, msg string, err error) {
 	if err != nil {
 		log.Error(msg, "error", err)
 		os.Exit(1)
-	}
-}
-
-// aiReconcileInterval is how quickly API replicas and Harness instances pick
-// up AI settings saved elsewhere or lost by a Harness restart.
-const aiReconcileInterval = 10 * time.Second
-
-func reconcileAI(ctx context.Context, reconciler *aiadapter.ProviderSync, log *slog.Logger) {
-	ticker := time.NewTicker(aiReconcileInterval)
-	defer ticker.Stop()
-	lastErr := ""
-	for {
-		passCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		err := reconciler.Reconcile(passCtx)
-		cancel()
-		switch {
-		case err != nil && err.Error() != lastErr:
-			log.Warn("AI settings reconciliation incomplete; retrying", "error", err)
-			lastErr = err.Error()
-		case err == nil && lastErr != "":
-			log.Info("AI settings reconciled")
-			lastErr = ""
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
 	}
 }
 

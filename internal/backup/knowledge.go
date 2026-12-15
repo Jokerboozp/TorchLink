@@ -13,12 +13,17 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
 
-var knowledgeTables = []string{"ai_knowledge_doc", "ai_workflow_knowledge_binding", "ai_knowledge_index_version", "ai_knowledge_chunk"}
+var (
+	knowledgeTablesV2 = []string{"ai_knowledge_doc", "ai_workflow_knowledge_binding", "ai_knowledge_index_version", "ai_knowledge_chunk"}
+	knowledgeTablesV3 = []string{
+		"ai_knowledge_doc", "ai_workflow_knowledge_binding", "ai_knowledge_index_version", "ai_knowledge_chunk",
+		"ai_workflow_manifest", "ai_conversation", "ai_conversation_message",
+	}
+)
 var backupIdentifier = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 type knowledgeColumn struct {
@@ -55,10 +60,6 @@ var knowledgeSQLTypes = map[string]string{
 }
 
 func (s *Service) exportKnowledgeAndAgents(ctx context.Context, dir string, manifest *Manifest) ([]string, error) {
-	if strings.TrimSpace(s.cfg.HarnessDataDir) == "" && len(s.cfg.HarnessSnapshotURLs) == 0 {
-		manifest.Components["harness"] = map[string]any{"status": "not_configured"}
-		return nil, errors.New("FULL backup requires Harness snapshot URLs or a read-only Harness data directory; persistent Agents were not backed up")
-	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, err
@@ -69,7 +70,7 @@ func (s *Service) exportKnowledgeAndAgents(ctx context.Context, dir string, mani
 	dataPath := filepath.Join(dir, "knowledge-postgres.jsonl.gz")
 	err = writeGzip(dataPath, func(w io.Writer) error {
 		enc := json.NewEncoder(w)
-		for _, table := range knowledgeTables {
+		for _, table := range knowledgeTablesV3 {
 			t := knowledgeTable{Name: table}
 			rows, e := tx.Query(ctx, `SELECT a.attname,t.typname,a.attnotnull FROM pg_attribute a JOIN pg_type t ON t.oid=a.atttypid WHERE a.attrelid=to_regclass($1) AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum`, table)
 			if e != nil {
@@ -212,15 +213,10 @@ func (s *Service) exportKnowledgeAndAgents(ctx context.Context, dir string, mani
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	harnessPath := filepath.Join(dir, "harness-data.tar.gz")
-	files, bytes, instances, err := s.archivePersistentAgents(ctx, harnessPath)
-	if err != nil {
-		return nil, fmt.Errorf("persistent Agents: %w", err)
-	}
 	manifest.Components["knowledge"] = map[string]any{"status": "included", "tables": counts}
 	manifest.Components["knowledgeObjects"] = map[string]any{"status": "included", "objects": len(refs), "bytes": objectBytes}
-	manifest.Components["harness"] = map[string]any{"status": "included", "files": files, "bytes": bytes, "instances": instances}
-	return []string{schemaPath, dataPath, objectPath, harnessPath}, nil
+	manifest.Components["aiState"] = map[string]any{"status": "included", "storage": "postgresql", "tables": []string{"ai_workflow_manifest", "ai_conversation", "ai_conversation_message"}}
+	return []string{schemaPath, dataPath, objectPath}, nil
 }
 
 func writeGzip(path string, write func(io.Writer) error) (err error) {
@@ -237,90 +233,4 @@ func writeGzip(path string, write func(io.Writer) error) (err error) {
 		err = e
 	}
 	return err
-}
-
-func archiveHarness(ctx context.Context, root, path string) (files, bytes int64, err error) {
-	root, err = filepath.EvalSymlinks(root)
-	if err != nil {
-		return
-	}
-	info, err := os.Stat(root)
-	if err != nil {
-		return
-	}
-	if !info.IsDir() {
-		return 0, 0, errors.New("Harness data path must be a directory")
-	}
-	err = writeGzip(path, func(w io.Writer) error {
-		tw := tar.NewWriter(w)
-		err := filepath.WalkDir(root, func(p string, d os.DirEntry, e error) error {
-			if e != nil {
-				return e
-			}
-			if e = ctx.Err(); e != nil {
-				return e
-			}
-			if p == root {
-				return nil
-			}
-			rel, e := filepath.Rel(root, p)
-			if e != nil {
-				return e
-			}
-			rel = filepath.ToSlash(rel)
-			if rel != "plugins" && rel != "sessions" && !strings.HasPrefix(rel, "plugins/") && !strings.HasPrefix(rel, "sessions/") {
-				if d.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			info, e := d.Info()
-			if e != nil {
-				return e
-			}
-			// Read-only backup must never follow a link outside the volume or
-			// copy a Unix socket, FIFO or device into a portable artifact.
-			if !info.Mode().IsRegular() && !info.IsDir() {
-				return errors.New("Harness data contains a symlink or non-regular file")
-			}
-			if !info.IsDir() && !validHarnessSnapshotPath(rel) {
-				return errors.New("Harness data contains an unsupported Agent or session file")
-			}
-			header, e := tar.FileInfoHeader(info, "")
-			if e != nil {
-				return e
-			}
-			header.Name = filepath.ToSlash(rel)
-			if e = tw.WriteHeader(header); e != nil {
-				return e
-			}
-			if info.IsDir() {
-				return nil
-			}
-			f, e := os.Open(p)
-			if e != nil {
-				return e
-			}
-			n, e := io.Copy(tw, f)
-			f.Close()
-			if e != nil {
-				return e
-			}
-			after, e := os.Stat(p)
-			if e != nil {
-				return e
-			}
-			if n != info.Size() || !info.ModTime().Equal(after.ModTime()) || info.Size() != after.Size() {
-				return errors.New("Harness file changed during backup; retry when the Agent is idle")
-			}
-			files++
-			bytes += n
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-		return tw.Close()
-	})
-	return
 }

@@ -118,16 +118,10 @@ $defaults = [ordered]@{
     IOT_BACKUP_URL = 'http://127.0.0.1:8092'
     IOT_BACKUP_HTTP_ADDR = ':8092'
     IOT_BACKUP_OBJECTS_DIR = './data/objects'
-    IOT_BACKUP_HARNESS_SNAPSHOT_URLS = 'http://127.0.0.1:8091/v1/backup/snapshot'
-    IOT_BACKUP_RESTORE_HARNESS_DIR = './data/backups/restored-harness'
     IOT_BACKUP_RESTORE_OBJECTS_DIR = './data/backups/restored-objects'
     IOT_BACKUP_RESTORE_MINIO_ENDPOINT = ''
     IOT_BACKUP_RESTORE_MINIO_ACCESS_KEY = (Get-DeploymentEnvValue -Path $EnvFile -Key 'MINIO_DR_ROOT_USER')
     IOT_BACKUP_RESTORE_MINIO_SECRET_KEY = (Get-DeploymentEnvValue -Path $EnvFile -Key 'MINIO_DR_ROOT_PASSWORD')
-    IOT_AI_HARNESS_URL = 'http://127.0.0.1:8091'
-    IOT_AI_HARNESS_MCP_URL = 'http://host.docker.internal:8081/mcp/harness'
-    IOT_AI_HARNESS_PROVIDER = 'deepseek-official'
-    IOT_AI_HARNESS_MODEL = $DeepSeekModel
 }
 $mqttRequiredDefaults = @(
     'IOT_DEVICE_MQTT_PUBLIC_URL', 'IOT_MQTT_TOOL_USERNAME', 'IOT_MQTT_TOOL_PASSWORD'
@@ -182,7 +176,6 @@ if ($Reranker -eq 'on') {
 if ($Video -eq 'on') { [void]$localProfiles.Add('video') }
 
 Set-LocalEnvValue -Key 'IOT_BACKUP_URL' -Value 'http://127.0.0.1:8092' -Replace
-Set-LocalEnvValue -Key 'IOT_BACKUP_HARNESS_SNAPSHOT_URLS' -Value 'http://127.0.0.1:8091/v1/backup/snapshot' -Replace
 Set-LocalEnvValue -Key 'IOT_BACKUP_HTTP_ADDR' -Value ':8092'
 Set-LocalEnvValue 'IOT_LOCAL_BACKUP_METRICS_TARGET' $(if ($IncludeBackup) { 'backup-service:8090' } else { 'host.docker.internal:8092' }) -Replace
 Set-DeepSeekDeploymentEnv -Path $EnvFile -Model $DeepSeekModel
@@ -194,9 +187,6 @@ if ($Capacity -eq 'keep') { $Capacity = if ((Get-DeploymentEnvValue -Path $EnvFi
 Set-LocalEnvValue 'IOT_OPS_CAPACITY_LOCAL' 'true' -Replace
 Set-LocalEnvValue 'IOT_CAPACITY_MODULE' $Capacity -Replace
 
-Ensure-HarnessSource -ProjectRoot $projectRoot
-if ([string]::IsNullOrWhiteSpace((Get-DeploymentEnvValue -Path $EnvFile -Key 'IOT_AI_HARNESS_URL'))) { Set-LocalEnvValue 'IOT_AI_HARNESS_URL' 'http://127.0.0.1:8091' -Replace }
-Set-LocalEnvValue 'IOT_AI_HARNESS_MCP_URL' 'http://host.docker.internal:8081/mcp/harness' -Replace
 if ($IncludeOps) {
     Set-LocalEnvValue 'IOT_OPS_PROMETHEUS_URL' 'http://127.0.0.1:19090' -Replace
     Set-LocalEnvValue 'IOT_OPS_LOKI_URL' 'http://127.0.0.1:13100' -Replace

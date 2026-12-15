@@ -48,7 +48,7 @@ func TestFullKnowledgeAndAgentRestoreIntegration(t *testing.T) {
 		t.Fatal("cannot create isolated fixture schema")
 	}
 	t.Cleanup(func() { pool.Exec(context.Background(), "DROP SCHEMA "+pgx.Identifier{schema}.Sanitize()+" CASCADE") })
-	for _, table := range append(append([]string{}, knowledgeTables...), "raw_message_log", "standard_message", "backup_task") {
+	for _, table := range append(append([]string{}, knowledgeTablesV3...), "raw_message_log", "standard_message", "backup_task") {
 		if _, err = pool.Exec(ctx, "CREATE TABLE "+pgx.Identifier{schema, table}.Sanitize()+" (LIKE "+pgx.Identifier{"public", table}.Sanitize()+" INCLUDING ALL)"); err != nil {
 			t.Fatalf("cannot create fixture table %s: %v", table, err)
 		}
@@ -117,14 +117,6 @@ func TestFullKnowledgeAndAgentRestoreIntegration(t *testing.T) {
 		}
 	}))
 	defer ch.Close()
-	snapshot := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-IOT-Harness-Token") != "fixture-token" {
-			w.WriteHeader(401)
-			return
-		}
-		json.NewEncoder(w).Encode(snapshotFixture(map[string][]byte{"plugins/fire-operator.json": []byte(`{"id":"fire-operator","name":"巡检助手"}`), "sessions/project/session/session.jsonl": []byte("{\"message\":\"测试\"}\n")}))
-	}))
-	defer snapshot.Close()
 	backupPoolConfig, err := pgxpool.ParseConfig(source)
 	if err != nil {
 		t.Fatal("backup fixture configuration invalid")
@@ -135,7 +127,7 @@ func TestFullKnowledgeAndAgentRestoreIntegration(t *testing.T) {
 		t.Fatal("backup fixture connection failed")
 	}
 	defer backupPool.Close()
-	cfg := Config{PostgresDSN: source, BackupDir: t.TempDir(), BackupBucket: objectBucket, MinIOEndpoint: os.Getenv("IOT_MINIO_ENDPOINT"), MinIOAccessKey: os.Getenv("IOT_MINIO_ACCESS_KEY"), MinIOSecretKey: os.Getenv("IOT_MINIO_SECRET_KEY"), MinIOUseTLS: os.Getenv("IOT_MINIO_USE_TLS") == "true", ClickHouseURL: ch.URL, BackupTimezone: "Asia/Shanghai", HarnessSnapshotURLs: []string{snapshot.URL + "/v1/backup/snapshot"}, HarnessToken: "fixture-token", RestoreTargetDSN: os.Getenv("IOT_BACKUP_RESTORE_TARGET_DSN"), RestoreHarnessDir: t.TempDir(), RestoreMinIOEndpoint: os.Getenv("IOT_BACKUP_RESTORE_MINIO_ENDPOINT"), RestoreMinIOAccessKey: os.Getenv("IOT_BACKUP_RESTORE_MINIO_ACCESS_KEY"), RestoreMinIOSecretKey: os.Getenv("IOT_BACKUP_RESTORE_MINIO_SECRET_KEY"), RestoreMinIOUseTLS: os.Getenv("IOT_BACKUP_RESTORE_MINIO_USE_TLS") == "true"}
+	cfg := Config{PostgresDSN: source, BackupDir: t.TempDir(), BackupBucket: objectBucket, MinIOEndpoint: os.Getenv("IOT_MINIO_ENDPOINT"), MinIOAccessKey: os.Getenv("IOT_MINIO_ACCESS_KEY"), MinIOSecretKey: os.Getenv("IOT_MINIO_SECRET_KEY"), MinIOUseTLS: os.Getenv("IOT_MINIO_USE_TLS") == "true", ClickHouseURL: ch.URL, BackupTimezone: "Asia/Shanghai", RestoreTargetDSN: os.Getenv("IOT_BACKUP_RESTORE_TARGET_DSN"), RestoreMinIOEndpoint: os.Getenv("IOT_BACKUP_RESTORE_MINIO_ENDPOINT"), RestoreMinIOAccessKey: os.Getenv("IOT_BACKUP_RESTORE_MINIO_ACCESS_KEY"), RestoreMinIOSecretKey: os.Getenv("IOT_BACKUP_RESTORE_MINIO_SECRET_KEY"), RestoreMinIOUseTLS: os.Getenv("IOT_BACKUP_RESTORE_MINIO_USE_TLS") == "true"}
 	s := &Service{cfg: cfg, pool: backupPool, store: &minioObjectStore{client: store}, knowledgeStore: &minioObjectStore{client: store}}
 	manifest, err := s.Run(ctx, "FULL")
 	if err != nil {
@@ -146,7 +138,7 @@ func TestFullKnowledgeAndAgentRestoreIntegration(t *testing.T) {
 			store.RemoveObject(context.Background(), objectBucket, a.ObjectKey, minio.RemoveObjectOptions{})
 		}
 	})
-	if manifest.FormatVersion != 2 || len(manifest.Artifacts) != 8 || manifestRecords(manifest.Components["externalData"]) != 1 {
+	if manifest.FormatVersion != 3 || len(manifest.Artifacts) != 7 || manifestRecords(manifest.Components["externalData"]) != 1 {
 		t.Fatal("FULL composition incomplete")
 	}
 	if _, err = s.Verify(ctx, manifest.ID); err != nil {
@@ -194,7 +186,7 @@ func TestFullKnowledgeAndAgentRestoreIntegration(t *testing.T) {
 		t.Fatal("restored external data configuration mismatch", err)
 	}
 	restored := result.Components["knowledge"].(map[string]any)["schema"].(string)
-	for _, table := range knowledgeTables {
+	for _, table := range knowledgeTablesV2 {
 		var count int
 		if err = target.QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{restored, table}.Sanitize()).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("restored table %s count=%d err=%v", table, count, err)
@@ -228,22 +220,5 @@ func TestFullKnowledgeAndAgentRestoreIntegration(t *testing.T) {
 	if err = fixture.QueryRow(ctx, "SELECT count(*) FROM ai_knowledge_doc").Scan(&sourceCount); err != nil || sourceCount != 1 {
 		t.Fatal("source knowledge changed during restore")
 	}
-	t.Logf("FULL v2 and daily verified and restored: PostgreSQL/ClickHouse messages, external data, 4 knowledge tables, 1 original, 2 Agent/session files; restoreId=%s schema=%s", result.RestoreID, restored)
-}
-
-func TestLiveHarnessSnapshotRestoreIntegration(t *testing.T) {
-	if os.Getenv("IOT_BACKUP_LIVE_HARNESS_TEST") != "1" {
-		t.Skip("set IOT_BACKUP_LIVE_HARNESS_TEST=1 after deploying the snapshot endpoint")
-	}
-	s := &Service{cfg: Config{HarnessSnapshotURLs: strings.Split(os.Getenv("IOT_BACKUP_HARNESS_SNAPSHOT_URLS"), ","), HarnessToken: os.Getenv("IOT_AI_HARNESS_TOKEN")}}
-	archive := filepath.Join(t.TempDir(), "agents.tar.gz")
-	files, size, instances, err := s.archivePersistentAgents(context.Background(), archive)
-	if err != nil {
-		t.Fatal("live Harness snapshot failed", err)
-	}
-	f, b, err := restoreHarnessArchive(context.Background(), archive, filepath.Join(t.TempDir(), "isolated-agents"))
-	if err != nil || f != files || b != size {
-		t.Fatal("live snapshot isolated restore mismatch", err)
-	}
-	t.Logf("Live snapshot restored in isolated directory: instances=%d files=%d bytes=%d", instances, files, size)
+	t.Logf("FULL v3 and daily verified and restored: PostgreSQL/ClickHouse messages, external data, knowledge/AI tables, 1 original; restoreId=%s schema=%s", result.RestoreID, restored)
 }

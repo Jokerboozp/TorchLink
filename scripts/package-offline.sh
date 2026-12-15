@@ -148,11 +148,6 @@ IOT_AI_BASE_URL=https://api.deepseek.com
 IOT_AI_MODEL=$deepseek_model
 IOT_AI_API_KEY=
 DEEPSEEK_API_KEY=
-IOT_AI_HARNESS_URL=$harness_url
-IOT_AI_HARNESS_TOKEN=$harness_token
-IOT_AI_HARNESS_MCP_URL=http://platform-api:8080/mcp/harness
-IOT_AI_HARNESS_PROVIDER=deepseek-official
-IOT_AI_HARNESS_MODEL=$deepseek_model
 IOT_AI_HARNESS_TIMEOUT=90s
 IOT_AI_HARNESS_BUSINESS_TIMEOUT=4m
 IOT_BACKUP_ADMIN_TOKEN=$backup_token
@@ -195,7 +190,6 @@ EOF
     set_deployment_env_value "$staged" IOT_PLATFORM_API_IMAGE iot-platform-api:offline
     set_deployment_env_value "$staged" IOT_PLATFORM_WEB_IMAGE iot-platform-web:offline
     set_deployment_env_value "$staged" IOT_BACKUP_IMAGE iot-platform-backup:offline
-    set_deployment_env_value "$staged" IOT_DEEPSEEK_HARNESS_IMAGE iot-deepseek-harness:offline
     set_deployment_env_value "$staged" IOT_LOCAL_AI_IMAGE iot-local-ai:offline
     if (( include_reranker )); then
       set_deployment_env_value "$staged" IOT_LOCAL_RERANKER_IMAGE iot-local-reranker:offline
@@ -329,7 +323,6 @@ add_profile() {
   profiles+=("$1")
   compose_profile_args+=(--profile "$1")
 }
-add_profile harness
 (( include_video )) && add_profile video
 (( include_ops )) && add_profile ops
 (( include_clickhouse )) && add_profile clickhouse
@@ -350,10 +343,6 @@ run_compose "${compose_profile_args[@]}" pull "${pull_services[@]}"
 run_compose build --pull platform-api platform-web backup-service postgres embedding
 if (( include_reranker )); then run_compose --profile reranker build --pull reranker; fi
 if (( include_video )); then run_compose --profile video build --pull zlmediakit; fi
-
-command -v git >/dev/null 2>&1 || die "打包 Harness 需要 Git"
-sh "$script_dir/fetch-deepseek-harness.sh"
-run_compose --profile harness build --pull deepseek-harness
 
 mkdir -p "$bundle_root/scripts/lib"
 cp "$script_dir/lib/docker-bootstrap.sh" "$bundle_root/scripts/lib/"

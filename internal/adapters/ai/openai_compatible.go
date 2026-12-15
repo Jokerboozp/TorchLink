@@ -1,40 +1,43 @@
 package aiadapter
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"iot-platform/internal/netguard"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/cloudwego/eino-ext/components/model/deepseek"
+	"github.com/cloudwego/eino-ext/components/model/openai"
+	einomodel "github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
+
+	"iot-platform/internal/netguard"
 	"iot-platform/internal/ports"
 )
 
 const maxAIProviderResponseBytes = 4 << 20
 
+var errProviderResponseTooLarge = errors.New("response exceeded the size limit")
+
+// OpenAICompatible wraps CloudWeGo Eino's DeepSeek and OpenAI ChatModel
+// components behind the platform's netguard HTTP client for model management
+// health checks and connection tests.
 type OpenAICompatible struct {
 	providerID, providerName, baseURL, model, apiKey string
 	http                                             *http.Client
+	chatModel                                        einomodel.ToolCallingChatModel
 }
 
+// openAIChatRequest is retained for internal provider tests.
 type openAIChatRequest struct {
 	Model    string              `json:"model"`
 	Messages []map[string]string `json:"messages"`
 	Stream   bool                `json:"stream"`
-}
-
-type openAIChatResponse struct {
-	Choices []struct {
-		Message struct {
-			Content string `json:"content"`
-		} `json:"message"`
-	} `json:"choices"`
 }
 
 // localHosts lists the model services the deployment runs itself
@@ -58,13 +61,61 @@ func getLocalHosts() string {
 	return hosts
 }
 
-func NewOpenAICompatible(providerID, providerName, baseURL, model, apiKey string) (*OpenAICompatible, error) {
+// boundedResponseTransport enforces maxAIProviderResponseBytes on every
+// provider HTTP response body and strips placeholder Authorization headers
+// when a keyless local OpenAI-compatible provider is configured.
+type boundedResponseTransport struct {
+	base      http.RoundTripper
+	stripAuth bool
+}
+
+func (t boundedResponseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.stripAuth && req.Header.Get("Authorization") != "" {
+		req = req.Clone(req.Context())
+		req.Header.Del("Authorization")
+	}
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.Body != nil {
+		resp.Body = &sizeLimitedReadCloser{rc: resp.Body, remaining: maxAIProviderResponseBytes}
+	}
+	return resp, nil
+}
+
+type sizeLimitedReadCloser struct {
+	rc        io.ReadCloser
+	remaining int64
+}
+
+func (r *sizeLimitedReadCloser) Read(p []byte) (int, error) {
+	if r.remaining <= 0 {
+		var probe [1]byte
+		n, err := r.rc.Read(probe[:])
+		if n > 0 {
+			return 0, errProviderResponseTooLarge
+		}
+		return 0, err
+	}
+	if int64(len(p)) > r.remaining {
+		p = p[:r.remaining]
+	}
+	n, err := r.rc.Read(p)
+	r.remaining -= int64(n)
+	return n, err
+}
+
+func (r *sizeLimitedReadCloser) Close() error { return r.rc.Close() }
+
+func NewOpenAICompatible(providerID, providerName, baseURL, modelName, apiKey string) (*OpenAICompatible, error) {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, fmt.Errorf("AI provider base URL must be an absolute HTTP(S) URL")
 	}
-	if strings.TrimSpace(model) == "" {
+	modelName = strings.TrimSpace(modelName)
+	if modelName == "" {
 		return nil, fmt.Errorf("AI provider model is required")
 	}
 	// The API key travels with every request, so a provider across the
@@ -73,10 +124,10 @@ func NewOpenAICompatible(providerID, providerName, baseURL, model, apiKey string
 	if u.Scheme != "https" && !netguard.LocalHost(u.Hostname()) && !ports.LocalAIEndpoint(baseURL, getLocalHosts()) {
 		return nil, fmt.Errorf("AI provider base URL must use HTTPS unless it is on the local network")
 	}
-	transport := netguard.PrivateNetworks.Transport()
+	trimmedKey := strings.TrimSpace(apiKey)
 	client := &http.Client{
 		Timeout:   2 * time.Minute,
-		Transport: transport,
+		Transport: boundedResponseTransport{base: netguard.PrivateNetworks.Transport(), stripAuth: trimmedKey == ""},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return fmt.Errorf("too many AI provider redirects")
@@ -87,49 +138,62 @@ func NewOpenAICompatible(providerID, providerName, baseURL, model, apiKey string
 			return nil
 		},
 	}
-	return &OpenAICompatible{providerID: providerID, providerName: providerName, baseURL: baseURL, model: model, apiKey: strings.TrimSpace(apiKey), http: client}, nil
+
+	ctx := context.Background()
+	var cm einomodel.ToolCallingChatModel
+	if strings.EqualFold(strings.TrimSpace(providerID), "deepseek") {
+		cm, err = deepseek.NewChatModel(ctx, &deepseek.ChatModelConfig{
+			APIKey:     trimmedKey,
+			BaseURL:    baseURL + "/",
+			Path:       "chat/completions",
+			Model:      modelName,
+			Timeout:    2 * time.Minute,
+			HTTPClient: client,
+		})
+	} else {
+		keyForSDK := trimmedKey
+		if keyForSDK == "" {
+			keyForSDK = "not-required"
+		}
+		cm, err = openai.NewChatModel(ctx, &openai.ChatModelConfig{
+			APIKey:     keyForSDK,
+			BaseURL:    baseURL,
+			Model:      modelName,
+			HTTPClient: client,
+		})
+	}
+	if err != nil {
+		return nil, fmt.Errorf("initialize %s client: %w", providerName, err)
+	}
+	return &OpenAICompatible{
+		providerID:   providerID,
+		providerName: providerName,
+		baseURL:      baseURL,
+		model:        modelName,
+		apiKey:       trimmedKey,
+		http:         client,
+		chatModel:    cm,
+	}, nil
 }
 
 func (o *OpenAICompatible) call(ctx context.Context, system, user string) (string, error) {
-	payload := openAIChatRequest{Model: o.model, Stream: false, Messages: []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": user}}}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return "", err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.baseURL+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return "", fmt.Errorf("%s request could not be created", o.providerName)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if o.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+o.apiKey)
-	}
-	resp, err := o.http.Do(req)
+	msg, err := o.chatModel.Generate(ctx, []*schema.Message{
+		schema.SystemMessage(system),
+		schema.UserMessage(user),
+	})
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
+		if errors.Is(err, errProviderResponseTooLarge) {
+			return "", fmt.Errorf("%s response exceeded the size limit", o.providerName)
+		}
 		return "", fmt.Errorf("%s request failed", o.providerName)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		return "", fmt.Errorf("%s request failed with HTTP %d", o.providerName, resp.StatusCode)
-	}
-	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, maxAIProviderResponseBytes+1))
-	if err != nil {
-		return "", fmt.Errorf("%s response could not be read", o.providerName)
-	}
-	if len(responseBody) > maxAIProviderResponseBytes {
-		return "", fmt.Errorf("%s response exceeded the size limit", o.providerName)
-	}
-	var out openAIChatResponse
-	if err := json.Unmarshal(responseBody, &out); err != nil {
-		return "", fmt.Errorf("%s returned an invalid response", o.providerName)
-	}
-	if len(out.Choices) == 0 || strings.TrimSpace(out.Choices[0].Message.Content) == "" {
+	if msg == nil || strings.TrimSpace(msg.Content) == "" {
 		return "", fmt.Errorf("%s returned an empty response", o.providerName)
 	}
-	return out.Choices[0].Message.Content, nil
+	return msg.Content, nil
 }
 
 func (o *OpenAICompatible) Chat(ctx context.Context, tenant, question string) (string, error) {

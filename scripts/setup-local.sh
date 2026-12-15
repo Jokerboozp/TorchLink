@@ -200,24 +200,17 @@ defaults=(
   'IOT_BACKUP_URL=http://127.0.0.1:8092'
   'IOT_BACKUP_HTTP_ADDR=:8092'
   'IOT_BACKUP_OBJECTS_DIR=./data/objects'
-  "IOT_BACKUP_HARNESS_SNAPSHOT_URLS=http://${dependency_host}:8091/v1/backup/snapshot"
-  'IOT_BACKUP_RESTORE_HARNESS_DIR=./data/backups/restored-harness'
   'IOT_BACKUP_RESTORE_OBJECTS_DIR=./data/backups/restored-objects'
   'IOT_BACKUP_RESTORE_MINIO_ENDPOINT='
   "IOT_BACKUP_RESTORE_MINIO_ACCESS_KEY=$(get_deployment_env_value "$env_file" MINIO_DR_ROOT_USER)"
   "IOT_BACKUP_RESTORE_MINIO_SECRET_KEY=$(get_deployment_env_value "$env_file" MINIO_DR_ROOT_PASSWORD)"
-  "IOT_AI_HARNESS_URL=http://${dependency_host}:8091"
-  "IOT_AI_HARNESS_MCP_URL=http://${api_host}:8081/mcp/harness"
-  'IOT_AI_HARNESS_PROVIDER=deepseek-official'
-  "IOT_AI_HARNESS_MODEL=$deepseek_model"
-  "IOT_HARNESS_MCP_ALLOWED_ORIGINS=http://${api_host}:8081"
 )
 for entry in "${defaults[@]}"; do
   key="${entry%%=*}"
   replace="$new_env"
   fill_empty=false
   if [ "$dependency_host_set" = true ]; then
-    case "$key" in IOT_LOCAL_*|IOT_POSTGRES_DSN|IOT_CLICKHOUSE_URL|IOT_MINIO_ENDPOINT|IOT_KAFKA_BROKERS|IOT_KAFKA_ADMIN_URL|IOT_KAFKA_ADVERTISED_HOST|IOT_KAFKA_PUBLIC_BROKERS|IOT_MQTT_BROKER|IOT_MQTT_WEBSOCKET_PUBLIC_URL|IOT_DEVICE_MQTT_PUBLIC_URL|IOT_BACKUP_URL|IOT_BACKUP_HARNESS_SNAPSHOT_URLS|IOT_AI_HARNESS_MCP_URL|IOT_HARNESS_MCP_ALLOWED_ORIGINS) replace=true;; esac
+    case "$key" in IOT_LOCAL_*|IOT_POSTGRES_DSN|IOT_CLICKHOUSE_URL|IOT_MINIO_ENDPOINT|IOT_KAFKA_BROKERS|IOT_KAFKA_ADMIN_URL|IOT_KAFKA_ADVERTISED_HOST|IOT_KAFKA_PUBLIC_BROKERS|IOT_MQTT_BROKER|IOT_MQTT_WEBSOCKET_PUBLIC_URL|IOT_DEVICE_MQTT_PUBLIC_URL|IOT_BACKUP_URL) replace=true;; esac
   fi
   case "$key" in
     IOT_DEVICE_MQTT_PUBLIC_URL|IOT_MQTT_TOOL_USERNAME|IOT_MQTT_TOOL_PASSWORD)
@@ -271,7 +264,6 @@ fi
 
 set_local_env_value IOT_LOCAL_API_HOST "$api_host" true
 set_local_env_value IOT_BACKUP_URL 'http://127.0.0.1:8092' true
-set_local_env_value IOT_BACKUP_HARNESS_SNAPSHOT_URLS "http://${dependency_host}:8091/v1/backup/snapshot" true
 set_local_env_value IOT_BACKUP_HTTP_ADDR ':8092'
 if [ "$include_backup" = true ]; then set_local_env_value IOT_BACKUP_URL "http://${dependency_host}:8092" true; fi
 if [ "$include_backup" = true ]; then
@@ -290,13 +282,6 @@ if [ "$capacity" = keep ]; then
 fi
 set_local_env_value IOT_OPS_CAPACITY_LOCAL true true
 set_local_env_value IOT_CAPACITY_MODULE "$capacity" true
-
-ensure_deployment_git
-bash "$script_dir/fetch-deepseek-harness.sh"
-harness_url="$(get_deployment_env_value "$env_file" IOT_AI_HARNESS_URL)"
-if [ -z "$harness_url" ] || [ "$dependency_host_set" = true ]; then set_local_env_value IOT_AI_HARNESS_URL "http://${dependency_host}:8091" true; fi
-set_local_env_value IOT_AI_HARNESS_MCP_URL "http://${api_host}:8081/mcp/harness" true
-set_local_env_value IOT_HARNESS_MCP_ALLOWED_ORIGINS "http://${api_host}:8081" true
 
 if [ "$include_ops" = true ]; then
   set_local_env_value IOT_OPS_PROMETHEUS_URL "http://${dependency_host}:19090" true

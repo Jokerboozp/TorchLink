@@ -1,0 +1,149 @@
+package einoruntime
+
+import (
+	"context"
+	"errors"
+	"io"
+	"strings"
+
+	einomodel "github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/components/tool"
+	"github.com/cloudwego/eino/compose"
+	"github.com/cloudwego/eino/flow/agent"
+	"github.com/cloudwego/eino/flow/agent/react"
+	"github.com/cloudwego/eino/schema"
+
+	"iot-platform/internal/aitools"
+	"iot-platform/internal/ports"
+)
+
+// runReAct executes multi-step interactive or exploratory workflows via Eino's
+// react.Agent, streaming text deltas and tool callbacks in real time.
+func (r *Runtime) runReAct(
+	ctx context.Context,
+	req ports.AIWorkflowRequest,
+	manifest ports.AIWorkflowManifest,
+	cm einomodel.ToolCallingChatModel,
+	observer *runObserver,
+) (string, error) {
+	var tools []tool.BaseTool
+	if r.engine != nil && len(manifest.AllowedTools) > 0 {
+		var err error
+		tools, err = aitools.BuildEinoTools(r.engine, manifest.AllowedTools)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	messages := r.buildMessages(ctx, req, manifest)
+
+	// When no tools are bound, stream directly from ChatModel to avoid ReAct
+	// graph overhead.
+	if len(tools) == 0 {
+		stream, err := cm.Stream(ctx, messages)
+		if err != nil {
+			return "", err
+		}
+		return r.consumeStream(ctx, req, manifest, stream, observer)
+	}
+
+	ag, err := react.NewAgent(ctx, &react.AgentConfig{
+		ToolCallingModel: cm,
+		ToolsConfig:      compose.ToolsNodeConfig{Tools: tools},
+		MaxStep:          defaultMaxStep,
+		StreamToolCallChecker: func(_ context.Context, sr *schema.StreamReader[*schema.Message]) (bool, error) {
+			defer sr.Close()
+			for {
+				msg, recvErr := sr.Recv()
+				if errors.Is(recvErr, io.EOF) {
+					return false, nil
+				}
+				if recvErr != nil {
+					return false, recvErr
+				}
+				if msg != nil && len(msg.ToolCalls) > 0 {
+					return true, nil
+				}
+			}
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+
+	stream, err := ag.Stream(ctx, messages, agent.WithComposeOptions(compose.WithCallbacks(observer.handler())))
+	if err != nil {
+		return "", err
+	}
+	return r.consumeStream(ctx, req, manifest, stream, observer)
+}
+
+func (r *Runtime) consumeStream(
+	ctx context.Context,
+	req ports.AIWorkflowRequest,
+	manifest ports.AIWorkflowManifest,
+	stream *schema.StreamReader[*schema.Message],
+	observer *runObserver,
+) (string, error) {
+	defer stream.Close()
+	var answer strings.Builder
+	for {
+		if ctx.Err() != nil {
+			return answer.String(), ctx.Err()
+		}
+		chunk, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return answer.String(), err
+		}
+		if chunk == nil {
+			continue
+		}
+		if chunk.ResponseMeta != nil && chunk.ResponseMeta.Usage != nil {
+			observer.recordModelUsage(nil, chunk)
+		}
+		if chunk.Role == schema.Tool {
+			continue
+		}
+		if chunk.Content != "" {
+			answer.WriteString(chunk.Content)
+			observer.send(ports.AIWorkflowEvent{
+				Type:       "text.delta",
+				RunID:      req.RunID,
+				WorkflowID: manifest.ID,
+				Delta:      chunk.Content,
+			})
+		}
+	}
+	return answer.String(), nil
+}
+
+// buildMessages assembles the system persona, optional sliding-window
+// conversation history from AIConversationStore, and the current user turn.
+func (r *Runtime) buildMessages(ctx context.Context, req ports.AIWorkflowRequest, manifest ports.AIWorkflowManifest) []*schema.Message {
+	msgs := make([]*schema.Message, 0, conversationHistoryN+2)
+	if strings.TrimSpace(manifest.Persona) != "" {
+		msgs = append(msgs, schema.SystemMessage(manifest.Persona))
+	}
+	if !req.OneShot && r.conversations != nil && req.RawConversationID != "" && req.TenantID != "" && req.Actor != "" {
+		_, history, err := r.conversations.GetAIConversation(ctx, req.TenantID, req.Actor, req.RawConversationID, req.AccessVersion, conversationHistoryN)
+		if err == nil {
+			for _, m := range history {
+				text := strings.TrimSpace(m.Text)
+				if text == "" {
+					continue
+				}
+				switch m.Role {
+				case "user":
+					msgs = append(msgs, schema.UserMessage(text))
+				case "assistant":
+					msgs = append(msgs, schema.AssistantMessage(text, nil))
+				}
+			}
+		}
+	}
+	msgs = append(msgs, schema.UserMessage(req.Question))
+	return msgs
+}

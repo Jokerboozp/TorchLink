@@ -209,11 +209,6 @@ function New-OfflineEnv {
             "IOT_AI_MODEL=$DeepSeekModel",
             "IOT_AI_API_KEY=",
             "DEEPSEEK_API_KEY=",
-            "IOT_AI_HARNESS_URL=http://deepseek-harness:8091",
-            "IOT_AI_HARNESS_TOKEN=$harnessToken",
-            "IOT_AI_HARNESS_MCP_URL=http://platform-api:8080/mcp/harness",
-            "IOT_AI_HARNESS_PROVIDER=deepseek-official",
-            "IOT_AI_HARNESS_MODEL=$DeepSeekModel",
             "IOT_AI_HARNESS_TIMEOUT=90s",
             "IOT_AI_HARNESS_BUSINESS_TIMEOUT=4m",
             "IOT_BACKUP_ADMIN_TOKEN=$backupToken",
@@ -254,7 +249,6 @@ function New-OfflineEnv {
         "IOT_PLATFORM_API_IMAGE" = "iot-platform-api:offline"
         "IOT_PLATFORM_WEB_IMAGE" = "iot-platform-web:offline"
         "IOT_BACKUP_IMAGE" = "iot-platform-backup:offline"
-        "IOT_DEEPSEEK_HARNESS_IMAGE" = "iot-deepseek-harness:offline"
         "IOT_LOCAL_AI_IMAGE" = "iot-local-ai:offline"
     }
     if ($WithReranker) { $imageValues["IOT_LOCAL_RERANKER_IMAGE"] = "iot-local-reranker:offline" }
@@ -360,7 +354,6 @@ $composeBase = @(
 )
 
 $profiles = New-Object 'System.Collections.Generic.List[string]'
-[void]$profiles.Add("harness")
 if (-not $WithoutVideo) { [void]$profiles.Add("video") }
 if (-not $WithoutOps) { [void]$profiles.Add("ops") }
 if (-not $WithoutClickHouse) { [void]$profiles.Add("clickhouse") }
@@ -397,9 +390,6 @@ try {
     Invoke-DockerChecked -Arguments ($composeBase + @("build", "--pull", "platform-api", "platform-web", "backup-service", "postgres", "embedding"))
     if ($WithReranker) { Invoke-DockerChecked -Arguments ($composeBase + @("--profile", "reranker", "build", "--pull", "reranker")) }
     if (-not $WithoutVideo) { Invoke-DockerChecked -Arguments ($composeBase + @("--profile", "video", "build", "--pull", "zlmediakit")) }
-
-    Ensure-HarnessSource -ProjectRoot $projectRoot
-    Invoke-DockerChecked -Arguments ($composeBase + @("--profile", "harness", "build", "--pull", "deepseek-harness"))
 
     Copy-Item -LiteralPath (Join-Path $projectRoot "compose.yaml") -Destination $bundleRoot
     Copy-Item -LiteralPath (Join-Path $projectRoot "compose.offline.yaml") -Destination $bundleRoot

@@ -3,6 +3,7 @@ package core
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -16,7 +17,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/cloudwego/eino-ext/components/document/transformer/splitter/markdown"
+	"github.com/cloudwego/eino-ext/components/document/transformer/splitter/recursive"
+	"github.com/cloudwego/eino/schema"
 	"github.com/ledongthuc/pdf"
+	"github.com/xuri/excelize/v2"
 )
 
 var markupTag = regexp.MustCompile(`<[^>]+>`)
@@ -52,81 +57,157 @@ func ExtractKnowledgeText(filename string, data []byte) (string, error) {
 	}
 }
 
-// SpreadsheetRows reads the displayed cell values from an OOXML workbook.
-// Excel commonly stores text in xl/sharedStrings.xml and leaves only an index
-// in the worksheet; treating the index as text loses the point-table meaning.
-// The returned rows preserve empty cells so column positions remain stable.
+// SpreadsheetRows reads displayed cell values from an Excel (.xlsx) workbook
+// using excelize/v2, handling shared strings, inline strings and merged cells
+// while preserving column alignment. For minimal worksheet-only OOXML archives
+// (without workbook metadata), it falls back to reading xl/worksheets directly.
 func SpreadsheetRows(data []byte) ([][]string, error) {
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	f, err := excelize.OpenReader(bytes.NewReader(data))
 	if err != nil {
+		if rows, fbErr := minimalSpreadsheetRows(data); fbErr == nil {
+			return rows, nil
+		}
 		return nil, fmt.Errorf("open spreadsheet: %w", err)
 	}
-	shared := []string{}
-	for _, f := range zr.File {
-		if strings.EqualFold(f.Name, "xl/sharedStrings.xml") {
-			content, readErr := readZipEntry(f, 32<<20)
-			if readErr != nil {
-				return nil, readErr
-			}
-			var document spreadsheetSharedStrings
-			if unmarshalErr := xml.Unmarshal(content, &document); unmarshalErr != nil {
-				return nil, fmt.Errorf("parse spreadsheet shared strings: %w", unmarshalErr)
-			}
-			for _, item := range document.Items {
-				shared = append(shared, item.Text())
-			}
-			break
-		}
-	}
-	var files []*zip.File
-	for _, f := range zr.File {
-		name := strings.ToLower(f.Name)
-		if strings.HasPrefix(name, "xl/worksheets/") && strings.HasSuffix(name, ".xml") {
-			files = append(files, f)
-		}
-	}
-	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
+	defer func() { _ = f.Close() }()
+
 	var rows [][]string
-	for _, f := range files {
-		content, readErr := readZipEntry(f, 32<<20)
-		if readErr != nil {
-			return nil, readErr
+	for _, sheet := range f.GetSheetList() {
+		sheetRows, err := f.GetRows(sheet)
+		if err != nil {
+			return nil, fmt.Errorf("read spreadsheet sheet %s: %w", sheet, err)
 		}
-		var sheet spreadsheetWorksheet
-		if unmarshalErr := xml.Unmarshal(content, &sheet); unmarshalErr != nil {
-			return nil, fmt.Errorf("parse spreadsheet worksheet %s: %w", f.Name, unmarshalErr)
-		}
-		for _, row := range sheet.Rows {
-			positions := make([]int, 0, len(row.Cells))
-			maxColumn := -1
-			for index, cell := range row.Cells {
-				column := spreadsheetColumnIndex(cell.Ref)
-				if column < 0 {
-					column = index
-				}
-				positions = append(positions, column)
-				if column > maxColumn {
-					maxColumn = column
-				}
-			}
-			if maxColumn < 0 {
+		for _, row := range sheetRows {
+			if len(row) == 0 {
 				continue
 			}
-			values := make([]string, maxColumn+1)
-			for index, cell := range row.Cells {
-				value, valueErr := spreadsheetCellText(cell, shared)
-				if valueErr != nil {
-					return nil, valueErr
-				}
-				values[positions[index]] = value
-			}
-			rows = append(rows, values)
+			rows = append(rows, row)
 		}
 	}
 	if len(rows) == 0 {
 		return nil, errors.New("spreadsheet contains no worksheet rows")
 	}
 	return rows, nil
+}
+
+func minimalSpreadsheetRows(data []byte) ([][]string, error) {
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil, err
+	}
+	var shared []string
+	var sheets []*zip.File
+	for _, f := range zr.File {
+		name := strings.ToLower(f.Name)
+		switch {
+		case name == "xl/sharedstrings.xml":
+			r, err := f.Open()
+			if err != nil {
+				return nil, err
+			}
+			b, err := io.ReadAll(io.LimitReader(r, 32<<20))
+			_ = r.Close()
+			if err != nil {
+				return nil, err
+			}
+			var sst struct {
+				Items []struct {
+					T string `xml:"t"`
+					R []struct {
+						T string `xml:"t"`
+					} `xml:"r"`
+				} `xml:"si"`
+			}
+			if err := xml.Unmarshal(b, &sst); err != nil {
+				return nil, err
+			}
+			for _, item := range sst.Items {
+				if item.T != "" {
+					shared = append(shared, item.T)
+				} else {
+					var sb strings.Builder
+					for _, run := range item.R {
+						sb.WriteString(run.T)
+					}
+					shared = append(shared, sb.String())
+				}
+			}
+		case strings.HasPrefix(name, "xl/worksheets/") && strings.HasSuffix(name, ".xml"):
+			sheets = append(sheets, f)
+		}
+	}
+	sort.Slice(sheets, func(i, j int) bool { return sheets[i].Name < sheets[j].Name })
+	var rows [][]string
+	for _, f := range sheets {
+		r, err := f.Open()
+		if err != nil {
+			return nil, err
+		}
+		b, err := io.ReadAll(io.LimitReader(r, 32<<20))
+		_ = r.Close()
+		if err != nil {
+			return nil, err
+		}
+		var ws struct {
+			Rows []struct {
+				Cells []struct {
+					Ref string `xml:"r,attr"`
+					T   string `xml:"t,attr"`
+					V   string `xml:"v"`
+					IS  struct {
+						T string `xml:"t"`
+					} `xml:"is"`
+				} `xml:"c"`
+			} `xml:"sheetData>row"`
+		}
+		if err := xml.Unmarshal(b, &ws); err != nil {
+			return nil, err
+		}
+		for _, row := range ws.Rows {
+			vals := make([]string, 0, len(row.Cells))
+			for idx, c := range row.Cells {
+				col := idx
+				if refCol := colIndex(c.Ref); refCol >= 0 {
+					col = refCol
+				}
+				for len(vals) <= col {
+					vals = append(vals, "")
+				}
+				switch {
+				case strings.EqualFold(c.T, "s"):
+					if si, err := strconv.Atoi(strings.TrimSpace(c.V)); err == nil && si >= 0 && si < len(shared) {
+						vals[col] = shared[si]
+					}
+				case strings.EqualFold(c.T, "inlineStr"):
+					vals[col] = c.IS.T
+				default:
+					vals[col] = c.V
+				}
+			}
+			if len(vals) > 0 {
+				rows = append(rows, vals)
+			}
+		}
+	}
+	if len(rows) == 0 {
+		return nil, errors.New("no rows")
+	}
+	return rows, nil
+}
+
+func colIndex(ref string) int {
+	idx, found := 0, false
+	for _, ch := range strings.TrimSpace(ref) {
+		if ch < 'A' || ch > 'Z' {
+			break
+		}
+		found = true
+		idx = idx*26 + int(ch-'A'+1)
+	}
+	if !found {
+		return -1
+	}
+	return idx - 1
 }
 
 func extractSpreadsheetXML(data []byte) (string, error) {
@@ -155,108 +236,6 @@ func extractSpreadsheetXML(data []byte) (string, error) {
 	return cleanText(text), nil
 }
 
-type spreadsheetSharedStrings struct {
-	Items []spreadsheetStringItem `xml:"si"`
-}
-
-type spreadsheetStringItem struct {
-	Plain string                 `xml:"t"`
-	Runs  []spreadsheetStringRun `xml:"r"`
-}
-
-type spreadsheetStringRun struct {
-	Text string `xml:"t"`
-}
-
-func (item spreadsheetStringItem) Text() string {
-	if item.Plain != "" {
-		return item.Plain
-	}
-	var b strings.Builder
-	for _, run := range item.Runs {
-		b.WriteString(run.Text)
-	}
-	return b.String()
-}
-
-type spreadsheetWorksheet struct {
-	Rows []spreadsheetRow `xml:"sheetData>row"`
-}
-
-type spreadsheetRow struct {
-	Cells []spreadsheetCell `xml:"c"`
-}
-
-type spreadsheetCell struct {
-	Ref    string                  `xml:"r,attr"`
-	Type   string                  `xml:"t,attr"`
-	Value  string                  `xml:"v"`
-	Inline spreadsheetInlineString `xml:"is"`
-}
-
-type spreadsheetInlineString struct {
-	Plain string                 `xml:"t"`
-	Runs  []spreadsheetStringRun `xml:"r"`
-}
-
-func (value spreadsheetInlineString) Text() string {
-	if value.Plain != "" {
-		return value.Plain
-	}
-	var b strings.Builder
-	for _, run := range value.Runs {
-		b.WriteString(run.Text)
-	}
-	return b.String()
-}
-
-func spreadsheetCellText(cell spreadsheetCell, shared []string) (string, error) {
-	if strings.EqualFold(cell.Type, "s") {
-		index, err := strconv.Atoi(strings.TrimSpace(cell.Value))
-		if err != nil || index < 0 || index >= len(shared) {
-			return "", fmt.Errorf("spreadsheet shared-string index %q is invalid", cell.Value)
-		}
-		return shared[index], nil
-	}
-	if strings.EqualFold(cell.Type, "inlineStr") {
-		return cell.Inline.Text(), nil
-	}
-	return cell.Value, nil
-}
-
-func spreadsheetColumnIndex(ref string) int {
-	ref = strings.TrimSpace(ref)
-	index := 0
-	found := false
-	for _, character := range ref {
-		if character < 'A' || character > 'Z' {
-			break
-		}
-		found = true
-		index = index*26 + int(character-'A'+1)
-	}
-	if !found {
-		return -1
-	}
-	return index - 1
-}
-
-func readZipEntry(file *zip.File, maximum int64) ([]byte, error) {
-	reader, err := file.Open()
-	if err != nil {
-		return nil, err
-	}
-	defer reader.Close()
-	data, err := io.ReadAll(io.LimitReader(reader, maximum+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > maximum {
-		return nil, fmt.Errorf("spreadsheet entry %s exceeds %d bytes", file.Name, maximum)
-	}
-	return data, nil
-}
-
 func extractOfficeXML(data []byte) (string, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -267,7 +246,7 @@ func extractOfficeXML(data []byte) (string, error) {
 	var out strings.Builder
 	for _, f := range files {
 		name := strings.ToLower(f.Name)
-		if !strings.HasSuffix(name, ".xml") || !(strings.HasPrefix(name, "word/") || strings.HasPrefix(name, "ppt/slides/") || strings.HasPrefix(name, "xl/sharedstrings") || strings.HasPrefix(name, "xl/worksheets/") || strings.HasPrefix(name, "content.xml")) {
+		if !strings.HasSuffix(name, ".xml") || !(strings.HasPrefix(name, "word/") || strings.HasPrefix(name, "ppt/slides/") || strings.HasPrefix(name, "content.xml")) {
 			continue
 		}
 		r, openErr := f.Open()
@@ -279,14 +258,7 @@ func extractOfficeXML(data []byte) (string, error) {
 		if readErr != nil {
 			return "", readErr
 		}
-		content := string(b)
-		if strings.HasPrefix(name, "xl/") {
-			// Keep spreadsheet cells distinguishable after XML tags are removed;
-			// this gives the protocol assistant row/column boundaries to reason
-			// about instead of one concatenated string.
-			content = strings.NewReplacer("</c>", "\n", "</v>", "\t", "</t>", "\t").Replace(content)
-		}
-		out.WriteString(cleanText(content))
+		out.WriteString(cleanText(string(b)))
 		out.WriteByte('\n')
 	}
 	text := strings.TrimSpace(out.String())
@@ -315,20 +287,172 @@ type KnowledgeTextChunk struct {
 	Text           string
 }
 
-// ChunkKnowledgeTextDetailed splits normalized extracted text into fixed
-// Unicode-code-point windows. The end offset is exclusive; adjacent windows
-// overlap by the requested number of code points.
+// ChunkKnowledgeTextDetailed splits extracted text semantically using Eino's
+// Markdown header splitter and Recursive character splitter (default 500 runes,
+// 80 overlap to fit cross-encoder rerankers), falling back to rune windowing
+// when a segment has no natural separator. Exact rune offsets in the trimmed
+// source text are preserved for inspection and persistence invariants.
 func ChunkKnowledgeTextDetailed(text string, size, overlap int) []KnowledgeTextChunk {
 	if size <= 0 {
-		size = 1200
+		size = KnowledgeChunkSize
 	}
 	if overlap < 0 || overlap >= size {
-		overlap = 200
+		overlap = min(KnowledgeChunkOverlap, max(0, size/5))
 	}
-	r := []rune(strings.TrimSpace(text))
-	if len(r) == 0 {
+	trimmed := strings.TrimSpace(text)
+	sourceRunes := []rune(trimmed)
+	if len(sourceRunes) == 0 {
 		return nil
 	}
+	if len(sourceRunes) <= size {
+		return []KnowledgeTextChunk{{
+			Index:          1,
+			StartChar:      0,
+			EndChar:        len(sourceRunes),
+			CharacterCount: len(sourceRunes),
+			OverlapChars:   0,
+			Text:           trimmed,
+		}}
+	}
+
+	rawSegments := splitWithEino(trimmed, size, overlap)
+	if len(rawSegments) == 0 {
+		return chunkByRuneWindow(sourceRunes, size, overlap)
+	}
+
+	// Map each semantic segment back to exact rune offsets in sourceRunes so
+	// StartChar/EndChar/OverlapChars invariants hold strictly.
+	out := make([]KnowledgeTextChunk, 0, len(rawSegments))
+	searchFrom := 0
+	prevEnd := 0
+	for _, seg := range rawSegments {
+		seg = strings.TrimSpace(seg)
+		if seg == "" {
+			continue
+		}
+		segRunes := []rune(seg)
+		if len(segRunes) > size {
+			// Ensure no oversized segment exceeds the configured chunk budget.
+			subChunks := chunkByRuneWindow(segRunes, size, overlap)
+			for _, sub := range subChunks {
+				if c, nextFrom, ok := locateChunk(sourceRunes, sub.Text, searchFrom, prevEnd, len(out)+1); ok {
+					out = append(out, c)
+					searchFrom = nextFrom
+					prevEnd = c.EndChar
+				}
+			}
+			continue
+		}
+		if c, nextFrom, ok := locateChunk(sourceRunes, seg, searchFrom, prevEnd, len(out)+1); ok {
+			out = append(out, c)
+			searchFrom = nextFrom
+			prevEnd = c.EndChar
+		}
+	}
+	if len(out) == 0 {
+		return chunkByRuneWindow(sourceRunes, size, overlap)
+	}
+	return out
+}
+
+func splitWithEino(text string, size, overlap int) []string {
+	ctx := context.Background()
+	docs := []*schema.Document{{Content: text}}
+
+	// Stage 1: Markdown header-aware splitting when Markdown headings are present.
+	if strings.Contains(text, "# ") || strings.Contains(text, "## ") {
+		if mdSplitter, err := markdown.NewHeaderSplitter(ctx, &markdown.HeaderConfig{
+			Headers: map[string]string{
+				"#":    "h1",
+				"##":   "h2",
+				"###":  "h3",
+				"####": "h4",
+			},
+			TrimHeaders: false,
+		}); err == nil {
+			if splitDocs, err := mdSplitter.Transform(ctx, docs); err == nil && len(splitDocs) > 0 {
+				docs = splitDocs
+			}
+		}
+	}
+
+	// Stage 2: Recursive semantic splitting on paragraphs, table rows and Chinese/ASCII punctuation.
+	recSplitter, err := recursive.NewSplitter(ctx, &recursive.Config{
+		ChunkSize:   size,
+		OverlapSize: overlap,
+		Separators:  []string{"\n\n", "\n", "。", "！", "？", "；", ".", "!", "?", " "},
+		LenFunc:     utf8.RuneCountInString,
+		KeepType:    recursive.KeepTypeEnd,
+	})
+	if err != nil {
+		return nil
+	}
+	splitDocs, err := recSplitter.Transform(ctx, docs)
+	if err != nil || len(splitDocs) == 0 {
+		return nil
+	}
+	segments := make([]string, 0, len(splitDocs))
+	for _, d := range splitDocs {
+		if d != nil && strings.TrimSpace(d.Content) != "" {
+			segments = append(segments, d.Content)
+		}
+	}
+	return segments
+}
+
+func locateChunk(source []rune, seg string, searchFrom, prevEnd, index int) (KnowledgeTextChunk, int, bool) {
+	needle := []rune(seg)
+	if len(needle) == 0 {
+		return KnowledgeTextChunk{}, searchFrom, false
+	}
+	// Allow overlap lookup slightly behind searchFrom so overlapping segments align accurately.
+	lookFrom := max(0, min(searchFrom, prevEnd-len(needle)))
+	pos := indexRunes(source, needle, lookFrom)
+	if pos < 0 {
+		pos = indexRunes(source, needle, 0)
+	}
+	if pos < 0 {
+		return KnowledgeTextChunk{}, searchFrom, false
+	}
+	end := pos + len(needle)
+	overlapChars := 0
+	if prevEnd > pos {
+		overlapChars = min(prevEnd, end) - pos
+	}
+	return KnowledgeTextChunk{
+		Index:          index,
+		StartChar:      pos,
+		EndChar:        end,
+		CharacterCount: len(needle),
+		OverlapChars:   overlapChars,
+		Text:           string(source[pos:end]),
+	}, pos + 1, true
+}
+
+func indexRunes(haystack, needle []rune, start int) int {
+	if len(needle) == 0 || start < 0 || start+len(needle) > len(haystack) {
+		return -1
+	}
+	limit := len(haystack) - len(needle)
+	for i := start; i <= limit; i++ {
+		if haystack[i] != needle[0] {
+			continue
+		}
+		match := true
+		for j := 1; j < len(needle); j++ {
+			if haystack[i+j] != needle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
+func chunkByRuneWindow(r []rune, size, overlap int) []KnowledgeTextChunk {
 	out := []KnowledgeTextChunk{}
 	previousRawEnd := 0
 	for start := 0; start < len(r); {

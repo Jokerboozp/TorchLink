@@ -140,8 +140,10 @@ func (e *Service) RunChat(ctx context.Context, req ChatRequest, emit func(ports.
 	started := time.Now()
 	result, err := e.engine.AIWorkflows.StreamChat(ctx, ports.AIWorkflowRequest{
 		TenantID: tenantID, Actor: identity.Username, RunID: runID, WorkflowID: workflowID,
-		ConversationID: ChatConversationID(tenantID, identity.Username, conversationID),
-		Question:       prompt, Model: strings.TrimSpace(req.Model), MaxTokens: maxTokens, MCPToken: token,
+		ConversationID:    ChatConversationID(tenantID, identity.Username, conversationID),
+		RawConversationID: strings.TrimSpace(req.ConversationID),
+		AccessVersion:     identity.AccessVersion,
+		Question:          prompt, Model: strings.TrimSpace(req.Model), MaxTokens: maxTokens, MCPToken: token,
 	}, emit)
 	if result.RunID == "" {
 		result.RunID = runID

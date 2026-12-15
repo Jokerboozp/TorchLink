@@ -31,11 +31,9 @@ type Config struct {
 	// RestoreTargetDSN is a separate PostgreSQL database for restore checks.
 	RestoreTargetDSN string
 	MinIOUseTLS      bool
-	// HarnessDataDir is a server-side read-only mount of persistent Agent data.
+	// HarnessDataDir is kept empty for embedded Eino (used only when restoring
+	// legacy FormatVersion 2 backups).
 	HarnessDataDir string
-	// URLs include every Harness instance; authentication stays server-side.
-	HarnessSnapshotURLs []string
-	HarnessToken        string
 	// Restores use independent storage and never overwrite the running service.
 	RestoreHarnessDir, RestoreObjectsDir, RestoreMinIOEndpoint, RestoreMinIOAccessKey, RestoreMinIOSecretKey string
 	RestoreMinIOUseTLS                                                                                       bool
@@ -229,7 +227,8 @@ func (s *Service) runDeviceData(ctx context.Context, kind string, start, end tim
 	manifest.Components["parsedMessages"] = map[string]any{"records": parsed.Total, "postgresql": parsed.PostgreSQL, "clickhouse": parsed.ClickHouse}
 	paths := []string{rawPath, parsedPath}
 	if kind == "FULL" {
-		manifest.Components["scope"] = "device messages, external data ingestion, PostgreSQL knowledge, document originals and persistent Agents"
+		manifest.FormatVersion = 3
+		manifest.Components["scope"] = "device messages, external data ingestion, PostgreSQL knowledge, document originals, AI workflows and conversations"
 		extra, fullErr := s.exportKnowledgeAndAgents(ctx, dir, &manifest)
 		if fullErr != nil {
 			return manifest, fullErr

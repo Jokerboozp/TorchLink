@@ -2,19 +2,16 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"iot-platform/internal/devicescope"
 	"iot-platform/internal/protocolruntime"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	aiadapter "iot-platform/internal/adapters/ai"
 	"iot-platform/internal/adapters/memory"
 	"iot-platform/internal/config"
 	"iot-platform/internal/core"
@@ -23,31 +20,37 @@ import (
 	"iot-platform/internal/ports"
 )
 
+type stubWorkflowRunRuntime struct {
+	runs    []ports.AIWorkflowRun
+	stopped *atomic.Int32
+}
+
+func (s *stubWorkflowRunRuntime) ListWorkflows(context.Context) ([]ports.AIWorkflowPlugin, error) {
+	return nil, nil
+}
+func (s *stubWorkflowRunRuntime) StreamChat(context.Context, ports.AIWorkflowRequest, func(ports.AIWorkflowEvent) error) (ports.AIWorkflowResult, error) {
+	return ports.AIWorkflowResult{}, nil
+}
+func (s *stubWorkflowRunRuntime) Health(context.Context) error { return nil }
+func (s *stubWorkflowRunRuntime) ListWorkflowRuns(context.Context, string) ([]ports.AIWorkflowRun, error) {
+	return s.runs, nil
+}
+func (s *stubWorkflowRunRuntime) StopWorkflowRun(_ context.Context, tenant, runID string) error {
+	if tenant != "tenant-a" || runID != "run-a" {
+		return ports.ErrAIWorkflowRunNotFound
+	}
+	s.stopped.Add(1)
+	return nil
+}
+
 func TestAIWorkflowRunManagementPermissionsAndTenantIsolation(t *testing.T) {
 	var stopped atomic.Int32
-	harness := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-IOT-Harness-Token") != "0123456789abcdef0123456789abcdef" {
-			t.Error("missing service authentication")
-		}
-		if r.Method == http.MethodGet {
-			// The adapter and API must still filter if an upstream sends extra rows.
-			_ = json.NewEncoder(w).Encode(map[string]any{"items": []ports.AIWorkflowRun{
-				{RunID: "run-a", TenantID: "tenant-a", Actor: "admin", Status: "running"},
-				{RunID: "run-b", TenantID: "tenant-b", Actor: "other", Status: "running"},
-			}})
-			return
-		}
-		if r.Header.Get("X-IOT-Tenant-ID") != "tenant-a" || r.URL.Path != "/v1/runs/run-a/stop" {
-			w.WriteHeader(404)
-			return
-		}
-		stopped.Add(1)
-		w.WriteHeader(http.StatusAccepted)
-	}))
-	defer harness.Close()
-	runtime, err := aiadapter.NewHarnessPool(harness.URL, "0123456789abcdef0123456789abcdef", "http://localhost:8081/mcp/harness", "model", time.Second)
-	if err != nil {
-		t.Fatal(err)
+	runtime := &stubWorkflowRunRuntime{
+		runs: []ports.AIWorkflowRun{
+			{RunID: "run-a", TenantID: "tenant-a", Actor: "admin", Status: "running"},
+			{RunID: "run-b", TenantID: "tenant-b", Actor: "other", Status: "running"},
+		},
+		stopped: &stopped,
 	}
 	repo := memory.NewRepository()
 	api := New(config.Config{DevMode: true}, &core.Engine{Repo: devicescope.Wrap(repo), AIWorkflows: runtime}, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))

@@ -104,13 +104,13 @@
 
 ## 7. AI、知识检索与 MCP
 
-- Harness 为必装组件，所有使用模型的业务功能（告警手动研判、巡检建议、运维报告、协议助手、规则草稿）都作为 Harness 工作流运行，不再直接调用 Provider；Provider 只负责模型管理页的连接测试、健康检查与配置同步。告警仅在用户点击“开始研判”或“重新研判”后执行，收到告警和打开详情均不启动研判。排查时分别核对 Harness 工作流、Provider 连接和进程加载的配置。
-- 对话与推理默认使用 DeepSeek 云端 API（密钥由用户配置，保存不强制连接测试）。知识向量默认由随平台部署的 `embedding` 服务（`deploy/local-ai`，`bge-m3` Q4_K_M，llama.cpp，amd64 / arm64，仅 CPU，模型构建时固定版本并校验）完成，检索重排服务 `reranker`（`deploy/local-reranker`）按需开启，也可改用外部 HTTPS Embedding API；只有 `IOT_LOCAL_AI_HOSTS` 列出的随平台服务允许 HTTP 且无需密钥。知识文档、分片、向量、绑定和索引版本存于 PostgreSQL + pgvector，原件保留在对象存储（RustFS）或本地数据卷。保留 Harness 和自定义 Agent，不部署对话大模型、GPU 或独立向量数据库；离线包默认含向量模型（可选打包重排模型），对话推理仍需联网。细节见 `docs/DEPLOYMENT.md#知识库向量服务`。
+- AI 工作流通过 CloudWeGo Eino 内嵌在 Go 进程中（`internal/adapters/ai/eino/`），无需外部 Harness 侧车容器；所有使用模型的业务功能（告警手动研判、巡检建议、运维报告、协议助手、规则草稿）都通过 Eino 工作流运行，Provider 只负责模型管理页的连接测试与健康检查。告警仅在用户点击“开始研判”或“重新研判”后执行，收到告警和打开详情均不启动研判。
+- 对话与推理默认使用 DeepSeek 云端 API（密钥由用户配置，AES-256-GCM 加密落库，保存不强制连接测试）。知识向量默认由随平台部署的 `embedding` 服务（`deploy/local-ai`，`bge-m3` Q4_K_M，llama.cpp，amd64 / arm64，仅 CPU，模型构建时固定版本并校验）完成，检索重排服务 `reranker`（`deploy/local-reranker`）按需开启，也可改用外部 HTTPS Embedding API；只有 `IOT_LOCAL_AI_HOSTS` 列出的随平台服务允许 HTTP 且无需密钥。知识文档使用 `excelize/v2` 与 Eino Markdown/Recursive 语义切分（500 字 / 80 重叠），向量与全文存于 PostgreSQL + `pgvector` + `pg_bigm`（单条只读 CTE SQL RRF 融合），原件保留在对象存储（RustFS）或本地数据卷。不部署对话大模型、GPU 或独立向量数据库；离线包默认含向量模型（可选打包重排模型），对话推理仍需联网。细节见 `docs/DEPLOYMENT.md#知识库向量服务`。
 - AI 模型切换复用现有模型管理与 Provider 配置，避免新增重复前端入口。默认模型、兼容接口地址和开关查当前部署配置，不把本机配置写成所有环境的固定前提。
 - AI 规则草稿默认禁用，经用户确认后启用；报文与点表生成的协议须经真实样本解析校验后发布，专用 Go 协议仍须通过完整源码编译、样例校验及发布流程。
 - 知识文档上传与检索保留租户及 Agent / `workflowId` 归属；产品、分类、标签筛选落实到 SQL，不静默回退全库。启用知识时首次模型调用前附带授权证据，普通用户权限或设备范围变更使待发送输入失效。上传、失败重试和删除为持久后台任务；模型空间变更时已有可检索文档全部重建成功后原子激活，失败保留旧索引；新待索引及从未成功入库的文档由队列处理。
 - 业务专用 Agent 与聊天 Agent 保持用途区分；内置 Manifest 只读，动态 Agent 按现有管理接口操作，知识配置集中在知识库页。
-- 平台 Harness 使用受控 MCP 只读工具与精确权限校验，禁用 shell、文件系统、jobs、goal、skills、subagent 和设备控制等越界工具。此条限制的是产品内 Harness，不是开发助手的全局工具权限。
+- 平台内嵌 Eino 工作流与 `/mcp` 共享 `internal/aitools` 8 个受控工具与精确权限/`devicescope` 校验，禁用 shell、文件系统、jobs、goal、skills、subagent 和设备控制等越界工具。此条限制的是产品内 AI 工具，不是开发助手的全局工具权限。
 - 内部服务令牌、短期 MCP JWT 和浏览器登录凭据用途分开；租户、用户和会话边界由后端校验，不把服务端秘密或完整敏感工具结果传给浏览器。
 
 ## 8. 前端交互

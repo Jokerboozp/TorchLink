@@ -10,14 +10,6 @@ data
 bin
 iot_front/node_modules
 iot_front/dist
-upstream/deepseek-harness/.git
-upstream/deepseek-harness/**/node_modules
-upstream/deepseek-harness/**/lib
-upstream/deepseek-harness/**/dist
-upstream/deepseek-harness/**/*.tsbuildinfo
-upstream/deepseek-harness/.cache
-upstream/deepseek-harness/dist-exe
-upstream/deepseek-harness/python/sdk-runtime/src/deepseek_harness_runtime/runtime/node
 
 # TLS material and local tooling never belong in an image build context.
 tls

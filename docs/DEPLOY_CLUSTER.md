@@ -156,7 +156,7 @@ bash scripts/cluster-deploy.sh --rendered dist/cluster/<名称> --ssh-user <用�
   | `processor` | 按设备顺序消费 `iot.device.business`：规则、告警、设备状态、完成标记、outbox 转发 | 业务流积压、数据库等待 |
   | `jobs` | 离线扫描、原文重发、视频媒体重试、凭据吊销重试及批量接入恢复，按任务或资源租约协调执行；设备告警通知按消费组分摊，重复投递由 Alertmanager 去重 | 待执行量 |
 
-  Worker 只开放 `/health/*` 与 `/metrics`；`/health/ready` 只检查本角色依赖，各项并行检查、每项最多 3 秒，返回 `role`、`instance`、各项结果与耗时（`durationsMs`）。Redis 只是热状态缓存与共享限流，故障时读取回退数据库、限流回退按进程配额，因此只把 `checks.cache` 标为 `degraded`、HTTP 仍为 200，不会让负载均衡摘除实例；指标 `readiness_ok{dependency}` 记录每项最近一次结果。指标带 `process_info{role,instance,version}`。所有拆分角色都需要共享 PostgreSQL 与 Kafka；只有 `api`（及 `combined`）需要 `IOT_AI_HARNESS_URL`。告警研判由 API 进程按用户操作运行。
+  Worker 只开放 `/health/*` 与 `/metrics`；`/health/ready` 只检查本角色依赖，各项并行检查、每项最多 3 秒，返回 `role`、`instance`、各项结果与耗时（`durationsMs`）。Redis 只是热状态缓存与共享限流，故障时读取回退数据库、限流回退按进程配额，因此只把 `checks.cache` 标为 `degraded`、HTTP 仍为 200，不会让负载均衡摘除实例；指标 `readiness_ok{dependency}` 记录每项最近一次结果。指标带 `process_info{role,instance,version}`。所有拆分角色都需要共享 PostgreSQL 与 Kafka；AI 工作流由 `api`（及 `combined`）进程内嵌的 Eino 运行时执行，告警研判由 API 进程按用户操作运行。
 - `IOT_INSTANCE_ID` 为实例名（默认主机名），用于指标、租约所有者和日志。显式设置后 MQTT 持久队列目录变为 `mqtt-inbox/<角色>/<实例>`；同一数据卷上运行同角色多副本时每个副本必须设置不同值。未设置时沿用旧目录，升级不会遗留未确认报文。
 - `cmd/iot-access-gateway` 强制 gateway 角色：执行通信、鉴权和 Raw 归档，发布到共享 Kafka；不启动 Raw 业务消费者。HTTP 只开放接入与健康相关路由，管理用户身份在目标接口重新校验。
 - api/gateway 两个进程必须配置同一个 PostgreSQL、Kafka 及一致的 Raw 分层存储。协议制品目录也必须共享；不能让两个进程各自使用内存仓库或本地消息总线。
@@ -185,12 +185,11 @@ go run ./cmd/iot-access-gateway --env-file .env.gateway
 - 回放任务记录执行实例与心跳；执行进程退出后，超过 60 秒无心跳的任务在查询时标为 `INTERRUPTED`，不会永久停在运行中。
 - MQTT 持久队列目录加进程独占锁，同一目录被第二个进程打开时启动失败，避免两个实例共用一个 client ID。
 
-### 多 API 实例：视频控制与 Harness
+### 多 API 实例：视频控制与内嵌 Eino 工作流
 
 - 多个 API 实例都设置 `IOT_NODE_URL`（本实例可被其他实例访问的 HTTP 地址）后，通过 `video/control` 租约选出一个实例运行直播模块（SIP 服务、播放会话、媒体任务与清理）；其他实例把 `/api/v1/video/*`、`/api/v1/integrations/video/*`（含媒体服务器回调与 HLS 鉴权）带原用户凭据转发到持有者，由持有者重新校验。持有者续租失败立即停止模块，租约过期后备用实例接管并从数据库恢复播放会话；现有 SIP 连接与 WebRTC 播放需要设备重新注册、浏览器重新点播。单实例部署不设置该变量时行为不变。
 - 媒体服务器回调地址、SIP 端口映射须指向当前持有者或能转发到它的入口；权限变化由持有者每 15 秒复核一次后撤销播放。
-- `IOT_AI_HARNESS_URL` 可填多个逗号分隔地址。同一会话按会话 ID 固定路由到同一 Harness 实例（多轮上下文保存在该实例）；该实例不可达时改由下一实例开始新会话。告警研判、巡检、运维报告等业务任务没有对话历史，首选实例繁忙时改用其他空闲实例，全部繁忙才排队等待。任一实例健康即视为可用。
-- 模型配置与动态智能体以 PostgreSQL 为准（`ai_model_config`、`ai_workflow_manifest`）。每个 API 实例每 10 秒对账一次：采用其他实例保存的模型配置；Harness 重启后（模型配置只保存在 Harness 进程内存，重启会回到环境变量默认值）按实例 ID 识别并重新下发；动态智能体只同步到部分实例时补齐，删除时保留删除标记，防止漏删的实例把它带回。升级前已存在于 Harness 的动态智能体在首次对账时登记入库。
+- AI 工作流内嵌于 API 进程，多轮对话历史从 PostgreSQL `ai_conversation_message` 无状态加载，动态 Agent 与模型配置（API Key 加密存储）以 PostgreSQL `ai_workflow_manifest` / `ai_model_config` 为准；跨副本运行列表与强制停止通过 `ai_workflow_active_run` 与 PostgreSQL `LISTEN/NOTIFY` 协调。
 
 ### 执行所有权
 

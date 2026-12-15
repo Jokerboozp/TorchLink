@@ -12,7 +12,7 @@ $usernameKeys = @(
     'EMQX_DASHBOARD_USER', 'GRAFANA_ADMIN_USER', 'IOT_ADMIN_USER',
     'IOT_MQTT_TOOL_USERNAME', 'IOT_KAFKA_SASL_USERNAME', 'IOT_KAFKA_ADMIN_USERNAME'
 )
-$internalKeys = @('IOT_JWT_SECRET', 'IOT_AI_HARNESS_TOKEN', 'IOT_BACKUP_ADMIN_TOKEN')
+$internalKeys = @('IOT_JWT_SECRET', 'IOT_BACKUP_ADMIN_TOKEN')
 try {
     $configurations = @()
     foreach ($name in @('first', 'second')) {

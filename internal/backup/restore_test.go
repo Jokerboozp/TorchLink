@@ -80,19 +80,19 @@ func TestPersistentAgentRestoreSeparatesLivePathsAndRejectsArchiveTraversal(t *t
 
 func TestKnowledgeRestoreNeverExecutesArtifactSQL(t *testing.T) {
 	valid := knowledgeSchema{}
-	for _, table := range knowledgeTables {
+	for _, table := range knowledgeTablesV3 {
 		valid.Tables = append(valid.Tables, knowledgeTable{Name: table, Columns: []knowledgeColumn{{Name: "id", Type: "text", NotNull: true}}, PrimaryKey: []string{"id"}})
 	}
-	if err := validateKnowledgeSchema(valid); err != nil {
+	if err := validateKnowledgeSchema(valid, knowledgeTablesV3); err != nil {
 		t.Fatal(err)
 	}
 	valid.Tables[0].Columns[0].Type = "text); DROP SCHEMA public CASCADE; --"
-	if err := validateKnowledgeSchema(valid); err == nil {
+	if err := validateKnowledgeSchema(valid, knowledgeTablesV3); err == nil {
 		t.Fatal("accepted SQL as a column type")
 	}
 	valid.Tables[0].Columns[0].Type = "text"
 	valid.Tables[0].Name = "platform_access"
-	if err := validateKnowledgeSchema(valid); err == nil {
+	if err := validateKnowledgeSchema(valid, knowledgeTablesV3); err == nil {
 		t.Fatal("accepted table outside knowledge scope")
 	}
 }
