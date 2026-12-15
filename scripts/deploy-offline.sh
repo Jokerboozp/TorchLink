@@ -184,7 +184,6 @@ if [[ -f "$profiles_file" ]]; then
     fi
     case "$profile" in
       ops|clickhouse|kafka|rustfs|redis|reranker) ;;
-      gb26875) compose+=(--profile "$profile") ;;
       *) die "离线包包含未知 profile：$profile" ;;
     esac
   done < "$profiles_file"

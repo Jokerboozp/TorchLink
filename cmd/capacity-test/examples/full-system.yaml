@@ -34,7 +34,7 @@ load:
 modules:
   ai:
     enabled: true
-    mode: mock            # mock: IOT_AI_HARNESS_URL points at cmd/harness-mock; real costs model quota
+    mode: mock            # mock: exercises scheduling only; real costs model quota
     runsPerMinute: 6
     maxRuns: 200          # hard budget across the whole run
     timeout: 2m
