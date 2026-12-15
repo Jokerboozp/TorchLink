@@ -47,11 +47,11 @@
 | `internal/netguard/`、`internal/ratelimit/` | 平台主动出站请求的地址守卫；集群共享的限流预算 |
 | `internal/backup/`、`cmd/backup-service/`、`internal/retention/` | 备份逻辑与独立备份服务；PostgreSQL 过期数据清理 |
 | `internal/video/`、`deploy/zlmediakit/` | 摄像头直播模块：直播配置、连接测试、播放会话与媒体任务生命周期；`internal/video/gb28181/` 为 GB28181 SIP 信令；固定版本 ZLMediaKit 媒体服务 |
-| `cmd/gb26875-gateway/`、`cmd/gb26875-virtual-device/`、`cmd/loadgen/` | 专用网关、虚拟设备与负载工具；按任务使用 |
-| `internal/capacity/`、`cmd/capacity-test/`、`cmd/capacity-check/`、`cmd/harness-mock/` | 容量测试模块（计划、发压 Agent、核对、报告与控制服务）、只读容量检查和 Harness 调度模拟 |
+| `cmd/loadgen/` | 负载生成工具；按任务使用 |
+| `internal/capacity/`、`cmd/capacity-test/`、`cmd/capacity-check/` | 容量测试模块（计划、发压 Agent、核对、报告与控制服务）和只读容量检查 |
 | `internal/clusterplan/`、`cmd/cluster-render/`、`cmd/cluster-init/`、`cmd/cluster-ssh/`、`deploy/cluster/` | 集群清单校验、按节点渲染、初始化与 SSH 准备 |
 | `cmd/dlq-replay/`、`cmd/clickhouse-migrate/` | 存储死信恢复与 ClickHouse 集群迁移 |
-| `internal/repositorytest/`、`internal/aitest/` | 测试支撑：内存与 PostgreSQL 共用的仓储契约用例、脚本化的 Harness 工作流运行时 |
+| `internal/repositorytest/`、`internal/aitest/` | 测试支撑：内存与 PostgreSQL 共用的仓储契约用例、脚本化的 AI 工作流测试替身 |
 | `iot_front/` | Vue 3、Vite 管理端，页面路由用 vue-router，会话与权限状态用 Pinia，核心模块为 TypeScript；复用现有 Naive UI、Tailwind CSS 和 Lucide 图标 |
 | `scripts/`、`compose*.yaml`、`deploy/` | 本地准备、部署、离线打包和服务配置 |
 

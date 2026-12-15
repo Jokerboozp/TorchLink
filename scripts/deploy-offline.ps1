@@ -135,14 +135,12 @@ $composeArguments = @(
 if (Test-Path -LiteralPath $profilesPath -PathType Leaf) {
     foreach ($profile in @(Get-Content -LiteralPath $profilesPath -Encoding UTF8 | Where-Object { $_.Trim() })) {
         $p = $profile.Trim()
-        if ($p -notin @("gb26875", "video", "ops", "clickhouse", "kafka", "rustfs", "redis", "reranker")) {
+        if ($p -notin @("video", "ops", "clickhouse", "kafka", "rustfs", "redis", "reranker")) {
             throw "离线包包含未知 profile：$p"
         }
         if ($p -eq 'video') {
             if ((Get-DeploymentEnvValue -Path $envPath -Key 'IOT_VIDEO_MODULE') -eq 'off') { continue }
             $composeArguments += @("--profile", "video")
-        } elseif ($p -eq 'gb26875') {
-            $composeArguments += @("--profile", "gb26875")
         }
     }
 }

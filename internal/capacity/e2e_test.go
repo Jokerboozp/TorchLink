@@ -614,7 +614,7 @@ func TestEndToEndBusinessModulesAndAlarmSequence(t *testing.T) {
 		t.Fatalf("alarm sequence %+v", rec.Integrity)
 	}
 	report, _ := os.ReadFile(filepath.Join(dir, "report.md"))
-	for _, want := range []string{"harness-mock", "rule-stress"} {
+	for _, want := range []string{"模拟模式", "rule-stress"} {
 		if !strings.Contains(string(report), want) {
 			t.Errorf("report lacks %q", want)
 		}

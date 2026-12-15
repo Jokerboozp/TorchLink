@@ -80,7 +80,6 @@ function Ensure-DeploymentEnv {
         IOT_KAFKA_PUBLIC_BROKERS = '127.0.0.1:19092'
         IOT_EMBEDDING_API_KEY = ''
         IOT_BACKUP_ADMIN_TOKEN = (New-DeploymentSecret)
-        GB26875_CONTROL_TOKEN = (New-DeploymentSecret)
         IOT_HTTP_ADDR = ':8081'
         IOT_WEB_PORT = '8080'
         IOT_API_PORT = '8081'

@@ -47,24 +47,6 @@
       ]
     },
     {
-      "name": "GB26875 Gateway",
-      "type": "go",
-      "request": "launch",
-      "mode": "debug",
-      "program": "${workspaceFolder}/cmd/gb26875-gateway",
-      "cwd": "${workspaceFolder}",
-      "console": "integratedTerminal",
-      "presentation": {
-        "hidden": true
-      },
-      "env": {
-        "GB26875_LISTEN": ":26875",
-        "GB26875_UDP_LISTEN": ":26875",
-        "GB26875_PLATFORM_URL": "http://localhost:8081",
-        "GB26875_TENANT": "tenant_001"
-      }
-    },
-    {
       "name": "IoT Platform API (Run)",
       "type": "node-terminal",
       "request": "launch",
@@ -83,22 +65,6 @@
       "presentation": {
         "hidden": true
       }
-    },
-    {
-      "name": "GB26875 Gateway (Run)",
-      "type": "node-terminal",
-      "request": "launch",
-      "command": "go run ./cmd/gb26875-gateway",
-      "cwd": "${workspaceFolder}",
-      "presentation": {
-        "hidden": true
-      },
-      "env": {
-        "GB26875_LISTEN": ":26875",
-        "GB26875_UDP_LISTEN": ":26875",
-        "GB26875_PLATFORM_URL": "http://localhost:8081",
-        "GB26875_TENANT": "tenant_001"
-      }
     }
   ],
   "compounds": [
@@ -111,19 +77,6 @@
       "presentation": {
         "group": "iot-platform-run",
         "order": 1
-      },
-      "stopAll": true
-    },
-    {
-      "name": "运行 IoT Platform + GB26875 Gateway",
-      "configurations": [
-        "IoT Platform API (Run)",
-        "IoT Platform Web",
-        "GB26875 Gateway (Run)"
-      ],
-      "presentation": {
-        "group": "iot-platform-run",
-        "order": 3
       },
       "stopAll": true
     },
@@ -149,19 +102,6 @@
       "presentation": {
         "group": "iot-platform",
         "order": 1
-      },
-      "stopAll": true
-    },
-    {
-      "name": "调试 IoT Platform + GB26875 Gateway",
-      "configurations": [
-        "IoT Platform API",
-        "IoT Platform Web",
-        "GB26875 Gateway"
-      ],
-      "presentation": {
-        "group": "iot-platform",
-        "order": 3
       },
       "stopAll": true
     },

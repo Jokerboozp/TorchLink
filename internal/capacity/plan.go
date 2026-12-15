@@ -172,8 +172,8 @@ type Modules struct {
 }
 
 // AIModule runs manual alarm analyses on active alarms of the test tenant.
-// Mode "mock" states that the platform uses cmd/harness-mock; "real" needs
-// explicit request and time budgets because each run costs model quota.
+// Mode "mock" exercises platform scheduling against a mock AI endpoint; "real"
+// needs explicit request and time budgets because each run costs model quota.
 type AIModule struct {
 	Enabled       bool     `yaml:"enabled" json:"enabled"`
 	Mode          string   `yaml:"mode" json:"mode"`
@@ -568,7 +568,7 @@ func (p *Plan) Validate() error {
 	m := p.Modules
 	if m.AI.Enabled {
 		if m.AI.Mode != "real" && m.AI.Mode != "mock" {
-			bad("modules.ai.mode must be real or mock (mock = the platform points IOT_AI_HARNESS_URL at cmd/harness-mock)")
+			bad("modules.ai.mode must be real or mock")
 		}
 		if m.AI.RunsPerMinute <= 0 || m.AI.MaxRuns < 1 {
 			bad("modules.ai needs runsPerMinute and a hard maxRuns budget")
