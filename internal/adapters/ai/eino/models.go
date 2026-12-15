@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cloudwego/eino-ext/components/model/deepseek"
 	"github.com/cloudwego/eino-ext/components/model/openai"
 	einomodel "github.com/cloudwego/eino/components/model"
 
@@ -79,8 +78,9 @@ func GuardedHTTPClient(baseURL string, timeout time.Duration) (*http.Client, err
 	}, nil
 }
 
-// DefaultModelFactory builds an Eino ChatModel backed by eino-ext deepseek or
-// openai, mounting the netguard HTTP client.
+// DefaultModelFactory builds an Eino ChatModel backed by eino-ext openai
+// (which natively supports both DeepSeek and OpenAI-compatible endpoints),
+// mounting the netguard HTTP client.
 func DefaultModelFactory(ctx context.Context, cfg ports.AIPluginConfig, maxTokens int, jsonObject bool) (einomodel.ToolCallingChatModel, error) {
 	provider := strings.ToLower(strings.TrimSpace(cfg.Provider))
 	if provider == "" {
@@ -101,25 +101,11 @@ func DefaultModelFactory(ctx context.Context, cfg ports.AIPluginConfig, maxToken
 		maxTokens = 4096
 	}
 	switch provider {
-	case "deepseek":
-		if strings.TrimSpace(cfg.APIKey) == "" {
+	case "deepseek", "openai-compatible":
+		apiKey := strings.TrimSpace(cfg.APIKey)
+		if provider == "deepseek" && apiKey == "" {
 			return nil, errors.New("DeepSeek API Key 尚未配置，请先在模型管理中设置")
 		}
-		dsCfg := &deepseek.ChatModelConfig{
-			APIKey:     strings.TrimSpace(cfg.APIKey),
-			BaseURL:    baseURL + "/",
-			Path:       "chat/completions",
-			Model:      strings.TrimSpace(cfg.Model),
-			MaxTokens:  maxTokens,
-			Timeout:    5 * time.Minute,
-			HTTPClient: httpClient,
-		}
-		if jsonObject {
-			dsCfg.ResponseFormatType = deepseek.ResponseFormatTypeJSONObject
-		}
-		return deepseek.NewChatModel(ctx, dsCfg)
-	case "openai-compatible":
-		apiKey := strings.TrimSpace(cfg.APIKey)
 		if apiKey == "" {
 			// Local OpenAI-compatible gateways (vLLM/Ollama) accept a placeholder key.
 			apiKey = "not-required"
