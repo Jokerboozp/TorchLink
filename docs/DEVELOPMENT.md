@@ -241,7 +241,7 @@ go run ./cmd/capacity-test compare --runs <id1>,<id2>,<id3>        # 并列比�
 - **告警序列**：`fixtures.alarmRuleId` 指定一条在 `stressAlarm=1` 时触发的现有规则（`alarmRecovers: true` 表示 `stressAlarm=0` 时恢复），核对阶段按设备比对上报序列与告警记录：有告警上报必须触发、最后一条为告警时必须处于活动状态、恢复规则最后一条正常时必须已恢复；不符计为完整性失败并给出样例设备。每档只核对本档触发的告警：窗口起点取上一档排空完成与本档开始的中点（首档为开始前 60 秒），上一档的告警不计入下一档。未指定时只观测 `alarm_trigger_total`。
 - **续跑与比较**：控制器进程中断后，用同一计划执行 `run --resume <runId>`：已完成档位按原搜索顺序回放，Agent 以下一代次重新准备并复用已登记设备，中断的那一档重新执行；最近 30 秒仍有心跳或已完成的运行会被拒绝。`compare` 读取多个运行的摘要，负载组合（报文、查询、模块与 SLO）一致且都有确认通过档时计算 E(n) = (C(n)/C(n₀)) ÷ (n/n₀) 并输出 `scaling.svg`；实例数默认取各运行的平台指标目标数，可用 `--instances id=n` 指定；条件不一致时只并列并写明原因。
 
-当前边界：TCP（GB26875）只有协议 ACK 层证据；视频场景不覆盖 WebRTC；重复业务副作用未测量。即使已启用全部可选场景，`suite: full` 仍因这些覆盖缺口判为 inconclusive，不能报告全系统通过。
+当前边界：TCP（NDJSON 帧）只有协议 ACK 层证据；视频场景不覆盖 WebRTC；重复业务副作用未测量。即使已启用全部可选场景，`suite: full` 仍因这些覆盖缺口判为 inconclusive，不能报告全系统通过。
 
 容量回归入口为 `go test ./internal/capacity ./cmd/capacity-test ./internal/platformapp` 和 `go test ./internal/httpapi -run TestCapacityRunUsesAuthorizedTrialForUnverifiedTemplate`；前端为 `node --test iot_front/tests/ops.test.mjs`。真实 HTTP 回归使用内存仓储，覆盖新模板试验设备登记、上报解析、正式验收与权限边界；控制器测试覆盖启动失败原因在终态、接口及报告中的保留。核对数据库查询需另在私有进程环境设置 `IOT_TEST_POSTGRES_DSN`，执行 `go test ./internal/capacity -run PGStore`，测试自行使用临时 schema。
 

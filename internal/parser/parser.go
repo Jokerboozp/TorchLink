@@ -46,7 +46,7 @@ func NewRegistry(parsers ...Parser) *Registry { return &Registry{parsers: parser
 // failure instead of being guessed from its payload format.
 func NewPlatformRegistry(root string) *Registry {
 	r := NewRegistry(StandardParser{})
-	r.parsers = append(r.parsers, ConfigurableJSONParser{}, ConfigurableHexParser{}, ExternalParser{Root: root}, JSONParser{}, PollResponseParser{}, GB26875Parser{}, ModbusTCPParser{}, ModbusRTUParser{}, ModbusCoilParser{})
+	r.parsers = append(r.parsers, ConfigurableJSONParser{}, ConfigurableHexParser{}, ExternalParser{Root: root}, JSONParser{}, PollResponseParser{}, ModbusTCPParser{}, ModbusRTUParser{}, ModbusCoilParser{})
 	return r
 }
 

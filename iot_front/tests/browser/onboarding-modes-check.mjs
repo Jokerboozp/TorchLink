@@ -141,7 +141,7 @@ try {
       '网关分类未默认选择主设备'
     )
     await setInput('设备名称', 'A 栋传输装置')
-    await setInput('设备编号', 'gb26875_000000000001')
+    await setInput('设备编号', 'tcp_dev_000000000001')
     await fits(`${size}-listener-device`)
     await until(() => button('保存并生成接入信息'), '保存')
     await until(() => evaluate("document.querySelector('.onboarding__title')?.innerText==='现场配置与验证'"), '验证步骤')

@@ -1,11 +1,9 @@
 package parser
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"iot-platform/internal/model"
 )
@@ -18,71 +16,6 @@ func TestJSONParser(t *testing.T) {
 	}
 	if m.Properties["temperature"] != 82.5 || m.Tags["buildingId"] != "A" {
 		t.Fatalf("unexpected message: %#v", m)
-	}
-}
-
-func TestGB26875ManualAlarmFrame(t *testing.T) {
-	at := time.Date(2026, 8, 24, 14, 30, 15, 0, time.Local)
-	frame := BuildGB26875ComponentStatusFrame(1, [6]byte{0x12, 0x34, 0x56, 0x78, 0x90, 0x12}, 128, 1, 23, 2, 7, 1<<1, "manual call point", at)
-	payload, _ := json.Marshal(hex.EncodeToString(frame))
-	r := NewRegistry(GB26875Parser{})
-	m, err := r.Parse(model.RawMessage{MessageID: "raw_gb_1", TenantID: "t", ProductID: "dahua_lora_fire", DeviceID: "123456789012", Protocol: "gb26875-dahua-v1.03", PayloadFormat: "hex", ReceivedAt: at.UnixMilli(), Payload: payload})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m.MessageType != model.AlarmReport || m.Properties["fireAlarm"] != true || m.Properties["componentTypeName"] != "手动火灾报警按钮" {
-		t.Fatalf("unexpected message: %#v", m)
-	}
-	if m.Parser != "gb26875_dahua_parser" || m.ParserVersion != "1.0.0" {
-		t.Fatalf("unexpected parser identity: %s@%s", m.Parser, m.ParserVersion)
-	}
-}
-
-func TestGB26875RejectsBadChecksum(t *testing.T) {
-	frame := BuildGB26875ComponentStatusFrame(2, [6]byte{1, 2, 3, 4, 5, 6}, 128, 1, 137, 1, 1, 1<<5, "sound light", time.Now())
-	frame[len(frame)-3]++
-	payload, _ := json.Marshal(hex.EncodeToString(frame))
-	_, err := (GB26875Parser{}).Parse(model.RawMessage{Payload: payload, ReceivedAt: time.Now().UnixMilli()})
-	if err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
-		t.Fatalf("expected checksum error, got %v", err)
-	}
-}
-
-func TestGB26875RegistrationFrame(t *testing.T) {
-	frame := BuildGB26875RegistrationFrame(1, [6]byte{1, 2, 3, 4, 5, 6}, time.Now())
-	if len(frame) != 142 {
-		t.Fatalf("v1.03 registration frame should be 142 bytes, got %d", len(frame))
-	}
-	payload, _ := json.Marshal(hex.EncodeToString(frame))
-	message, err := (GB26875Parser{}).Parse(model.RawMessage{Protocol: "gb26875-dahua-v1.03", PayloadFormat: "hex", Payload: payload})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if message.MessageType != model.StateChange || message.Event["type"] != "REGISTER" || message.Properties["registered"] != true {
-		t.Fatalf("unexpected registration: %#v", message)
-	}
-}
-
-func TestGB26875TimeSyncRequestAndResponse(t *testing.T) {
-	at := time.Date(2026, 8, 25, 10, 11, 12, 0, time.Local)
-	source := [6]byte{1, 2, 3, 4, 5, 6}
-	request := BuildGB26875TimeSyncRequestFrame(7, source, at)
-	requestPayload, _ := json.Marshal(hex.EncodeToString(request))
-	requestMessage, err := (GB26875Parser{}).Parse(model.RawMessage{Protocol: "gb26875-dahua-v1.03", PayloadFormat: "hex", Payload: requestPayload, ReceivedAt: at.UnixMilli()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if requestMessage.MessageType != model.EventReport || requestMessage.Event["type"] != "TIME_SYNC_REQUEST" {
-		t.Fatalf("unexpected time sync request: %#v", requestMessage)
-	}
-	response := BuildGB26875TimeSyncFrame(7, source, at)
-	responsePayload, _ := json.Marshal(hex.EncodeToString(response))
-	responseMessage, err := (GB26875Parser{}).Parse(model.RawMessage{Protocol: "gb26875-dahua-v1.03", PayloadFormat: "hex", Payload: responsePayload, ReceivedAt: at.UnixMilli()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if responseMessage.MessageType != model.CommandReply || responseMessage.Event["type"] != "TIME_SYNC" {
-		t.Fatalf("unexpected time sync response: %#v", responseMessage)
 	}
 }
 
@@ -121,17 +54,11 @@ func TestConfigurableHexParser(t *testing.T) {
 
 func TestPlatformRegistryRequiresExplicitLegacyBinding(t *testing.T) {
 	r := NewPlatformRegistry(t.TempDir())
-	raw := model.RawMessage{Protocol: "gb26875-dahua-v1.03", PayloadFormat: "hex", Payload: json.RawMessage(`"4040"`)}
+	raw := model.RawMessage{Protocol: "custom-hex", PayloadFormat: "hex", Payload: json.RawMessage(`"4040"`)}
 	if _, err := r.Parse(raw); err == nil {
 		t.Fatal("automatically selected a specialized parser")
 	}
-	frame := BuildGB26875RegistrationFrame(1, [6]byte{1, 2, 3, 4, 5, 6}, time.Now())
-	// Existing bindings and historical replay still resolve the old parser.
-	raw.Payload, _ = json.Marshal(hex.EncodeToString(frame))
-	if _, err := r.ParseWith((GB26875Parser{}).Name(), raw); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{(GB26875Parser{}).Name(), ModbusTCPParserName, ModbusCoilParserName, "javascript_sandbox_parser"} {
+	for _, name := range []string{ModbusTCPParserName, ModbusCoilParserName, "javascript_sandbox_parser"} {
 		if ManagedParserType(name) {
 			t.Fatalf("legacy parser offered for new packages: %s", name)
 		}
