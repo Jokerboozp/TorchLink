@@ -702,7 +702,7 @@ POST /api/open/v1/ai/chat
 
 - 返回 `{"runId","workflowId","model","answer"}`；`answer` 为 Markdown。`POST /ai/chat/stream` 以 SSE 返回 `run.started`、`text.delta`、`tool.started`、`tool.completed`、`run.completed`、`run.failed` 事件，每个事件为 `event: <类型>` 与 `data: <JSON>`。
 - 可选 `workflowId` 选择聊天智能体，可用列表见 `GET /ai/workflows`。模型由平台模型管理决定，请求不能覆盖。
-- 问答作为 Harness 工作流运行，启用知识时在首次模型请求前附带授权检索证据；检索和工具均受绑定用户的当前权限及设备范围限制，权限变化使待发送输入失效。Harness 不可用时返回 503，完整知识策略见 [AI 与知识库](PLATFORM.md#ai-与知识库)。
+- 问答通过内嵌 Eino AI 工作流运行，启用知识时在首次模型请求前附带授权检索证据；检索和工具均受绑定用户的当前权限及设备范围限制，权限变化使待发送输入失效。AI 工作流不可用时返回 503，完整知识策略见 [AI 与知识库](PLATFORM.md#ai-与知识库)。
 - `conversationId` 由对方系统为其每个终端用户生成，平台按租户、绑定用户和该值隔离多轮会话；不同终端用户须使用不同值。
 
 ## 验证入口

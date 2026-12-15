@@ -32,7 +32,7 @@ usage() {
 选项：
   --output-dir DIR       输出父目录，默认 offline-bundles
   --env-file FILE        使用已有正式环境配置；不传则自动生成随机密钥
-  --minimal              极致精简离线包：仅打包 PostgreSQL、EMQX、应用/Harness、embedding 与备份服务
+  --minimal              极致精简离线包：仅打包 PostgreSQL、EMQX、平台服务、embedding 与备份服务
   --without-video        不打包摄像头直播媒体服务（ZLMediaKit）
   --without-ops          不打包监控组件（Prometheus、Grafana、Loki、Alertmanager、Alloy、node-exporter）
   --without-clickhouse   不打包 ClickHouse（遥测与高频原文全部写 PostgreSQL）
@@ -79,7 +79,6 @@ validate_env() {
     IOT_BACKUP_ADMIN_TOKEN
     EMQX_DASHBOARD_USER EMQX_DASHBOARD_PASSWORD IOT_EMQX_API_URL IOT_EMQX_API_KEY IOT_EMQX_API_SECRET
     GRAFANA_ADMIN_USER GRAFANA_ADMIN_PASSWORD
-    IOT_AI_HARNESS_TOKEN
   )
   for key in "${required_keys[@]}"; do
     value="$(get_deployment_env_file_value "$file" "$key")"
@@ -112,12 +111,10 @@ write_env() {
       local minio_dr_password="admin123"
       local jwt_secret="$(random_hex 32)"
       local admin_password="admin123"
-      local harness_token="$(random_hex 32)"
       local backup_token="$(random_hex 32)"
       local emqx_password="admin123"
       local grafana_password="admin123"
       local ai_provider="deepseek"
-      local harness_url="http://deepseek-harness:8091"
       cat > "$staged" <<EOF
 # 自动生成的离线部署配置，请限制此文件权限。
 SERVICE_ADMIN_USER=admin

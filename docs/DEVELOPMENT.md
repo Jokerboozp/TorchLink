@@ -71,8 +71,7 @@ HTTP 测试复用 [helpers_test.go](../internal/httpapi/helpers_test.go)，双�
 | 联调 | 配置与命令 | 验证范围 |
 | --- | --- | --- |
 | PostgreSQL 知识索引 | `IOT_TEST_POSTGRES_DSN` 指向独立测试库；`go test -race ./internal/adapters/knowledge ./internal/core -run 'Test(PostgresKnowledgePersistenceScopesAndAtomicRebuild|KnowledgeRuntimePostgresHTTPJobsRecoveryAndModelSwitch)'` | 测试自行创建并清理 schema；真实 PostgreSQL + 模拟 Embedding HTTP，涵盖持久索引、任务恢复、多副本配置激活 |
-| FULL 隔离恢复 | 用 `IOT_BACKUP_FULL_RESTORE_TEST_ENV` 指向私有测试环境文件；`go test ./internal/backup -run TestFullKnowledgeAndAgentRestoreIntegration -count=1` | 独立源 fixture、恢复数据库、RustFS 备库与 Harness 恢复目录；核对知识表、向量、原件和 Agent/会话 |
-| 活跃 Harness 快照 | 配置服务端快照 URL/令牌并设置 `IOT_BACKUP_LIVE_HARNESS_TEST=1`；`go test ./internal/backup -run TestLiveHarnessSnapshotRestoreIntegration -count=1` | 只读收集实例快照，在临时隔离目录核对恢复数量和内容 |
+| FULL 隔离恢复 | 用 `IOT_BACKUP_FULL_RESTORE_TEST_ENV` 指向私有测试环境文件；`go test ./internal/backup -run TestFullKnowledgeAndAgentRestoreIntegration -count=1` | 独立源 fixture、恢复数据库与 RustFS 备库（或隔离目录）；核对知识表、向量与原件 |
 
 私有测试环境文件须限制访问权限，不提交或输出凭据。模拟 Embedding 测试不依赖向量服务；真实索引验证需启动随平台部署的 `embedding` / `reranker` 服务（或配置外部 API），上传后确认状态达到 `INDEXED` 并检索到对应分片。配置与索引生命周期见 [知识库向量服务](DEPLOYMENT.md#知识库向量服务)。
 
@@ -347,7 +346,7 @@ go run ./cmd/capacity-test compare --runs <n1>,<n2>,<n3>,<n6> --instances <n1>=1
 | Parser / Processor / Jobs | 消费分区或任务租约接管、旧实例迟到写入、告警与设备状态完整性 |
 | Gateway / EMQX | 设备重连、未确认消息重投、inbox 排空及唯一消息核对 |
 | PostgreSQL / Redis / Redpanda / ClickHouse | 主备或分区切换、连接恢复、限额退化、quorum 写入及副本可读性 |
-| Harness / 视频控制实例 | 会话重建、工作流失败分类、SIP 重新注册与重新点播、权限撤销 |
+| API / 视频控制实例 | AI 工作流跨副本停止与会话重建、工作流失败分类、SIP 重新注册与重新点播、权限撤销 |
 | 主机 / 磁盘 | 资源争用、磁盘写满、inbox 持久性与人工恢复边界；仅重启进程不覆盖这些故障 |
 
 报告保存到独立的 `capacity-results/<runId>/`，包含执行人、日期、提交、清单和全部证据。推荐运行值须经过长稳验证；健康状态下的 0.7 系数不能证明 N−1 容量。未测或未通过的业务/故障逐项列明，不纳入承诺。

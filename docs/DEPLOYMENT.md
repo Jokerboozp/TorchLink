@@ -32,7 +32,7 @@ Windows PowerShell：
 powershell -ExecutionPolicy Bypass -File .\scripts\deploy-online.ps1
 ```
 
-脚本生成 `.env.online`，构建镜像，启动并检查服务。首次需要访问镜像、Go/npm 依赖、Harness 源码、pgvector 源码及向量模型权重；服务器无需预装 Go 或 Node.js。更新源码后重跑同一脚本，沿用原配置、Compose 项目和数据卷。使用自定义旧环境时，先按 [配置与数据归属](#配置与维护) 指定原参数。
+脚本生成 `.env.online`，构建镜像，启动并检查服务。首次需要访问镜像、Go/npm 依赖、pgvector/pg_bigm 源码及向量模型权重；服务器无需预装 Go 或 Node.js。更新源码后重跑同一脚本，沿用原配置、Compose 项目和数据卷。使用自定义旧环境时，先按 [配置与数据归属](#配置与维护) 指定原参数。
 
 ## 端口与地址
 
@@ -47,7 +47,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\deploy-online.ps1
 | MQTT / WebSocket | `1883` / `8083` | `1883` / `8083` |
 | EMQX 控制台 | `18083` | `18083`（`EMQX_DASHBOARD_PORT`）默认仅宿主机（`EMQX_DASHBOARD_BIND_ADDRESS`），需要远程管理时只开放给可信网络 |
 | TCP / UDP 协议接入 | 本机 Go API 直接监听接入点端口 | `26875` TCP+UDP；其他监听端口写入 `IOT_PROTOCOL_PORTS`（单个端口或范围）后重跑部署，拆分 Gateway 时由 Gateway 发布 |
-| 备份服务 / Harness | 备份源码进程 `8092` / Harness `8091` | `8092` / `8091`，仅宿主机 |
+| 备份服务 | 备份源码进程 `8092` | `8092`，仅宿主机 |
 | Prometheus / Grafana | `19090` / `13000`（`--include-ops`） | Prometheus `9090` 仅宿主机（`PROMETHEUS_BIND_ADDRESS` 可改）/ Grafana `3000`（`GRAFANA_PORT`）默认仅宿主机（`GRAFANA_BIND_ADDRESS`） |
 | Loki / Alertmanager | `13100` / `19093`（`--include-ops`） | 仅容器网络 |
 | 摄像头直播媒体服务 | API / HLS `18580`；WebRTC `8000`；GB28181 RTP `30000-30063`（均按本地绑定地址） | API / HLS 仅容器网络（HLS 经 Web 的 `/media/hls/`）；WebRTC `IOT_VIDEO_RTC_PORT`（默认 `8000`）UDP+TCP 对浏览器开放；RTP 端口范围 UDP+TCP 对摄像头网络开放 |
@@ -55,7 +55,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\deploy-online.ps1
 
 本地依赖端口默认只绑定 `127.0.0.1`，供本机代码和模拟设备使用；传入 `--dependency-host` 时才开放到依赖机网络。API 设备上报使用运行 Go 的主机地址。Kafka 通过独立 external listener 返回源码机可访问的地址，容器间仍使用 `redpanda:9092`。
 
-本地 API 默认参数写在 `.env.local`；修改 API 端口时同步修改前端 `VITE_API_PROXY_TARGET`，使用 Harness 时还需同步其 MCP 回调和允许的 Origin。`--env-file` 读取字面的 `KEY=VALUE`，支持注释和单/双引号，不展开 `${变量}` 或执行 shell；已有进程环境变量优先。
+本地 API 默认参数写在 `.env.local`；修改 API 端口时同步修改前端 `VITE_API_PROXY_TARGET`。`--env-file` 读取字面的 `KEY=VALUE`，支持注释和单/双引号，不展开 `${变量}` 或执行 shell；已有进程环境变量优先。
 
 依赖容器与源码分处两台机器时，先把仓库克隆或复制到 Linux 依赖机，再在其仓库根目录执行：
 
@@ -65,15 +65,15 @@ sudo bash scripts/setup-local.sh --dependencies-only \
   --api-host <依赖容器可访问的源码机地址>
 ```
 
-`--dependencies-only` 自动安装缺失的 Docker Engine、Compose、Buildx，部署 PostgreSQL（含 pgvector）、ClickHouse、Redpanda、EMQX、RustFS、Harness、本地向量服务及整套运维组件（Redis、Reranker 按需启用）。备份服务不属于基础环境，默认与 API、Vue 一起在源码机调试；虚拟机不安装 Go/npm 源码依赖。首次需要联网下载镜像、构建 Harness、RustFS 和 PostgreSQL pgvector 镜像；失败可原命令重试，重复执行复用凭据与数据，不清理机器。
+`--dependencies-only` 自动安装缺失的 Docker Engine、Compose、Buildx，部署 PostgreSQL（含 pgvector 与 pg_bigm）、ClickHouse、Redpanda、EMQX、RustFS、本地向量服务及整套运维组件（Redis、Reranker 按需启用）。备份服务不属于基础环境，默认与 API、Vue 一起在源码机调试；虚拟机不安装 Go/npm 源码依赖。首次需要联网下载镜像、构建 RustFS 和 PostgreSQL（pgvector/pg_bigm）镜像；失败可原命令重试，重复执行复用凭据与数据，不清理机器。
 
 对象存储使用 S3 兼容的 RustFS（`rustfs/rustfs:1.0.1`，Apache 2.0），本地、在线、离线与集群部署相同（单机关闭 `--rustfs off` 或 `--minimal` 时使用本地数据卷）；平台的 `IOT_MINIO_*` 与凭据变量 `MINIO_ROOT_*` 沿用原名。RustFS 以非 root 用户运行，数据卷为 `rustfs-data`，与原 `minio-data` 不同名，见 [从 MinIO 迁移](#从-minio-迁移到-rustfs)。
 
-脚本将依赖端口绑定到 `0.0.0.0`，并配置 Kafka 公告地址、Harness 地址和 API 回调；`IOT_BACKUP_URL` 保持 `http://127.0.0.1:8092`，指向源码机的备份进程，Prometheus 从源码机采集备份指标。安全复制 `.env.local` 到源码机仓库根目录；安装 Go/Node 并准备源码依赖后，在本机启动 Go API、前端和备份服务。普通虚拟机需让源码机能够访问依赖机，且容器能反向访问源码机 `8081` 和备份指标 `8092`；源码机防火墙需允许这些访问。两台机器没有共享文件目录时，运维指标、日志和组件状态可用，依赖本地配置文件的规则/通知编辑保持只读。只有显式追加 `--include-backup` 才启动备份容器；恢复默认命令会停止旧备份容器，保留备份数据。
+脚本将依赖端口绑定到 `0.0.0.0`，并配置 Kafka 公告地址和 API 回调；`IOT_BACKUP_URL` 保持 `http://127.0.0.1:8092`，指向源码机的备份进程，Prometheus 从源码机采集备份指标。安全复制 `.env.local` 到源码机仓库根目录；安装 Go/Node 并准备源码依赖后，在本机启动 Go API、前端和备份服务。普通虚拟机需让源码机能够访问依赖机，且容器能反向访问源码机 `8081` 和备份指标 `8092`；源码机防火墙需允许这些访问。两台机器没有共享文件目录时，运维指标、日志和组件状态可用，依赖本地配置文件的规则/通知编辑保持只读。只有显式追加 `--include-backup` 才启动备份容器；恢复默认命令会停止旧备份容器，保留备份数据。
 
 ### ARM64 与 x86_64
 
-Linux 目标支持 `arm64/aarch64` 与 `amd64/x86_64` 两种 64 位架构，不包含 32 位 ARM/x86。Compose 不固定 `platform`，基础镜像自动选择 Docker Engine 的原生架构，应用及 Harness 在目标架构构建。PostgreSQL 镜像按目标架构编译固定版本 pgvector，不携带 AI 模型权重，不要求 GPU。离线包仍须按目标架构分别打包，部署脚本会核对包内记录的架构，不能在两种架构间混用。修改镜像版本后，应重新检查镜像清单包含 `linux/arm64` 和 `linux/amd64`，并各自执行部署和实机检查；镜像清单与交叉编译通过不等同于目标系统部署验收。
+Linux 目标支持 `arm64/aarch64` 与 `amd64/x86_64` 两种 64 位架构，不包含 32 位 ARM/x86。Compose 不固定 `platform`，基础镜像自动选择 Docker Engine 的原生架构，应用在目标架构构建。PostgreSQL 镜像按目标架构编译固定版本 pgvector 与 pg_bigm，不携带 AI 模型权重，不要求 GPU。离线包仍须按目标架构分别打包，部署脚本会核对包内记录的架构，不能在两种架构间混用。修改镜像版本后，应重新检查镜像清单包含 `linux/arm64` 和 `linux/amd64`，并各自执行部署和实机检查；镜像清单与交叉编译通过不等同于目标系统部署验收。
 
 在 ARM Mac 上通过 OrbStack 模拟 x86 Ubuntu 时，EMQX 的 Erlang JIT 默认双重内存映射可能导致 QUIC 模块报 `nif_library_not_loaded`。仅对此类模拟环境，在对应环境文件加入 `IOT_EMQX_ERL_FLAGS="+JMsingle true"` 后重跑部署命令。该参数保留 QUIC 功能，改用单一可读写执行的内存映射；原生 ARM64 和 x86_64 不需要设置，默认保持 Erlang 的内存保护行为。参数语义见 [Erlang JIT 文档](https://erlang.org/documentation/doc-14/erts-14.0/doc/html/erl.html)。
 
@@ -153,7 +153,7 @@ bash ./scripts/deploy-online.sh --env-file .env --project-name iot-platform
 - Kafka 选择 `SASL_PLAINTEXT`、`SCRAM-SHA-256`（启用 TLS 时选择 `SASL_SSL`），连接对外 Kafka 端口，填写配置中的用户名和密码。
 - ClickHouse 工具账号通过 `GRANT CURRENT GRANTS` 继承初始化连接账号实际可授予的权限。
 
-工具 `admin` 具有服务管理权限。外部业务订阅在[消息主题](INTEGRATION.md#订阅密钥与连接凭据)中按开放接口密钥单独授权；JWT、Harness、备份、EMQX 管理 API、摄像头密钥、集群复制凭据和外部对接临时凭据继续独立生成。
+工具 `admin` 具有服务管理权限。外部业务订阅在[消息主题](INTEGRATION.md#订阅密钥与连接凭据)中按开放接口密钥单独授权；JWT、备份、EMQX 管理 API、摄像头密钥、集群复制凭据和外部对接临时凭据继续独立生成。
 
 重复执行保留已有环境文件和数据库中的账号，不会把现场密码静默改成新默认。修改已有服务密码需同步服务端账号、环境文件及使用它的平台/备份进程；不要重新生成配置文件或删除数据卷来重置密码。配置文件和私有离线包包含现场凭据，不应提交或公开分享。
 
@@ -210,7 +210,7 @@ PostgreSQL 仓储启动时先执行 `internal/adapters/postgres/schema.sql` 幂�
 - 检索时向量计算限时 10 秒；向量服务不可用时退回关键词检索，结果标记为“仅关键词匹配”。重排每次最多看 20 条候选、每条前 400 字（CPU 上约数秒），失败或超时保留混合排序。
 - 建索引对连接失败、429、5xx 重试，遵守 `Retry-After`；临时失败按 1、5、15、60 分钟自动重新排队，用完才标记索引失败，等待中的文档可手动立即重试。CPU 上大文档建索引较慢，单个任务上限 2 小时（每批完成都会续租）。
 
-PostgreSQL 17 镜像包含固定版本 pgvector 0.8.1，沿用原 PostgreSQL 数据卷。PostgreSQL 与备份服务镜像构建时 Alpine 软件源（dl-cdn.alpinelinux.org）不可达或返回 `Permission denied` 时，设置 `IOT_ALPINE_MIRROR=https://mirrors.aliyun.com/alpine` 后重跑部署脚本。API 迁移创建 `vector` 扩展及知识索引表；外部 PostgreSQL 须预先安装 pgvector，并由具备权限的账户执行扩展创建。知识原件继续保存在对象存储（RustFS），文档、分片、向量、Agent 绑定及索引版本存于 PostgreSQL。上传、删除、重试、原子重建及检索授权统一见[知识库使用](PLATFORM.md#ai-与知识库)；多副本共享 PostgreSQL 重建锁。
+PostgreSQL 17 镜像包含固定版本 pgvector 0.8.1 与 pg_bigm（2-gram 中文/英文全文索引），沿用原 PostgreSQL 数据卷。PostgreSQL 与备份服务镜像构建时 Alpine 软件源（dl-cdn.alpinelinux.org）不可达或返回 `Permission denied` 时，设置 `IOT_ALPINE_MIRROR=https://mirrors.aliyun.com/alpine` 后重跑部署脚本。API 迁移创建 `vector` 与 `pg_bigm` 扩展及知识索引表（见迁移 `0031_ai_eino_and_pg_bigm.sql`）；外部 PostgreSQL 须预先安装 pgvector 与 pg_bigm，并由具备权限的账户执行扩展创建。知识原件继续保存在对象存储（RustFS），文档、分片、向量、Agent 绑定及索引版本存于 PostgreSQL。上传、删除、重试、原子重建及检索授权统一见[知识库使用](PLATFORM.md#ai-与知识库)；多副本共享 PostgreSQL 重建锁。
 
 ### 运维组件
 
@@ -244,7 +244,7 @@ docker compose -p iot-platform-local --env-file .env.local -f compose.local.yaml
 
 **密钥文件**：平台与备份服务读取以 `_SECRET`、`_PASSWORD`、`_TOKEN`、`_KEY`、`_DSN` 结尾的变量时，变量为空而存在同名 `<变量>_FILE` 时读取该文件内容（去掉末尾换行，最大 64 KB）；同时设置两者会启动失败。`IOT_POSTGRES_PASSWORD`（或其 `_FILE`）非空时替换 `IOT_POSTGRES_DSN` 中的口令。单机在线与离线部署用 Compose secrets 把 `IOT_JWT_SECRET`、`POSTGRES_PASSWORD`、`DEEPSEEK_API_KEY`、`IOT_VIDEO_CREDENTIAL_KEY` 以 `/run/secrets/` 下的文件交给平台 API（数据库口令同时交给 PostgreSQL 容器），这些值不再出现在 `docker inspect` 的环境变量中；取值仍来自环境文件，部署脚本为缺少的变量补上原默认值。手动执行 `docker compose up` 时环境文件须包含这四个变量。其他服务和集群部署仍使用环境变量。
 
-**内存上限**：单机在线与离线部署为每个长驻容器设置内存上限，避免单个服务耗尽主机内存；默认值偏宽松，可在环境文件中按服务覆盖后重新部署：`IOT_PLATFORM_API_MEMORY`（4g）、`IOT_POSTGRES_MEMORY`（4g）、`IOT_CLICKHOUSE_MEMORY`（4g）、`IOT_REDIS_MEMORY`、`IOT_REDPANDA_MEMORY`、`IOT_EMQX_MEMORY`、`IOT_RUSTFS_MEMORY`、`IOT_HARNESS_MEMORY`、`IOT_EMBEDDING_MEMORY`、`IOT_RERANKER_MEMORY`、`IOT_PROMETHEUS_MEMORY`、`IOT_BACKUP_MEMORY`、`IOT_CAPACITY_MEMORY`（均为 2g）、`IOT_RUSTFS_DR_MEMORY`、`IOT_LOKI_MEMORY`（1g）、`IOT_GRAFANA_MEMORY`、`IOT_ALLOY_MEMORY`（512m）、`IOT_PLATFORM_WEB_MEMORY`、`IOT_ALERTMANAGER_MEMORY`（256m）、`IOT_NODE_EXPORTER_MEMORY`（128m）。超过上限的容器会被重启，`docker stats` 可查看实际用量。CPU 不设默认上限（Docker 拒绝超过主机核数的值），需要时用 `IOT_PLATFORM_API_CPUS`、`IOT_POSTGRES_CPUS`、`IOT_CLICKHOUSE_CPUS`、`IOT_REDIS_CPUS`、`IOT_REDPANDA_CPUS`、`IOT_EMQX_CPUS` 设置（默认 0 表示不限制）；协议运行器与媒体服务保留原有的 CPU 限制。集群节点按清单规划独占资源，不渲染这些上限。
+**内存上限**：单机在线与离线部署为每个长驻容器设置内存上限，避免单个服务耗尽主机内存；默认值偏宽松，可在环境文件中按服务覆盖后重新部署：`IOT_PLATFORM_API_MEMORY`（4g）、`IOT_POSTGRES_MEMORY`（4g）、`IOT_CLICKHOUSE_MEMORY`（4g）、`IOT_REDIS_MEMORY`、`IOT_REDPANDA_MEMORY`、`IOT_EMQX_MEMORY`、`IOT_RUSTFS_MEMORY`、`IOT_EMBEDDING_MEMORY`、`IOT_RERANKER_MEMORY`、`IOT_PROMETHEUS_MEMORY`、`IOT_BACKUP_MEMORY`、`IOT_CAPACITY_MEMORY`（均为 2g）、`IOT_RUSTFS_DR_MEMORY`、`IOT_LOKI_MEMORY`（1g）、`IOT_GRAFANA_MEMORY`、`IOT_ALLOY_MEMORY`（512m）、`IOT_PLATFORM_WEB_MEMORY`、`IOT_ALERTMANAGER_MEMORY`（256m）、`IOT_NODE_EXPORTER_MEMORY`（128m）。超过上限的容器会被重启，`docker stats` 可查看实际用量。CPU 不设默认上限（Docker 拒绝超过主机核数的值），需要时用 `IOT_PLATFORM_API_CPUS`、`IOT_POSTGRES_CPUS`、`IOT_CLICKHOUSE_CPUS`、`IOT_REDIS_CPUS`、`IOT_REDPANDA_CPUS`、`IOT_EMQX_CPUS` 设置（默认 0 表示不限制）；协议运行器与媒体服务保留原有的 CPU 限制。集群节点按清单规划独占资源，不渲染这些上限。
 
 **运行用户与基础镜像**：平台 API、协议运行器以 distroless `nonroot` 运行；Web 使用 `nginx-unprivileged`（uid 101），挂载的 `tls.key` 须对其可读（`scripts/generate-tls-cert` 生成的证书已是 0644），不可读时日志提示并只提供 HTTP；备份服务启动时把暂存卷交给 uid 65532 后降权运行，旧版本创建的数据卷会自动修正属主。各 Dockerfile 的基础镜像以“标签@摘要”固定，升级基础镜像时同时更新摘要；Compose 中直接运行的第三方镜像保留版本标签，离线包按标签导出与导入。
 
@@ -296,7 +296,7 @@ EMQX 容器的文件句柄上限在 Compose 中设为 1048576，每条 MQTT 连�
 go run ./cmd/capacity-check -env-file .env.local -replicas 3 -postgres-reserve 32
 ```
 
-输出区分配置预算通过、阻塞与未验证。它读取实际 PostgreSQL 最大连接数、Kafka 分区/副本、ClickHouse 表引擎及 MQTT 会话可观测性；存储分片、磁盘接管、连接路由、Harness 并发和模型供应商请求 / token 配额仍须在目标集群验证。`clusterCapacityVerified=false` 始终保留，不能把 API 进程数乘以单机速率当作最高容量。
+输出区分配置预算通过、阻塞与未验证。它读取实际 PostgreSQL 最大连接数、Kafka 分区/副本、ClickHouse 表引擎及 MQTT 会话可观测性；存储分片、磁盘接管、连接路由、AI 工作流并发和模型供应商请求 / token 配额仍须在目标集群验证。`clusterCapacityVerified=false` 始终保留，不能把 API 进程数乘以单机速率当作最高容量。
 
 ### Kafka 对接账号认证与授权
 
@@ -409,16 +409,16 @@ docker rm -f minio-old
 | --- | --- |
 | `DEVICE_DAILY`（备份昨日数据） | PostgreSQL 原始报文、标准解析消息，ClickHouse 原始报文与解析遥测。原文按接收时间、标准消息按处理时间（旧记录回退消息时间）、遥测按消息时间分日；两种存储分别标明来源 |
 | `DATABASE`（整库备份） | `pg_dump` 自定义格式导出整个 PostgreSQL 业务库（用户与角色、设备模板与凭据、消防管理、告警、通知配置、协议发布记录等全部业务表）以及 ClickHouse 遥测与高频原文表（Native 格式）；默认每天 `IOT_BACKUP_DATABASE_TIME`（01:30，留空关闭）执行并保留最近 `IOT_BACKUP_DATABASE_KEEP`（7）份 |
-| `FULL`（立即备份设备数据） | 全量设备消息，外部数据接入的配置、密文凭据、记录与任务（`external-data.jsonl.gz`），四张知识表及索引、引用的 RustFS 原件，全部 Harness 实例的动态 Agent 与会话快照 |
+| `FULL`（立即备份设备数据） | 全量设备消息，外部数据接入的配置、密文凭据、记录与任务（`external-data.jsonl.gz`），四张知识表及索引、引用的 RustFS 原件，PostgreSQL 中持久化的动态 AI 智能体与会话数据 |
 
-每日自动备份默认开启，每天上海时间 00:05 执行昨日备份；服务停机期间不自动补跑。`FULL` 使用 v2 清单，按组件记录实际包含范围；旧备份缺少的组件显示“不包含”，不补记成功。
+每日自动备份默认开启，每天上海时间 00:05 执行昨日备份；服务停机期间不自动补跑。`FULL` 使用 v3 清单（不再依赖外部 Harness 快照），按组件记录实际包含范围；旧备份缺少的组件显示“不包含”，不补记成功。
 
 `DEVICE_DAILY` 与 `FULL` 不包含平台账号及开放密钥、Provider/API Key、消息主题与对接授权（`message_topic_configs`）、设备模板/凭据与接入配置、消防管理（`fire_safety_record`）、接入草稿/批量任务/验收/回滚历史（`onboarding_record`），也不包含 Redis、Kafka、环境文件或整个 RustFS。上述数据库内容由 `DATABASE` 整库备份覆盖；协议制品、运行配置与环境秘密另行保管。外部接入组件中的凭据仍需原环境秘密才能解密。
 
 备份列表“恢复验证”调用 `POST /api/v1/backups/:id/restore`，逐项校验制品 SHA-256、大小与恢复数量：
 
 - 设备消息写入 `IOT_BACKUP_RESTORE_TARGET_DSN` 的 `restored_message`、`restore_run`；目标库未配置，或与业务库主机、端口、库名相同，返回 412。
-- 知识库恢复到该库的 `kb_restore_<标识>` schema，原件恢复到独立 RustFS 前缀，Harness 文件恢复到隔离目录。
+- 知识库恢复到该库的 `kb_restore_<标识>` schema，原件恢复到独立 RustFS 前缀或隔离目录。
 - 外部接入记录恢复到 `external_restore_<标识>` schema，不覆盖在线配置或重新启动任务。
 
 - 整库备份的恢复验证写入 `IOT_BACKUP_RESTORE_DATABASE_DSN` 指向的专用演练库（需预先创建，例如同实例的 `iot_drill` 库）：先清空其 `public` schema 再用 `pg_restore` 恢复并核对表数量；目标与业务库或消息恢复库相同时拒绝执行，未配置时返回 412。备份镜像内置 PostgreSQL 17 客户端，外部 PostgreSQL 主版本更高时需用 `IOT_BACKUP_POSTGRES_TOOLS_DIR` 指定匹配版本的 `pg_dump`/`pg_restore`。

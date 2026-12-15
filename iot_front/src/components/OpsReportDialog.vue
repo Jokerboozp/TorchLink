@@ -1,6 +1,6 @@
 <script setup>
 // 运维报告：由 ops-assistant 工作流按所选时段汇总授权范围内的设备状态与告警。
-// 业务运行可能要等待 Harness 空位，关闭弹窗会取消请求。
+// 业务运行可能要等待并发空位，关闭弹窗会取消请求。
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api } from '../api'
 import { copyText } from '../clipboard'

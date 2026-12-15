@@ -200,7 +200,7 @@ func TestToolDefaultsPreserveIndependentInternalSecrets(t *testing.T) {
 		}
 	}
 	seen := map[string]bool{}
-	for _, value := range []string{s.JWTSecret, s.HarnessToken, s.BackupToken, s.PostgresSuperuserPassword, s.PostgresReplicationPassword, s.EMQXCookie, s.EMQXAPISecret} {
+	for _, value := range []string{s.JWTSecret, s.BackupToken, s.PostgresSuperuserPassword, s.PostgresReplicationPassword, s.EMQXCookie, s.EMQXAPISecret} {
 		if len(value) < 32 || seen[value] {
 			t.Fatal("internal credentials must stay independent and random")
 		}
@@ -254,7 +254,7 @@ func TestExampleInventoryRendersIsolatedSecretsAndConfigs(t *testing.T) {
 		}
 	}
 	// Secret values only live in .env files, and only where needed.
-	secretValues := []string{s.PostgresPassword, s.PostgresSuperuserPassword, s.RedisPassword, s.ClickHousePassword, s.JWTSecret, s.AdminPassword, s.HarnessToken, s.EMQXCookie, s.MinIORootPassword, s.MetricsToken}
+	secretValues := []string{s.PostgresPassword, s.PostgresSuperuserPassword, s.RedisPassword, s.ClickHousePassword, s.JWTSecret, s.AdminPassword, s.EMQXCookie, s.MinIORootPassword, s.MetricsToken}
 	for name, body := range files {
 		if strings.HasSuffix(name, ".env") {
 			continue
@@ -319,15 +319,8 @@ func TestExampleInventoryRendersIsolatedSecretsAndConfigs(t *testing.T) {
 			t.Fatalf("node %s: bundled vector service=%v, api node=%v", node.Name, local, apiNodes[node.Name])
 		}
 	}
-	backup := string(files[inv.Backup.Node+"/compose.yaml"])
-	for _, node := range inv.Harness.Nodes {
-		n, _ := inv.node(node)
-		if !strings.Contains(backup, "http://"+n.Address+":8091/v1/backup/snapshot") {
-			t.Fatal("backup snapshot does not cover every Harness instance")
-		}
-	}
-	if !strings.Contains(string(files[inv.Backup.Node+"/.env"]), "IOT_AI_HARNESS_TOKEN="+s.HarnessToken) || !strings.Contains(string(files[inv.Backup.Node+"/.env"]), "IOT_BACKUP_RESTORE_MINIO_SECRET_KEY="+s.BackupRestoreMinIOSecretKey) {
-		t.Fatal("backup node is missing server-side snapshot/DR credentials")
+	if !strings.Contains(string(files[inv.Backup.Node+"/.env"]), "IOT_BACKUP_RESTORE_MINIO_SECRET_KEY="+s.BackupRestoreMinIOSecretKey) {
+		t.Fatal("backup node is missing server-side DR credentials")
 	}
 	// docker compose must accept every rendered node project.
 	if _, err := exec.LookPath("docker"); err == nil && exec.Command("docker", "compose", "version").Run() == nil {
@@ -502,7 +495,7 @@ case "$1" in
   compose)
     [ "$2" = version ] && echo 2.29.0
     if [[ " $* " == *" build "* ]]; then
-      for img in "$IOT_PLATFORM_WEB_IMAGE" "$IOT_DEEPSEEK_HARNESS_IMAGE" "$IOT_BACKUP_IMAGE" "$IOT_ZLMEDIAKIT_IMAGE" "$IOT_LOCAL_AI_IMAGE"; do [ -n "$img" ] && touch "$FAKE/images/$(key "$img")"; done
+      for img in "$IOT_PLATFORM_WEB_IMAGE" "$IOT_BACKUP_IMAGE" "$IOT_ZLMEDIAKIT_IMAGE" "$IOT_LOCAL_AI_IMAGE"; do [ -n "$img" ] && touch "$FAKE/images/$(key "$img")"; done
     fi
     exit 0;;
   build) while [ $# -gt 0 ]; do [ "$1" = -t ] && touch "$FAKE/images/$(key "$2")"; shift; done; exit 0;;
@@ -667,8 +660,8 @@ func TestLocalLoadBalancersReplaceExternalOnes(t *testing.T) {
 		}
 	}
 	n1 := string(files["n1/compose.yaml"])
-	if !strings.Contains(n1, "IOT_API_UPSTREAM: 127.0.0.1:18181") || !strings.Contains(n1, "IOT_AI_HARNESS_MCP_URL: http://127.0.0.1:18181/mcp/harness") || !strings.Contains(n1, "IOT_ACCESS_GATEWAY_URL: http://127.0.0.1:18182") {
-		t.Fatalf("web, harness callbacks and gateway forwarding must use the local balancer:\n%s", n1)
+	if !strings.Contains(n1, "IOT_API_UPSTREAM: 127.0.0.1:18181") || !strings.Contains(n1, "IOT_ACCESS_GATEWAY_URL: http://127.0.0.1:18182") {
+		t.Fatalf("web and gateway forwarding must use the local balancer:\n%s", n1)
 	}
 	plan := string(files["deploy-plan.txt"])
 	for _, want := range []string{"# platform-image iot-platform-api:offline", "images n4 10.0.0.14 ", "ports n1 10.0.0.11 ", "entry web http://10.0.0.11:8080", "entry device-tcp 10.0.0.12:26875"} {
@@ -860,7 +853,7 @@ func TestUnifiedServicePasswordRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, _ := LoadSecrets(path)
-	if s.PostgresSuperuserPassword == "jokerboozp" || s.PostgresReplicationPassword == "jokerboozp" || s.ServiceAdminPassword != "jokerboozp" || s.DeepSeekAPIKey != "sk-abc" || s.BackupToken == "jokerboozp" || s.HarnessToken == "jokerboozp" {
+	if s.PostgresSuperuserPassword == "jokerboozp" || s.PostgresReplicationPassword == "jokerboozp" || s.ServiceAdminPassword != "jokerboozp" || s.DeepSeekAPIKey != "sk-abc" || s.BackupToken == "jokerboozp" {
 		t.Fatal("custom tool password must not replace internal credentials")
 	}
 	// The same password again is fine; a different one would not reach the

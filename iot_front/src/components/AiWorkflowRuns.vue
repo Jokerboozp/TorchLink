@@ -126,7 +126,7 @@ onUnmounted(() => {
       <p class="runs-note">切换模型前，请等待任务结束或手动停止。停止操作仅影响所选任务，已经执行的业务操作不会撤销。</p>
       <ui-alert
         v-if="items.some(row => row.status === 'stop_failed')"
-        title="部分任务无法确认进程退出，请联系管理员重启 Harness 服务；并发名额仍保留。"
+        title="部分任务无法确认退出，请联系管理员检查平台服务；并发名额仍保留。"
         type="error"
         :closable="false"
         show-icon

@@ -38,7 +38,6 @@ type Secrets struct {
 	MinIORootPassword           string `yaml:"minioRootPassword"`
 	JWTSecret                   string `yaml:"jwtSecret"`
 	AdminPassword               string `yaml:"adminPassword"`
-	HarnessToken                string `yaml:"harnessToken"`
 	EMQXAPIKey                  string `yaml:"emqxApiKey"`
 	EMQXAPISecret               string `yaml:"emqxApiSecret"`
 	EMQXCookie                  string `yaml:"emqxCookie"`
@@ -233,7 +232,7 @@ func (s Secrets) validate(inv *Inventory) error {
 			return errors.New("alertWebhookUrl must be an http or https URL")
 		}
 	}
-	required := map[string]string{"postgresPassword": s.PostgresPassword, "postgresSuperuserPassword": s.PostgresSuperuserPassword, "postgresReplicationPassword": s.PostgresReplicationPassword, "redisPassword": s.RedisPassword, "clickhousePassword": s.ClickHousePassword, "minioRootUser": s.MinIORootUser, "minioRootPassword": s.MinIORootPassword, "jwtSecret": s.JWTSecret, "adminPassword": s.AdminPassword, "harnessToken": s.HarnessToken, "emqxApiKey": s.EMQXAPIKey, "emqxApiSecret": s.EMQXAPISecret, "emqxCookie": s.EMQXCookie, "emqxDashboardPassword": s.EMQXDashboardPassword, "backupToken": s.BackupToken}
+	required := map[string]string{"postgresPassword": s.PostgresPassword, "postgresSuperuserPassword": s.PostgresSuperuserPassword, "postgresReplicationPassword": s.PostgresReplicationPassword, "redisPassword": s.RedisPassword, "clickhousePassword": s.ClickHousePassword, "minioRootUser": s.MinIORootUser, "minioRootPassword": s.MinIORootPassword, "jwtSecret": s.JWTSecret, "adminPassword": s.AdminPassword, "emqxApiKey": s.EMQXAPIKey, "emqxApiSecret": s.EMQXAPISecret, "emqxCookie": s.EMQXCookie, "emqxDashboardPassword": s.EMQXDashboardPassword, "backupToken": s.BackupToken}
 	if len(inv.Video.Members()) > 0 {
 		required["videoMediaSecret"], required["videoHookSecret"], required["videoCredentialKey"] = s.VideoMediaSecret, s.VideoHookSecret, s.VideoCredentialKey
 	}
@@ -310,8 +309,8 @@ func (s Secrets) validate(inv *Inventory) error {
 			missing = append(missing, k+" (use letters, digits and . _ ~ - only)")
 		}
 	}
-	if len(s.JWTSecret) < 32 || len(s.HarnessToken) < 32 {
-		missing = append(missing, "jwtSecret and harnessToken need at least 32 characters")
+	if len(s.JWTSecret) < 32 {
+		missing = append(missing, "jwtSecret needs at least 32 characters")
 	}
 	if s.MetricsToken != "" && (len(s.MetricsToken) < 32 || !urlSafe.MatchString(s.MetricsToken)) {
 		missing = append(missing, "metricsToken needs at least 32 letters, digits or . _ ~ -")
@@ -332,7 +331,7 @@ var Stages = []string{"coordination", "data", "support", "workers", "edge"}
 var serviceStage = map[string]string{
 	"lb": "coordination", "etcd": "coordination", "keeper": "coordination", "redis": "coordination", "sentinel": "coordination", "rustfs": "coordination", "node-exporter": "coordination", "prometheus": "coordination",
 	"postgres": "data", "redpanda": "data", "clickhouse": "data", "emqx": "data",
-	"harness": "support", "video": "support", "backup": "support",
+	"video": "support", "backup": "support",
 	"parser": "workers", "processor": "workers", "jobs": "workers",
 	"api": "edge", "gateway": "edge", "web": "edge", "capacity": "edge",
 }
@@ -429,9 +428,6 @@ func (r renderer) platformEnv(role, node string, salt int) map[string]string {
 		"IOT_EMQX_API_SECRET":          "${IOT_EMQX_API_SECRET}",
 		"IOT_MQTT_TOOL_USERNAME":       "${IOT_MQTT_TOOL_USERNAME}",
 		"IOT_MQTT_TOOL_PASSWORD":       "${IOT_MQTT_TOOL_PASSWORD}",
-		"IOT_AI_HARNESS_URL":           harnessURLs(r),
-		"IOT_AI_HARNESS_TOKEN":         "${IOT_AI_HARNESS_TOKEN}",
-		"IOT_AI_HARNESS_MCP_URL":       inv.APIURL() + "/mcp/harness",
 		"DEEPSEEK_API_KEY":             "${DEEPSEEK_API_KEY}",
 		"IOT_BACKUP_URL":               "http://" + r.ip(inv.Backup.Node) + ":8090",
 		"IOT_BACKUP_ADMIN_TOKEN":       "${IOT_BACKUP_ADMIN_TOKEN}",
@@ -504,14 +500,6 @@ func (r renderer) platformEnv(role, node string, salt int) map[string]string {
 		env["IOT_DEVICE_MQTT_PUBLIC_URL"] = "${IOT_DEVICE_MQTT_PUBLIC_URL}"
 	}
 	return env
-}
-
-func harnessURLs(r renderer) string {
-	var out []string
-	for _, n := range r.inv.Harness.Nodes {
-		out = append(out, "http://"+r.ip(n)+":8091")
-	}
-	return strings.Join(out, ",")
 }
 
 func service(image string, extra map[string]any) map[string]any {
@@ -639,18 +627,11 @@ func (r renderer) nodeCompose(node string, services []string, files map[string][
 			}
 			add(kind, "rustfs", service(inv.Images.RustFS, def), "rustfs-data")
 			env["MINIO_ROOT_USER"], env["MINIO_ROOT_PASSWORD"] = r.s.MinIORootUser, r.s.MinIORootPassword
-		case "harness":
-			origins := []string{inv.APIURL()}
-			for _, n := range inv.Platform.Roles["api"].Nodes {
-				origins = append(origins, "http://"+r.ip(n)+":8081")
-			}
-			add(kind, "harness", service(inv.Images.Harness, map[string]any{"environment": map[string]string{"IOT_HARNESS_HOST": "0.0.0.0", "IOT_HARNESS_PORT": "8091", "IOT_HARNESS_GATEWAY_TOKEN": "${IOT_AI_HARNESS_TOKEN}", "IOT_HARNESS_SESSION_ROOT": "/data/sessions", "IOT_HARNESS_HOME": "/data/runtime-home", "IOT_HARNESS_WORKSPACE": "/data/workspace", "IOT_HARNESS_PLUGIN_DIR": "/data/plugins", "IOT_HARNESS_PLUGIN_SEED_DIR": "/harness/examples/iot-ops-agent/plugins", "IOT_HARNESS_RUN_TIMEOUT_MS": "300000", "IOT_HARNESS_RPC_TIMEOUT_MS": "240000", "IOT_HARNESS_MCP_ALLOWED_ORIGINS": strings.Join(origins, ","), "DEEPSEEK_API_KEY": "${DEEPSEEK_API_KEY}", "DEEPSEEK_BASE_URL": "https://api.deepseek.com"}, "volumes": []string{"harness-data:/data"}}), "harness-data")
-			env["IOT_AI_HARNESS_TOKEN"], env["DEEPSEEK_API_KEY"] = r.s.HarnessToken, r.s.DeepSeekAPIKey
 		case "video":
 			add(kind, "zlmediakit", service(inv.Images.Video, map[string]any{"environment": map[string]string{"IOT_VIDEO_MEDIA_SECRET": "${IOT_VIDEO_MEDIA_SECRET}", "IOT_VIDEO_HOOK_SECRET": "${IOT_VIDEO_HOOK_SECRET}", "IOT_VIDEO_MEDIA_SERVER_ID": mediaServerID(inv, idx(inv.Video.Members())), "IOT_VIDEO_HOOK_BASE": inv.APIURL() + "/api/v1/video/hooks", "IOT_VIDEO_RTC_PORT": "8000", "IOT_VIDEO_RTC_EXTERN_IP": ip, "IOT_VIDEO_RTP_PORT_MIN": "30000", "IOT_VIDEO_RTP_PORT_MAX": "30063"}, "tmpfs": []string{"/opt/media/hls:size=512m"}}))
 			env["IOT_VIDEO_MEDIA_SECRET"], env["IOT_VIDEO_HOOK_SECRET"] = r.s.VideoMediaSecret, r.s.VideoHookSecret
 		case "backup":
-			add(kind, "backup-service", service(inv.Images.Backup, map[string]any{"environment": map[string]string{"IOT_BACKUP_HTTP_ADDR": ":8090", "IOT_BACKUP_DIR": "/app/data/backups", "IOT_POSTGRES_DSN": r.postgresDSN("read-write"), "IOT_MINIO_ENDPOINT": r.objectStorageEndpoint(), "IOT_MINIO_ACCESS_KEY": "${MINIO_ROOT_USER}", "IOT_MINIO_SECRET_KEY": "${MINIO_ROOT_PASSWORD}", "IOT_CLICKHOUSE_URL": r.clickhouseURL(node, 0), "IOT_BACKUP_ENABLED": "true", "IOT_BACKUP_TIME": "00:05", "IOT_BACKUP_TIMEZONE": "Asia/Shanghai", "IOT_BACKUP_ADMIN_TOKEN": "${IOT_BACKUP_ADMIN_TOKEN}", "IOT_BACKUP_RESTORE_TARGET_DSN": "${IOT_BACKUP_RESTORE_TARGET_DSN:-}", "IOT_BACKUP_HARNESS_DATA_DIR": "${IOT_BACKUP_HARNESS_DATA_DIR:-}", "IOT_BACKUP_HARNESS_SNAPSHOT_URLS": strings.ReplaceAll(harnessURLs(r), ":8091", ":8091/v1/backup/snapshot"), "IOT_AI_HARNESS_TOKEN": "${IOT_AI_HARNESS_TOKEN}", "IOT_BACKUP_RESTORE_HARNESS_DIR": "/app/data/backups/restored-harness", "IOT_BACKUP_RESTORE_MINIO_ENDPOINT": "${IOT_BACKUP_RESTORE_MINIO_ENDPOINT:-}", "IOT_BACKUP_RESTORE_MINIO_ACCESS_KEY": "${IOT_BACKUP_RESTORE_MINIO_ACCESS_KEY:-}", "IOT_BACKUP_RESTORE_MINIO_SECRET_KEY": "${IOT_BACKUP_RESTORE_MINIO_SECRET_KEY:-}"}, "volumes": []string{"backup-staging:/app/data/backups"}}), "backup-staging")
+			add(kind, "backup-service", service(inv.Images.Backup, map[string]any{"environment": map[string]string{"IOT_BACKUP_HTTP_ADDR": ":8090", "IOT_BACKUP_DIR": "/app/data/backups", "IOT_POSTGRES_DSN": r.postgresDSN("read-write"), "IOT_MINIO_ENDPOINT": r.objectStorageEndpoint(), "IOT_MINIO_ACCESS_KEY": "${MINIO_ROOT_USER}", "IOT_MINIO_SECRET_KEY": "${MINIO_ROOT_PASSWORD}", "IOT_CLICKHOUSE_URL": r.clickhouseURL(node, 0), "IOT_BACKUP_ENABLED": "true", "IOT_BACKUP_TIME": "00:05", "IOT_BACKUP_TIMEZONE": "Asia/Shanghai", "IOT_BACKUP_ADMIN_TOKEN": "${IOT_BACKUP_ADMIN_TOKEN}", "IOT_BACKUP_RESTORE_TARGET_DSN": "${IOT_BACKUP_RESTORE_TARGET_DSN:-}", "IOT_BACKUP_RESTORE_MINIO_ENDPOINT": "${IOT_BACKUP_RESTORE_MINIO_ENDPOINT:-}", "IOT_BACKUP_RESTORE_MINIO_ACCESS_KEY": "${IOT_BACKUP_RESTORE_MINIO_ACCESS_KEY:-}", "IOT_BACKUP_RESTORE_MINIO_SECRET_KEY": "${IOT_BACKUP_RESTORE_MINIO_SECRET_KEY:-}"}, "volumes": []string{"backup-staging:/app/data/backups"}}), "backup-staging")
 			env["POSTGRES_PASSWORD"], env["MINIO_ROOT_USER"], env["MINIO_ROOT_PASSWORD"], env["CLICKHOUSE_PASSWORD"], env["IOT_BACKUP_ADMIN_TOKEN"] = r.s.PostgresPassword, r.s.MinIORootUser, r.s.MinIORootPassword, r.s.ClickHousePassword, r.s.BackupToken
 			env["IOT_BACKUP_RESTORE_TARGET_DSN"] = r.s.BackupRestoreTargetDSN
 			env["IOT_BACKUP_RESTORE_MINIO_ENDPOINT"] = r.s.BackupRestoreMinIOEndpoint
@@ -658,16 +639,6 @@ func (r renderer) nodeCompose(node string, services []string, files map[string][
 			env["IOT_BACKUP_RESTORE_MINIO_SECRET_KEY"] = r.s.BackupRestoreMinIOSecretKey
 			env["IOT_BACKUP_RESTORE_MINIO_USE_TLS"] = inv.Env["IOT_BACKUP_RESTORE_MINIO_USE_TLS"]
 			svcs["backup-service"].(map[string]any)["environment"].(map[string]string)["IOT_BACKUP_RESTORE_MINIO_USE_TLS"] = "${IOT_BACKUP_RESTORE_MINIO_USE_TLS:-false}"
-			env["IOT_AI_HARNESS_TOKEN"] = r.s.HarnessToken
-			if contains(inv.Harness.Nodes, node) {
-				def := svcs["backup-service"].(map[string]any)
-				def["volumes"] = append(def["volumes"].([]string), "harness-data:/app/harness:ro")
-				def["environment"].(map[string]string)["IOT_BACKUP_HARNESS_DATA_DIR"] = "/app/harness"
-			} else if dir := inv.Env["IOT_BACKUP_HARNESS_DATA_DIR"]; dir != "" {
-				def := svcs["backup-service"].(map[string]any)
-				def["volumes"] = append(def["volumes"].([]string), dir+":/app/harness:ro")
-				def["environment"].(map[string]string)["IOT_BACKUP_HARNESS_DATA_DIR"] = "/app/harness"
-			}
 		case "prometheus":
 			files[node+"/prometheus/prometheus.yml"] = []byte(r.prometheusConfig(node))
 			files[node+"/prometheus/alerts.yml"] = []byte(clusterAlertRules())
@@ -799,7 +770,7 @@ func (r renderer) nodeCompose(node string, services []string, files map[string][
 			env["IOT_METRICS_TOKEN"] = r.s.MetricsToken
 			env["MINIO_ROOT_USER"], env["MINIO_ROOT_PASSWORD"], env["IOT_EMQX_API_KEY"], env["IOT_EMQX_API_SECRET"] = r.s.MinIORootUser, r.s.MinIORootPassword, r.s.EMQXAPIKey, r.s.EMQXAPISecret
 			env["IOT_MQTT_TOOL_USERNAME"], env["IOT_MQTT_TOOL_PASSWORD"] = r.s.MQTTToolUsername, r.s.MQTTToolPassword
-			env["IOT_AI_HARNESS_TOKEN"], env["DEEPSEEK_API_KEY"], env["IOT_BACKUP_ADMIN_TOKEN"] = r.s.HarnessToken, r.s.DeepSeekAPIKey, r.s.BackupToken
+			env["DEEPSEEK_API_KEY"], env["IOT_BACKUP_ADMIN_TOKEN"] = r.s.DeepSeekAPIKey, r.s.BackupToken
 			if len(inv.Video.Members()) > 0 {
 				env["IOT_VIDEO_MEDIA_SECRET"], env["IOT_VIDEO_HOOK_SECRET"], env["IOT_VIDEO_CREDENTIAL_KEY"] = r.s.VideoMediaSecret, r.s.VideoHookSecret, r.s.VideoCredentialKey
 			}
@@ -856,7 +827,7 @@ func (r renderer) objectStorageEndpoint() string {
 
 // haproxyConfig balances the local API and gateway origins across every
 // instance with readiness checks. It binds to 127.0.0.1 only: it serves the
-// node's own services (web proxy, Harness callbacks, media hooks), not users.
+// node's own services (web proxy, media hooks), not users.
 func (r renderer) haproxyConfig() string {
 	var b strings.Builder
 	b.WriteString(`global
@@ -1088,7 +1059,7 @@ func Render(inv *Inventory, s Secrets) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	for name, img := range map[string]string{"platform": inv.Images.Platform, "web": inv.Images.Web, "harness": inv.Images.Harness, "redpanda": inv.Images.Redpanda, "emqx": inv.Images.EMQX, "etcd": inv.Images.Etcd, "postgres": inv.Images.Postgres, "redis": inv.Images.Redis, "clickhouse": inv.Images.ClickHouse, "keeper": inv.Images.Keeper, "rustfs": inv.Images.RustFS, "nodeExporter": inv.Images.NodeExporter} {
+	for name, img := range map[string]string{"platform": inv.Images.Platform, "web": inv.Images.Web, "redpanda": inv.Images.Redpanda, "emqx": inv.Images.EMQX, "etcd": inv.Images.Etcd, "postgres": inv.Images.Postgres, "redis": inv.Images.Redis, "clickhouse": inv.Images.ClickHouse, "keeper": inv.Images.Keeper, "rustfs": inv.Images.RustFS, "nodeExporter": inv.Images.NodeExporter} {
 		if img == "" {
 			return nil, fmt.Errorf("images.%s is required", name)
 		}

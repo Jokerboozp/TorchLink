@@ -12,7 +12,6 @@ images:
   # Pin digests from your build/offline bundle (image@sha256:...).
   platform: iot-platform-api:offline
   web: iot-platform-web:offline
-  harness: iot-deepseek-harness:offline
   localAI: iot-local-ai:offline       # 知识库向量模型（bge-m3 Q4_K_M），随每个 API 实例部署；如需重排可加 localReranker: iot-local-reranker:offline
   backup: iot-platform-backup:offline
   video: iot-zlmediakit:offline
@@ -49,7 +48,6 @@ rustfs: {node: n4}               # object storage (S3, RustFS)
 # High availability: distributed RustFS needs >= 4 nodes, one data directory each:
 #   rustfs: {nodes: [n1, n2, n3, n4]}
 # It starts empty; copy an existing single server's buckets first (e.g. rclone sync).
-harness: {nodes: [n2, n3]}
 video: {node: n4}                # standby media servers: video: {nodes: [n4, n3]} (first = primary)
 backup: {node: n4}
 monitoring: {node: n4}           # Prometheus replicas + one Alertmanager cluster: monitoring: {nodes: [n3, n4]}
@@ -57,7 +55,7 @@ capacity: {node: n4}          # capacity-test module (运维中心 → 容量测
 platform:
   # internalURL / gatewayURL left empty: every node runs a local HAProxy
   # (127.0.0.1:18181 → api instances, 127.0.0.1:18182 → gateways) for the
-  # web proxy, Harness callbacks and media hooks. To use your own load
+  # web proxy and media hooks. To use your own load
   # balancers instead, set both, e.g. http://10.0.0.10:8081 / :8082.
   # Users and devices still need DNS, a VIP or an external load balancer in
   # front of the web / EMQX / gateway nodes (the deploy prints the addresses).

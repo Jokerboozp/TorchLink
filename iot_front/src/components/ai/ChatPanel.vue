@@ -96,7 +96,7 @@ defineExpose({ follow, scheduleScroll })
     <ui-alert
       v-if="!runtimeLoading && !workflows.length && !workflowError"
       class="chat-workflow-empty"
-      title="暂无可用智能体：需由管理员部署并配置 AI 工作流服务（Harness）后才能提问。"
+      title="暂无可用智能体：需由管理员配置 AI 模型与工作流引擎后才能提问。"
       type="info"
       :closable="false"
       show-icon

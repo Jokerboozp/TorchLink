@@ -241,9 +241,8 @@ function Ensure-MetricsToken {
     }
 }
 
-# Replaces missing or published placeholder service tokens (Harness gateway,
-# backup restore API) with generated secrets; the platform refuses
-# placeholders outside development mode.
+# Replaces missing or published placeholder service tokens (backup restore API)
+# with generated secrets; the platform refuses placeholders outside development mode.
 function Ensure-ServiceTokens {
     param([Parameter(Mandatory)][string]$Path)
     foreach ($key in @('IOT_BACKUP_ADMIN_TOKEN')) {

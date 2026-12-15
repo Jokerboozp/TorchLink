@@ -78,7 +78,7 @@ export interface Identity {
   user: string
   accessVersion: string
 }
-/** A stream event after normalization: Harness fields vary between versions. */
+/** A stream event after normalization across workflow runtime outputs. */
 type StreamEvent = { type: string; [key: string]: any }
 type Stream = (path: string, options: RequestInit, onEvent: (event: any) => void) => Promise<void>
 /** A stored conversation turn (GET /api/v1/ai/conversations/:id). */

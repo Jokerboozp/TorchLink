@@ -6,7 +6,7 @@
 
 | 类别 | 组件 | 说明 |
 | --- | --- | --- |
-| 核心（必装） | PostgreSQL + pgvector、EMQX、platform-api 与协议运行器、platform-web、DeepSeek Harness、`embedding` 向量服务、备份服务 | 接入、解析、告警、通知、AI 工作流和备份都依赖它们；Harness 按项目约定必装 |
+| 核心（必装） | PostgreSQL（含 pgvector 与 pg_bigm）、EMQX、platform-api（内嵌 Eino AI 工作流）与协议运行器、platform-web、`embedding` 向量服务、备份服务 | 接入、解析、告警、通知、AI 工作流和备份都依赖它们 |
 | 消息与对象存储（默认部署） | Redpanda（Kafka）、RustFS | `--kafka off` 切换为 PostgreSQL 持久事件队列，`--rustfs off` 切换为本地数据卷归档与备份 |
 | ClickHouse（默认部署） | ClickHouse | `--clickhouse off` 关闭后原文与遥测全部写 PostgreSQL，见 [ClickHouse](DEPLOYMENT.md#clickhouse)。高频接入或需要长期遥测查询时保留 |
 | 监控（默认部署） | ops-init、Prometheus、Loki、Alloy、Grafana、Alertmanager、node-exporter | `--ops off` 关闭，见 [运维组件](DEPLOYMENT.md#运维组件)。关闭后没有死信、消费阻塞、通知失败等平台自身告警，正式环境建议保留，或把 `/metrics` 接入已有监控 |
@@ -37,7 +37,7 @@
 4. **迁移**：API 启动时自动执行未完成的迁移，结果记在 `schema_migration`。大表的首次索引或分区准备耗时与数据量成正比，期间写入不中断，但 API 在迁移完成前不会就绪；多个进程同时启动时其余进程等待。迁移失败会使启动失败，修正原因后重启即可续跑，见 [数据库迁移](DEPLOYMENT.md#数据库迁移)。
 5. **验证**：`/health/ready` 通过；运维中心“死信”为空，消费者无积压；用测试设备上报一条告警，确认告警中心出现并收到通知。
 
-**镜像回退**：在线部署在构建前把正在运行的平台、前端、备份、Harness、知识库模型和数据库镜像另存为 `<镜像名>:prev-<时间>`，启动改用 `docker compose up --wait`，任一服务未在 `--health-timeout`（默认 180 秒）内启动或通过健康检查时脚本失败，并打印把镜像改回部署前版本的 `docker image tag` 命令和重新启动命令。每个镜像只保留最近两个 `prev-*` 标签。首次部署没有可回退的镜像。
+**镜像回退**：在线部署在构建前把正在运行的平台、前端、备份、知识库模型和数据库镜像另存为 `<镜像名>:prev-<时间>`，启动改用 `docker compose up --wait`，任一服务未在 `--health-timeout`（默认 180 秒）内启动或通过健康检查时脚本失败，并打印把镜像改回部署前版本的 `docker image tag` 命令和重新启动命令。每个镜像只保留最近两个 `prev-*` 标签。首次部署没有可回退的镜像。
 
 **回滚**：数据库迁移只向前执行，不提供自动降级。新版本无法使用时，停止服务，用升级前的整库备份恢复数据库（见下文“恢复”），再部署旧版本镜像或旧离线包。升级后新产生的数据会随恢复丢失，回滚前先评估或导出。
 
@@ -46,7 +46,7 @@
 单机 Compose 没有自动切换：容器只在进程退出后原地重启。宿主机、磁盘或数据卷故障时的处理是“在新机器恢复”：
 
 1. 在新机器安装同版本（相同部署脚本或离线包），沿用原环境文件中的全部凭据，尤其是 `IOT_JWT_SECRET`、视频凭据密钥和数据库密码；环境文件不在备份范围内，须另行保管。
-2. 启动后用最近的整库备份恢复数据库，再用 `FULL` 与 `DEVICE_DAILY` 备份补回设备消息、知识库原件和 Harness 会话。
+2. 启动后用最近的整库备份恢复数据库（含业务表、动态 AI 智能体与会话记录），再用 `FULL` 与 `DEVICE_DAILY` 备份补回设备消息与知识库原件。
 3. 设备与对接方改连新地址（DNS 或负载均衡切换），检查 MQTT、TCP 设备重新上线。
 
 需要自动切换时使用 [集群部署](DEPLOY_CLUSTER.md#集群部署)；集群切换须在目标环境演练，仓库只验证渲染与编排。
@@ -88,7 +88,7 @@
 | `AlarmNotificationFailures` | 火警通知多次重试仍失败 | 告警详情 → 通知记录查看失败原因；检查渠道地址、加签密钥、SMTP 账号和 `IOT_NOTIFY_ALLOWED_CIDRS`，修复后在通知页发送测试消息 |
 | `AlarmEventDeliveryFailures` | 告警事件未能推送到消息总线或实时通道 | 告警已入库，告警中心仍可查询；检查 Kafka / EMQX 状态和平台日志中的 `event delivery failed`，对外消息主题订阅方可能缺少这段时间的事件 |
 | `AuditWriteFailures` | 审计记录写入失败 | 操作已生效但缺少审计；检查 PostgreSQL 连接与磁盘，平台日志 `audit write failed` 列出租户与动作 |
-| `AIAnalysisFailures` | 研判工作流失败 | 检查 Harness 健康、DeepSeek Key 与额度、MCP 回调地址 |
+| `AIAnalysisFailures` | 研判工作流失败 | 检查“模型管理”中的 DeepSeek Key 与额度、接口地址及 API 日志 |
 | `BackupFailures`、`BackupStale` | 备份、异地副本或恢复演练失败；超过 26 小时没有成功备份 | 备份中心查看失败任务；检查备份服务是否运行、RustFS、异地存储凭据、磁盘空间和 PostgreSQL 客户端版本 |
 | `RetentionFailures`、`RetentionStale` | 历史数据清理失败；超过 2 天没有成功清理 | Jobs 日志中 `retention purge failed` 的表与原因；`RetentionStale` 多为 jobs 进程未运行。不处理会使磁盘持续增长 |
 | `PartitionMaintenanceFailures` | 未能提前创建月分区 | Jobs 日志中 `create upcoming partitions`；数据会进入 `_default` 分区，仍可读写，修复后若默认分区已有该月数据需人工迁出再建分区 |

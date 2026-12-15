@@ -32,10 +32,10 @@ var ErrAIWorkflowRunsActive = errors.New("AI 工作流正在运行，暂不能�
 
 // ErrAIWorkflowPartial means a catalog change reached some Harness instances
 // but not all; with a manifest store the remaining instances are reconciled.
-var ErrAIWorkflowPartial = errors.New("AI 工作流变更只同步到部分 Harness 实例")
+var ErrAIWorkflowPartial = errors.New("AI 工作流变更只同步到部分实例")
 
 var ErrAIWorkflowRunNotFound = errors.New("AI 工作流已结束或不存在")
-var ErrAIWorkflowManagementUnavailable = errors.New("Harness 尚未支持运行管理，请更新依赖机的 Harness 镜像")
+var ErrAIWorkflowManagementUnavailable = errors.New("当前 AI 工作流引擎不支持运行管理")
 var ErrAIWorkflowStopped = errors.New("AI 工作流已被管理员强制停止")
 
 // AIWorkflowRun contains operational metadata only, never prompts or credentials.

@@ -44,7 +44,7 @@ func placeholder(v string) bool {
 
 // unifiedSecrets are the human-facing service passwords that one operator
 // chosen password may set. Tokens and keys with length or format rules
-// (JWT, Harness, video credential key, service-to-service tokens) stay random.
+// (JWT, video credential key, service-to-service tokens) stay random.
 var unifiedSecrets = map[string]bool{
 	"postgresPassword": true, "serviceAdminPassword": true,
 	"redisPassword": true, "clickhousePassword": true, "minioRootPassword": true,

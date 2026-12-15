@@ -18,7 +18,7 @@ func (s *Server) aiWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	manager, ok := s.engine.AIWorkflows.(ports.AIWorkflowRunManager)
 	if !ok {
-		problem(w, http.StatusServiceUnavailable, "AI 工作流运行管理不可用，请更新 Harness")
+		problem(w, http.StatusServiceUnavailable, "AI 工作流运行管理当前不可用")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
@@ -45,7 +45,7 @@ func (s *Server) stopAIWorkflowRun(w http.ResponseWriter, r *http.Request) {
 	}
 	manager, ok := s.engine.AIWorkflows.(ports.AIWorkflowRunManager)
 	if !ok {
-		problem(w, http.StatusServiceUnavailable, "AI 工作流运行管理不可用，请更新 Harness")
+		problem(w, http.StatusServiceUnavailable, "AI 工作流运行管理当前不可用")
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
@@ -70,7 +70,7 @@ func workflowRunProblem(w http.ResponseWriter, err error) {
 	case errors.Is(err, ports.ErrAIWorkflowManagementUnavailable):
 		problem(w, http.StatusServiceUnavailable, ports.ErrAIWorkflowManagementUnavailable.Error())
 	default:
-		problem(w, http.StatusBadGateway, "无法访问 AI 工作流运行管理，请检查 Harness 服务后重试")
+		problem(w, http.StatusBadGateway, "无法访问 AI 工作流运行管理，请稍后重试")
 	}
 }
 

@@ -15,3 +15,7 @@
 - 新增索引在父表上创建会逐个分区建索引并持有锁；大表请先在各分区 `CREATE INDEX CONCURRENTLY`，再在父表 `CREATE INDEX ... ON ONLY` 并 `ALTER INDEX ... ATTACH PARTITION`。分区数量随月份变化，用 `registerConnMigration` 注册事务外的 Go 迁移并调用 `createPartitionedIndex`（见 `partition_index.go`，迁移 0018），之后新建的月分区自动继承父表索引。
 - 唯一约束必须包含分区键；按消息编号去重依赖写入检查（见 `partitions.go` 注释），不要新增依赖 `ON CONFLICT (tenant_id, message_id)` 的语句。
 - 按 `ctid` 删除只能逐个分区执行（`leafTables`）。
+
+## 近期关键迁移说明
+
+- `0031_ai_eino_and_pg_bigm.sql`：启用 `pg_bigm` 扩展，为 `ai_knowledge_chunk.content` 建立 `gin_bigm_ops` 索引（`idx_ai_knowledge_chunk_content_bigm`，供单条只读 CTE SQL 的 `pgvector` + `pg_bigm` RRF 融合检索使用）；同时创建内嵌 Eino AI 工作流跨副本运行状态与停止协调所需的 `ai_workflow_active_run` 表（动态智能体表 `ai_workflow_manifest` 已在 `0014_ai_workflow_manifest.sql` 创建）。

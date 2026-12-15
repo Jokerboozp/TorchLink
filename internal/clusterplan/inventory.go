@@ -32,7 +32,6 @@ type Inventory struct {
 	Redis         RedisSpec      `yaml:"redis"`
 	ClickHouse    ClickHouseSpec `yaml:"clickhouse"`
 	RustFS        PoolSpec       `yaml:"rustfs"`
-	Harness       GroupSpec      `yaml:"harness"`
 	// Video places media servers: the first is the primary, the others
 	// standbys the live module fails over to.
 	Video  PoolSpec   `yaml:"video,omitempty"`
@@ -49,7 +48,6 @@ type Inventory struct {
 type Images struct {
 	Platform     string `yaml:"platform"`
 	Web          string `yaml:"web"`
-	Harness      string `yaml:"harness"`
 	Backup       string `yaml:"backup"`
 	Video        string `yaml:"video"`
 	Redpanda     string `yaml:"redpanda"`
@@ -146,7 +144,7 @@ type RoleSpec struct {
 
 type PlatformSpec struct {
 	// InternalURL is the load-balanced API origin other services use
-	// (Harness MCP callbacks, web proxy); GatewayURL balances the gateways.
+	// (web proxy, media hooks); GatewayURL balances the gateways.
 	// Leave both empty to render a local HAProxy on every node instead
 	// (127.0.0.1:18181 → api instances, 127.0.0.1:18182 → gateways).
 	InternalURL string              `yaml:"internalURL,omitempty"`
@@ -161,7 +159,7 @@ type PlatformSpec struct {
 var Ports = map[string][]int{
 	"etcd": {2379, 2380}, "postgres": {5432, 8008, BgMonPort}, "redpanda": {9092, 33145, 9644, 18081, 18082},
 	"emqx": {1883, 8083, 8084, 8883, 18083, 4370, 5370}, "clickhouse": {8123, 9000, 9009}, "keeper": {9181, 9234},
-	"redis": {6379}, "sentinel": {26379}, "rustfs": {9002, 9003}, "harness": {8091},
+	"redis": {6379}, "sentinel": {26379}, "rustfs": {9002, 9003},
 	"video":  {80, 8000},
 	"backup": {8090}, "prometheus": {9090, 9093, 9094}, "node-exporter": {9100}, "web": {8080, 8443},
 	"api": {8081, 5060, LocalEmbeddingPort, LocalRerankPort}, "gateway": {8082, 26875}, "parser": {8101}, "processor": {8102}, "jobs": {8104},
@@ -307,7 +305,6 @@ func (inv *Inventory) Placement() map[string][]string {
 	add("redis", append([]string{inv.Redis.Master}, inv.Redis.Replicas...)...)
 	add("sentinel", inv.Redis.Sentinels...)
 	add("rustfs", inv.RustFS.Members()...)
-	add("harness", inv.Harness.Nodes...)
 	add("video", inv.Video.Members()...)
 	add("backup", inv.Backup.Node)
 	add("prometheus", inv.Monitoring.Members()...)
@@ -427,9 +424,6 @@ func (inv *Inventory) Validate() (deploycheck.ConnectionBudget, error) {
 	}
 	if n := len(inv.RustFS.Nodes); n > 1 && n < MinRustFSNodes {
 		bad("distributed rustfs needs at least %d nodes, so one node can fail without losing reads or writes", MinRustFSNodes)
-	}
-	if len(inv.Harness.Nodes) == 0 {
-		bad("harness needs at least one node (AI workflows are mandatory)")
 	}
 	for _, role := range RoleNames {
 		if len(inv.Platform.Roles[role].Nodes) == 0 {

@@ -246,7 +246,7 @@ ensure_deployment_git() {
   elif command -v yum >/dev/null 2>&1; then
     docker_runtime_root yum install -y git ca-certificates || return 1
   else
-    echo '准备 Harness 源码需要 Git，请安装 Git 后重新运行。' >&2; return 1
+    echo '当前步骤需要 Git，请安装 Git 后重新运行。' >&2; return 1
   fi
   command -v git >/dev/null 2>&1
 }
