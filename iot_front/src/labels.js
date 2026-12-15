@@ -79,8 +79,7 @@ export const parsers = {
   configurable_json_parser: 'JSON 映射',
   configurable_hex_parser: 'HEX 字段映射',
   modbus_coil_parser: 'Modbus 线圈点表',
-  go_protocol_parser: 'Go 协议包',
-  gb26875_dahua_parser: 'GB26875（大华）'
+  go_protocol_parser: 'Go 协议包'
 }
 export const messageTypes = {
   PROPERTY_REPORT: { label: '属性上报', description: '设备测点、开关量和当前状态值' },

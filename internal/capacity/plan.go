@@ -316,8 +316,8 @@ const (
 	PresetResilience = "resilience"
 )
 
-// Streams accepted in load.ingressShare. TCP is GB26875 over TCP and only
-// yields protocol ACK evidence (see verifier).
+// Streams accepted in load.ingressShare. TCP sends newline-delimited JSON
+// frames over TCP and only yields protocol ACK evidence (see verifier).
 var ingressStreams = []string{"http", "mqtt", "tcp"}
 
 // QueryEndpoints is the fixed management-query allowlist; plans choose a mix

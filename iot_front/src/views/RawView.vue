@@ -317,7 +317,7 @@ function rowActions(row) {
           placeholder="输入完整产品标识"
           aria-label="产品标识"
       /></label>
-      <label>协议<ui-input v-model="filters.protocol" clearable placeholder="如 json、gb26875" aria-label="协议" /></label>
+      <label>协议<ui-input v-model="filters.protocol" clearable placeholder="如 json、modbus" aria-label="协议" /></label>
       <label
         >报文格式<ui-select
           v-model="filters.payloadFormat"

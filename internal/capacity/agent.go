@@ -261,8 +261,7 @@ func (w *Worker) Prepare(ctx context.Context, req PrepareRequest) (PrepareResult
 		res.MQTTConnected, res.MQTTFailed = len(run.mqtt), len(req.MQTTDevices)-len(run.mqtt)
 	}
 	for i := 0; i < req.TCPConnections; i++ {
-		d := &tcpDevice{source: [6]byte{0x90, byte(0x10 + req.AgentIndex%200)}}
-		d.source[2], d.source[3], d.source[4], d.source[5] = byte(i>>24), byte(i>>16), byte(i>>8), byte(i)
+		d := &tcpDevice{id: fmt.Sprintf("tcp-%02d-%04d", req.AgentIndex, i)}
 		run.tcp = append(run.tcp, d)
 	}
 	res.TCPDevices = len(run.tcp)
@@ -635,9 +634,9 @@ func (w *Worker) send(ctx context.Context, r *workerRun, ph *workerPhase, stream
 		}
 	case "tcp":
 		d := r.tcp[k%uint64(len(r.tcp))]
-		e.Device = fmt.Sprintf("gb-%x", d.source)
+		e.Device = d.id
 		rctx, cancel := context.WithTimeout(ctx, timeout)
-		res = sendGB26875(rctx, cfg.TCP, d, alarm, uint16(k), timeout)
+		res = sendTCPFrame(rctx, cfg.TCP, d, alarm, uint16(k), timeout)
 		cancel()
 		e.Bytes = res.bytes
 	case "query":

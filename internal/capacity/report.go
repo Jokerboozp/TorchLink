@@ -302,7 +302,7 @@ func (d *reportData) coverage() []Coverage {
 	}
 	add("http_standard_ingest", share["http"] > 0, "真实设备凭据 HTTP 标准上报，原文 ID 全量核对")
 	add("mqtt_standard_ingest", share["mqtt"] > 0, "MQTT QoS1 + 应用归档回执，原文 ID 全量核对")
-	add("tcp_gb26875", share["tcp"] > 0, "GB26875 TCP，仅协议 ACK 层证据，未做原文核对")
+	add("tcp_stream", share["tcp"] > 0, "通用 TCP NDJSON 帧，仅协议 ACK 层证据，未做原文核对")
 	add("management_queries", d.plan.Load.QueryRequestsPerSecond > 0, "固定查询组合的开环请求，非真实用户会话")
 	m := d.plan.Modules
 	off := "计划未启用"

@@ -1,6 +1,7 @@
 package capacity
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -19,8 +20,6 @@ import (
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
-
-	"iot-platform/internal/parser"
 )
 
 // ShortError classifies transport errors into stable result codes.
@@ -272,84 +271,76 @@ func connectMQTT(ctx context.Context, c *http.Client, cfg AgentConfig, d DeviceC
 	return p, ""
 }
 
-// tcpDevice is one GB26875 connection; frames on it are strictly sequential.
+// tcpDevice is one persistent newline-delimited JSON TCP connection; frames on
+// it are strictly sequential.
 type tcpDevice struct {
-	mu         sync.Mutex
-	conn       net.Conn
-	source     [6]byte
-	seq        uint16
-	registered bool
+	mu     sync.Mutex
+	conn   net.Conn
+	reader *bufio.Reader
+	id     string
+	seq    uint64
 }
 
-var gbLocation = time.FixedZone("UTC+8", 8*60*60)
-
-func readGBFrame(c net.Conn) ([]byte, error) {
-	head := make([]byte, 27)
-	if _, err := io.ReadFull(c, head); err != nil {
-		return nil, err
+// buildTCPFrame builds a newline-delimited JSON telemetry/alarm frame for
+// generic TCP protocol listener load testing.
+func buildTCPFrame(deviceID string, seq uint64, alarm bool, node uint16, at time.Time) []byte {
+	msgType := "property"
+	temp := 24.5 + float64(node%20)*0.1
+	if alarm {
+		msgType = "alarm"
+		temp = 88.5
 	}
-	size := int(binary.LittleEndian.Uint16(head[24:26]))
-	if size > 512 {
-		return nil, errors.New("invalid frame length")
+	payload := map[string]any{
+		"id":        fmt.Sprintf("%s-%d", deviceID, seq),
+		"deviceId":  deviceID,
+		"seq":       seq,
+		"type":      msgType,
+		"timestamp": at.UnixMilli(),
+		"data": map[string]any{
+			"temperature": temp,
+			"fireAlarm":   alarm,
+			"node":        node % 200,
+		},
 	}
-	tail := make([]byte, size+3)
-	if _, err := io.ReadFull(c, tail); err != nil {
-		return nil, err
-	}
-	return append(head, tail...), nil
+	raw, _ := json.Marshal(payload)
+	return append(raw, '\n')
 }
 
-// sendGB26875 registers the device on first use, then sends a component status
-// frame and waits for the platform's ACK (command 0x03 echoing the sequence).
-func sendGB26875(ctx context.Context, addr string, d *tcpDevice, alarm bool, node uint16, timeout time.Duration) sendResult {
+// sendTCPFrame writes a newline-delimited JSON frame on the device connection
+// and waits for a newline-terminated ACK line from the TCP listener.
+func sendTCPFrame(ctx context.Context, addr string, d *tcpDevice, alarm bool, node uint16, timeout time.Duration) sendResult {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for step := 0; step < 2; step++ {
-		if d.conn == nil {
-			c, err := (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", addr)
-			if err != nil {
-				return sendResult{code: "dial_" + ShortError(err), attempts: 1}
-			}
-			d.conn, d.registered = c, false
+	if d.conn == nil {
+		c, err := (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", addr)
+		if err != nil {
+			return sendResult{code: "dial_" + ShortError(err), attempts: 1}
 		}
-		d.seq++
-		now := time.Now().In(gbLocation)
-		frame := parser.BuildGB26875RegistrationFrame(d.seq, d.source, now)
-		register := !d.registered
-		if !register {
-			status, desc := uint16(1), "capacity normal"
-			if alarm {
-				status, desc = 2, "capacity fire alarm"
-			}
-			frame = parser.BuildGB26875ComponentStatusFrame(d.seq, d.source, 1, 1, 23, node%64, node%200, status, desc, now)
-		}
-		deadline := time.Now().Add(timeout)
-		if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
-			deadline = dl
-		}
-		_ = d.conn.SetDeadline(deadline)
-		fail := func(prefix string, err error) sendResult {
-			d.conn.Close()
-			d.conn = nil
-			return sendResult{code: prefix + ShortError(err), attempts: 1}
-		}
-		if _, err := d.conn.Write(frame); err != nil {
-			return fail("write_", err)
-		}
-		for {
-			reply, err := readGBFrame(d.conn)
-			if err != nil {
-				return fail("read_", err)
-			}
-			if reply[26] == 0x03 && binary.LittleEndian.Uint16(reply[2:4]) == d.seq {
-				break
-			}
-		}
-		if register {
-			d.registered = true
-			continue
-		}
-		return sendResult{ok: true, code: "ack", bytes: len(frame), attempts: 1}
+		d.conn = c
+		d.reader = bufio.NewReaderSize(c, 4096)
 	}
-	return sendResult{code: "register_loop", attempts: 1}
+	d.seq++
+	frame := buildTCPFrame(d.id, d.seq, alarm, node, time.Now())
+	deadline := time.Now().Add(timeout)
+	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
+		deadline = dl
+	}
+	_ = d.conn.SetDeadline(deadline)
+	fail := func(prefix string, err error) sendResult {
+		_ = d.conn.Close()
+		d.conn = nil
+		d.reader = nil
+		return sendResult{code: prefix + ShortError(err), attempts: 1}
+	}
+	if _, err := d.conn.Write(frame); err != nil {
+		return fail("write_", err)
+	}
+	line, err := d.reader.ReadBytes('\n')
+	if err != nil {
+		return fail("read_", err)
+	}
+	if len(bytes.TrimSpace(line)) == 0 {
+		return fail("empty_", errors.New("empty tcp ack"))
+	}
+	return sendResult{ok: true, code: "ack", bytes: len(frame), attempts: 1}
 }

@@ -35,7 +35,7 @@ func TestDeviceIdentityIsSafeAndStable(t *testing.T) {
 			t.Fatalf("accepted %q", id)
 		}
 	}
-	if !ValidDeviceID("gb26875_123456789012") {
+	if !ValidDeviceID("tcp_dev_123456789012") {
 		t.Fatal("valid address rejected")
 	}
 }
