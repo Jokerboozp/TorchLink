@@ -13,7 +13,6 @@ IOT_JWT_SECRET	平台登录令牌签名密钥，首次部署自动生成
 IOT_ADMIN_USER	平台内置管理员用户名
 IOT_ADMIN_PASSWORD	平台内置管理员密码，默认 admin123，可自定义，无长度或复杂度限制
 IOT_ADMIN_TENANTS	内置管理员可访问的租户，多个值用逗号分隔；登录页不填写租户，使用第一个
-IOT_AI_HARNESS_TOKEN	平台与 DeepSeek Harness 之间的内部令牌
 IOT_BACKUP_ADMIN_TOKEN	备份服务管理令牌
 IOT_METRICS_TOKEN	Prometheus 抓取平台 /metrics 的令牌，部署时自动生成；置空则不校验
 GB26875_CONTROL_TOKEN	GB/T 26875 网关控制令牌
@@ -40,13 +39,8 @@ IOT_AI_BASE_URL	DeepSeek API 根地址，默认 https://api.deepseek.com
 IOT_AI_MODEL	AI 模型名称，默认 deepseek-flash
 IOT_AI_API_KEY	兼容外部 Provider 的密钥；标准部署留空，仅填写 DEEPSEEK_API_KEY
 DEEPSEEK_API_KEY	填写用户自己的 DeepSeek API Key；也可启动后在模型管理中填写并保存（连接测试可选）
-DEEPSEEK_BASE_URL	DeepSeek Harness 调用的模型 API 地址
-IOT_AI_HARNESS_URL	Go API 访问 DeepSeek Harness 的地址
-IOT_AI_HARNESS_MCP_URL	DeepSeek Harness 回调平台 MCP 接口的地址
-IOT_HARNESS_MCP_ALLOWED_ORIGINS	允许 Harness MCP 请求使用的来源地址
-IOT_AI_HARNESS_PROVIDER	AI 工作流提供方，标准部署为 deepseek-official
-IOT_AI_HARNESS_MODEL	AI 工作流的默认模型；“模型管理”中保存的模型优先
-IOT_AI_HARNESS_TIMEOUT	AI 工作流请求超时时间
+DEEPSEEK_BASE_URL	DeepSeek 模型 API 地址
+IOT_AI_HARNESS_TIMEOUT	AI 工作流单次对话超时时间
 IOT_EMBEDDING_URL	向量服务地址；默认随平台部署的 embedding 服务（bge-m3），也可填外部 HTTPS API 的 /v1 地址
 IOT_EMBEDDING_MODEL	向量模型；更换后知识库会按原始文档自动重建索引
 IOT_EMBEDDING_API_KEY	外部 Embedding API 密钥；本地向量服务无需填写

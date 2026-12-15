@@ -122,39 +122,27 @@ func TestPostgresSignatureIsolatesProviderModelDimensionAndPreprocessing(t *test
 	}
 }
 
-func TestChineseKeywordsAndExactIdentifiers(t *testing.T) {
-	terms := keywordTokens("GB26875-Dahua 烟雾告警复位 设备型号 X-200 MQTT ALARM_REPORT")
-	for _, term := range []string{"gb26875-dahua", "烟雾", "告警", "复位", "x-200", "mqtt", "alarm_report"} {
-		if !containsAll(terms, []string{term}) {
-			t.Errorf("missing keyword %q in %#v", term, terms)
+func TestBuildHybridRRFQueryUsesBigmAndRRF(t *testing.T) {
+	q := buildHybridRRFQuery("version_id='v1' AND tenant_id=$1", 1024, true)
+	for _, want := range []string{
+		"WITH semantic_hits AS",
+		"lexical_hits AS",
+		"public.likequery($8)",
+		"public.bigm_similarity(content, $8)",
+		"FULL OUTER JOIN lexical_hits",
+		"1.0 / (60.0 + s.rn)",
+		"1.0 / (60.0 + l.rn)",
+	} {
+		if !strings.Contains(q, want) {
+			t.Fatalf("expected hybrid RRF query to contain %q, got:\n%s", want, q)
 		}
 	}
-	if !containsAll(keywordTokens("水压异常"), []string{"水"}) {
-		t.Fatal("single-character Chinese query not indexed")
+	fallback := buildHybridRRFQuery("version_id='v1' AND tenant_id=$1", 1024, false)
+	if strings.Contains(fallback, "bigm_similarity") || !strings.Contains(fallback, "strpos(lower(content), lower($8)) > 0") {
+		t.Fatalf("unexpected fallback RRF query:\n%s", fallback)
 	}
-}
-
-func TestHybridRetrievalAddsLexicalCandidateAndKeepsPositions(t *testing.T) {
-	semantic := []ports.KnowledgeHit{{DocumentID: "semantic", ChunkID: "s", Content: "消防设备说明", Score: .7}}
-	lexical := []ports.KnowledgeHit{{DocumentID: "specific", ChunkID: "l", Content: "X-200", Score: .69, StartChar: 50, EndChar: 55, CharacterCount: 5, ChunkIndex: 2}}
-	hits := mergeKnowledgeHits(semantic, lexical, keywordTokens("X-200"), 5, .5)
-	if len(hits) != 2 || hits[0].DocumentID != "specific" || hits[0].StartChar != 50 {
-		t.Fatalf("unexpected hybrid result %#v", hits)
-	}
-	if hits := mergeKnowledgeHits(semantic, lexical, keywordTokens("X-200"), 5, .99); len(hits) != 0 {
-		t.Fatalf("score threshold was not applied: %#v", hits)
-	}
-}
-
-func TestKeywordFallbackRanksByMatchedTermsAndMarksHits(t *testing.T) {
-	hits := []ports.KnowledgeHit{
-		{DocumentID: "partial", Content: "烟感 维护"},
-		{DocumentID: "full", Content: "烟感离线 复位 维护步骤"},
-		{DocumentID: "none", Content: "水泵"},
-	}
-	ranked := rankKeywordHits(hits, keywordTokens("烟感 离线 复位"), 5, .25)
-	if len(ranked) != 2 || ranked[0].DocumentID != "full" || !ranked[0].KeywordOnly || ranked[0].Score <= ranked[1].Score {
-		t.Fatalf("unexpected keyword ranking %#v", ranked)
+	if rerankPassageRunes < 500 {
+		t.Fatalf("rerankPassageRunes=%d must cover full 500-rune chunks", rerankPassageRunes)
 	}
 }
 

@@ -66,7 +66,7 @@ HTTP 测试复用 [helpers_test.go](../internal/httpapi/helpers_test.go)，双�
 
 ### AI 与知识库回归
 
-工作流与索引回归运行 `go test ./internal/aiprompt ./internal/core ./internal/httpapi ./internal/adapters/embedding ./internal/adapters/knowledge ./internal/backup`，Harness 网关运行 `node --test deploy/deepseek-harness/gateway.test.mjs`。提示词或研判上下文变更时，同步更新 `internal/aiprompt` 中的版本号和 `testdata/samples.json`；样例使用脚本化 Harness，无需模型密钥。
+工作流与索引回归运行 `go test ./internal/aitools ./internal/adapters/ai/... ./internal/aiprompt ./internal/core ./internal/httpapi ./internal/adapters/embedding ./internal/adapters/knowledge ./internal/backup`。提示词或研判上下文变更时，同步更新 `internal/aiprompt` 中的版本号和 `testdata/samples.json`。
 
 | 联调 | 配置与命令 | 验证范围 |
 | --- | --- | --- |

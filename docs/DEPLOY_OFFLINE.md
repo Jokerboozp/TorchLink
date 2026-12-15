@@ -50,8 +50,6 @@ sha256sum iot-platform-offline-xxxx.tar > iot-platform-offline-xxxx.tar.sha256
 
 手工生成的私有包包含凭据，不作为公开下载包分发；实际管理员密码以包内环境文件为准。`--skip-docker-runtime` 仅用于目标机已有 Docker。
 
-若打包在 Harness 拉取阶段提示 `Your local changes ... would be overwritten by checkout`，且新克隆目录的修改集中于图片、字体等二进制文件，检查 `git --version`；Git 2.10 以前对上游 `text=auto eol=lf` 属性的处理可能触发此问题。拉取脚本通过 `.git/info/attributes` 保留仓库原始字节，在首次检出前设置该覆盖，不修改上游源码；`*.cmd` 按上游契约例外检出为 CRLF，旧目录在源码干净时会自动补齐规则并刷新检出。真实源码修改仍会整体备份到 `upstream/deepseek-harness.backup-*`。同步最新 `scripts/fetch-deepseek-harness.sh`（Windows 对应 `scripts/lib/deployment.ps1`）后，可先单独拉取 Harness，再重跑原打包命令；无需删除 Docker 镜像或数据卷。
-
 ### 安装与升级
 
 **确认版本**：`/health/live` 返回 `version`，用户菜单底部显示“平台版本”，启动日志 `platform build` 记录版本与提交。发布工作流用 `IOT_VERSION`、`IOT_REVISION` 构建参数写入离线包版本号与提交；自行构建未设置时显示 `dev`。单机 Compose 的 `platform-api` 与集群渲染的各平台角色都用镜像内的 `/app/iot-platform healthcheck` 探测本进程 `/health/live`（按容器的 `IOT_HTTP_ADDR`），`docker compose ps` 显示 `healthy` 只代表进程存活，依赖是否就绪仍看 `/health/ready`。Web 端口只转发 `/health/live`；`/health/ready` 含依赖明细，只能在 API 端口或内网访问。

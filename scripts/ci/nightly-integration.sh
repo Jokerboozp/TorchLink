@@ -14,7 +14,7 @@ cd "$root"
 project="${IOT_NIGHTLY_PROJECT:-torchlink-nightly}"
 random() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 
-export IOT_JWT_SECRET="$(random 32)" IOT_ADMIN_PASSWORD="$(random 12)" IOT_AI_HARNESS_TOKEN="$(random 32)" IOT_BACKUP_ADMIN_TOKEN="$(random 32)"
+export IOT_JWT_SECRET="$(random 32)" IOT_ADMIN_PASSWORD="$(random 12)" IOT_BACKUP_ADMIN_TOKEN="$(random 32)"
 export IOT_EMQX_API_KEY=nightly IOT_EMQX_API_SECRET="$(random 16)"
 export IOT_MQTT_TOOL_USERNAME=admin IOT_MQTT_TOOL_PASSWORD="$(random 16)"
 export IOT_KAFKA_ADMIN_USERNAME=nightly-admin IOT_KAFKA_ADMIN_PASSWORD="$(random 16)" IOT_KAFKA_SASL_MECHANISM=SCRAM-SHA-256

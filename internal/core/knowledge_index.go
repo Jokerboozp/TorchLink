@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	KnowledgeChunkSize    = 1200
-	KnowledgeChunkOverlap = 200
+	KnowledgeChunkSize    = 500
+	KnowledgeChunkOverlap = 80
 	maxKnowledgeDocBytes  = 32 << 20
 )
 

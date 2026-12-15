@@ -61,10 +61,10 @@ class PublicBundleTest(unittest.TestCase):
             self.assertEqual(values[key], 'admin', key)
         other_values = dict(line.split('=', 1) for line in (other / '.env.offline').read_text().splitlines()
                             if '=' in line and not line.startswith('#'))
-        for key in ('IOT_JWT_SECRET', 'IOT_AI_HARNESS_TOKEN', 'IOT_BACKUP_ADMIN_TOKEN', 'GB26875_CONTROL_TOKEN'):
+        for key in ('IOT_JWT_SECRET', 'IOT_BACKUP_ADMIN_TOKEN', 'GB26875_CONTROL_TOKEN'):
             self.assertRegex(values[key], r'^[a-f0-9]{64}$')
             self.assertNotEqual(values[key], other_values[key], key)
-        self.assertNotEqual(values['IOT_JWT_SECRET'], values['IOT_AI_HARNESS_TOKEN'])
+        self.assertNotEqual(values['IOT_JWT_SECRET'], values['IOT_BACKUP_ADMIN_TOKEN'])
         self.assertEqual(values['IOT_EMBEDDING_API_KEY'], '')
         self.initialize(self.bundle)
         self.assertEqual(first, self.env.read_text())

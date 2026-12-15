@@ -302,9 +302,12 @@ type AIWorkflowRequest struct {
 	Model          string `json:"model,omitempty"`
 	MaxTokens      int    `json:"maxTokens"`
 	MCPToken       string `json:"-"`
-	// OneShot marks a run without conversation history (business runs), which
-	// any Harness instance may serve when its preferred instance is busy.
+	// OneShot marks a run without conversation history (business runs).
 	OneShot bool `json:"-"`
+	// RawConversationID and AccessVersion allow an in-process runtime to reload
+	// sliding-window history from AIConversationStore without keeping session state.
+	RawConversationID string `json:"-"`
+	AccessVersion     string `json:"-"`
 	// Timeout bounds the whole run; zero uses the client default.
 	Timeout time.Duration `json:"-"`
 }

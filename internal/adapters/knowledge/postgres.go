@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -72,7 +71,7 @@ func NewPostgres(pool *pgxpool.Pool, embedder ports.Embedder, options PostgresOp
 		options.Dimensions = 1024
 	}
 	if options.Preprocessing == "" {
-		options.Preprocessing = "unicode-text/chunk1200-overlap200/v1"
+		options.Preprocessing = "eino-semantic/chunk500-overlap80/v2"
 	}
 	modelName := ""
 	if embedder != nil {
@@ -194,7 +193,7 @@ func (p *Postgres) indexBatch(ctx context.Context, inputs []ports.KnowledgeIndex
 		_, err = tx.Exec(ctx, `INSERT INTO ai_knowledge_chunk(version_id,tenant_id,workflow_id,document_id,chunk_id,product_id,category,tags,chunk_index,start_char,end_char,character_count,overlap_chars,content,keyword_tokens,dimensions,embedding)
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::public.vector)
 			ON CONFLICT(version_id,tenant_id,workflow_id,document_id,chunk_id) DO UPDATE SET product_id=excluded.product_id,category=excluded.category,tags=excluded.tags,chunk_index=excluded.chunk_index,start_char=excluded.start_char,end_char=excluded.end_char,character_count=excluded.character_count,overlap_chars=excluded.overlap_chars,content=excluded.content,keyword_tokens=excluded.keyword_tokens,dimensions=excluded.dimensions,embedding=excluded.embedding`,
-			versionID, input.TenantID, input.WorkflowID, input.DocumentID, input.ChunkID, strings.TrimSpace(input.ProductID), strings.TrimSpace(input.Category), normalizedValues(input.Tags), max(input.ChunkIndex, 1), start, end, count, input.OverlapChars, texts[i], keywordTokens(texts[i]), p.options.Dimensions, vectorLiteral(vectors[i]))
+			versionID, input.TenantID, input.WorkflowID, input.DocumentID, input.ChunkID, strings.TrimSpace(input.ProductID), strings.TrimSpace(input.Category), normalizedValues(input.Tags), max(input.ChunkIndex, 1), start, end, count, input.OverlapChars, texts[i], []string{}, p.options.Dimensions, vectorLiteral(vectors[i]))
 		if err != nil {
 			return fmt.Errorf("write knowledge chunk: %w", err)
 		}
@@ -574,9 +573,11 @@ func (p *Postgres) SearchKnowledge(ctx context.Context, input ports.KnowledgeSea
 		limit = 5
 	}
 	candidateLimit := min(max(limit*5, 30), 500)
-	terms := keywordTokens(input.Question)
+	poolLimit := rerankPool(limit)
+	useBigm := p.hasPGExtension(ctx, "pg_bigm")
+
 	// A slow or failing vector service must not stall or fail every AI run;
-	// retrieval then continues on keywords alone and says so in each hit.
+	// retrieval then continues on pg_bigm full-text search alone.
 	embedCtx, cancel := context.WithTimeout(ctx, queryEmbeddingTimeout)
 	vectors, err := p.embedder.Embed(embedCtx, []string{input.Question}, ports.EmbedQuery)
 	cancel()
@@ -584,14 +585,14 @@ func (p *Postgres) SearchKnowledge(ctx context.Context, input ports.KnowledgeSea
 		err = validateVectors(vectors, 1, p.options.Dimensions)
 	}
 	if err != nil {
-		if len(terms) == 0 || ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return nil, fmt.Errorf("knowledge query embedding: %w", err)
 		}
-		return p.keywordSearch(ctx, input.Question, where, args, terms, candidateLimit, limit, input.MinScore)
+		return p.keywordSearch(ctx, input.Question, where, args, candidateLimit, poolLimit, limit, input.MinScore, useBigm)
 	}
-	vector := fmt.Sprintf(`embedding::public.vector(%d) OPERATOR(public.<=>) $6::public.vector(%d)`, p.options.Dimensions, p.options.Dimensions)
-	fields := `document_id,chunk_id,workflow_id,product_id,category,tags,content,chunk_index,start_char,end_char,character_count,overlap_chars,(SELECT d.filename FROM ai_knowledge_doc d WHERE d.id=ai_knowledge_chunk.document_id AND d.tenant_id=ai_knowledge_chunk.tenant_id)`
-	args = append(args, vectorLiteral(vectors[0]), candidateLimit)
+
+	query := buildHybridRRFQuery(where, p.options.Dimensions, useBigm)
+	args = append(args, vectorLiteral(vectors[0]), candidateLimit, input.Question, input.MinScore, poolLimit)
 	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, err
@@ -600,43 +601,93 @@ func (p *Postgres) SearchKnowledge(ctx context.Context, input ports.KnowledgeSea
 	if _, err = tx.Exec(ctx, `SET LOCAL hnsw.iterative_scan='strict_order'`); err != nil {
 		return nil, err
 	}
-	query := `SELECT ` + fields + `,greatest(0,least(1,1-(` + vector + `)/2)) AS score FROM ai_knowledge_chunk WHERE ` + where + ` ORDER BY ` + vector + ` LIMIT $7`
-	semantic, err := queryKnowledgeHits(ctx, tx, query, args...)
+	hits, err := queryKnowledgeHits(ctx, tx, query, args...)
 	if err != nil {
 		return nil, err
-	}
-	// ANN filters can exhaust candidates. An exact scoped scan restores the
-	// expected number without removing tenant/Agent restrictions.
-	if len(semantic) < candidateLimit {
-		if _, err = tx.Exec(ctx, `SET LOCAL enable_indexscan=off`); err != nil {
-			return nil, err
-		}
-		semantic, err = queryKnowledgeHits(ctx, tx, query, args...)
-		if err != nil {
-			return nil, err
-		}
-	}
-	lexical := []ports.KnowledgeHit{}
-	if len(terms) > 0 {
-		args = append(args, terms)
-		query = `SELECT ` + fields + `,greatest(0,least(1,1-(` + vector + `)/2)) AS score FROM ai_knowledge_chunk WHERE ` + where + ` AND keyword_tokens && $8::text[] ORDER BY cardinality(ARRAY(SELECT unnest(keyword_tokens) INTERSECT SELECT unnest($8::text[]))) DESC LIMIT $7`
-		lexical, err = queryKnowledgeHits(ctx, tx, query, args...)
-		if err != nil {
-			return nil, err
-		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return p.rerank(ctx, input.Question, mergeKnowledgeHits(semantic, lexical, terms, rerankPool(limit), input.MinScore), limit), nil
+	return p.rerank(ctx, input.Question, hits, limit), nil
 }
 
-// Reranking runs a cross-encoder on CPU, so it sees a bounded number of
-// passages, each trimmed: about 10 x 400 characters takes a few seconds.
+func (p *Postgres) hasPGExtension(ctx context.Context, name string) bool {
+	if p.pool == nil {
+		return false
+	}
+	var installed bool
+	if err := p.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname=$1)`, name).Scan(&installed); err != nil {
+		return false
+	}
+	return installed
+}
+
+// buildHybridRRFQuery constructs a single read-only CTE SQL query that fuses
+// pgvector HNSW semantic recall and pg_bigm full-text recall via Reciprocal
+// Rank Fusion (1/(60+r_sem) + 1/(60+r_lex)) directly inside PostgreSQL.
+func buildHybridRRFQuery(where string, dimensions int, useBigm bool) string {
+	vectorExpr := fmt.Sprintf(`embedding::public.vector(%d) OPERATOR(public.<=>) $6::public.vector(%d)`, dimensions, dimensions)
+	lexicalPred := `strpos(lower(content), lower($8)) > 0`
+	lexicalScore := `0.5::float8`
+	lexicalOrder := `chunk_index ASC`
+	if useBigm {
+		lexicalPred = `content LIKE '%' || public.likequery($8) || '%'`
+		lexicalScore = `public.bigm_similarity(content, $8)::float8`
+		lexicalOrder = `public.bigm_similarity(content, $8) DESC`
+	}
+	return fmt.Sprintf(`
+WITH semantic_hits AS (
+	SELECT document_id, chunk_id, workflow_id, product_id, category, tags, content,
+	       chunk_index, start_char, end_char, character_count, overlap_chars,
+	       greatest(0, least(1, 1 - (%s) / 2))::float8 AS sem_score,
+	       row_number() OVER (ORDER BY %s) AS rn
+	FROM ai_knowledge_chunk
+	WHERE %s
+	ORDER BY %s
+	LIMIT $7
+),
+lexical_hits AS (
+	SELECT document_id, chunk_id, workflow_id, product_id, category, tags, content,
+	       chunk_index, start_char, end_char, character_count, overlap_chars,
+	       %s AS lex_score,
+	       row_number() OVER (ORDER BY %s) AS rn
+	FROM ai_knowledge_chunk
+	WHERE %s AND %s
+	ORDER BY %s
+	LIMIT $7
+)
+SELECT
+	COALESCE(s.document_id, l.document_id),
+	COALESCE(s.chunk_id, l.chunk_id),
+	COALESCE(s.workflow_id, l.workflow_id),
+	COALESCE(s.product_id, l.product_id),
+	COALESCE(s.category, l.category),
+	COALESCE(s.tags, l.tags),
+	COALESCE(s.content, l.content),
+	COALESCE(s.chunk_index, l.chunk_index),
+	COALESCE(s.start_char, l.start_char),
+	COALESCE(s.end_char, l.end_char),
+	COALESCE(s.character_count, l.character_count),
+	COALESCE(s.overlap_chars, l.overlap_chars),
+	(SELECT d.filename FROM ai_knowledge_doc d WHERE d.id=COALESCE(s.document_id, l.document_id) AND d.tenant_id=$1),
+	greatest(COALESCE(s.sem_score, 0), COALESCE(l.lex_score, 0)) AS score
+FROM semantic_hits s
+FULL OUTER JOIN lexical_hits l
+	ON s.workflow_id = l.workflow_id AND s.document_id = l.document_id AND s.chunk_id = l.chunk_id
+WHERE greatest(COALESCE(s.sem_score, 0), COALESCE(l.lex_score, 0)) >= $9
+ORDER BY (COALESCE(1.0 / (60.0 + s.rn), 0.0) + COALESCE(1.0 / (60.0 + l.rn), 0.0)) DESC, score DESC
+LIMIT $10`,
+		vectorExpr, vectorExpr, where, vectorExpr,
+		lexicalScore, lexicalOrder, where, lexicalPred, lexicalOrder,
+	)
+}
+
+// Reranking runs a cross-encoder on CPU; 600 runes covers a full 500-rune
+// semantic chunk without truncating the tail of the passage.
 const (
 	rerankCandidates    = 10
 	rerankMaxCandidates = 20
-	rerankPassageRunes  = 400
+	rerankPassageRunes  = 600
 )
 
 func rerankPool(limit int) int { return min(max(limit, rerankCandidates), rerankMaxCandidates) }
@@ -669,11 +720,17 @@ func (p *Postgres) rerank(ctx context.Context, question string, hits []ports.Kno
 // queryEmbeddingTimeout bounds the vector service call of one search.
 const queryEmbeddingTimeout = 10 * time.Second
 
-// keywordSearch ranks chunks by the share of question terms they contain.
-func (p *Postgres) keywordSearch(ctx context.Context, question, where string, args []any, terms []string, candidates, limit int, minScore float64) ([]ports.KnowledgeHit, error) {
+// keywordSearch falls back to pg_bigm full-text search (or ILIKE when pg_bigm
+// is unavailable) when the embedding service is down.
+func (p *Postgres) keywordSearch(ctx context.Context, question, where string, args []any, candidates, poolLimit, limit int, minScore float64, useBigm bool) ([]ports.KnowledgeHit, error) {
 	fields := `document_id,chunk_id,workflow_id,product_id,category,tags,content,chunk_index,start_char,end_char,character_count,overlap_chars,(SELECT d.filename FROM ai_knowledge_doc d WHERE d.id=ai_knowledge_chunk.document_id AND d.tenant_id=ai_knowledge_chunk.tenant_id)`
-	args = append(args, terms, candidates)
-	query := `SELECT ` + fields + `,0::float8 AS score FROM ai_knowledge_chunk WHERE ` + where + ` AND keyword_tokens && $6::text[] ORDER BY cardinality(ARRAY(SELECT unnest(keyword_tokens) INTERSECT SELECT unnest($6::text[]))) DESC LIMIT $7`
+	var query string
+	if useBigm {
+		query = `SELECT ` + fields + `,public.bigm_similarity(content,$6)::float8 AS score FROM ai_knowledge_chunk WHERE ` + where + ` AND content LIKE '%' || public.likequery($6) || '%' AND public.bigm_similarity(content,$6) >= $7 ORDER BY score DESC LIMIT $8`
+	} else {
+		query = `SELECT ` + fields + `,0.5::float8 AS score FROM ai_knowledge_chunk WHERE ` + where + ` AND strpos(lower(content), lower($6)) > 0 AND 0.5 >= $7 ORDER BY chunk_index ASC LIMIT $8`
+	}
+	args = append(args, question, minScore, min(candidates, poolLimit))
 	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, err
@@ -686,26 +743,10 @@ func (p *Postgres) keywordSearch(ctx context.Context, question, where string, ar
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return p.rerank(ctx, question, rankKeywordHits(hits, terms, rerankPool(limit), minScore), limit), nil
-}
-
-func rankKeywordHits(hits []ports.KnowledgeHit, terms []string, limit int, minScore float64) []ports.KnowledgeHit {
-	out := make([]ports.KnowledgeHit, 0, len(hits))
-	for _, hit := range hits {
-		keywords := keywordTokens(hit.Content)
-		matched := 0
-		for _, term := range terms {
-			if containsAll(keywords, []string{term}) {
-				matched++
-			}
-		}
-		hit.Score, hit.KeywordOnly = float64(matched)/float64(max(1, len(terms))), true
-		if hit.Score > 0 && hit.Score >= minScore {
-			out = append(out, hit)
-		}
+	for i := range hits {
+		hits[i].KeywordOnly = true
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score })
-	return out[:min(limit, len(out))]
+	return p.rerank(ctx, question, hits, limit), nil
 }
 
 func queryKnowledgeHits(ctx context.Context, tx pgx.Tx, query string, args ...any) ([]ports.KnowledgeHit, error) {
@@ -723,40 +764,6 @@ func queryKnowledgeHits(ctx context.Context, tx pgx.Tx, query string, args ...an
 		out = append(out, hit)
 	}
 	return out, rows.Err()
-}
-
-func mergeKnowledgeHits(semantic, lexical []ports.KnowledgeHit, terms []string, limit int, minScore float64) []ports.KnowledgeHit {
-	byID := make(map[string]ports.KnowledgeHit, len(semantic)+len(lexical))
-	for _, candidates := range [][]ports.KnowledgeHit{semantic, lexical} {
-		for _, hit := range candidates {
-			key := strings.Join([]string{hit.WorkflowID, hit.DocumentID, hit.ChunkID}, "\x00")
-			keywords := keywordTokens(hit.Content)
-			matched := 0
-			for _, term := range terms {
-				if containsAll(keywords, []string{term}) {
-					matched++
-				}
-			}
-			// Scores retain normalized cosine certainty; exact terms can increase
-			// rank while a high-confidence semantic match is retained.
-			keywordScore := float64(matched) / float64(max(1, len(terms)))
-			hit.Score = max(hit.Score, .8*hit.Score+.2*keywordScore)
-			if hit.Score >= minScore {
-				byID[key] = hit
-			}
-		}
-	}
-	out := make([]ports.KnowledgeHit, 0, len(byID))
-	for _, hit := range byID {
-		out = append(out, hit)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Score == out[j].Score {
-			return out[i].DocumentID+out[i].ChunkID < out[j].DocumentID+out[j].ChunkID
-		}
-		return out[i].Score > out[j].Score
-	})
-	return out[:min(limit, len(out))]
 }
 
 func (p *Postgres) ListKnowledgeChunks(ctx context.Context, tenant, documentID string) ([]model.KnowledgeChunk, error) {
@@ -854,38 +861,4 @@ func normalizedValues(values []string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// keywordTokens keeps protocol/model identifiers intact and adds Chinese
-// bigrams; PostgreSQL's default text search does not segment Chinese words.
-func keywordTokens(text string) []string {
-	out := []string{}
-	var run []rune
-	flush := func() {
-		if len(run) == 0 {
-			return
-		}
-		out = append(out, string(run))
-		if unicode.Is(unicode.Han, run[0]) {
-			for i := range run {
-				out = append(out, string(run[i]))
-				if i+1 < len(run) {
-					out = append(out, string(run[i:i+2]))
-				}
-			}
-		}
-		run = nil
-	}
-	for _, r := range strings.ToLower(text) {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' && r != '.' {
-			flush()
-			continue
-		}
-		if len(run) > 0 && unicode.Is(unicode.Han, r) != unicode.Is(unicode.Han, run[0]) {
-			flush()
-		}
-		run = append(run, r)
-	}
-	flush()
-	return normalizedValues(out)
 }

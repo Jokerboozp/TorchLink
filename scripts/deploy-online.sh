@@ -81,9 +81,6 @@ mkdir -p "$project_root/tls"
 configure_deepseek_env "$env_file"
 configure_embedding_env "$env_file"
 
-[ -n "$(get_deployment_env_value "$env_file" IOT_AI_HARNESS_URL)" ] || set_deployment_env_value "$env_file" IOT_AI_HARNESS_URL http://deepseek-harness:8091
-[ -n "$(get_deployment_env_value "$env_file" IOT_AI_HARNESS_MCP_URL)" ] || set_deployment_env_value "$env_file" IOT_AI_HARNESS_MCP_URL http://platform-api:8080/mcp/harness
-
 if [ "$video" = keep ]; then
   video=on
   [ "$(get_deployment_env_value "$env_file" IOT_VIDEO_MODULE)" = off ] && video=off
@@ -146,18 +143,15 @@ fi
 
 annotate_deployment_env_file "$env_file"
 compose=(compose --project-name "$project_name" --env-file "$env_file" -f "$project_root/compose.yaml")
-build_services=(platform-api platform-web backup-service postgres)
-command -v git >/dev/null 2>&1 || { echo 'AI 工作流服务（Harness）为必装组件，构建需要安装 Git。' >&2; exit 1; }
-build_services+=(deepseek-harness embedding)
+build_services=(platform-api platform-web backup-service postgres embedding)
 [ "$reranker" = on ] && build_services+=(reranker)
-sh "$script_dir/fetch-deepseek-harness.sh"
 run_docker "${compose[@]}" config --quiet
 services="$(docker "${compose[@]}" config --services)"
 pull_services=()
 while IFS= read -r service; do
   service="${service%$'\r'}"
   case "$service" in
-    platform-api|protocol-runner|platform-web|backup-service|ops-init|deepseek-harness|postgres|postgres-tool-admin|embedding|reranker|capacity|'') ;;
+    platform-api|protocol-runner|platform-web|backup-service|ops-init|postgres|postgres-tool-admin|embedding|reranker|capacity|'') ;;
     zlmediakit) build_services+=(zlmediakit) ;;
     *) pull_services+=("$service");;
   esac
@@ -190,9 +184,6 @@ wait_deployment_http "http://127.0.0.1:$web_port/" "$health_timeout"
 wait_deployment_http "http://127.0.0.1:$web_port/health/live" "$health_timeout"
 backup_port="$(get_deployment_env_value "$env_file" IOT_BACKUP_HTTP_PORT)"
 wait_deployment_http "http://127.0.0.1:${backup_port:-8092}/health/ready" "$health_timeout"
-harness_port="$(get_deployment_env_value "$env_file" IOT_AI_HARNESS_PORT)"
-wait_deployment_http "http://127.0.0.1:${harness_port:-8091}/health" "$health_timeout"
-printf 'Harness 已启动；工作流模型为 %s。\n' "$(get_deployment_env_value "$env_file" IOT_AI_HARNESS_MODEL)"
 run_docker "${compose[@]}" ps
 prune_deployment_rollback "$rollback_commands"
 printf '在线部署完成：http://127.0.0.1:%s/；登录账号和密码查看 %s 中 IOT_ADMIN_USER / IOT_ADMIN_PASSWORD。\n' "$web_port" "$env_file"

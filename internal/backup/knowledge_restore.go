@@ -21,14 +21,21 @@ func (s *Service) restoreKnowledgeAndAgents(ctx context.Context, target *pgx.Con
 	if m.FormatVersion < 2 || m.Type != "FULL" {
 		res.Components["knowledge"] = map[string]any{"status": "not_included", "reason": "this backup contains device messages only"}
 		res.Components["knowledgeObjects"] = map[string]any{"status": "not_included"}
-		res.Components["harness"] = map[string]any{"status": "not_included"}
+		res.Components["aiState"] = map[string]any{"status": "not_included"}
 		return nil
 	}
-	if strings.TrimSpace(s.cfg.RestoreHarnessDir) == "" {
-		return errors.New("IOT_BACKUP_RESTORE_HARNESS_DIR must name an independent restore directory")
-	}
-	if err := harnessRestoreTargetSafe(s.cfg.HarnessDataDir, s.cfg.RestoreHarnessDir); err != nil {
-		return err
+	expectedTables := knowledgeTablesV3
+	artifacts := []string{"knowledge-schema.json", "knowledge-postgres.jsonl.gz", "knowledge-objects.tar.gz"}
+	legacyV2 := m.FormatVersion == 2
+	if legacyV2 {
+		expectedTables = knowledgeTablesV2
+		artifacts = append(artifacts, "harness-data.tar.gz")
+		if strings.TrimSpace(s.cfg.RestoreHarnessDir) == "" {
+			return errors.New("IOT_BACKUP_RESTORE_HARNESS_DIR must name an independent restore directory for FormatVersion 2 backups")
+		}
+		if err := harnessRestoreTargetSafe(s.cfg.HarnessDataDir, s.cfg.RestoreHarnessDir); err != nil {
+			return err
+		}
 	}
 	stage, err := os.MkdirTemp(s.cfg.BackupDir, ".knowledge-restore-")
 	if err != nil {
@@ -36,7 +43,7 @@ func (s *Service) restoreKnowledgeAndAgents(ctx context.Context, target *pgx.Con
 	}
 	defer os.RemoveAll(stage)
 	paths := map[string]string{}
-	for _, name := range []string{"knowledge-schema.json", "knowledge-postgres.jsonl.gz", "knowledge-objects.tar.gz", "harness-data.tar.gz"} {
+	for _, name := range artifacts {
 		p, e := s.downloadVerifiedArtifact(ctx, m, res.BackupID, name, stage)
 		if e != nil {
 			return e
@@ -51,7 +58,7 @@ func (s *Service) restoreKnowledgeAndAgents(ctx context.Context, target *pgx.Con
 	if err = json.Unmarshal(body, &schema); err != nil {
 		return err
 	}
-	if err = validateKnowledgeSchema(schema); err != nil {
+	if err = validateKnowledgeSchema(schema, expectedTables); err != nil {
 		return err
 	}
 	sum := sha256.Sum256([]byte(res.RestoreID))
@@ -85,11 +92,11 @@ func (s *Service) restoreKnowledgeAndAgents(ctx context.Context, target *pgx.Con
 			return err
 		}
 	}
-	counts, err := restoreKnowledgeRows(ctx, tx, schemaName, paths["knowledge-postgres.jsonl.gz"])
+	counts, err := restoreKnowledgeRows(ctx, tx, schemaName, paths["knowledge-postgres.jsonl.gz"], expectedTables)
 	if err != nil {
 		return err
 	}
-	for _, table := range knowledgeTables {
+	for _, table := range expectedTables {
 		expected := knowledgeTableCount(m, table)
 		if counts[table] != expected {
 			return fmt.Errorf("restored knowledge count mismatch: %s", table)
@@ -144,31 +151,35 @@ func (s *Service) restoreKnowledgeAndAgents(ctx context.Context, target *pgx.Con
 	if objectCount != componentCount(m, "knowledgeObjects", "objects") {
 		return errors.New("knowledge original count mismatch")
 	}
-	harnessDir := filepath.Join(s.cfg.RestoreHarnessDir, res.RestoreID)
-	files, bytes, err := restoreHarnessArchive(ctx, paths["harness-data.tar.gz"], harnessDir)
-	if err != nil {
-		return err
-	}
-	if files != componentCount(m, "harness", "files") || bytes != componentCount(m, "harness", "bytes") {
-		return errors.New("persistent Agent restore count mismatch")
+	if legacyV2 {
+		harnessDir := filepath.Join(s.cfg.RestoreHarnessDir, res.RestoreID)
+		files, bytes, err := restoreHarnessArchive(ctx, paths["harness-data.tar.gz"], harnessDir)
+		if err != nil {
+			return err
+		}
+		if files != componentCount(m, "harness", "files") || bytes != componentCount(m, "harness", "bytes") {
+			return errors.New("persistent Agent restore count mismatch")
+		}
+		res.Components["harness"] = map[string]any{"status": "restored", "files": files, "bytes": bytes, "instances": componentCount(m, "harness", "instances"), "matches": true}
+	} else {
+		res.Components["aiState"] = map[string]any{"status": "restored", "storage": "postgresql", "matches": true}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
 	res.Components["knowledge"] = map[string]any{"status": "restored", "schema": schemaName, "tables": counts, "matches": true}
 	res.Components["knowledgeObjects"] = map[string]any{"status": "restored", "objects": objectCount, "matches": true}
-	res.Components["harness"] = map[string]any{"status": "restored", "files": files, "bytes": bytes, "instances": componentCount(m, "harness", "instances"), "matches": true}
 	return nil
 }
 
-func validateKnowledgeSchema(schema knowledgeSchema) error {
-	if len(schema.Tables) != len(knowledgeTables) {
+func validateKnowledgeSchema(schema knowledgeSchema, expectedTables []string) error {
+	if len(schema.Tables) != len(expectedTables) {
 		return errors.New("knowledge schema is incomplete")
 	}
 	seen := map[string]bool{}
 	for _, t := range schema.Tables {
 		allowed := false
-		for _, name := range knowledgeTables {
+		for _, name := range expectedTables {
 			if t.Name == name {
 				allowed = true
 			}
@@ -193,7 +204,7 @@ func validateKnowledgeSchema(schema knowledgeSchema) error {
 	return nil
 }
 
-func restoreKnowledgeRows(ctx context.Context, tx pgx.Tx, schema, path string) (map[string]int64, error) {
+func restoreKnowledgeRows(ctx context.Context, tx pgx.Tx, schema, path string, expectedTables []string) (map[string]int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -205,7 +216,7 @@ func restoreKnowledgeRows(ctx context.Context, tx pgx.Tx, schema, path string) (
 	}
 	defer gz.Close()
 	counts := map[string]int64{}
-	for _, table := range knowledgeTables {
+	for _, table := range expectedTables {
 		counts[table] = 0
 	}
 	dec := json.NewDecoder(gz)
@@ -493,7 +504,7 @@ func restoreHarnessArchive(ctx context.Context, path, target string) (files, byt
 		if e = ctx.Err(); e != nil {
 			return files, bytes, e
 		}
-		if header.Name == "" || strings.ContainsAny(header.Name, "\\\x00") || filepath.IsAbs(header.Name) {
+		if header.Name == "" || strings.ContainsAny(header.Name, "\\\x00") || filepath.IsAbs(header.Name) || strings.HasPrefix(header.Name, "/") {
 			return files, bytes, errors.New("invalid persistent Agent archive path")
 		}
 		clean := filepath.Clean(filepath.FromSlash(header.Name))

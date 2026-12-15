@@ -45,6 +45,7 @@ type OpenAI struct {
 	http                                     *http.Client
 	dimensions, batchSize                    int
 	requireAPIKey                            bool
+	gate                                     *priorityGate
 }
 
 var _ ports.Embedder = (*OpenAI)(nil)
@@ -83,7 +84,7 @@ func NewOpenAI(cfg Config) (*OpenAI, error) {
 			return errors.New("embedding service redirects are not followed")
 		},
 	}
-	return &OpenAI{baseURL: baseURL, model: model, apiKey: strings.TrimSpace(cfg.APIKey), queryInstruction: cfg.QueryInstruction, http: client, dimensions: cfg.Dimensions, batchSize: cfg.BatchSize}, nil
+	return &OpenAI{baseURL: baseURL, model: model, apiKey: strings.TrimSpace(cfg.APIKey), queryInstruction: cfg.QueryInstruction, http: client, dimensions: cfg.Dimensions, batchSize: cfg.BatchSize, gate: newPriorityGate(2)}, nil
 }
 
 func (o *OpenAI) Model() string { return o.model }
@@ -141,7 +142,18 @@ func (o *OpenAI) embedBatch(ctx context.Context, inputs []string, purpose ports.
 		attempts, delay = queryAttempts, queryRetryDelay
 	}
 	for attempt := 1; ; attempt++ {
+		var release func()
+		if o.gate != nil {
+			var gateErr error
+			release, gateErr = o.gate.acquire(ctx, purpose == ports.EmbedQuery)
+			if gateErr != nil {
+				return nil, gateErr
+			}
+		}
 		vectors, err := o.requestBatch(ctx, inputs)
+		if release != nil {
+			release()
+		}
 		wait, retryable := retryDelay(err, delay)
 		if err == nil || !retryable || attempt >= attempts || ctx.Err() != nil {
 			return vectors, err

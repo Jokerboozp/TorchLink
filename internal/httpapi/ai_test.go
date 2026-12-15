@@ -14,7 +14,6 @@ import (
 	"iot-platform/internal/sites"
 	"log/slog"
 	"mime/multipart"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -150,26 +149,25 @@ func TestAIProviderConfigSwitchesRuntimeAndRedactsKey(t *testing.T) {
 	}, 403)
 }
 
+type stubBusyWorkflowProvider struct {
+	active *atomic.Bool
+	config ports.AIPluginConfig
+}
+
+func (s *stubBusyWorkflowProvider) ConfigureProvider(_ context.Context, cfg ports.AIPluginConfig) error {
+	if s.active.Load() {
+		return ports.ErrAIWorkflowRunsActive
+	}
+	s.config = cfg
+	return nil
+}
+
+func (s *stubBusyWorkflowProvider) CurrentConfig() ports.AIPluginConfig { return s.config }
+
 func TestAIProviderConfigReportsActiveWorkflowsAndCanRetry(t *testing.T) {
 	var active atomic.Bool
 	active.Store(true)
-	harnessServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPut || r.URL.Path != "/v1/provider" {
-			http.NotFound(w, r)
-			return
-		}
-		if active.Load() {
-			w.WriteHeader(http.StatusConflict)
-			_, _ = io.WriteString(w, `{"error":{"code":"RUNS_ACTIVE","message":"private upstream detail"}}`)
-			return
-		}
-		_, _ = io.WriteString(w, `{}`)
-	}))
-	defer harnessServer.Close()
-	workflow, err := aiadapter.NewHarnessPool(harnessServer.URL, "0123456789abcdef0123456789abcdef", "http://localhost:8081/mcp/harness", "old-model", time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
+	workflow := &stubBusyWorkflowProvider{active: &active, config: ports.AIPluginConfig{Provider: "deepseek", BaseURL: "https://api.deepseek.com", Model: "old-model", APIKey: "old-test-key"}}
 	repo := memory.NewRepository()
 	archive, err := local.NewArchive(t.TempDir())
 	if err != nil {
@@ -275,7 +273,7 @@ func TestAIProviderTestDoesNotApplyAndReusesActiveKey(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"测试成功"}}]}`)
+		_, _ = io.WriteString(w, `{"id":"chatcmpl-test","choices":[{"index":0,"message":{"role":"assistant","content":"测试成功"}}]}`)
 	}))
 	defer providerServer.Close()
 	repo := memory.NewRepository()
@@ -1276,7 +1274,7 @@ func TestKnowledgeUploadAndTenantScopedList(t *testing.T) {
 		t.Fatalf("unexpected knowledge index details %#v", detail)
 	}
 	chunking := indexDetails["chunking"].(map[string]any)
-	if chunking["size"] != float64(1200) || chunking["overlap"] != float64(200) {
+	if chunking["size"] != float64(500) || chunking["overlap"] != float64(80) {
 		t.Fatalf("unexpected chunking policy %#v", chunking)
 	}
 	detailChunks := detail["chunks"].([]any)
@@ -1412,30 +1410,31 @@ func TestAIProviderConfigKeepsTheStoredKeyOnAStaleReplica(t *testing.T) {
 	}
 }
 
-// An Agent change that reached only some Harness instances is stored as the
-// desired state for reconciliation; one no instance accepted is not stored.
+type stubPartialManifestWorkflows struct {
+	saveErr   error
+	deleteErr error
+}
+
+func (s *stubPartialManifestWorkflows) ListWorkflows(context.Context) ([]ports.AIWorkflowPlugin, error) {
+	return nil, nil
+}
+func (s *stubPartialManifestWorkflows) StreamChat(context.Context, ports.AIWorkflowRequest, func(ports.AIWorkflowEvent) error) (ports.AIWorkflowResult, error) {
+	return ports.AIWorkflowResult{}, nil
+}
+func (s *stubPartialManifestWorkflows) Health(context.Context) error { return nil }
+func (s *stubPartialManifestWorkflows) SaveWorkflow(_ context.Context, m ports.AIWorkflowManifest) (ports.AIWorkflowPlugin, error) {
+	return ports.AIWorkflowPlugin{ID: m.ID, Name: m.Name}, s.saveErr
+}
+func (s *stubPartialManifestWorkflows) ListWorkflowManifests(context.Context) ([]ports.AIWorkflowManifest, error) {
+	return nil, nil
+}
+func (s *stubPartialManifestWorkflows) DeleteWorkflow(context.Context, string) error {
+	return s.deleteErr
+}
+
+// An Agent change that reached only some instances is stored as the desired
+// state; one rejected outright is not stored.
 func TestDynamicAgentChangesAreStoredForReconciliation(t *testing.T) {
-	var saves atomic.Int32
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/v1/plugins" && r.Method == http.MethodPost:
-			saves.Add(1)
-			var m ports.AIWorkflowManifest
-			_ = json.NewDecoder(r.Body).Decode(&m)
-			_ = json.NewEncoder(w).Encode(ports.AIWorkflowPlugin{ID: m.ID, Name: m.Name})
-		case r.Method == http.MethodDelete:
-			w.WriteHeader(http.StatusNoContent)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer up.Close()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	down := "http://" + listener.Addr().String()
-	listener.Close()
 	repo := memory.NewRepository()
 	archive, err := local.NewArchive(t.TempDir())
 	if err != nil {
@@ -1453,19 +1452,19 @@ func TestDynamicAgentChangesAreStoredForReconciliation(t *testing.T) {
 	}
 	manifest := map[string]any{"schemaVersion": 1, "id": "night-shift", "name": "夜班助手", "description": "d", "version": "1", "enabled": true, "persona": "p", "defaultModel": "deepseek-chat", "maxTokens": 2048, "capabilities": []string{"c"}, "allowedTools": []string{"mcp__iot__query_alarm_list"}}
 	for _, scenario := range []struct {
-		urls   string
+		name   string
+		err    error
 		status int
 		stored bool
-	}{{down, http.StatusBadGateway, false}, {up.URL + "," + down, http.StatusCreated, true}} {
-		pool, err := aiadapter.NewHarnessPool(scenario.urls, "0123456789abcdef0123456789abcdef", "http://localhost:8081/mcp/harness", "m", time.Second)
-		if err != nil {
-			t.Fatal(err)
-		}
-		engine.AIWorkflows = pool
+	}{
+		{"all-down", errors.New("unreachable"), http.StatusBadGateway, false},
+		{"partial", ports.ErrAIWorkflowPartial, http.StatusCreated, true},
+	} {
+		engine.AIWorkflows = &stubPartialManifestWorkflows{saveErr: scenario.err, deleteErr: ports.ErrAIWorkflowPartial}
 		requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/ai/workflows", token, manifest, scenario.status)
 		stored, _ := repo.ListAIWorkflowManifests(context.Background())
 		if (len(stored) == 1) != scenario.stored {
-			t.Fatalf("%s: stored %+v", scenario.urls, stored)
+			t.Fatalf("%s: stored %+v", scenario.name, stored)
 		}
 	}
 	requestJSON(t, server.Client(), http.MethodDelete, server.URL+"/api/v1/ai/workflows/night-shift", token, nil, http.StatusOK)

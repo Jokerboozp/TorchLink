@@ -127,10 +127,6 @@ type Config struct {
 	AIBaseURL           string
 	AIModel             string
 	AIAPIKey            string
-	AIHarnessURL        string
-	AIHarnessToken      string
-	AIHarnessMCPURL     string
-	AIHarnessModel      string
 	AIHarnessTimeout    time.Duration
 	AIBusinessTimeout   time.Duration
 	// AIDailyTokenBudget caps the input plus output tokens one tenant may use
@@ -268,10 +264,6 @@ func load() Config {
 		AIBaseURL:                   strings.TrimRight(os.Getenv("IOT_AI_BASE_URL"), "/"),
 		AIModel:                     strings.TrimSpace(os.Getenv("IOT_AI_MODEL")),
 		AIAPIKey:                    aiAPIKey,
-		AIHarnessURL:                strings.TrimRight(strings.TrimSpace(os.Getenv("IOT_AI_HARNESS_URL")), "/"),
-		AIHarnessToken:              strings.TrimSpace(os.Getenv("IOT_AI_HARNESS_TOKEN")),
-		AIHarnessMCPURL:             strings.TrimSpace(os.Getenv("IOT_AI_HARNESS_MCP_URL")),
-		AIHarnessModel:              strings.TrimSpace(os.Getenv("IOT_AI_HARNESS_MODEL")),
 		AIHarnessTimeout:            duration("IOT_AI_HARNESS_TIMEOUT", 90*time.Second),
 		AIBusinessTimeout:           duration("IOT_AI_HARNESS_BUSINESS_TIMEOUT", 4*time.Minute),
 		AIDailyTokenBudget:          int64ValueOrZero("IOT_AI_DAILY_TOKEN_BUDGET", 0),
@@ -354,19 +346,6 @@ func (c Config) Validate() error {
 	if c.ProtocolListenerMaxSessions < 0 || c.ProtocolListenerMaxSessions > 100000 {
 		return fmt.Errorf("IOT_PROTOCOL_LISTENER_MAX_SESSIONS must be between 1 and 100000 (0 uses the default 20000)")
 	}
-	// Every business AI feature runs as a Harness workflow; roles that run no
-	// AI feature (gateway, parser, processor, jobs) may run without it.
-	if c.Runs(ComponentAIRuntime) {
-		if c.AIHarnessURL == "" {
-			return fmt.Errorf("IOT_AI_HARNESS_URL is required: the AI workflow Harness is a mandatory component")
-		}
-		// Several comma-separated instances are routed by conversation.
-		for _, raw := range split(c.AIHarnessURL) {
-			if u, err := url.Parse(raw); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
-				return fmt.Errorf("IOT_AI_HARNESS_URL must be one or more comma-separated HTTP(S) URLs without credentials")
-			}
-		}
-	}
 	// The persistent knowledge index uses the bundled vector service or an
 	// external HTTPS embedding API.
 	if c.Runs(ComponentManagement) && !c.DevMode && c.PostgresDSN == "" {
@@ -422,11 +401,8 @@ func (c Config) Validate() error {
 	if c.MetricsToken != "" && (len(c.MetricsToken) < 32 || insecurePlaceholder(c.MetricsToken)) {
 		invalid = append(invalid, "IOT_METRICS_TOKEN must be at least 32 characters and not be a placeholder")
 	}
-	// Service tokens guard the Harness gateway and the backup service's
-	// restore API; the public Compose placeholders must never reach production.
-	if c.AIHarnessURL != "" && (len(c.AIHarnessToken) < 32 || insecurePlaceholder(c.AIHarnessToken)) {
-		invalid = append(invalid, "IOT_AI_HARNESS_TOKEN must be at least 32 characters and not be a placeholder")
-	}
+	// Service tokens guard the backup service's restore API; public Compose
+	// placeholders must never reach production.
 	if c.BackupURL != "" && (len(c.BackupToken) < 32 || insecurePlaceholder(c.BackupToken)) {
 		invalid = append(invalid, "IOT_BACKUP_ADMIN_TOKEN must be at least 32 characters and not be a placeholder")
 	}

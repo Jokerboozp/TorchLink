@@ -78,7 +78,6 @@ function Ensure-DeploymentEnv {
         IOT_KAFKA_ADMIN_PASSWORD = 'admin123'
         IOT_KAFKA_ADVERTISED_HOST = '127.0.0.1'
         IOT_KAFKA_PUBLIC_BROKERS = '127.0.0.1:19092'
-        IOT_AI_HARNESS_TOKEN = (New-DeploymentSecret)
         IOT_EMBEDDING_API_KEY = ''
         IOT_BACKUP_ADMIN_TOKEN = (New-DeploymentSecret)
         GB26875_CONTROL_TOKEN = (New-DeploymentSecret)
@@ -92,10 +91,6 @@ function Ensure-DeploymentEnv {
         IOT_AI_API_KEY = ''
         DEEPSEEK_API_KEY = ''
         DEEPSEEK_BASE_URL = 'https://api.deepseek.com'
-        IOT_AI_HARNESS_URL = 'http://deepseek-harness:8091'
-        IOT_AI_HARNESS_MCP_URL = 'http://platform-api:8080/mcp/harness'
-        IOT_AI_HARNESS_PROVIDER = 'deepseek-official'
-        IOT_AI_HARNESS_MODEL = 'deepseek-flash'
         IOT_BACKUP_TIME = '00:05'
         IOT_BACKUP_ENABLED = 'true'
         IOT_BACKUP_TIMEZONE = 'Asia/Shanghai'
@@ -151,87 +146,6 @@ function Set-DeploymentEnvValue {
     })
     if (-not $found) { $lines += "$Key=$Value" }
     [IO.File]::WriteAllText([IO.Path]::GetFullPath($Path), ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding($false)))
-}
-
-function Ensure-HarnessSource {
-    param([Parameter(Mandatory)][string]$ProjectRoot)
-    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw 'Harness 需要 Git。' }
-    $revision = [IO.File]::ReadAllText((Join-Path $ProjectRoot 'deploy/deepseek-harness/REVISION')).Trim()
-    if ($revision -notmatch '^[0-9a-f]{40}$') { throw 'Harness REVISION 无效。' }
-    $target = Join-Path $ProjectRoot 'upstream/deepseek-harness'
-    $configureTarget = {
-        & git -C $target config core.autocrlf false
-        if ($LASTEXITCODE -ne 0) { throw '无法配置 Harness 换行转换。' }
-        & git -C $target config core.fileMode false
-        if ($LASTEXITCODE -ne 0) { throw '无法配置 Harness 文件权限检查。' }
-        # Preserve exact blobs, including with Git < 2.10's text=auto/eol bug.
-        # Upstream CMD scripts are the exception: cmd.exe requires CRLF after checkout.
-        $info = Join-Path $target '.git/info'
-        [IO.Directory]::CreateDirectory($info) | Out-Null
-        $attributes = Join-Path $info 'attributes'
-        $marker = '# TorchLink: preserve Harness repository bytes'
-        $cmdRule = '*.cmd text eol=crlf'
-        $existing = if (Test-Path -LiteralPath $attributes) { [IO.File]::ReadAllText($attributes) } else { '' }
-        $updated = $false
-        if ($existing -notmatch ('(?m)^' + [Regex]::Escape($marker) + '\r?$')) {
-            [IO.File]::AppendAllText($attributes, "`n$marker`n* -text -eol`n", (New-Object Text.UTF8Encoding($false)))
-            $updated = $true
-        }
-        if ($existing -notmatch ('(?m)^' + [Regex]::Escape($cmdRule) + '\r?$')) {
-            [IO.File]::AppendAllText($attributes, "$cmdRule`n", (New-Object Text.UTF8Encoding($false)))
-            $updated = $true
-        }
-        return $updated
-    }
-    $cloneTarget = {
-        [IO.Directory]::CreateDirectory((Split-Path -Parent $target)) | Out-Null
-        & git -c http.version=HTTP/1.1 -c core.autocrlf=false -c core.fileMode=false clone --no-checkout --depth 1 'https://github.com/deepseek-ai/deepseek-harness.git' $target
-        if ($LASTEXITCODE -ne 0) { throw 'Harness 源码下载失败。' }
-        & $configureTarget | Out-Null
-        & git -C $target reset --hard HEAD *> $null
-        if ($LASTEXITCODE -ne 0) { throw 'Harness 源码检出失败。' }
-        & git -C $target clean -fd *> $null
-        if ($LASTEXITCODE -ne 0) { throw 'Harness 新克隆目录整理失败。' }
-    }
-    if (-not (Test-Path -LiteralPath (Join-Path $target '.git'))) {
-        & $cloneTarget
-    }
-    $changes = @(& git -C $target status --porcelain)
-    if ($LASTEXITCODE -ne 0) { throw '无法检查 Harness 源码状态。' }
-    $attributesUpdated = & $configureTarget
-    if ($changes.Count -gt 0) {
-        $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-        $backup = "$target.backup-$timestamp"
-        $suffix = 0
-        while (Test-Path -LiteralPath $backup) {
-            $suffix++
-            $backup = "$target.backup-$timestamp-$suffix"
-        }
-        Move-Item -LiteralPath $target -Destination $backup
-        Write-Host "DeepSeek Harness 源码目录存在修改，已备份到：$backup"
-        & $cloneTarget
-    } elseif ($attributesUpdated) {
-        # Refresh only a clean tree so newly added checkout attributes take effect.
-        # Git may otherwise skip an existing file even with checkout-index --force.
-        $cmdFiles = & git -C $target ls-files -- '*.cmd'
-        if ($LASTEXITCODE -ne 0) { throw '无法枚举需要刷新换行的 Harness 脚本。' }
-        foreach ($cmdFile in $cmdFiles) {
-            Remove-Item -LiteralPath (Join-Path $target $cmdFile) -Force
-        }
-        & git -C $target checkout-index --force --all *> $null
-        if ($LASTEXITCODE -ne 0) { throw 'Harness 换行属性更新后检出失败。' }
-    }
-    $current = & git -C $target rev-parse HEAD
-    if ($LASTEXITCODE -ne 0) { throw '无法读取 Harness 提交。' }
-    if ($current.Trim() -ne $revision) {
-        & git -C $target -c http.version=HTTP/1.1 fetch --depth 1 origin $revision
-        if ($LASTEXITCODE -ne 0) { throw 'Harness 提交下载失败。' }
-        & git -C $target checkout --detach $revision
-        if ($LASTEXITCODE -ne 0) { throw 'Harness 提交切换失败。' }
-    }
-    $current = & git -C $target rev-parse HEAD
-    if ($LASTEXITCODE -ne 0 -or $current.Trim() -ne $revision) { throw 'Harness 提交校验失败。' }
-    [IO.File]::WriteAllText((Join-Path $ProjectRoot 'upstream/deepseek-harness.revision'), "$revision`n", (New-Object Text.UTF8Encoding($false)))
 }
 
 function Assert-DockerAvailable {
@@ -332,7 +246,7 @@ function Ensure-MetricsToken {
 # placeholders outside development mode.
 function Ensure-ServiceTokens {
     param([Parameter(Mandatory)][string]$Path)
-    foreach ($key in @('IOT_AI_HARNESS_TOKEN', 'IOT_BACKUP_ADMIN_TOKEN')) {
+    foreach ($key in @('IOT_BACKUP_ADMIN_TOKEN')) {
         $value = [string](Get-DeploymentEnvValue -Path $Path -Key $key)
         if ($value.Length -lt 32 -or $value -like '*change-me*') {
             Set-DeploymentEnvValue -Path $Path -Key $key -Value (New-DeploymentSecret)
@@ -379,8 +293,7 @@ function Set-DeepSeekDeploymentEnv {
     if ($key -match "['`r`n]") { throw 'DeepSeek API Key 含不支持的引号或换行。' }
     foreach ($setting in ([ordered]@{
         DEEPSEEK_API_KEY="'$key'"; IOT_AI_API_KEY=''; DEEPSEEK_BASE_URL='https://api.deepseek.com';
-        IOT_AI_PROVIDER='deepseek'; IOT_AI_BASE_URL='https://api.deepseek.com'; IOT_AI_MODEL=$Model;
-        IOT_AI_HARNESS_PROVIDER='deepseek-official'; IOT_AI_HARNESS_MODEL=$Model
+        IOT_AI_PROVIDER='deepseek'; IOT_AI_BASE_URL='https://api.deepseek.com'; IOT_AI_MODEL=$Model
     }).GetEnumerator()) { Set-DeploymentEnvValue -Path $Path -Key $setting.Key -Value ([string]$setting.Value) }
     if (-not $key) { Write-Warning '请填写 DEEPSEEK_API_KEY，或启动后在“模型管理”填写密钥并保存（连接测试可选）；未配置前 AI 功能不可用。' }
 }

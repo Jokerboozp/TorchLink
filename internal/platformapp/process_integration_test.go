@@ -74,9 +74,7 @@ func TestSplitProcessesPostgresKafkaRecovery(t *testing.T) {
 			baseEnv = append(baseEnv, entry)
 		}
 	}
-	baseEnv = append(baseEnv, "IOT_POSTGRES_DSN="+isolatedDSN, "IOT_KAFKA_BROKERS="+broker, "IOT_JWT_SECRET=isolated-split-process-jwt-key-32", "IOT_ADMIN_USER=test-admin", "IOT_ADMIN_PASSWORD=isolated-process-password", "IOT_ADMIN_TENANTS=t", "IOT_DATA_DIR="+root, "IOT_ACCESS_GATEWAY_URL=http://"+gatewayAddr,
-		// Harness is mandatory configuration; this test never starts a workflow.
-		"IOT_AI_HARNESS_URL=http://127.0.0.1:9", "IOT_AI_HARNESS_MCP_URL=http://127.0.0.1:9/mcp/harness", "IOT_AI_HARNESS_TOKEN=isolated-split-process-harness-token-32")
+	baseEnv = append(baseEnv, "IOT_POSTGRES_DSN="+isolatedDSN, "IOT_KAFKA_BROKERS="+broker, "IOT_JWT_SECRET=isolated-split-process-jwt-key-32", "IOT_ADMIN_USER=test-admin", "IOT_ADMIN_PASSWORD=isolated-process-password", "IOT_ADMIN_TENANTS=t", "IOT_DATA_DIR="+root, "IOT_ACCESS_GATEWAY_URL=http://"+gatewayAddr)
 	start := func(role, addr string) func() {
 		executable, e := os.Executable()
 		if e != nil {

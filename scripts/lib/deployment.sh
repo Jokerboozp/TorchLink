@@ -45,7 +45,6 @@ IOT_KAFKA_ADMIN_USERNAME=admin
 IOT_KAFKA_ADMIN_PASSWORD=admin123
 IOT_KAFKA_ADVERTISED_HOST=127.0.0.1
 IOT_KAFKA_PUBLIC_BROKERS=127.0.0.1:19092
-IOT_AI_HARNESS_TOKEN=$(deployment_secret)
 IOT_EMBEDDING_API_KEY=
 IOT_BACKUP_ADMIN_TOKEN=$(deployment_secret)
 GB26875_CONTROL_TOKEN=$(deployment_secret)
@@ -59,10 +58,6 @@ IOT_AI_MODEL=deepseek-flash
 IOT_AI_API_KEY=
 DEEPSEEK_API_KEY=
 DEEPSEEK_BASE_URL=https://api.deepseek.com
-IOT_AI_HARNESS_URL=http://deepseek-harness:8091
-IOT_AI_HARNESS_MCP_URL=http://platform-api:8080/mcp/harness
-IOT_AI_HARNESS_PROVIDER=deepseek-official
-IOT_AI_HARNESS_MODEL=deepseek-flash
 IOT_BACKUP_TIME=00:05
 IOT_BACKUP_ENABLED=true
 IOT_BACKUP_TIMEZONE=Asia/Shanghai
@@ -226,7 +221,7 @@ ensure_metrics_token() {
 # platform refuses placeholders outside development mode.
 ensure_service_tokens() {
   local key value entry
-  for key in IOT_AI_HARNESS_TOKEN IOT_BACKUP_ADMIN_TOKEN; do
+  for key in IOT_BACKUP_ADMIN_TOKEN; do
     value="$(get_deployment_env_value "$1" "$key")"
     if [[ ${#value} -lt 32 || "$value" == *change-me* ]]; then
       set_deployment_env_value "$1" "$key" "$(deployment_secret)"
@@ -282,8 +277,6 @@ configure_deepseek_env() {
   set_deployment_env_value "$env_path" IOT_AI_PROVIDER deepseek
   set_deployment_env_value "$env_path" IOT_AI_BASE_URL https://api.deepseek.com
   set_deployment_env_value "$env_path" IOT_AI_MODEL "$model"
-  set_deployment_env_value "$env_path" IOT_AI_HARNESS_PROVIDER deepseek-official
-  set_deployment_env_value "$env_path" IOT_AI_HARNESS_MODEL "$model"
   if [ -z "$key" ]; then
     echo '提示：请填写 DEEPSEEK_API_KEY，或启动后在“模型管理”填写密钥并保存（连接测试可选）；未配置前 AI 功能不可用。' >&2
   fi

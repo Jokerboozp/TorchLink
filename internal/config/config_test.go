@@ -34,7 +34,7 @@ func TestKafkaSecurityConfiguration(t *testing.T) {
 func TestKafkaDisabledKeepsSavedAdminCredentials(t *testing.T) {
 	// setup-local --minimal clears both endpoints but retains credentials so
 	// re-enabling Kafka can connect to an already initialized broker.
-	cfg := Config{DevMode: true, AIHarnessURL: "http://harness:8091", KafkaAdminUsername: "saved-admin", KafkaAdminPassword: "saved-password"}
+	cfg := Config{DevMode: true, KafkaAdminUsername: "saved-admin", KafkaAdminPassword: "saved-password"}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("disabled Kafka rejected saved credentials: %v", err)
 	}
@@ -114,15 +114,11 @@ func TestDeepSeekKeyEnablesProviderWhenProviderIsUnset(t *testing.T) {
 	}
 }
 
-func TestHarnessConfiguration(t *testing.T) {
-	t.Setenv("IOT_AI_HARNESS_URL", "https://harness.example/")
-	t.Setenv("IOT_AI_HARNESS_TOKEN", "service-token")
-	t.Setenv("IOT_AI_HARNESS_MCP_URL", "https://api.example/mcp/harness")
-	t.Setenv("IOT_AI_HARNESS_MODEL", "deepseek-chat")
+func TestAIWorkflowTimeoutConfiguration(t *testing.T) {
 	t.Setenv("IOT_AI_HARNESS_TIMEOUT", "45s")
 	cfg := Load()
-	if cfg.AIHarnessURL != "https://harness.example" || cfg.AIHarnessToken != "service-token" || cfg.AIHarnessMCPURL != "https://api.example/mcp/harness" || cfg.AIHarnessModel != "deepseek-chat" || cfg.AIHarnessTimeout != 45*time.Second {
-		t.Fatalf("unexpected harness configuration: %#v", cfg)
+	if cfg.AIHarnessTimeout != 45*time.Second {
+		t.Fatalf("unexpected AI workflow timeout: %v", cfg.AIHarnessTimeout)
 	}
 }
 
@@ -136,8 +132,6 @@ func TestAdminTenantAllowlist(t *testing.T) {
 
 func TestProductionConfigRequiresExplicitStrongJWTSecret(t *testing.T) {
 	t.Setenv("IOT_POSTGRES_DSN", "test-dsn")
-	t.Setenv("IOT_AI_HARNESS_URL", testHarnessURL)
-	t.Setenv("IOT_AI_HARNESS_TOKEN", strings.Repeat("h", 40))
 	t.Setenv("IOT_DEV_MODE", "false")
 	t.Setenv("IOT_JWT_SECRET", "")
 	t.Setenv("IOT_ADMIN_PASSWORD", "")
@@ -166,8 +160,6 @@ func TestProductionConfigRequiresExplicitStrongJWTSecret(t *testing.T) {
 }
 
 func TestDevelopmentConfigAllowsLocalFallbacks(t *testing.T) {
-	t.Setenv("IOT_AI_HARNESS_URL", testHarnessURL)
-	t.Setenv("IOT_AI_HARNESS_TOKEN", strings.Repeat("h", 40))
 	t.Setenv("IOT_DEV_MODE", "true")
 	t.Setenv("IOT_JWT_SECRET", "")
 	t.Setenv("IOT_ADMIN_PASSWORD", "")
@@ -193,14 +185,14 @@ func TestProductionConfigRejectsPlaceholderSecretsAndInvalidMode(t *testing.T) {
 }
 
 func TestExplicitConfigValueCanBeValidatedWithoutEnvironmentProvenance(t *testing.T) {
-	cfg := Config{DevMode: false, PostgresDSN: "test-dsn", JWTSecret: strings.Repeat("j", 48), AdminPassword: strings.Repeat("p", 20), AIHarnessURL: testHarnessURL, AIHarnessToken: strings.Repeat("h", 40), EmbeddingURL: "https://api.example.com/v1"}
+	cfg := Config{DevMode: false, PostgresDSN: "test-dsn", JWTSecret: strings.Repeat("j", 48), AdminPassword: strings.Repeat("p", 20), EmbeddingURL: "https://api.example.com/v1"}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("explicit configuration values were rejected: %v", err)
 	}
 }
 
 func TestSplitRolesRequireSharedDependencies(t *testing.T) {
-	cfg := Config{DevMode: true, ProcessRole: "api", AIHarnessURL: testHarnessURL}
+	cfg := Config{DevMode: true, ProcessRole: "api"}
 	if cfg.Validate() == nil {
 		t.Fatal("split mode accepted process-local storage")
 	}
@@ -277,8 +269,6 @@ func TestRoleComponents(t *testing.T) {
 func TestProductionConfigAllowsCustomAdminPasswords(t *testing.T) {
 	t.Setenv("IOT_POSTGRES_DSN", "test-dsn")
 	t.Setenv("IOT_DEV_MODE", "false")
-	t.Setenv("IOT_AI_HARNESS_URL", testHarnessURL)
-	t.Setenv("IOT_AI_HARNESS_TOKEN", strings.Repeat("h", 40))
 	t.Setenv("IOT_JWT_SECRET", strings.Repeat("j", 48))
 	for _, password := range []string{"", "admin123", "1", "自定义密码", "a $!#'", "change-this-password"} {
 		t.Run(password, func(t *testing.T) {
@@ -303,20 +293,14 @@ func TestProductionConfigAllowsCustomAdminPasswords(t *testing.T) {
 	}
 }
 
-const testHarnessURL = "http://deepseek-harness:8091"
-
-func TestHarnessIsRequiredExceptForAccessGateway(t *testing.T) {
+func TestEmbeddedEinoRequiresNoExternalHarness(t *testing.T) {
 	cfg := Config{DevMode: true}
-	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "IOT_AI_HARNESS_URL") {
-		t.Fatalf("combined role accepted a missing Harness: %v", err)
-	}
-	cfg.AIHarnessURL = "ftp://harness"
-	if cfg.Validate() == nil {
-		t.Fatal("non-HTTP Harness URL was accepted")
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("combined role must not require external Harness: %v", err)
 	}
 	gateway := Config{DevMode: true, ProcessRole: "gateway", PostgresDSN: "dsn", KafkaBrokers: []string{"broker:9092"}}
 	if err := gateway.Validate(); err != nil {
-		t.Fatalf("access gateway must not require Harness: %v", err)
+		t.Fatalf("access gateway validation failed: %v", err)
 	}
 }
 
@@ -407,7 +391,7 @@ func TestEmbeddingConfiguration(t *testing.T) {
 		t.Fatal("escaped newline must be expanded")
 	}
 
-	management := Config{DevMode: true, AIHarnessURL: "http://harness:8091", PostgresDSN: "postgres://example.invalid/iot"}
+	management := Config{DevMode: true, PostgresDSN: "postgres://example.invalid/iot"}
 	if err := management.Validate(); err == nil || !strings.Contains(err.Error(), "IOT_EMBEDDING_URL") {
 		t.Fatalf("persistent knowledge index without embedding service must be rejected, got %v", err)
 	}
@@ -463,7 +447,7 @@ func TestRetentionDaysAcceptZeroAndRejectInvalid(t *testing.T) {
 }
 
 func TestProtocolSandboxModes(t *testing.T) {
-	base := Config{DevMode: true, AIHarnessURL: testHarnessURL}
+	base := Config{DevMode: true}
 	required := base
 	required.ProtocolSandbox = "runner"
 	if err := required.Validate(); err == nil {
@@ -527,18 +511,14 @@ func TestIngestBacklogZeroDisablesThePause(t *testing.T) {
 }
 
 func TestProductionRejectsPlaceholderServiceTokens(t *testing.T) {
-	base := Config{PostgresDSN: "test-dsn", JWTSecret: strings.Repeat("j", 48), AdminPassword: "p", AIHarnessURL: testHarnessURL, AIHarnessToken: strings.Repeat("h", 40), EmbeddingURL: "https://api.example.com/v1", BackupURL: "http://backup-service:8090", BackupToken: strings.Repeat("b", 40)}
+	base := Config{PostgresDSN: "test-dsn", JWTSecret: strings.Repeat("j", 48), AdminPassword: "p", EmbeddingURL: "https://api.example.com/v1", BackupURL: "http://backup-service:8090", BackupToken: strings.Repeat("b", 40)}
 	if err := base.Validate(); err != nil {
 		t.Fatalf("strong service tokens rejected: %v", err)
 	}
-	harness := base
-	harness.AIHarnessToken = "local-harness-gateway-token-change-me-now"
 	backup := base
 	backup.BackupToken = "change-me-backup-admin-token"
-	for name, cfg := range map[string]Config{"IOT_AI_HARNESS_TOKEN": harness, "IOT_BACKUP_ADMIN_TOKEN": backup} {
-		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), name) {
-			t.Fatalf("%s placeholder accepted: %v", name, err)
-		}
+	if err := backup.Validate(); err == nil || !strings.Contains(err.Error(), "IOT_BACKUP_ADMIN_TOKEN") {
+		t.Fatalf("IOT_BACKUP_ADMIN_TOKEN placeholder accepted: %v", err)
 	}
 }
 
@@ -585,7 +565,6 @@ func TestSecretsAreReadFromFiles(t *testing.T) {
 
 func TestVideoConfigZeroValuesAndOptionalIsolation(t *testing.T) {
 	t.Setenv("IOT_DEV_MODE", "true")
-	t.Setenv("IOT_AI_HARNESS_URL", testHarnessURL)
 	t.Setenv("IOT_VIDEO_MEDIA_API_URL", "")
 	t.Setenv("IOT_VIDEO_SESSION_LEASE", "bad")
 	t.Setenv("IOT_VIDEO_IDLE_GRACE", "0s")
@@ -659,10 +638,8 @@ func TestKafkaAdminRequiresBrokersAndReadDSNInheritsPassword(t *testing.T) {
 	prod := Config{
 		PostgresDSN:    "postgres://iot:p@db:5432/iot",
 		JWTSecret:      strings.Repeat("j", 48),
-		AdminPassword:  "p",
-		AIHarnessURL:   testHarnessURL,
-		AIHarnessToken: strings.Repeat("h", 40),
-		EmbeddingURL:   "https://api.example.com/v1",
+		AdminPassword: "p",
+		EmbeddingURL:  "https://api.example.com/v1",
 		Ops: OpsConfig{
 			CapacityURL:   "http://capacity:8092",
 			CapacityToken: "change-me-capacity-token-1234567890",

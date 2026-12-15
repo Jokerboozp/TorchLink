@@ -11,9 +11,14 @@ RUN curl -fSL --retry 3 --retry-all-errors -o pgvector.tar.gz https://codeload.g
     && cd pgvector-0.8.1 \
     && make PG_CONFIG=/usr/lib/postgresql/17/bin/pg_config OPTFLAGS='' \
     && make PG_CONFIG=/usr/lib/postgresql/17/bin/pg_config install DESTDIR=/out
+RUN curl -fSL --retry 3 --retry-all-errors -o pg_bigm.tar.gz https://codeload.github.com/pgbigm/pg_bigm/tar.gz/refs/tags/v1.2-20240606 \
+    && tar -xzf pg_bigm.tar.gz \
+    && cd pg_bigm-1.2-20240606 \
+    && make USE_PGXS=1 PG_CONFIG=/usr/lib/postgresql/17/bin/pg_config OPTFLAGS='' \
+    && make USE_PGXS=1 PG_CONFIG=/usr/lib/postgresql/17/bin/pg_config install DESTDIR=/out
 
 FROM ghcr.io/zalando/spilo-17:4.0-p2@sha256:23861da069941ff5345e6a97455e60a63fc2f16c97857da8f85560370726cbe7
 COPY --from=vector-build /out/ /
-LABEL org.opencontainers.image.title="TorchLink PostgreSQL HA with pgvector" \
-      org.opencontainers.image.version="17-pgvector-0.8.1" \
+LABEL org.opencontainers.image.title="TorchLink PostgreSQL HA with pgvector and pg_bigm" \
+      org.opencontainers.image.version="17-pgvector-0.8.1-pg_bigm-1.2" \
       org.opencontainers.image.source="https://github.com/pgvector/pgvector/tree/v0.8.1"
