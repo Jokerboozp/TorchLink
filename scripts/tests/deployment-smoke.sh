@@ -6,221 +6,16 @@ test_root="$(mktemp -d "${TMPDIR:-/tmp}/iot-deploy-test.XXXXXX")"
 test_root="$(cd "$test_root" && pwd)"
 trap 'rm -rf -- "$test_root"' EXIT
 scripts="$(cd "$(dirname "$0")/.." && pwd)"
-# git-compat
+# git-compat: verify deployment scripts avoid global `git -C` (CentOS 7 Git)
 (
-# Verifies deployment scripts against the Git version shipped by CentOS 7,
-# which supports `git -c` but not the later global `git -C` option.
 set -Eeuo pipefail
-
-test_root="$(mktemp -d "${TMPDIR:-/tmp}/iot-git-compat-test.XXXXXX")"
-trap 'rm -rf -- "$test_root"' EXIT
 project_root="$(cd "$(dirname "$0")/../.." && pwd)"
-fixture="$test_root/project"
-expected_revision="$(tr -d '\r\n' < "$project_root/deploy/deepseek-harness/REVISION")"
-
-mkdir -p \
-  "$fixture/scripts" \
-  "$fixture/deploy/deepseek-harness" \
-  "$fixture/upstream/deepseek-harness/.git" \
-  "$test_root/bin"
-cp "$project_root/scripts/fetch-deepseek-harness.sh" "$fixture/scripts/"
-cp "$project_root/deploy/deepseek-harness/REVISION" "$fixture/deploy/deepseek-harness/"
-
-cat > "$test_root/bin/git" <<'EOF'
-#!/usr/bin/env sh
-if [ "${1:-}" = "-C" ]; then
-  echo "Unknown option: -C" >&2
-  exit 129
-fi
-case "${1:-} ${2:-}" in
-  "status --porcelain")
-    if [ -f .fresh-clone-dirty ]; then
-      printf ' M package.json\n'
-      exit 0
-    fi
-    if [ -n "${FAKE_GIT_DIRTY_FLAG:-}" ] && [ -f "$FAKE_GIT_DIRTY_FLAG" ]; then
-      rm -f "$FAKE_GIT_DIRTY_FLAG"
-      printf ' M package.json\n'
-    fi
-    exit 0 ;;
-  "rev-parse HEAD") printf '%s\n' "$EXPECTED_REVISION" ;;
-  "config core.autocrlf"|"config core.fileMode"|"clean -fd"|"ls-files --") exit 0 ;;
-  "reset --hard"|"checkout-index --force") rm -f .fresh-clone-dirty; exit 0 ;;
-  "-c http.version=HTTP/1.1")
-    destination=''
-    for argument in "$@"; do destination="$argument"; done
-    mkdir -p "$destination/.git"
-    touch "$destination/.fresh-clone-dirty"
-    exit 0 ;;
-  *) echo "Unexpected git invocation: $*" >&2; exit 2 ;;
-esac
-EOF
-chmod +x "$test_root/bin/git"
-
-PATH="$test_root/bin:$PATH" EXPECTED_REVISION="$expected_revision" \
-  sh "$fixture/scripts/fetch-deepseek-harness.sh" > "$test_root/output.log"
-
-grep -qx "$expected_revision" "$fixture/upstream/deepseek-harness.revision"
-grep -q "DeepSeek Harness ready: $expected_revision" "$test_root/output.log"
-
-# Re-running setup must not rewrite an unchanged Docker COPY input.
-touch -t 200001010000 "$fixture/upstream/deepseek-harness.revision"
-touch -t 200001010001 "$test_root/marker-cutoff"
-PATH="$test_root/bin:$PATH" EXPECTED_REVISION="$expected_revision" \
-  sh "$fixture/scripts/fetch-deepseek-harness.sh" > "$test_root/rerun-output.log"
-if [ "$fixture/upstream/deepseek-harness.revision" -nt "$test_root/marker-cutoff" ]; then
-  echo 'Unchanged Harness revision marker was rewritten' >&2
-  exit 1
-fi
-
-touch "$test_root/dirty.flag"
-PATH="$test_root/bin:$PATH" EXPECTED_REVISION="$expected_revision" FAKE_GIT_DIRTY_FLAG="$test_root/dirty.flag" \
-  sh "$fixture/scripts/fetch-deepseek-harness.sh" > "$test_root/dirty-output.log"
-backup_count="$(find "$fixture/upstream" -maxdepth 1 -type d -name 'deepseek-harness.backup-*' | wc -l | tr -d ' ')"
-[ "$backup_count" = 1 ]
-[ -d "$fixture/upstream/deepseek-harness/.git" ]
-[ ! -e "$fixture/upstream/deepseek-harness/.fresh-clone-dirty" ]
-grep -q '源码目录存在修改，已备份到：' "$test_root/dirty-output.log"
-
-if grep -En 'git[[:space:]]+-C' \
-  "$project_root/scripts/fetch-deepseek-harness.sh" \
-  "$project_root/scripts/package-offline.sh"; then
+if grep -En 'git[[:space:]]+-C' "$project_root/scripts/package-offline.sh"; then
   echo "部署脚本仍使用 CentOS 7 Git 不支持的全局 -C 参数" >&2
   exit 1
 fi
-
 echo 'PASS git compatibility: deployment scripts work without global git -C'
 )
-# Real Git fixture: Git before 2.10 treated `text=auto eol=lf` as
-# `text eol=lf`, including binary files. Use that equivalent attribute to
-# exercise the same conversion failure with modern Git, without the network.
-(
-set -Eeuo pipefail
-project_root="$(cd "$(dirname "$0")/../.." && pwd)"
-test_root="$(mktemp -d "${TMPDIR:-/tmp}/iot-harness-git-test.XXXXXX")"
-trap 'rm -rf -- "$test_root"' EXIT
-fixture="$test_root/project"
-origin="$test_root/origin"
-mkdir -p "$fixture/scripts" "$fixture/deploy/deepseek-harness" "$origin"
-cp "$project_root/scripts/fetch-deepseek-harness.sh" "$fixture/scripts/"
-export GIT_CONFIG_GLOBAL="$test_root/gitconfig" GIT_CONFIG_NOSYSTEM=1
-git init -q "$origin"
-(
-  cd "$origin"
-  git config user.name 'Harness regression test'
-  git config user.email 'test@example.invalid'
-  git config core.autocrlf false
-  # Store original bytes, then simulate the legacy client's read attributes.
-  printf '* -text -eol\n' > .git/info/attributes
-  printf '* text eol=lf\n*.cmd text eol=crlf\n' > .gitattributes
-  printf '\211PNG\r\n\000pinned\r\n' > icon.png
-  printf 'pinned\n' > source.txt
-  mkdir -p apps/desktop/scripts
-  printf '@echo off\nsetlocal\n' > apps/desktop/scripts/windows-sign.cmd
-  git add .
-  git commit -qm pinned
-  git rev-parse HEAD > "$fixture/deploy/deepseek-harness/REVISION"
-  printf '\211PNG\r\n\000latest\r\n' > icon.png
-  printf 'latest\n' > source.txt
-  git add .
-  git commit -qm latest
-)
-origin_path="$origin"
-if command -v cygpath >/dev/null 2>&1; then origin_path="$(cygpath -m "$origin")"; fi
-git config --global "url.${origin_path}.insteadOf" 'https://github.com/deepseek-ai/deepseek-harness.git'
-sh "$fixture/scripts/fetch-deepseek-harness.sh" > "$test_root/output.log" 2>&1 || {
-  cat "$test_root/output.log" >&2
-  echo 'FAIL: freshly cloned Harness binaries prevented pinned checkout' >&2
-  exit 1
-}
-target="$fixture/upstream/deepseek-harness"
-expected="$(cat "$fixture/deploy/deepseek-harness/REVISION")"
-printf '@echo off\r\nsetlocal\r\n' > "$test_root/expected.cmd"
-(
-  cd "$target"
-  [ "$(git rev-parse HEAD)" = "$expected" ]
-  [ -z "$(git status --porcelain)" ]
-  git show HEAD:icon.png > "$test_root/expected.png"
-  cmp icon.png "$test_root/expected.png"
-  cmp apps/desktop/scripts/windows-sign.cmd "$test_root/expected.cmd"
-)
-# Existing clones must gain the CMD exception and refresh clean working files.
-printf '\n# TorchLink: preserve Harness repository bytes\n* -text -eol\n' > "$target/.git/info/attributes"
-(
-  cd "$target"
-  git reset --hard HEAD >/dev/null
-)
-sh "$fixture/scripts/fetch-deepseek-harness.sh" > "$test_root/migrate.log" 2>&1
-cmp "$target/apps/desktop/scripts/windows-sign.cmd" "$test_root/expected.cmd"
-# Genuine user changes must still be preserved before rebuilding the source.
-printf 'user edit\n' >> "$target/source.txt"
-printf 'user file\n' > "$target/user.txt"
-sh "$fixture/scripts/fetch-deepseek-harness.sh" > "$test_root/dirty.log" 2>&1
-backup_count=0
-for backup in "$fixture/upstream/"deepseek-harness.backup-*; do
-  [ -d "$backup" ] || continue
-  backup_count=$((backup_count + 1))
-  grep -q 'user edit' "$backup/source.txt"
-  grep -qx 'user file' "$backup/user.txt"
-done
-[ "$backup_count" = 1 ]
-sh "$fixture/scripts/fetch-deepseek-harness.sh" > "$test_root/rerun.log" 2>&1
-! grep -q '已备份' "$test_root/rerun.log"
-echo 'PASS Harness real Git: binary bytes, pinned checkout, user backup and rerun'
-# Reuse the same origin to verify the PowerShell entry point when available.
-ps_runner=''
-if command -v pwsh >/dev/null 2>&1; then ps_runner=pwsh
-elif command -v powershell.exe >/dev/null 2>&1; then ps_runner=powershell.exe
-fi
-if [ -n "$ps_runner" ]; then
-  ps_fixture="$test_root/powershell-project"
-  mkdir -p "$ps_fixture/deploy/deepseek-harness"
-  cp "$fixture/deploy/deepseek-harness/REVISION" "$ps_fixture/deploy/deepseek-harness/"
-  export HARNESS_TEST_PROJECT="$ps_fixture" HARNESS_TEST_LIB="$project_root/scripts/lib/deployment.ps1"
-  if command -v cygpath >/dev/null 2>&1; then
-    HARNESS_TEST_PROJECT="$(cygpath -m "$HARNESS_TEST_PROJECT")"
-    HARNESS_TEST_LIB="$(cygpath -m "$HARNESS_TEST_LIB")"
-  fi
-  cat > "$test_root/test-harness.ps1" <<'EOF'
-$ErrorActionPreference = 'Stop'
-. $env:HARNESS_TEST_LIB
-Ensure-HarnessSource -ProjectRoot $env:HARNESS_TEST_PROJECT
-EOF
-  ps_test="$test_root/test-harness.ps1"
-  if command -v cygpath >/dev/null 2>&1; then ps_test="$(cygpath -m "$ps_test")"; fi
-  "$ps_runner" -NoProfile -File "$ps_test" > "$test_root/powershell.log" 2>&1 || { cat "$test_root/powershell.log" >&2; exit 1; }
-  ps_target="$ps_fixture/upstream/deepseek-harness"
-  (
-    cd "$ps_target"
-    [ "$(git rev-parse HEAD)" = "$expected" ]
-    [ -z "$(git status --porcelain)" ]
-    cmp icon.png "$test_root/expected.png"
-    cmp apps/desktop/scripts/windows-sign.cmd "$test_root/expected.cmd"
-  )
-  printf '\n# TorchLink: preserve Harness repository bytes\n* -text -eol\n' > "$ps_target/.git/info/attributes"
-  (
-    cd "$ps_target"
-    git reset --hard HEAD >/dev/null
-  )
-  "$ps_runner" -NoProfile -File "$ps_test" > "$test_root/powershell-migrate.log" 2>&1 || { cat "$test_root/powershell-migrate.log" >&2; exit 1; }
-  cmp "$ps_target/apps/desktop/scripts/windows-sign.cmd" "$test_root/expected.cmd"
-  printf 'user edit\n' >> "$ps_target/source.txt"
-  printf 'user file\n' > "$ps_target/user.txt"
-  "$ps_runner" -NoProfile -File "$ps_test" > "$test_root/powershell-dirty.log" 2>&1 || { cat "$test_root/powershell-dirty.log" >&2; exit 1; }
-  backup_count=0
-  for backup in "$ps_fixture/upstream/"deepseek-harness.backup-*; do
-    [ -d "$backup" ] || continue
-    backup_count=$((backup_count + 1))
-    grep -q 'user edit' "$backup/source.txt"
-    grep -qx 'user file' "$backup/user.txt"
-  done
-  [ "$backup_count" = 1 ]
-  "$ps_runner" -NoProfile -File "$ps_test" > "$test_root/powershell-rerun.log" 2>&1
-  ! grep -q 'backup-' "$test_root/powershell-rerun.log"
-  echo 'PASS Harness PowerShell real Git: binary bytes, pinned checkout, user backup and rerun'
-fi
-)
-if [ "${1:-}" = --harness-git-only ]; then exit 0; fi
 # local-bootstrap
 (
 # Exercise setup-local's bootstrap ordering without installing host software.
@@ -365,9 +160,7 @@ bash "$scripts/setup-local.sh" --env-file "$test_root/.env.local"
 grep -q "^IOT_AI_PROVIDER=deepseek$" "$test_root/.env.local"
 grep -q "^IOT_AI_BASE_URL=https://api.deepseek.com$" "$test_root/.env.local"
 grep -q "^IOT_AI_MODEL=deepseek-flash$" "$test_root/.env.local"
-grep -q "^IOT_AI_HARNESS_URL='http://127.0.0.1:8091'$" "$test_root/.env.local"
 grep -q "^IOT_BACKUP_URL='http://127.0.0.1:8092'$" "$test_root/.env.local"
-grep -q "^IOT_BACKUP_HARNESS_SNAPSHOT_URLS='http://127.0.0.1:8091/v1/backup/snapshot'$" "$test_root/.env.local"
 grep -q "^IOT_BACKUP_RESTORE_MINIO_ENDPOINT=''$" "$test_root/.env.local"
 grep -q "^IOT_OPS_CAPACITY_LOCAL='true'$" "$test_root/.env.local"
 grep -q "^IOT_CAPACITY_MODULE='on'$" "$test_root/.env.local"
@@ -488,9 +281,6 @@ grep -q "^IOT_LOCAL_BIND_ADDRESS='0.0.0.0'$" "$test_root/.env.remote"
 grep -q "^IOT_LOCAL_ADVERTISED_HOST='192.168.24.133'$" "$test_root/.env.remote"
 grep -q "^IOT_POSTGRES_DSN='postgres://.*@192.168.24.133:15432/iot?sslmode=disable'$" "$test_root/.env.remote"
 grep -q "^IOT_KAFKA_BROKERS='192.168.24.133:19092'$" "$test_root/.env.remote"
-grep -q "^IOT_AI_HARNESS_MCP_URL='http://192.168.24.1:8081/mcp/harness'$" "$test_root/.env.remote"
-grep -q "^IOT_HARNESS_MCP_ALLOWED_ORIGINS='http://192.168.24.1:8081'$" "$test_root/.env.remote"
-grep -q "^IOT_BACKUP_HARNESS_SNAPSHOT_URLS='http://192.168.24.133:8091/v1/backup/snapshot'$" "$test_root/.env.remote"
 grep -q "^IOT_BACKUP_RESTORE_MINIO_ENDPOINT=''$" "$test_root/.env.remote"
 remote_compose="$test_root/remote-compose.yaml"
 "$TEST_COMPOSE" --project-name iot-platform-local --env-file "$test_root/.env.remote" -f "$scripts/../compose.local.yaml" config > "$remote_compose"
@@ -498,7 +288,6 @@ grep -q 'host_ip: 0.0.0.0' "$remote_compose"
 grep -q 'external://192.168.24.133:19092' "$remote_compose"
 grep -q 'image: iot-platform-postgres:17-pgvector-0.8.1' "$remote_compose"
 grep -q 'image: rustfs/rustfs:1.0.1' "$remote_compose"
-grep -q 'IOT_HARNESS_MCP_ALLOWED_ORIGINS: http://192.168.24.1:8081' "$remote_compose"
 if grep -q '^  backup-service:' "$remote_compose"; then echo 'Local default Compose unexpectedly includes backup-service' >&2; exit 1; fi
 backup_compose="$test_root/remote-backup-compose.yaml"
 "$TEST_COMPOSE" --project-name iot-platform-local --env-file "$test_root/.env.remote" -f "$scripts/../compose.local.yaml" --profile backup config > "$backup_compose"
@@ -597,9 +386,6 @@ bash "$scripts/deploy-online.sh" --env-file "$test_root/.env.online"
 grep -q '^IOT_AI_PROVIDER=deepseek$' "$test_root/.env.online"
 grep -q '^IOT_AI_BASE_URL=https://api.deepseek.com$' "$test_root/.env.online"
 grep -q '^IOT_AI_MODEL=deepseek-flash$' "$test_root/.env.online"
-grep -q '^IOT_AI_HARNESS_URL=http://deepseek-harness:8091$' "$test_root/.env.online"
-grep -q '^IOT_AI_HARNESS_PROVIDER=deepseek-official$' "$test_root/.env.online"
-grep -q '^IOT_AI_HARNESS_MODEL=deepseek-flash$' "$test_root/.env.online"
 assert_commented_env "$test_root/.env.online"
 grep -q '^IOT_ADMIN_PASSWORD=admin123$' "$test_root/.env.online"
 for key in SERVICE_ADMIN_PASSWORD POSTGRES_PASSWORD REDIS_PASSWORD CLICKHOUSE_PASSWORD MINIO_ROOT_PASSWORD MINIO_DR_ROOT_PASSWORD EMQX_DASHBOARD_PASSWORD GRAFANA_ADMIN_PASSWORD IOT_MQTT_TOOL_PASSWORD IOT_KAFKA_SASL_PASSWORD IOT_KAFKA_ADMIN_PASSWORD; do
@@ -608,10 +394,10 @@ done
 for key in SERVICE_ADMIN_USER MINIO_ROOT_USER MINIO_DR_ROOT_USER EMQX_DASHBOARD_USER GRAFANA_ADMIN_USER IOT_MQTT_TOOL_USERNAME IOT_KAFKA_SASL_USERNAME IOT_KAFKA_ADMIN_USERNAME; do
   grep -q "^$key=admin$" "$test_root/.env.online"
 done
-for key in IOT_JWT_SECRET IOT_AI_HARNESS_TOKEN IOT_BACKUP_ADMIN_TOKEN; do
+for key in IOT_JWT_SECRET IOT_BACKUP_ADMIN_TOKEN; do
   grep -Eq "^$key=[a-f0-9]{64}$" "$test_root/.env.online"
 done
-assert_call 'build --pull platform-api platform-web backup-service postgres deepseek-harness embedding'
+assert_call 'build --pull platform-api platform-web backup-service postgres embedding'
 assert_no_call ' pull [^|]*embedding'
 grep -q '^IOT_EMBEDDING_URL=http://embedding:8080/v1$' "$test_root/.env.online"
 grep -q '^IOT_EMBEDDING_MODEL=bge-m3$' "$test_root/.env.online"
@@ -680,8 +466,6 @@ assert_call 'build --pull platform-api platform-web backup-service postgres'
 if grep -qx 'llm' "$bundle/profiles.txt"; then echo 'Default bundle includes the private LLM' >&2; exit 1; fi
 grep -q '^IOT_AI_PROVIDER=deepseek$' "$bundle/.env.offline"
 grep -q '^IOT_AI_MODEL=deepseek-flash$' "$bundle/.env.offline"
-grep -q '^IOT_AI_HARNESS_PROVIDER=deepseek-official$' "$bundle/.env.offline"
-grep -qx 'harness' "$bundle/profiles.txt"
 cp "$bundle/.env.offline" "$test_root/offline-original"
 : > "$TEST_CALLS"
 bash "$scripts/deploy-offline.sh" --bundle-dir "$bundle"
@@ -794,7 +578,7 @@ assert_no_call 'build --pull .*zlmediakit'
 : > "$TEST_CALLS"
 bash "$scripts/deploy-online.sh" --env-file "$test_root/.env.online-video" --video on > /dev/null
 profiles_are "$test_root/.env.online-video" clickhouse,kafka,ops,rustfs,video
-assert_call 'build --pull platform-api platform-web backup-service postgres deepseek-harness embedding zlmediakit'
+assert_call 'build --pull platform-api platform-web backup-service postgres embedding zlmediakit'
 assert_no_call ' pull .*zlmediakit'
 "$TEST_COMPOSE" --env-file "$test_root/.env.online-video" -f "$scripts/../compose.yaml" config > "$test_root/video-online.yaml"
 grep -q 'published: "5060"' "$test_root/video-online.yaml"
@@ -966,7 +750,7 @@ grep -q '^IOT_EMBEDDING_DIMENSIONS=768$' "$cloud_env"
 grep -q '^IOT_EMBEDDING_BATCH_SIZE=4$' "$cloud_env"
 echo 'PASS cloud AI: operator settings kept'
 
-# Minimal single-node preset: only PostgreSQL + EMQX + platform/Harness/embedding/backup.
+# Minimal single-node preset: only PostgreSQL + EMQX + platform/embedding/backup.
 : > "$TEST_CALLS"
 minimal_env="$test_root/.env.online-minimal"
 bash "$scripts/deploy-online.sh" --env-file "$minimal_env" --minimal > /dev/null 2>&1

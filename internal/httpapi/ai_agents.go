@@ -13,7 +13,7 @@ import (
 
 func (s *Server) aiWorkflows(w http.ResponseWriter, r *http.Request) {
 	pagination := parseListPagination(r)
-	// 知识库页除聊天智能体外，还需要为告警研判智能体上传文档和配置检索策略；Harness 暂不可用时仍可管理这些文档。
+	// 知识库页除聊天智能体外，还需要为告警研判智能体上传文档和配置检索策略；AI 工作流暂不可用时仍可管理这些文档。
 	forKnowledge := r.URL.Query().Get("purpose") == "knowledge"
 	if s.engine.AIWorkflows == nil {
 		items := []ports.AIWorkflowPlugin{}
@@ -21,7 +21,7 @@ func (s *Server) aiWorkflows(w http.ResponseWriter, r *http.Request) {
 			items = append(items, alarmAnalysisWorkflowPlugin())
 		}
 		items, total := pageItems(items, pagination)
-		writeList(w, 200, items, total, pagination, map[string]any{"configured": false, "mode": "local", "healthy": false, "healthMessage": "未配置 AI 工作流服务（Harness），智能助手问答暂不可用"})
+		writeList(w, 200, items, total, pagination, map[string]any{"configured": false, "mode": "local", "healthy": false, "healthMessage": "未配置 AI 工作流引擎，智能助手问答暂不可用"})
 		return
 	}
 	items, err := s.engine.AIWorkflows.ListWorkflows(r.Context())
@@ -29,7 +29,7 @@ func (s *Server) aiWorkflows(w http.ResponseWriter, r *http.Request) {
 		if s.log != nil {
 			s.log.WarnContext(r.Context(), "list AI workflows failed", "error", err)
 		}
-		writeList(w, 200, []ports.AIWorkflowPlugin{}, 0, pagination, map[string]any{"configured": true, "mode": "harness", "healthy": false, "healthMessage": "AI 工作流服务（Harness）无法连接"})
+		writeList(w, 200, []ports.AIWorkflowPlugin{}, 0, pagination, map[string]any{"configured": true, "mode": "harness", "healthy": false, "healthMessage": "AI 工作流引擎当前不可用"})
 		return
 	}
 	if forKnowledge {
@@ -73,7 +73,7 @@ func (s *Server) aiWorkflowManifests(w http.ResponseWriter, r *http.Request) {
 		if s.log != nil {
 			s.log.WarnContext(r.Context(), "list AI workflow manifests failed", "error", err)
 		}
-		problem(w, http.StatusBadGateway, "AI 工作流服务（Harness）无法读取智能体清单")
+		problem(w, http.StatusBadGateway, "AI 工作流引擎无法读取智能体清单")
 		return
 	}
 	items = chatWorkflowManifests(items)
@@ -149,7 +149,7 @@ func (s *Server) updateAIWorkflow(w http.ResponseWriter, r *http.Request) {
 			if s.log != nil {
 				s.log.WarnContext(r.Context(), "check AI workflow before update failed", "workflow", manifest.ID, "error", err)
 			}
-			problem(w, http.StatusBadGateway, "AI 工作流服务（Harness）无法读取智能体清单")
+			problem(w, http.StatusBadGateway, "AI 工作流引擎无法读取智能体清单")
 			return
 		}
 		found := false

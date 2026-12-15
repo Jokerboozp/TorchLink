@@ -14,14 +14,6 @@ $global:IotTest_missingImage = $false
 $global:LASTEXITCODE = 0
 . (Join-Path $scripts 'lib/deployment.ps1')
 
-# Entry points dot-source deployment.ps1 again. A global alias takes precedence
-# over that function, so orchestration tests never fetch or move real sources.
-function global:Invoke-IotTestHarnessSource {
-    param([string]$ProjectRoot)
-    $global:IotTest_calls.Add(@('mock-harness-source', $ProjectRoot))
-}
-Set-Alias -Scope Global -Name Ensure-HarnessSource -Value Invoke-IotTestHarnessSource
-
 function Assert($Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function global:docker {
     $callArgs = @($args | ForEach-Object { $_ })
@@ -102,9 +94,7 @@ try {
     Assert ((Get-DeploymentEnvValue -Path $localEnv -Key 'IOT_AI_PROVIDER') -eq 'deepseek') 'Local default AI provider is not DeepSeek'
     Assert ((Get-DeploymentEnvValue -Path $localEnv -Key 'IOT_AI_BASE_URL') -eq 'https://api.deepseek.com') 'Local default DeepSeek URL is missing'
     Assert ((Get-DeploymentEnvValue -Path $localEnv -Key 'IOT_AI_MODEL') -eq 'deepseek-flash') 'Local default DeepSeek model is missing'
-    Assert ((Get-DeploymentEnvValue -Path $localEnv -Key 'IOT_AI_HARNESS_URL') -eq 'http://127.0.0.1:8091') 'Local Harness URL is missing'
     Assert ((Get-DeploymentEnvValue -Path $localEnv -Key 'IOT_BACKUP_URL') -eq 'http://127.0.0.1:8092') 'Local backup URL is not pointed at the source host'
-    Assert ((Get-DeploymentEnvValue -Path $localEnv -Key 'IOT_BACKUP_HARNESS_SNAPSHOT_URLS') -eq 'http://127.0.0.1:8091/v1/backup/snapshot') 'Source backup cannot reach Harness snapshot'
     Assert ((Get-DeploymentEnvValue -Path $localEnv -Key 'IOT_BACKUP_RESTORE_MINIO_ENDPOINT') -eq '') 'MinIO DR restore endpoint should default to local isolated directory'
     Assert-CommentedEnv $localEnv
     Assert (Contains-Call 'compose.local.yaml up -d --build --wait') 'Local setup did not start the local services'
@@ -277,7 +267,7 @@ try {
     Assert ((Get-DeploymentEnvValue -Path $deepSeekEnv -Key 'IOT_AI_PROVIDER') -eq 'deepseek') 'DeepSeek provider was not enabled'
     Assert ((Get-DeploymentEnvValue -Path $deepSeekEnv -Key 'IOT_AI_BASE_URL') -eq 'https://api.deepseek.com') 'DeepSeek base URL was not configured'
     Assert ((Get-DeploymentEnvValue -Path $deepSeekEnv -Key 'IOT_AI_MODEL') -eq 'deepseek-flash') 'DeepSeek model was not configured'
-    Assert ((Get-DeploymentEnvValue -Path $deepSeekEnv -Key 'DEEPSEEK_API_KEY') -eq 'smoke-test-key') 'DeepSeek key was not copied for Harness'
+    Assert ((Get-DeploymentEnvValue -Path $deepSeekEnv -Key 'DEEPSEEK_API_KEY') -eq 'smoke-test-key') 'DeepSeek key was not copied for embedded AI workflow'
     Write-Host 'PASS local deepseek: provider enabled without local chat model download'
 
     $onlineEnv = Join-Path $testRoot '.env.online'
@@ -285,9 +275,6 @@ try {
     Assert ((Get-DeploymentEnvValue -Path $onlineEnv -Key 'IOT_AI_PROVIDER') -eq 'deepseek') 'Online default AI provider is not DeepSeek'
     Assert ((Get-DeploymentEnvValue -Path $onlineEnv -Key 'IOT_AI_BASE_URL') -eq 'https://api.deepseek.com') 'Online DeepSeek URL is missing'
     Assert ((Get-DeploymentEnvValue -Path $onlineEnv -Key 'IOT_AI_MODEL') -eq 'deepseek-flash') 'Online DeepSeek model is missing'
-    Assert ((Get-DeploymentEnvValue -Path $onlineEnv -Key 'IOT_AI_HARNESS_URL') -eq 'http://deepseek-harness:8091') 'Online Harness URL is missing'
-    Assert ((Get-DeploymentEnvValue -Path $onlineEnv -Key 'IOT_AI_HARNESS_PROVIDER') -eq 'deepseek-official') 'Online Harness does not use DeepSeek'
-    Assert ((Get-DeploymentEnvValue -Path $onlineEnv -Key 'IOT_AI_HARNESS_MODEL') -eq 'deepseek-flash') 'Online Harness does not share the DeepSeek model'
     Assert ((Get-DeploymentEnvValue -Path $onlineEnv -Key 'IOT_ADMIN_PASSWORD') -eq 'admin123') 'Online default admin password is incorrect'
     foreach ($key in @('SERVICE_ADMIN_PASSWORD', 'POSTGRES_PASSWORD', 'REDIS_PASSWORD', 'CLICKHOUSE_PASSWORD', 'MINIO_ROOT_PASSWORD', 'MINIO_DR_ROOT_PASSWORD', 'EMQX_DASHBOARD_PASSWORD', 'GRAFANA_ADMIN_PASSWORD', 'IOT_MQTT_TOOL_PASSWORD', 'IOT_KAFKA_SASL_PASSWORD', 'IOT_KAFKA_ADMIN_PASSWORD')) {
         Assert ((Get-DeploymentEnvValue -Path $onlineEnv -Key $key) -eq 'admin123') "Online tool password incorrect: $key"
@@ -296,7 +283,7 @@ try {
         Assert ((Get-DeploymentEnvValue -Path $onlineEnv -Key $key) -eq 'admin') "Online tool username incorrect: $key"
     }
     Assert-CommentedEnv $onlineEnv
-    Assert (Contains-Call 'build --pull platform-api platform-web backup-service postgres deepseek-harness embedding') 'Online omitted the Harness or knowledge model image build'
+    Assert (Contains-Call 'build --pull platform-api platform-web backup-service postgres embedding') 'Online omitted the application or knowledge model image build'
     Assert ((Get-DeploymentEnvValue -Path $onlineEnv -Key 'IOT_EMBEDDING_URL') -eq 'http://embedding:8080/v1') 'Online embedding service URL is missing'
     $onlineHash = (Get-FileHash $onlineEnv).Hash
     & (Join-Path $scripts 'deploy-online.ps1') -EnvFile $onlineEnv
@@ -312,8 +299,7 @@ try {
     $optionalModel = & $global:IotTest_composeParser --env-file $onlineEnv -f (Join-Path $scripts '../compose.yaml') --profile '*' config --format json | ConvertFrom-Json
     Assert ($LASTEXITCODE -eq 0) 'Optional Compose profiles failed to resolve'
     Assert ($optionalModel.services.'platform-api'.environment.IOT_AI_BASE_URL -eq 'https://api.deepseek.com') 'DeepSeek Provider misconfigured'
-    Assert ($optionalModel.services.'deepseek-harness'.environment.DEEPSEEK_BASE_URL -eq 'https://api.deepseek.com') 'Harness inherited an unrelated Provider URL'
-    Assert (@($optionalModel.services.PSObject.Properties.Name | Where-Object { $_ -in @('weaviate', 'vllm') }).Count -eq 0) 'Retired local AI services remain'
+    Assert (@($optionalModel.services.PSObject.Properties.Name | Where-Object { $_ -in @('weaviate', 'vllm', 'deepseek-harness') }).Count -eq 0) 'Retired AI services remain'
     Assert ($optionalModel.services.'platform-api'.environment.IOT_EMBEDDING_DIMENSIONS -eq '1024') 'Cloud embedding dimensions missing'
     $global:IotTest_failBuild = $true
     $global:IotTest_calls.Clear()
@@ -385,7 +371,6 @@ try {
     Assert (-not (Test-Path (Join-Path $bundle 'embedding-models.tgz'))) 'Bundle still contains model weights'
     Assert ($manifest.arch -eq 'x86_64') 'Bundle does not record its CPU architecture'
     Assert ($manifest.aiProvider -eq 'deepseek' -and $manifest.aiRequiresInternet) 'Bundle includes a chat model by default or omits DeepSeek metadata'
-    Assert ($manifest.profiles -contains 'harness') 'Default bundle omitted Harness'
     foreach ($file in @('docker-28.5.2.tgz', 'docker-compose')) {
         Assert (Test-Path (Join-Path $bundle "docker-runtime/$file.sha256")) "Docker runtime checksum omitted: $file"
     }
@@ -393,7 +378,6 @@ try {
     Assert (Test-Path (Join-Path $bundle 'scripts/lib/docker-bootstrap.sh')) 'Docker bootstrap helper omitted'
     Assert ((Get-DeploymentEnvValue -Path (Join-Path $bundle '.env.offline') -Key 'IOT_AI_PROVIDER') -eq 'deepseek') 'Offline default AI provider is not DeepSeek'
     Assert ((Get-DeploymentEnvValue -Path (Join-Path $bundle '.env.offline') -Key 'IOT_AI_MODEL') -eq 'deepseek-flash') 'Offline DeepSeek model is missing'
-    Assert ((Get-DeploymentEnvValue -Path (Join-Path $bundle '.env.offline') -Key 'IOT_AI_HARNESS_PROVIDER') -eq 'deepseek-official') 'Offline Harness does not use DeepSeek'
     $bundleHash = (Get-FileHash (Join-Path $bundle '.env.offline')).Hash
     $global:IotTest_calls.Clear()
     & (Join-Path $scripts 'deploy-offline.ps1') -BundleDir $bundle
@@ -471,8 +455,6 @@ try {
     Write-Host 'PASS offline: complete default bundle, host entry points, no network, repeatability, missing/corrupt archives'
     Write-Host 'Deployment smoke tests PASS (Docker operations mocked; Compose parsing real).'
 } finally {
-    Remove-Item Alias:Ensure-HarnessSource -ErrorAction SilentlyContinue
-    Remove-Item Function:Invoke-IotTestHarnessSource -ErrorAction SilentlyContinue
     foreach ($key in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($key, $savedEnv[$key], 'Process') }
     Remove-Item Function:\docker,Function:\Invoke-WebRequest,Function:\go,Function:\npm.cmd,Function:\npm -ErrorAction SilentlyContinue
     Remove-Variable -Scope Global -Name IotTest_DockerRuntimeHash -ErrorAction SilentlyContinue

@@ -29,8 +29,8 @@ const (
 	defaultBusinessRunTimeout = 4 * time.Minute
 )
 
-// ErrAIWorkflowsUnavailable is returned when the required Harness is missing.
-var ErrAIWorkflowsUnavailable = errors.New("AI 工作流服务（Harness）未配置，无法执行智能功能")
+// ErrAIWorkflowsUnavailable is returned when the embedded AI workflow engine is missing.
+var ErrAIWorkflowsUnavailable = errors.New("AI 工作流引擎未配置，无法执行智能功能")
 
 // BusinessWorkflowIDs lists the non-chat Agents used by platform features.
 func BusinessWorkflowIDs() []string {

@@ -38,7 +38,7 @@ while [ "$#" -gt 0 ]; do
   --env-file PATH       配置文件（默认 .env.online；已有凭据保留）
   --project-name NAME   Docker Compose 项目（默认 iot-platform-online）
   --health-timeout SEC  每项 HTTP 健康检查超时（默认 180 秒）
-  --minimal             极致单机轻量化：仅启动 PostgreSQL、EMQX、应用/Harness、embedding 与备份服务
+  --minimal             极致单机轻量化：仅启动 PostgreSQL、EMQX、平台服务、embedding 与备份服务
   --video on|off        部署或关闭摄像头直播媒体服务；省略时沿用上次选择，新环境默认开启
   --capacity on|off     部署或关闭容量测试模块；省略时沿用上次选择，新环境默认关闭
   --ops on|off          部署或关闭监控组件（Prometheus、Loki、Grafana、Alertmanager 等）；新环境默认开启

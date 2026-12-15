@@ -13,7 +13,7 @@ import (
 // deploy/cluster/inventory.example.yaml.
 func DefaultImages() Images {
 	return Images{
-		Platform: "iot-platform-api:offline", Web: "iot-platform-web:offline", Harness: "iot-deepseek-harness:offline",
+		Platform: "iot-platform-api:offline", Web: "iot-platform-web:offline",
 		Backup: "iot-platform-backup:offline", Video: "iot-zlmediakit:offline",
 		Redpanda: "redpandadata/redpanda:v25.2.11", EMQX: "emqx/emqx:5.8.8", Etcd: "quay.io/coreos/etcd:v3.5.21",
 		Postgres: "iot-platform-postgres-ha:17-pgvector-0.8.1", Redis: "redis:7.4-alpine",
@@ -87,7 +87,6 @@ func GenerateInventory(o GenerateOptions) (*Inventory, error) {
 	if o.Capacity {
 		inv.Capacity = SingleSpec{Node: last}
 	}
-	inv.Harness = GroupSpec{Nodes: span(1, 2)}
 	workers := min(n, 3)
 	inv.Platform = PlatformSpec{
 		Roles: map[string]RoleSpec{

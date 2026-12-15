@@ -278,7 +278,7 @@ func (s *Server) knowledgeUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if known, err := s.knowledgeWorkflowExists(r.Context(), workflowID); err != nil {
-		problem(w, http.StatusServiceUnavailable, "AI 工作流服务（Harness）暂不可用，无法确认文档归属的智能体")
+		problem(w, http.StatusServiceUnavailable, "AI 工作流引擎暂不可用，无法确认文档归属的智能体")
 		return
 	} else if !known {
 		problem(w, 422, "workflowId does not match any enabled Agent")

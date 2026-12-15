@@ -217,7 +217,7 @@ ensure_metrics_token() {
 }
 
 # ensure_service_tokens replaces missing or published placeholder service
-# tokens (Harness gateway, backup restore API) with generated secrets; the
+# tokens (backup restore API) with generated secrets; the
 # platform refuses placeholders outside development mode.
 ensure_service_tokens() {
   local key value entry

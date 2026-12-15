@@ -59,7 +59,6 @@ IOT_PROTOCOL_PORTS	通用 TCP/UDP 协议监听端口或端口范围
 IOT_PLATFORM_API_IMAGE	离线部署使用的平台 API 镜像
 IOT_PLATFORM_WEB_IMAGE	离线部署使用的平台 Web 镜像
 IOT_BACKUP_IMAGE	离线部署使用的备份服务镜像
-IOT_DEEPSEEK_HARNESS_IMAGE	离线部署使用的 DeepSeek Harness 镜像
 IOT_DEVICE_HTTP_PUBLIC_URL	设备可访问的 HTTP/HTTPS 对外地址，留空使用相对路径
 IOT_DEVICE_MQTT_PUBLIC_URL	设备可访问的 MQTT/TLS 对外地址，留空显示未配置
 IOT_PROCESS_ROLE	进程职责：combined、api 或 gateway
@@ -140,10 +139,7 @@ IOT_LOCAL_AI_THREADS	本地向量/重排服务推理线程数，-1 为全部 CPU
 IOT_HF_ENDPOINT	构建模型镜像时的模型下载地址，默认 https://huggingface.co，可改用 https://hf-mirror.com
 IOT_LLAMA_CPP_IMAGE	模型镜像的 llama.cpp 基础镜像；ghcr.io 受限时可指向镜像仓库中的同一镜像（保留 digest）
 IOT_ALPINE_MIRROR	构建 PostgreSQL 镜像时的 Alpine 软件源，默认 https://dl-cdn.alpinelinux.org/alpine，可改用 https://mirrors.aliyun.com/alpine
-IOT_POSTGRES_IMAGE	包含固定pgvector扩展的PostgreSQL17镜像
-IOT_BACKUP_HARNESS_DATA_DIR	可选 Harness 只读数据目录回退，仅包含 Agent 清单及会话
-IOT_BACKUP_HARNESS_SNAPSHOT_URLS	全部 Harness 实例的快照 endpoint，逗号分隔，使用服务端 Harness 令牌
-IOT_BACKUP_RESTORE_HARNESS_DIR	独立Agent恢复目录，每次恢复创建新目录，不能指向运行目录
+IOT_POSTGRES_IMAGE	包含固定pgvector与pg_bigm扩展的PostgreSQL17镜像
 IOT_BACKUP_RESTORE_MINIO_ENDPOINT	知识原件恢复使用的独立对象存储（RustFS）灾备服务地址
 IOT_BACKUP_RESTORE_MINIO_ACCESS_KEY	独立对象存储（RustFS）灾备恢复访问账号，仅服务端使用
 IOT_BACKUP_RESTORE_MINIO_SECRET_KEY	独立对象存储（RustFS）灾备恢复密钥，仅服务端使用

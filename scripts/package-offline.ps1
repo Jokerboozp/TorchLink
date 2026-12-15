@@ -113,8 +113,7 @@ function Test-OfflineEnv {
         "IOT_ADMIN_USER", "IOT_ADMIN_PASSWORD", "IOT_ADMIN_TENANTS",
         "IOT_BACKUP_ADMIN_TOKEN",
         "EMQX_DASHBOARD_USER", "EMQX_DASHBOARD_PASSWORD", "IOT_EMQX_API_URL", "IOT_EMQX_API_KEY", "IOT_EMQX_API_SECRET",
-        "GRAFANA_ADMIN_USER", "GRAFANA_ADMIN_PASSWORD",
-        "IOT_AI_HARNESS_TOKEN"
+        "GRAFANA_ADMIN_USER", "GRAFANA_ADMIN_PASSWORD"
     )
     foreach ($key in $required) {
         $value = [string](Get-DeploymentEnvFileValue -Path $Path -Key $key)
@@ -151,8 +150,7 @@ function New-OfflineEnv {
             "IOT_ADMIN_USER", "IOT_ADMIN_PASSWORD", "IOT_ADMIN_TENANTS",
             "IOT_BACKUP_ADMIN_TOKEN",
             "EMQX_DASHBOARD_USER", "EMQX_DASHBOARD_PASSWORD",
-            "GRAFANA_ADMIN_USER", "GRAFANA_ADMIN_PASSWORD",
-            "IOT_AI_HARNESS_TOKEN"
+            "GRAFANA_ADMIN_USER", "GRAFANA_ADMIN_PASSWORD"
         )
         foreach ($key in $required) {
             if (-not $entries.ContainsKey($key) -or [string]::IsNullOrWhiteSpace([string]$entries[$key])) {
@@ -174,7 +172,6 @@ function New-OfflineEnv {
         $minioDrPassword = 'admin123'
         $jwtSecret = New-RandomHex -Bytes 32
         $adminPassword = 'admin123'
-        $harnessToken = New-RandomHex -Bytes 32
         $backupToken = New-RandomHex -Bytes 32
         $emqxPassword = 'admin123'
         $grafanaPassword = 'admin123'

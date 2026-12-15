@@ -13,7 +13,7 @@
 | ClickHouse | 2 分片 × 2 副本 + Keeper 3 节点，`*_local` 复制表与同名 Distributed 表，插入按法定副本确认 |
 | Redis | 主 + 2 副本 + Sentinel 3 个，平台经 Sentinel 跟随主节点 |
 | EMQX | 3 节点静态集群 |
-| 平台 | api、gateway、parser、processor、jobs 各自多实例；API 之间选举视频控制实例；Harness 多实例按会话路由 |
+| 平台 | api、gateway、parser、processor、jobs 各自多实例；API 之间选举视频控制实例；AI 工作流由 API 进程内嵌 Eino 执行并通过 PostgreSQL 协调跨副本停止与状态 |
 | 监控 | Prometheus 按实例抓取所有平台进程、Redpanda、EMQX 与各节点 node-exporter，加载与单机相同的平台告警规则；同节点 Alertmanager（9093）接收告警，运维中心可查看 |
 | RustFS | 示例为单实例；`rustfs.nodes`（至少 4 个节点，每节点一个数据目录）渲染分布式纠删码部署，任一节点故障时读写可用，平台与备份经本机 HAProxy `127.0.0.1:18183` 访问健康节点。RustFS 拒绝同一块盘上的多个数据目录，3 节点单盘无法组成可用集群 |
 | 视频媒体 | 示例为单实例；`video.nodes` 第一个为主媒体服务器、其余为备用，直播模块与 HLS 代理（HAProxy `127.0.0.1:18180`，`balance first`）都使用第一台健康的服务器，详见 [备用媒体服务器](DEPLOYMENT.md#摄像头部署) |
@@ -40,16 +40,16 @@ powershell -ExecutionPolicy Bypass -File .\scripts\cluster-up.ps1
 1. 集群名称（默认 `torchlink`）与**节点数量**（至少 3 台；1 台请用单机部署，2 台无法形成仲裁）。
 2. 每个节点的 IP；SSH 用户名（默认 `root`）与端口（默认 22）。
 3. **SSH 登录方式**：所有节点统一密码（输入一次）或每个节点独立密码（逐个输入）。密码隐藏输入、只在内存中使用：脚本用它登录一次，记录主机密钥（`.cluster/<名称>/known_hosts`，首次信任，之后变化即拒绝），并把部署专用公钥写入各节点 `~/.ssh/authorized_keys`（注释为 `torchlink-deploy@<名称>`，可据此撤销）；此后所有操作用私钥 `.cluster/<名称>/deploy_key` 登录，升级时不再询问密码。
-4. **服务统一密码**：用于数据库/缓存工具账号、PostgreSQL 应用、Redis、ClickHouse、RustFS、MQTT、Kafka、EMQX 控制台和平台管理员；直接回车使用 `admin123`，工具用户名默认 `admin`。自定义密码至少 8 位，只能包含字母、数字与 `. _ ~ -`。JWT、Harness、摄像头、服务间令牌以及 PostgreSQL 超级用户与复制凭据仍独立生成。默认值只填充缺项；再次执行保留已有秘密，显式指定与现有密码不同的值会拒绝，已有账号密码需单独同步。
+4. **服务统一密码**：用于数据库/缓存工具账号、PostgreSQL 应用、Redis、ClickHouse、RustFS、MQTT、Kafka、EMQX 控制台和平台管理员；直接回车使用 `admin123`，工具用户名默认 `admin`。自定义密码至少 8 位，只能包含字母、数字与 `. _ ~ -`。JWT、摄像头、服务间令牌以及 PostgreSQL 超级用户与复制凭据仍独立生成。默认值只填充缺项；再次执行保留已有秘密，显式指定与现有密码不同的值会拒绝，已有账号密码需单独同步。
 5. 是否部署摄像头直播模块；DeepSeek API Key（可留空，部署后可在“模型管理”填写）。
 
-节点布局按节点数自动生成到 `.cluster/<名称>/inventory.yaml`：每个节点视为独立故障域；etcd、PostgreSQL、Redpanda、EMQX、Redis 与 Sentinel 放在前 3 台；ClickHouse 3 台时为 1 分片×3 副本，4–5 台为 2×2，6 台及以上为 2×3；RustFS、视频、容量测试、备份与监控放在最后一台；api、gateway、jobs、Harness、Web 各 2 个实例，parser、processor 各 3 个。可以手动修改该文件后重新执行。已有自写清单时用 `--inventory <文件>`（首次同样询问 SSH 密码）；自有私钥用 `--ssh-key <文件>`，此时不安装部署密钥。
+节点布局按节点数自动生成到 `.cluster/<名称>/inventory.yaml`：每个节点视为独立故障域；etcd、PostgreSQL、Redpanda、EMQX、Redis 与 Sentinel 放在前 3 台；ClickHouse 3 台时为 1 分片×3 副本，4–5 台为 2×2，6 台及以上为 2×3；RustFS、视频、容量测试、备份与监控放在最后一台；api、gateway、jobs、Web 各 2 个实例，parser、processor 各 3 个。可以手动修改该文件后重新执行。已有自写清单时用 `--inventory <文件>`（首次同样询问 SSH 密码）；自有私钥用 `--ssh-key <文件>`，此时不安装部署密钥。
 
 无人值守：`bash scripts/cluster-up.sh --name <名称> --nodes IP1,IP2,IP3 --yes`，SSH 密码与服务统一密码经环境变量 `TORCHLINK_SSH_PASSWORD`、`TORCHLINK_SERVICE_PASSWORD` 提供（PowerShell 为 `-Name`、`-Nodes`、`-Yes`）。
 
 脚本依次完成：
 
-1. **镜像**：用当前源码构建平台、Web、Harness、备份、PostgreSQL pgvector 与媒体镜像（清单中写成 `镜像@sha256:` 的改为拉取），拉取其余第三方镜像。控制机不需要 Go：渲染、初始化与 SSH 准备工具随平台镜像提供。
+1. **镜像**：用当前源码构建平台、Web、备份、PostgreSQL（pgvector/pg_bigm）与媒体镜像（清单中写成 `镜像@sha256:` 的改为拉取），拉取其余第三方镜像。控制机不需要 Go：渲染、初始化与 SSH 准备工具随平台镜像提供。
 2. **SSH 与秘密**：按上述方式安装部署密钥；在 `.cluster/<名称>/secrets.yaml`（0600，已被 Git 忽略；可用 `--secrets` 指定）生成缺失的密码与令牌，设置了服务统一密码的项使用它，已有值保持不变。`deepseekApiKey`、`embeddingApiKey` 和独立恢复目标配置需要时自行填写，也可部署后在“模型管理”配置模型密钥。
 3. **渲染**：生成各节点的 Compose 项目到 `.cluster/<名称>/rendered`，上一版改名为 `rendered.prev` 用于回滚。
 4. **节点预检**：经 SSH 检查每个节点的 Docker 与 Compose v2、Docker 可用空间（至少 20 GiB）、与控制机的时钟差（不超过 5 秒）；首次部署时检查所需端口未被其他程序占用。任一问题都会在改动节点之前列出并停止。
@@ -61,7 +61,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\cluster-up.ps1
 
 **离线环境**：在可联网的机器上执行 `bash scripts/cluster-up.sh --name <名称> --bundle cluster-images.tar`（或 `--inventory <清单>`），构建并拉取全部镜像后写入一个归档，这一步不连接节点；把源码、`.cluster/<名称>/` 和归档带到离线控制机，执行时加 `--images cluster-images.tar`（PowerShell 为 `-Bundle` / `-Images`）。
 
-**内部负载均衡**：清单中 `platform.internalURL`、`gatewayURL` 留空时，每个节点运行一个只监听 `127.0.0.1` 的 HAProxy（`18181` 转发到全部 API 实例，`18182` 转发到全部 Gateway，按 `/health/ready` 摘除故障实例），Web 代理、Harness 回调、媒体回调和 API 到 Gateway 的转发都走本机负载均衡，不需要额外的负载均衡设备。如已有负载均衡器，两个地址同时填写即可，此时不渲染 HAProxy。面向用户和设备的入口（Web、EMQX、Gateway 节点）仍需由 DNS、VIP 或外部负载均衡器统一，脚本结束时会列出各组地址。
+**内部负载均衡**：清单中 `platform.internalURL`、`gatewayURL` 留空时，每个节点运行一个只监听 `127.0.0.1` 的 HAProxy（`18181` 转发到全部 API 实例，`18182` 转发到全部 Gateway，按 `/health/ready` 摘除故障实例），Web 代理、媒体回调和 API 到 Gateway 的转发都走本机负载均衡，不需要额外的负载均衡设备。如已有负载均衡器，两个地址同时填写即可，此时不渲染 HAProxy。面向用户和设备的入口（Web、EMQX、Gateway 节点）仍需由 DNS、VIP 或外部负载均衡器统一，脚本结束时会列出各组地址。
 
 **升级与回滚**：修改源码或清单后执行 `bash scripts/cluster-up.sh --name <名称>` 即为升级，不再询问问题，秘密沿用，只发送变化的镜像，容器按阶段重建。回滚：
 
@@ -69,7 +69,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\cluster-up.ps1
 bash scripts/cluster-deploy.sh --rendered .cluster/<名称>/rendered.prev --ssh-user root --ssh-key .cluster/<名称>/deploy_key --known-hosts .cluster/<名称>/known_hosts
 ```
 
-知识索引复用 PostgreSQL HA 集群，Spilo/Patroni 镜像同样包含固定版本 pgvector；各管理 API 使用同一外部 Embedding 配置及重建锁。Harness 节点保留动态 Agent 和会话持久化，备份通过受控内部 snapshot 接口收集各实例；向量 API Key 在集群秘密文件中自行填写，脚本不生成虚假的云服务密钥。
+知识索引复用 PostgreSQL HA 集群，Spilo/Patroni 镜像同样包含固定版本 pgvector 与 pg_bigm；各管理 API 使用同一本地/外部 Embedding 配置及重建锁。动态 AI 智能体（`ai_workflow_manifest`）与运行协调状态（`ai_workflow_active_run`）统一持久化在 PostgreSQL 中，无需单独的 AI 侧车节点；向量 API Key（仅外部 API 需要）在集群秘密文件中自行填写，脚本不生成虚假的云服务密钥。
 
 `.cluster/<名称>/` 中的秘密文件决定已初始化数据库的密码，`deploy_key` 用于登录节点，务必另行备份；丢失秘密后重新生成的值无法连接已有数据。
 
@@ -118,7 +118,7 @@ bash scripts/cluster-deploy.sh --rendered dist/cluster/<名称> --ssh-user <用�
 
 ## 高可用边界
 
-默认 Compose（本地、在线、离线）是**单节点**配置：PostgreSQL、ClickHouse、Redis、Redpanda、EMQX、RustFS、Harness 与 API 各运行一个实例，Redpanda 主题创建为 `--replicas 1`。它可以承担单机生产，但不具备高可用：
+默认 Compose（本地、在线、离线）是**单节点**配置：PostgreSQL、ClickHouse、Redis、Redpanda、EMQX、RustFS 与 API 各运行一个实例，Redpanda 主题创建为 `--replicas 1`。它可以承担单机生产，但不具备高可用：
 
 - 容器自动重启只在进程退出后拉起同一实例，不能在宿主机、磁盘或数据卷故障时切换。
 - MQTT 持久队列（`IOT_DATA_DIR/mqtt-inbox/`）保证已确认报文在本机磁盘上重启后可继续处理，不复制到其他节点。
@@ -136,7 +136,7 @@ bash scripts/cluster-deploy.sh --rendered dist/cluster/<名称> --ssh-user <用�
 | API 端口或 MQTT 收件箱已被占用 | 按[进程交接](DEPLOY_LOCAL.md#本地-api-进程交接)核对并正常退出旧实例，不删除锁文件或数据 |
 | API 存活但业务不可用 | `/health/ready`、消费者积压、数据库及 `docker compose logs`；live 只表示进程存活 |
 | 镜像或制品哈希不符或缺失 | 在有网机器重做完整包，不在离线目标机拉取 |
-| Harness `RUNTIME_ERROR` | 用镜像内 `runtime-smoke.mjs` 检查运行用户依赖权限，再分别检查 Key、模型请求和 MCP 回调 |
+| AI 工作流报错或无响应 | 检查“模型管理”中 DeepSeek API Key / Base URL 配置、API 进程日志以及租户限流/日词元预算 |
 | 媒体不可播放 | `/api/v1/video/status`、连接测试、目标白名单、RTC 地址、编码及播放权限 |
 | openEuler 镜像导入 `mknod` 失败 | 检查 `container-selinux`、受管程序/数据标签和 Docker 进程域 |
 
@@ -171,7 +171,7 @@ go run ./cmd/iot-access-gateway --env-file .env.gateway
 
 可选容器拆分：`docker compose -p iot-platform-online --env-file .env.online -f compose.yaml -f compose.access.yaml config --quiet` 先检查渲染结果；实际启动再运行相同参数的 `up -d --build`。已有部署须替换为原项目名。覆盖层将 TCP/UDP 端口从 API 移到 Gateway，默认 Gateway HTTP 端口为 8082。覆盖层使用 `!override`，要求 Compose 2.24.4 或更新版本，见 [Docker 合并规则](https://docs.docker.com/reference/compose-file/merge/)。
 
-拆分部署同样使用 DeepSeek API；密钥由 API 的模型管理和 Harness 使用，Gateway 不承担模型推理，也不需要部署对话模型。
+拆分部署同样使用 DeepSeek API；密钥由 API 进程内嵌的 Eino 工作流与模型管理使用，Gateway 不承担模型推理，也不需要部署对话模型。
 
 ### 按设备业务流与跨实例一致性
 
