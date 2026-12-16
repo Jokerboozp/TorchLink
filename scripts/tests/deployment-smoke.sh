@@ -383,6 +383,24 @@ grep -q "^DEEPSEEK_API_KEY='smoke-test-key'$" "$deepseek_env"
 echo 'PASS local deepseek: provider enabled without local chat model download'
 
 bash "$scripts/deploy-online.sh" --env-file "$test_root/.env.online"
+# Empty external-model credentials must not point the API at an absent file.
+# A configured key must still reach the API through a mounted secret, not its environment.
+for deepseek_key in '' smoke-test-key; do
+  DEEPSEEK_API_KEY="$deepseek_key" "$TEST_COMPOSE" --env-file "$test_root/.env.online" \
+    -f "$scripts/../compose.yaml" config --format json > "$test_root/deepseek-config.json"
+  python3 - "$test_root/deepseek-config.json" "$deepseek_key" <<'PYTHON'
+import json
+import sys
+
+with open(sys.argv[1]) as f:
+    api = json.load(f)["services"]["platform-api"]
+expected = "/run/secrets/deepseek_api_key" if sys.argv[2] else ""
+assert api["environment"]["DEEPSEEK_API_KEY_FILE"] == expected
+assert "DEEPSEEK_API_KEY" not in api["environment"]
+assert any(secret["source"] == "deepseek_api_key" for secret in api["secrets"])
+PYTHON
+done
+echo 'PASS optional DeepSeek key: empty path without a key, mounted secret when configured'
 grep -q '^IOT_AI_PROVIDER=deepseek$' "$test_root/.env.online"
 grep -q '^IOT_AI_BASE_URL=https://api.deepseek.com$' "$test_root/.env.online"
 grep -q '^IOT_AI_MODEL=deepseek-flash$' "$test_root/.env.online"
