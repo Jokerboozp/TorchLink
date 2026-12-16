@@ -111,7 +111,8 @@ services:
       IOT_AI_BASE_URL: ${IOT_AI_BASE_URL:-https://api.deepseek.com}
       IOT_AI_MODEL: ${IOT_AI_MODEL:-deepseek-flash}
       IOT_AI_API_KEY: ${IOT_AI_API_KEY:-}
-      DEEPSEEK_API_KEY_FILE: /run/secrets/deepseek_api_key
+      # Compose may omit the secret mount when no API key is configured.
+      DEEPSEEK_API_KEY_FILE: "${DEEPSEEK_API_KEY:+/run/secrets/deepseek_api_key}"
       # AI 工作流服务（Harness）为必装组件，业务智能功能都通过它运行。
       IOT_AI_HARNESS_TIMEOUT: ${IOT_AI_HARNESS_TIMEOUT:-90s}
       IOT_AI_HARNESS_BUSINESS_TIMEOUT: ${IOT_AI_HARNESS_BUSINESS_TIMEOUT:-4m}
