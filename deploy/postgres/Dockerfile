@@ -5,7 +5,7 @@ FROM postgres:17-alpine3.22@sha256:b02d9b5bcf608c2719da32cdabee274a33841202487fd
 # unreachable, for example https://mirrors.aliyun.com/alpine.
 ARG ALPINE_MIRROR=https://dl-cdn.alpinelinux.org/alpine
 RUN sed -i "s#https\?://dl-cdn.alpinelinux.org/alpine#${ALPINE_MIRROR%/}#" /etc/apk/repositories \
-    && apk add --no-cache build-base clang19 llvm19-dev curl
+    && apk add --no-cache build-base clang19 llvm19-dev curl icu-dev
 WORKDIR /tmp
 RUN curl -fSL --retry 3 --retry-all-errors -o pgvector.tar.gz https://codeload.github.com/pgvector/pgvector/tar.gz/refs/tags/v0.8.1 \
     && echo 'a9094dfb85ccdde3cbb295f1086d4c71a20db1d26bf1d6c39f07a7d164033eb4  pgvector.tar.gz' | sha256sum -c - \
