@@ -351,6 +351,9 @@ services:
     image: redpandadata/redpanda:v25.2.11
     mem_limit: ${IOT_REDPANDA_MEMORY:-2g}
     cpus: ${IOT_REDPANDA_CPUS:-0}
+    # Avoid inheriting low Docker limits that block initial Kafka topic creation.
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
     ports:
       - "${KAFKA_BIND_ADDRESS:-127.0.0.1}:${KAFKA_PORT:-19092}:19092"
     command: ["redpanda", "start", "--overprovisioned", "--smp", "1", "--memory", "1G", "--reserve-memory", "0M", "--node-id", "0", "--check=false", "--kafka-addr", "internal://0.0.0.0:9092,external://0.0.0.0:19092", "--advertise-kafka-addr", "internal://redpanda:9092,external://${IOT_KAFKA_ADVERTISED_HOST:-127.0.0.1}:${KAFKA_PORT:-19092}", "--set", "redpanda.enable_sasl=true", "--set", "redpanda.admin_api_require_auth=true", "--set", 'redpanda.superusers=["${IOT_KAFKA_ADMIN_USERNAME:-admin}"]']
