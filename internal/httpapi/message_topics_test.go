@@ -321,6 +321,43 @@ func newKafkaTopicAPI(t *testing.T, secret string) (*Server, *memory.Repository,
 	return New(cfg, engine, metrics.New(), log), repo, engine
 }
 
+func TestMessageTopicKafkaRevocationPausesFreshEventsAfterLeaseCleanup(t *testing.T) {
+	ctx := context.Background()
+	api, repo, engine := newKafkaTopicAPI(t, "topic-revocation-test")
+	engine.MessageTopics.SetAccessResolver(api.MessageTopicIdentity)
+	kafkaTopicFixture(t, repo, engine, 0)
+	broker := &topicKafkaAdminFake{}
+	api.SetMessageTopicKafkaAdmin(broker)
+	if _, _, err := api.issueTopicCredential(ctx, "t", "key", "kafka"); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte(`{"tenantId":"t","deviceId":"d","properties":{"temperature":27}}`)
+	if pubs := engine.MessageTopics.Publications(ctx, "kafka", model.TopicPropertyReport, payload); len(pubs) != 2 {
+		t.Fatal("initial subscription did not receive the report", len(pubs))
+	}
+	cfg, err := engine.MessageTopics.Load(ctx, "t")
+	if err != nil || len(cfg.Credentials) != 1 {
+		t.Fatal("expected one credential", err)
+	}
+	cfg.Credentials[0].ExpiresAt = time.Now().Add(-time.Second).Unix()
+	if ok, err := engine.MessageTopics.Save(ctx, "t", cfg); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if err := api.RetryMessageTopicRevocationsOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Another publisher must observe the pause even if the expired lease has
+	// already been removed and there is no local cache.
+	other := messagetopics.New(repo)
+	current, err := other.Load(ctx, "t")
+	if err != nil || len(current.Credentials) != 0 || len(broker.revoked) != 1 {
+		t.Fatal("expired lease was not revoked and removed", err)
+	}
+	if pubs := other.Publications(ctx, "kafka", model.TopicPropertyReport, payload); len(pubs) != 1 || pubs[0].Topic != model.TopicPropertyReport {
+		t.Fatal("fresh event reached subscription while an old Fetch may still be outstanding")
+	}
+}
+
 func TestMessageTopicKafkaCredentialRecoveryAndRenewal(t *testing.T) {
 	ctx := context.Background()
 	api, repo, engine := newKafkaTopicAPI(t, "kafka-topic-test-signing-key")

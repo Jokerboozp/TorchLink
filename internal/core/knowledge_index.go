@@ -13,10 +13,19 @@ import (
 )
 
 const (
-	KnowledgeChunkSize    = 500
-	KnowledgeChunkOverlap = 80
-	maxKnowledgeDocBytes  = 32 << 20
+	KnowledgeChunkSize     = 500
+	KnowledgeChunkOverlap  = 80
+	KnowledgeChunkStrategy = "semantic-with-window-fallback"
+	maxKnowledgeDocBytes   = 32 << 20
 )
+
+// KnowledgeChunkingMetadata records which alignment policy produced the index.
+func KnowledgeChunkingMetadata() map[string]any {
+	return map[string]any{
+		"strategy": KnowledgeChunkStrategy, "size": KnowledgeChunkSize, "overlap": KnowledgeChunkOverlap,
+		"unit": "unicode-code-points", "offsetConvention": "start-inclusive,end-exclusive",
+	}
+}
 
 // KnowledgeContentError marks documents that cannot be indexed because of
 // their content (unsupported format, no text) rather than an index failure.
@@ -197,6 +206,7 @@ func (k *KnowledgeReindexer) runOnce(ctx context.Context, index ports.Rebuildabl
 			doc.Status = "INDEXED"
 			doc.Metadata["chunks"] = result.Chunks
 			doc.Metadata["characters"] = result.Characters
+			doc.Metadata["chunking"] = KnowledgeChunkingMetadata()
 			delete(doc.Metadata, "indexError")
 			delete(doc.Metadata, "rebuildRequired")
 		}

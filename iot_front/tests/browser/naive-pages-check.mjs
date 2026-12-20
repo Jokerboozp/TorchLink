@@ -10,6 +10,7 @@ const pages = [
   '运行总览',
   '协议开发',
   '设备模板',
+  '平台接入点',
   '设备管理',
   '模拟设备测试',
   '摄像头映射',
@@ -117,6 +118,14 @@ try {
     const duty={id:'assignment-ui',version:1,stationId:'station-demo',shiftId:'shift-day',personnelIds:['person-a'],startAt:Date.now()-60000,endAt:Date.now()+60000};
     window.fetch = (input, options) => {
       const path = String(input);
+      if (path === '/api/v1/backups' && options?.method === 'POST') {
+        return new Promise(resolve => {
+          window.finishDemoBackup = status => {
+            delete window.finishDemoBackup;
+            resolve(new Response('{}', {status, headers:{'Content-Type':'application/json'}}))
+          }
+        })
+      }
       if (path === '/api/v1/ai/health-inspection/run?resumeJobId=inspection-interrupted' && options?.method === 'POST')
         inspection={...inspection,status:'succeeded',progress:100,report,message:'智能巡检已完成'};
       if (path === '/api/v1/fire-safety/options') return originalFetch(input,options);
@@ -282,6 +291,11 @@ try {
         ),
         '备份概览卡片的标题、数值和说明挤在同一行'
       ) /* 卡片内容应按层级纵向排列。 */
+    if (name === '平台接入点')
+      assert.ok(
+        await evaluate("document.querySelector('.access-points')?.innerText.includes('gateway-demo')"),
+        '同时有设备模板权限时仍应能管理接入点'
+      )
     if (name === '设备管理')
       assert.ok(
         await evaluate(
@@ -893,6 +907,14 @@ try {
   )
   await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
   await openPage('备份中心') /* 检查备份详情说明。 */
+  const backupButton = "[...document.querySelectorAll('.app-content button')].find(button=>button.innerText.includes('立即完整备份'))"
+  const dailyButton = "[...document.querySelectorAll('.app-content button')].find(button=>button.innerText.includes('备份昨日数据'))"
+  for (const status of [200, 500]) {
+    await evaluate(`${backupButton}.click()`)
+    await until(() => evaluate(`Boolean(window.finishDemoBackup && ${dailyButton}?.disabled)`), '备份执行期间禁用其他任务')
+    await evaluate(`window.finishDemoBackup(${status})`)
+    await until(() => evaluate(`${dailyButton}?.disabled === false && ${backupButton}?.disabled === false`), '备份结束后重新允许操作')
+  }
   await until(() =>
     evaluate("Boolean([...document.querySelectorAll('.n-data-table-tbody button')].find(button=>button.innerText.includes('详情 / 文件')))")
   ) /* 等待备份行。 */

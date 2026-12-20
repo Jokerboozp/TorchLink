@@ -37,6 +37,38 @@ test('模拟器只连接本次演示协议且已监听的网关',()=>{
 })
 
 const exe=process.env.IOT_DEMO_TEST_API_EXE
+test('演示对话须收到成功终态，失败或中断的流不能记为通过',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'iot-demo-stream-')),envFile=join(dir,'demo.env')
+ await writeFile(envFile,`IOT_ADMIN_PASSWORD=${randomUUID()}\nIOT_ADMIN_TENANTS=tenant_demo\n`)
+ let terminal
+ const server=createHTTPServer((req,res)=>{
+  req.resume()
+  if(req.url==='/api/v1/ai/chat/stream'){
+   res.writeHead(200,{'Content-Type':'text/event-stream'})
+   res.write('event: run.started\ndata: {"type":"run.started"}\n\n')
+   if(terminal)res.write(`event: ${terminal}\r\ndata: ${JSON.stringify({type:terminal,answer:terminal==='run.completed'?'演练完成':''})}\r\n\r\n`)
+   return res.end()
+  }
+  res.setHeader('Content-Type','application/json')
+  res.end(JSON.stringify({accessToken:randomUUID(),id:'qa',jobId:'qa',status:'succeeded'}))
+ })
+ await new Promise(done=>server.listen(0,'127.0.0.1',done))
+ try{
+  for(const event of ['run.failed','','run.completed']){
+   terminal=event
+   const output=join(dir,event||'interrupted')
+   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!key.startsWith('IOT_')))
+   Object.assign(env,{IOT_DEMO_ORIGIN:`http://127.0.0.1:${server.address().port}`,IOT_DEMO_ENV_FILE:envFile,IOT_DEMO_OUTPUT:output,IOT_DEMO_SKIP_BACKUP:'1'})
+   const child=spawn(process.execPath,['scripts/tests/demo-platform.mjs','services'],{env,windowsHide:true,stdio:'ignore'})
+   const code=await new Promise(done=>child.once('exit',done))
+   const report=JSON.parse(await readFile(join(output,'results.json'),'utf8'))
+   const chat=report.results.find(item=>item.name.includes('智能助手'))
+   assert.equal(chat.status,event==='run.completed'?'通过':'未通过',event||'中断')
+   assert.equal(code,event==='run.completed'?0:1)
+  }
+ }finally{server.closeAllConnections();await new Promise(done=>server.close(done))}
+})
+
 test('阶段接口失败会生成失败报告并返回非零，不泄露响应中的凭据',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'iot-demo-failure-')),password=randomUUID(),envFile=join(dir,'env')
  await writeFile(envFile,`IOT_ADMIN_PASSWORD=${password}\nIOT_ADMIN_TENANTS=tenant_failure\n`)
@@ -67,11 +99,19 @@ test('真实隔离 API 执行演示业务、协议、套接字、Excel与权限�
   let ready=false
   for(let i=0;i<100;i++){try{const r=await fetch(`http://127.0.0.1:${httpPort}/health/live`);if(r.ok){ready=true;break}}catch{}await new Promise(done=>setTimeout(done,100))}
   assert.ok(ready,'isolated API failed to start')
-  const child=spawn(process.execPath,['scripts/generate-demo-data.mjs','--origin',`http://127.0.0.1:${httpPort}`,'--env-file',envFile,'--prefix','demo-integration','--output',join(dir,'report'),'--tcp-port',String(tcpPort),'--udp-port',String(udpPort),'--stages','business,protocols,children,services,refine,access','--skip-ai','--skip-backup'],{env,windowsHide:true,stdio:['ignore','pipe','pipe']})
-  let output='';for(const stream of [child.stdout,child.stderr])stream.on('data',b=>{output+=b.toString()})
-  const code=await new Promise(done=>child.once('exit',done))
-  const report=JSON.parse(await readFile(join(dir,'report','report.json'),'utf8'))
-  assert.equal(code,0,output.replaceAll(password,'<REDACTED>'))
+  async function run(stages){
+   const child=spawn(process.execPath,['scripts/generate-demo-data.mjs','--origin',`http://127.0.0.1:${httpPort}`,'--env-file',envFile,'--prefix','demo-integration','--output',join(dir,'report'),'--tcp-port',String(tcpPort),'--udp-port',String(udpPort),'--stages',stages,'--skip-ai','--skip-backup'],{env,windowsHide:true,stdio:['ignore','pipe','pipe']})
+   let output='';for(const stream of [child.stdout,child.stderr])stream.on('data',b=>{output+=b.toString()})
+   const code=await new Promise(done=>child.once('exit',done))
+   assert.equal(code,0,output.replaceAll(password,'<REDACTED>'))
+   return JSON.parse(await readFile(join(dir,'report','report.json'),'utf8'))
+  }
+  const report=await run('business,protocols,children,services,refine,access')
+  assert.ok(report.results.some(x=>x.stage==='children'&&x.status==='通过'))
+  assert.ok(report.ids.childId)
+  const retry=await run('protocols,children')
+  assert.equal(retry.ids.childId,report.ids.childId)
+  assert.deepEqual(retry.ids.tcpProtocol,report.ids.tcpProtocol)
   assert.ok(report.results.some(x=>x.name.includes('Excel')&&x.status==='通过'))
   assert.ok(report.results.some(x=>x.name.includes('权限')||x.name.includes('范围验证')))
   assert.ok(report.results.some(x=>x.name.includes('TCP/UDP 实际')&&x.status==='通过'))

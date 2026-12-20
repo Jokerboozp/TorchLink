@@ -1161,10 +1161,16 @@ func TestSecretsComeFromEnvOrPrivateFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("op: file-token\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadSecrets(path); err == nil && os.Getenv("OS") != "Windows_NT" {
+	// A restrictive umask may have removed group and other bits at creation.
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadSecrets(path); err == nil && runtime.GOOS != "windows" {
 		t.Fatal("group/world readable secrets file accepted")
 	}
-	_ = os.Chmod(path, 0o600)
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	s, err := LoadSecrets(path)
 	if err != nil {
 		t.Fatal(err)

@@ -23,6 +23,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/segmentio/kafka-go"
 	"iot-platform/internal/adapters/embedding"
+	kafkaadapter "iot-platform/internal/adapters/kafka"
 	"iot-platform/internal/auth"
 	"iot-platform/internal/config"
 	"iot-platform/internal/ports"
@@ -145,7 +146,20 @@ func run() error {
 			return err
 		}},
 		{"Kafka advertised address and produce/consume", func(ctx context.Context) error {
-			client := &kafka.Client{Addr: kafka.TCP(cfg.KafkaBrokers...), Timeout: 10 * time.Second}
+			security := kafkaadapter.SecurityConfig{
+				Username: cfg.KafkaSASLUsername, Password: cfg.KafkaSASLPassword,
+				Mechanism: cfg.KafkaSASLMechanism, TLS: cfg.KafkaTLS, CAFile: cfg.KafkaTLSCAFile,
+			}
+			transport, err := kafkaadapter.NewTransport(security)
+			if err != nil {
+				return err
+			}
+			defer transport.CloseIdleConnections()
+			dialer, err := kafkaadapter.NewDialer(security)
+			if err != nil {
+				return err
+			}
+			client := &kafka.Client{Addr: kafka.TCP(cfg.KafkaBrokers...), Transport: transport, Timeout: 10 * time.Second}
 			response, err := client.CreateTopics(ctx, &kafka.CreateTopicsRequest{Topics: []kafka.TopicConfig{{Topic: id, NumPartitions: 1, ReplicationFactor: 1}}})
 			if err != nil {
 				return err
@@ -154,7 +168,7 @@ func run() error {
 				return err
 			}
 			defer client.DeleteTopics(context.Background(), &kafka.DeleteTopicsRequest{Topics: []string{id}})
-			writer := &kafka.Writer{Addr: kafka.TCP(cfg.KafkaBrokers...), Topic: id, RequiredAcks: kafka.RequireAll, BatchTimeout: time.Millisecond}
+			writer := &kafka.Writer{Addr: client.Addr, Transport: transport, Topic: id, RequiredAcks: kafka.RequireAll, BatchTimeout: time.Millisecond}
 			defer writer.Close()
 			// Metadata propagation can lag successful topic creation.
 			for {
@@ -168,7 +182,7 @@ func run() error {
 				case <-time.After(time.Second):
 				}
 			}
-			reader := kafka.NewReader(kafka.ReaderConfig{Brokers: cfg.KafkaBrokers, Topic: id, Partition: 0, MinBytes: 1, MaxBytes: 1024})
+			reader := kafka.NewReader(kafka.ReaderConfig{Brokers: cfg.KafkaBrokers, Dialer: dialer, Topic: id, Partition: 0, MinBytes: 1, MaxBytes: 1024})
 			defer reader.Close()
 			message, err := reader.ReadMessage(ctx)
 			if err == nil && string(message.Value) != "roundtrip" {

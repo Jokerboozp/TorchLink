@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -90,6 +89,9 @@ func TestFullKnowledgeAndAgentRestoreIntegration(t *testing.T) {
 		`INSERT INTO ai_workflow_knowledge_binding(tenant_id,workflow_id,body) VALUES('fixture-tenant','fire-operator','{"workflowId":"fire-operator","documentIds":["document"]}')`,
 		`INSERT INTO ai_knowledge_index_version(id,signature,provider,model,dimensions,preprocessing,status) VALUES('version','fixture-signature','fixture','fixture-embedding',3,'fixture-v1','active')`,
 		`INSERT INTO ai_knowledge_chunk(version_id,tenant_id,workflow_id,document_id,chunk_id,chunk_index,start_char,end_char,character_count,content,dimensions,embedding) VALUES('version','fixture-tenant','fire-operator','document','chunk',0,0,2,2,'测试',3,'[1,0,0]')`,
+		`INSERT INTO ai_workflow_manifest(id,manifest) VALUES('fire-operator','{"name":"消防值守"}')`,
+		`INSERT INTO ai_conversation(tenant_id,actor,id,workflow_id,title,message_count,created_at,updated_at) VALUES('fixture-tenant','operator','conversation','fire-operator','值班记录',1,1,1)`,
+		`INSERT INTO ai_conversation_message(tenant_id,actor,conversation_id,seq,role,text,created_at) VALUES('fixture-tenant','operator','conversation',1,'user','检查控制器',1)`,
 	} {
 		args := []any{}
 		if strings.Contains(query, "$1") {
@@ -186,7 +188,7 @@ func TestFullKnowledgeAndAgentRestoreIntegration(t *testing.T) {
 		t.Fatal("restored external data configuration mismatch", err)
 	}
 	restored := result.Components["knowledge"].(map[string]any)["schema"].(string)
-	for _, table := range knowledgeTablesV2 {
+	for _, table := range knowledgeTablesV3 {
 		var count int
 		if err = target.QueryRow(ctx, "SELECT count(*) FROM "+pgx.Identifier{restored, table}.Sanitize()).Scan(&count); err != nil || count != 1 {
 			t.Fatalf("restored table %s count=%d err=%v", table, count, err)
@@ -213,8 +215,13 @@ func TestFullKnowledgeAndAgentRestoreIntegration(t *testing.T) {
 	if err != nil || !bytes.Equal(body, []byte(original)) {
 		t.Fatal("restored original content mismatch")
 	}
-	if _, err = os.Stat(filepath.Join(cfg.RestoreHarnessDir, result.RestoreID, "instances/000/plugins/fire-operator.json")); err != nil {
-		t.Fatal("dynamic Agent manifest missing")
+	var agent, message string
+	query := "SELECT w.manifest->>'name', m.text FROM " + pgx.Identifier{restored, "ai_conversation"}.Sanitize() + " c " +
+		"JOIN " + pgx.Identifier{restored, "ai_workflow_manifest"}.Sanitize() + " w ON w.id=c.workflow_id " +
+		"JOIN " + pgx.Identifier{restored, "ai_conversation_message"}.Sanitize() + " m ON (m.tenant_id,m.actor,m.conversation_id)=(c.tenant_id,c.actor,c.id) " +
+		"WHERE c.tenant_id='fixture-tenant' AND c.actor='operator' AND c.id='conversation' AND m.seq=1"
+	if err = target.QueryRow(ctx, query).Scan(&agent, &message); err != nil || agent != "消防值守" || message != "检查控制器" {
+		t.Fatal("restored workflow and conversation mismatch", err)
 	}
 	var sourceCount int
 	if err = fixture.QueryRow(ctx, "SELECT count(*) FROM ai_knowledge_doc").Scan(&sourceCount); err != nil || sourceCount != 1 {

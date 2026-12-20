@@ -2,6 +2,7 @@ package kafkaadapter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -56,12 +57,9 @@ func topicLag(ctx context.Context, client *kafka.Client, s buscommon.Subscriptio
 	if err != nil {
 		return 0, err
 	}
-	committed, err := client.OffsetFetch(ctx, &kafka.OffsetFetchRequest{GroupID: s.Group, Topics: map[string][]int{s.Topic: partitions}})
+	committed, err := fetchGroupOffsets(ctx, client, &kafka.OffsetFetchRequest{GroupID: s.Group, Topics: map[string][]int{s.Topic: partitions}})
 	if err != nil {
 		return 0, err
-	}
-	if committed.Error != nil {
-		return 0, committed.Error
 	}
 	done := map[int]int64{}
 	for _, partition := range committed.Topics[s.Topic] {
@@ -100,6 +98,26 @@ func topicLag(ctx context.Context, client *kafka.Client, s buscommon.Subscriptio
 		}
 	}
 	return lag, nil
+}
+
+// On a cold broker the group coordinator can start loading offsets after
+// topic metadata is already available. Retry just this read, within the caller's deadline.
+func fetchGroupOffsets(ctx context.Context, client *kafka.Client, req *kafka.OffsetFetchRequest) (*kafka.OffsetFetchResponse, error) {
+	for attempt := 0; ; attempt++ {
+		res, err := client.OffsetFetch(ctx, req)
+		if err == nil {
+			err = res.Error
+		}
+		if err == nil || attempt >= 3 || !(errors.Is(err, kafka.NotCoordinatorForGroup) ||
+			errors.Is(err, kafka.GroupCoordinatorNotAvailable) || errors.Is(err, kafka.GroupLoadInProgress)) {
+			return res, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond << attempt):
+		}
+	}
 }
 
 // GroupLag returns the total backlog of the given consumer group on the given

@@ -90,6 +90,44 @@ func TestRuntimeCrossInterfaceDedupOrderingAndRecovery(t *testing.T) {
 	}
 }
 
+func TestDeliveryPollingIsBoundedAndManualRetryResetsIt(t *testing.T) {
+	deliveryErr := externaldata.ErrDeliveryPending
+	s, source := runtimeFixture(t, func(context.Context, string, externaldata.Source, externaldata.Endpoint, externaldata.Event, externaldata.Binding, externaldata.Result) (externaldata.Result, error) {
+		return externaldata.Result{MessageID: "queued"}, deliveryErr
+	})
+	ep := runtimeEndpoint(t, s, source, externaldata.Endpoint{MaxAttempts: 1})
+	runtimeReceive(t, s, ep, `{"eventId":"one","time":2000,"text":"异步处理"}`)
+	var row externaldata.Entry
+	for i := 0; i < 8; i++ {
+		runtimeStep(t, s, "record")
+		row = runtimeEntries(t, s, "record")[0]
+		if row.Status == "FAILED" {
+			break
+		}
+		if row.Status != "RETRY" || row.DueAt <= 0 {
+			t.Fatalf("pending record missing backoff: %s", row.Status)
+		}
+		runtimeDue(t, s, "record", row.ID)
+	}
+	if row.Status != "FAILED" || runtimeBody[externaldata.Record](t, row).Attempts != 0 {
+		t.Fatal("missing processing result must eventually time out without counting delivery failures")
+	}
+	if _, err := s.Retry(context.Background(), testTenant, "record", row.ID, row.Revision, false); err != nil {
+		t.Fatal(err)
+	}
+	runtimeStep(t, s, "record")
+	if runtimeEntries(t, s, "record")[0].Status != "RETRY" {
+		t.Fatal("manual retry did not reset the wait for delivery")
+	}
+	deliveryErr = errors.New("delivery store unavailable")
+	runtimeDue(t, s, "record", row.ID)
+	runtimeStep(t, s, "record")
+	row = runtimeEntries(t, s, "record")[0]
+	if row.Status != "FAILED" || runtimeBody[externaldata.Record](t, row).Attempts != 1 {
+		t.Fatal("a real delivery error must still consume the configured attempt")
+	}
+}
+
 func TestRuntimeDeliveryRetryKeepsPriorVersionFence(t *testing.T) {
 	var delivered []int64
 	failNew := true

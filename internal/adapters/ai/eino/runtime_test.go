@@ -209,6 +209,7 @@ func TestReActConversationHistoryAndStopRun(t *testing.T) {
 		{Role: "assistant", Text: "之前的回答", CreatedAt: 2},
 	})
 
+	var terminal ports.AIWorkflowEvent
 	done := make(chan error, 1)
 	go func() {
 		_, err := rt.StreamChat(ctx, ports.AIWorkflowRequest{
@@ -219,7 +220,12 @@ func TestReActConversationHistoryAndStopRun(t *testing.T) {
 			RawConversationID: "conv-1",
 			AccessVersion:     "v1",
 			Question:          "继续排查",
-		}, nil)
+		}, func(event ports.AIWorkflowEvent) error {
+			if event.Type == "run.failed" {
+				terminal = event
+			}
+			return nil
+		})
 		done <- err
 	}()
 
@@ -244,6 +250,9 @@ func TestReActConversationHistoryAndStopRun(t *testing.T) {
 	runErr := <-done
 	if !errors.Is(runErr, ports.ErrAIWorkflowStopped) {
 		t.Fatalf("expected ErrAIWorkflowStopped, got %v", runErr)
+	}
+	if terminal.Code != "RUN_STOPPED" || terminal.Message != ports.ErrAIWorkflowStopped.Error() {
+		t.Fatalf("incorrect stop event code %q", terminal.Code)
 	}
 	if len(cm.seenHistory) == 0 || len(cm.seenHistory[0]) != 4 {
 		t.Fatalf("expected 4 messages (system + 2 history + 1 user), got %d", len(cm.seenHistory[0]))

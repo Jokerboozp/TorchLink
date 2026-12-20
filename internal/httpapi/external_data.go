@@ -666,8 +666,11 @@ func (s *Server) deliverExternalEvent(ctx context.Context, tenant string, src ex
 		return result, err
 	}
 	delivery, err := s.externalData.Store.Get(ctx, tenant, "delivery", idx.MessageID)
+	if errors.Is(err, externaldata.ErrNotFound) {
+		return result, externaldata.ErrDeliveryPending
+	}
 	if err != nil {
-		return result, errors.New("原始数据已保存，等待解析及业务处理完成")
+		return result, errors.New("读取原始数据处理结果失败")
 	}
 	// Do not let json.Unmarshal reuse the previous ledger's slice backing
 	// array: its historical alarm identities must survive a type/rule change.

@@ -188,7 +188,7 @@ func (s *Service) SaveEndpoint(ctx context.Context, tenant string, v Endpoint) (
 		v.TimeoutSeconds = 20
 	}
 	if v.MaxAttempts == 0 {
-		v.MaxAttempts = 8
+		v.MaxAttempts = defaultMaxAttempts
 	}
 	if v.ResponseStatus == 0 {
 		v.ResponseStatus = 202
@@ -498,6 +498,7 @@ func (s *Service) Retry(ctx context.Context, tenant, kind, id string, revision i
 			return e, invalid("原始数据提取失败，请修正接口配置后按当前规则重新提取")
 		}
 		r.Attempts = 0
+		r.DeliveryPolls = 0
 		r.Error = ""
 		if current {
 			ep, err := s.Endpoint(ctx, tenant, e.EndpointID)

@@ -91,8 +91,8 @@ func (s *Service) dumpPostgres(ctx context.Context, path string) (int, error) {
 	return s.archiveTables(ctx, path)
 }
 
-// archiveTables lists the archive's table data entries with pg_restore,
-// which also proves the archive is readable.
+// Count public table definitions, including partitioned parents. Only leaf
+// partitions have TABLE DATA entries and TABLE ATTACH is not a table.
 func (s *Service) archiveTables(ctx context.Context, path string) (int, error) {
 	out, err := runTool(ctx, []string{"PATH=" + os.Getenv("PATH")}, s.tool("pg_restore"), "--list", path)
 	if err != nil {
@@ -100,7 +100,8 @@ func (s *Service) archiveTables(ctx context.Context, path string) (int, error) {
 	}
 	tables := 0
 	for _, line := range strings.Split(string(out), "\n") {
-		if strings.Contains(line, " TABLE DATA ") {
+		fields := strings.Fields(line)
+		if len(fields) >= 6 && fields[3] == "TABLE" && fields[4] == "public" {
 			tables++
 		}
 	}
@@ -109,9 +110,13 @@ func (s *Service) archiveTables(ctx context.Context, path string) (int, error) {
 
 // exportClickHouseNative streams one table in ClickHouse's Native format.
 func (s *Service) exportClickHouseNative(ctx context.Context, table, path string) (int64, error) {
-	u, err := url.Parse(strings.TrimRight(s.cfg.ClickHouseURL, "/") + "/")
+	u, err := url.Parse(s.cfg.ClickHouseURL)
 	if err != nil {
 		return 0, err
+	}
+	// Keep a trailing slash on the endpoint path, never on a query parameter.
+	if !strings.HasSuffix(u.Path, "/") {
+		u.Path += "/"
 	}
 	q := u.Query()
 	q.Set("query", "SELECT * FROM "+table+" FORMAT Native")
@@ -151,7 +156,7 @@ func (s *Service) runDatabase(ctx context.Context) (manifest Manifest, err error
 	}
 	defer s.mu.Unlock()
 	id := newBackupID(databaseType, time.Now())
-	manifest = Manifest{FormatVersion: 2, ID: id, Type: databaseType, CreatedAt: time.Now().UTC(), Components: map[string]any{
+	manifest = Manifest{FormatVersion: manifestFormatVersion(databaseType), ID: id, Type: databaseType, CreatedAt: time.Now().UTC(), Components: map[string]any{
 		"scope": "whole PostgreSQL database (pg_dump custom format) and ClickHouse telemetry/raw tables (Native)",
 	}}
 	if _, err = s.pool.Exec(ctx, `INSERT INTO backup_task(id,backup_type,status,started_at) VALUES($1,$2,'RUNNING',now())`, id, databaseType); err != nil {
@@ -168,7 +173,7 @@ func (s *Service) runDatabase(ctx context.Context) (manifest Manifest, err error
 	if err != nil {
 		return manifest, fmt.Errorf("pg_dump: %w", err)
 	}
-	manifest.Components["postgresql"] = map[string]any{"tables": tables, "format": "pg_dump custom"}
+	manifest.Components["postgresql"] = map[string]any{"tables": tables, "tableScope": "public", "format": "pg_dump custom"}
 	paths := []string{dump}
 	if s.cfg.ClickHouseURL != "" {
 		exported := map[string]any{}
@@ -279,6 +284,20 @@ func (s *Service) restoreDatabase(ctx context.Context, res *RestoreResult, manif
 	if err != nil {
 		return err
 	}
+	pg, _ := manifest.Components["postgresql"].(map[string]any)
+	expected := tableCount(pg)
+	if pg["tableScope"] == nil {
+		// Legacy manifests counted TABLE DATA across all schemas. Recover the
+		// comparable count from the verified archive before touching the target.
+		tables, err := s.archiveTables(ctx, file)
+		if err != nil {
+			return err
+		}
+		expected = int64(tables)
+	}
+	if expected <= 0 {
+		return errors.New("database backup contains no public tables")
+	}
 	target, err := pgx.Connect(ctx, s.cfg.RestoreDatabaseDSN)
 	if err != nil {
 		return errors.New("whole-database drill target is unavailable")
@@ -307,8 +326,7 @@ func (s *Service) restoreDatabase(ctx context.Context, res *RestoreResult, manif
 	if err = target.QueryRow(ctx, `SELECT count(*) FROM pg_tables WHERE schemaname='public'`).Scan(&restored); err != nil {
 		return err
 	}
-	expected := manifestRecords(map[string]any{"records": tableCount(manifest.Components["postgresql"])})
-	res.Kinds["postgresql"] = RestoreSummary{Expected: expected, Restored: restored, Matches: restored >= expected && expected > 0}
+	res.Kinds["postgresql"] = RestoreSummary{Expected: expected, Restored: restored, Matches: restored == expected}
 	res.Components["postgresql"] = map[string]any{"target": "IOT_BACKUP_RESTORE_DATABASE_DSN", "tables": restored}
 	return nil
 }

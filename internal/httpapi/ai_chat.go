@@ -109,8 +109,15 @@ func (s *Server) aiChatStream(w http.ResponseWriter, r *http.Request) {
 	defer stream.close()
 	go stream.heartbeat(r.Context(), sseHeartbeatInterval)
 	terminal := false
+	var failed *ports.AIWorkflowEvent
 	result, err := s.runAIWorkflow(r.Context(), claims(r), in.Question, workflowID, in.ConversationID, in.Model, in.MaxTokens, func(event ports.AIWorkflowEvent) error {
-		if event.Type == "run.completed" || event.Type == "run.failed" {
+		if event.Type == "run.failed" {
+			// Keep accounting, but classify the returned error exactly as for
+			// non-streaming requests. A runtime message may include diagnostics.
+			failed = &ports.AIWorkflowEvent{Type: event.Type, RunID: event.RunID, WorkflowID: event.WorkflowID, Model: event.Model, Usage: event.Usage, ToolCalls: event.ToolCalls}
+			return nil
+		}
+		if event.Type == "run.completed" {
 			terminal = true
 		}
 		if err := stream.event(sanitizeWorkflowEvent(event)); err != nil {
@@ -118,10 +125,17 @@ func (s *Server) aiChatStream(w http.ResponseWriter, r *http.Request) {
 		}
 		return r.Context().Err()
 	})
+	if err == nil && failed != nil {
+		err = errors.New("AI workflow returned a failure event")
+	}
 	if err != nil {
 		if r.Context().Err() == nil && !terminal {
 			failure := s.aiFailureOf(r, err)
-			_ = stream.event(ports.AIWorkflowEvent{Type: "run.failed", RunID: result.RunID, Code: failure.code, Message: failure.message})
+			if failed == nil {
+				failed = &ports.AIWorkflowEvent{Type: "run.failed", RunID: result.RunID}
+			}
+			failed.Code, failed.Message = failure.code, failure.message
+			_ = stream.event(*failed)
 		}
 		return
 	}

@@ -38,6 +38,28 @@ var ErrAIWorkflowRunNotFound = errors.New("AI 工作流已结束或不存在")
 var ErrAIWorkflowManagementUnavailable = errors.New("当前 AI 工作流引擎不支持运行管理")
 var ErrAIWorkflowStopped = errors.New("AI 工作流已被管理员强制停止")
 
+// PublicAIError is safe for records and events delivered to users. Provider
+// failures can include upstream response bodies and internal service details.
+func PublicAIError(err error) string {
+	var rejected *AIRequestError
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &rejected):
+		return rejected.Message
+	case errors.Is(err, ErrAIWorkflowStopped):
+		return ErrAIWorkflowStopped.Error()
+	case errors.Is(err, ErrAIWorkflowBusy):
+		return ErrAIWorkflowBusy.Error()
+	case errors.Is(err, context.DeadlineExceeded):
+		return "AI 工作流处理超时，请稍后重试"
+	case errors.Is(err, context.Canceled):
+		return "AI 工作流已取消"
+	default:
+		return "AI 工作流请求失败，请检查模型配置或稍后重试"
+	}
+}
+
 // AIWorkflowRun contains operational metadata only, never prompts or credentials.
 type AIWorkflowRun struct {
 	RunID        string `json:"runId"`

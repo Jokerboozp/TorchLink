@@ -421,7 +421,7 @@ docker rm -f minio-old
 - 知识库恢复到该库的 `kb_restore_<标识>` schema，原件恢复到独立 RustFS 前缀或隔离目录。
 - 外部接入记录恢复到 `external_restore_<标识>` schema，不覆盖在线配置或重新启动任务。
 
-- 整库备份的恢复验证写入 `IOT_BACKUP_RESTORE_DATABASE_DSN` 指向的专用演练库（需预先创建，例如同实例的 `iot_drill` 库）：先清空其 `public` schema 再用 `pg_restore` 恢复并核对表数量；目标与业务库或消息恢复库相同时拒绝执行，未配置时返回 412。备份镜像内置 PostgreSQL 17 客户端，外部 PostgreSQL 主版本更高时需用 `IOT_BACKUP_POSTGRES_TOOLS_DIR` 指定匹配版本的 `pg_dump`/`pg_restore`。
+- 整库备份的恢复验证写入 `IOT_BACKUP_RESTORE_DATABASE_DSN` 指向的专用演练库（需预先创建，例如同实例的 `iot_drill` 库）。先清空其 `public` schema，再用 `pg_restore` 恢复 PostgreSQL，核对 `public` 下的表数量。分区父表和各分区分别计数。旧清单未标明统计范围时，从已验证的归档重新统计。整库恢复验证不导入 ClickHouse 数据，可通过“文件校验”核对导出文件。目标与业务库或消息恢复库相同时拒绝执行，未配置时返回 412。备份镜像内置 PostgreSQL 17 客户端，外部 PostgreSQL 主版本更高时需用 `IOT_BACKUP_POSTGRES_TOOLS_DIR` 指定匹配版本的 `pg_dump`/`pg_restore`。
 - 配置 `IOT_BACKUP_OFFSITE_ENDPOINT`、`IOT_BACKUP_OFFSITE_BUCKET`、`IOT_BACKUP_OFFSITE_ACCESS_KEY`、`IOT_BACKUP_OFFSITE_SECRET_KEY`（可选 `IOT_BACKUP_OFFSITE_REGION`、`IOT_BACKUP_OFFSITE_USE_TLS`，默认 TLS）后，每次备份的全部制品与清单另写一份到该 S3 兼容存储并逐个校验大小与 SHA-256，异地写入失败即整次备份失败并触发 `BackupFailures` 告警。同机 RustFS 与数据位于同一主机，不能单独视为灾难恢复副本。
 
 同一时间只运行一个备份或恢复。文件校验与隔离恢复是不同操作；隔离恢复不替换现网数据，也不等同于完整系统恢复。

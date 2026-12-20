@@ -93,6 +93,9 @@ type DeviceOverviewStore interface {
 type Repository interface {
 	ExternalDataStore() externaldata.Store
 	DeleteResource(context.Context, string, string, string) error
+	// DeleteDedicatedProfile removes a disabled poll/dial profile and clears
+	// its target device's matching reference in the same transaction.
+	DeleteDedicatedProfile(ctx context.Context, tenant, profileID, deviceID string) error
 	DeleteProtocolRelease(context.Context, string, string, string) error
 	AccessStore
 	MessageTopicStore

@@ -8,6 +8,7 @@ import { startBrowser, delay } from '../helpers/browser.mjs'
 const apiOrigin = process.env.IOT_EXTERNAL_FIXTURE_API || 'http://127.0.0.1:8089'
 const origin = process.env.IOT_EXTERNAL_FIXTURE_UI || 'http://127.0.0.1:5189'
 const tenant = 'external_browser'
+const credentials = { tenantId: tenant, username: 'root', password: 'external-browser-test-password' }
 const suffix = Date.now().toString(36)
 const sourceName = `浏览器联调来源 ${suffix}`
 const pullName = `主动拉取 ${suffix}`
@@ -39,8 +40,7 @@ async function waitFor(fn, label) {
   throw new Error(`Timeout: ${label}`)
 }
 try {
-  token = (await request('/api/v1/auth/login', 'POST', { tenantId: tenant, username: 'root', password: 'external-browser-test-password' }))
-    .accessToken
+  token = (await request('/api/v1/auth/login', 'POST', credentials)).accessToken
   browser = await startBrowser({
     args: ['--use-mock-keychain', '--password-store=basic'],
     onEvent: event => {
@@ -56,12 +56,20 @@ try {
   await call('Page.navigate', { url: origin })
   await until(() => evaluate(`Boolean(document.querySelector('.login-form'))`))
   await evaluate(
-    `(() => {const values=${JSON.stringify([tenant, 'root', 'external-browser-test-password'])};document.querySelectorAll('.login-field input').forEach((input,index)=>{input.value=values[index];input.dispatchEvent(new Event('input',{bubbles:true}))});document.querySelector('.login-form button[type=submit]').click()})()`
+    `(() => {
+      const { username, password } = ${JSON.stringify(credentials)}
+      for (const [field, value] of [['username', username], ['current-password', password]]) {
+        const input = document.querySelector('.login-form input[autocomplete="' + field + '"]')
+        input.value = value
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      document.querySelector('.login-form button[type=submit]').click()
+    })()`
   )
   await until(() => evaluate(`Boolean(document.querySelector('.nav-item[aria-label="外部数据接入"]'))`))
   await evaluate(`document.querySelector('.nav-item[aria-label="外部数据接入"]').click()`)
   await until(() => evaluate(`Boolean(document.querySelector('.external-data-view'))`))
-  const click = async (text, selector = 'button') => {
+  const click = async (text, selector = 'button, .n-radio-button') => {
     assert.equal(
       await evaluate(
         `(() => {const button=[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.getClientRects().length&&e.innerText.trim()===${JSON.stringify(text)});if(!button)return false;button.click();return true})()`
@@ -102,16 +110,19 @@ try {
     await evaluate(`[...document.querySelectorAll('.n-modal')].find(e=>e.getClientRects().length)?.querySelector('.n-base-close')?.click()`)
     await until(() => evaluate(`![...document.querySelectorAll('.n-modal')].some(e=>e.getClientRects().length)`))
   }
+  const rowFor = name =>
+    `[...document.querySelectorAll('.external-data-view tbody tr')].find(row => !row.querySelector('table') && row.innerText.includes(${JSON.stringify(name)}))`
   const rowAction = async (rowName, action) => {
-    await until(
-      () =>
-        evaluate(
-          `Boolean([...document.querySelectorAll('.external-data-view tbody tr')].find(e=>e.innerText.includes(${JSON.stringify(rowName)})))`
-        ),
-      `row ${rowName} loaded`
-    )
+    await until(() => evaluate(`Boolean(${rowFor(rowName)})`), `row ${rowName} loaded`)
     const direct = await evaluate(
-      `(() => {const row=[...document.querySelectorAll('.external-data-view tbody tr')].find(e=>e.innerText.includes(${JSON.stringify(rowName)}));if(!row)return 'missing';const button=[...row.querySelectorAll('button')].find(e=>e.innerText.trim()===${JSON.stringify(action)});if(button){button.click();return 'direct'}row.querySelector('button[aria-label="更多操作"]')?.click();return 'menu'})()`
+      `(() => {
+        const row = ${rowFor(rowName)}
+        if (!row) return 'missing'
+        const button = [...row.querySelectorAll('button')].find(e => e.innerText.trim() === ${JSON.stringify(action)})
+        if (button) { button.click(); return 'direct' }
+        row.querySelector('button[aria-label="更多操作"]')?.click()
+        return 'menu'
+      })()`
     )
     assert.notEqual(direct, 'missing', `row ${rowName}`)
     if (direct === 'direct') return
@@ -152,10 +163,18 @@ try {
   assert.equal(editedSource.description, '浏览器验证已保存的来源可继续编辑')
   assert.ok(editedSource.revision > source.revision, 'UI edit must preserve and advance the saved revision')
 
+  async function showEndpoint(name) {
+    await click('接入配置')
+    const trigger = `${rowFor(sourceName)}?.querySelector('.n-data-table-expand-trigger')`
+    const endpoints = `${rowFor(sourceName)}?.nextElementSibling?.querySelector('.source-endpoints')`
+    await until(() => evaluate(`Boolean(${trigger})`), 'source expandable')
+    if (!(await evaluate(`Boolean(${endpoints})`))) await evaluate(`${trigger}.click()`)
+    await until(() => evaluate(`${endpoints}?.innerText.includes(${JSON.stringify(name)})`), 'endpoint visible')
+  }
   async function createEndpoint(name, mode) {
-    await click('接入接口')
-    await click('新增接口')
-    await select('数据来源', sourceName)
+    await click('接入配置')
+    await rowAction(sourceName, '新增接口')
+    await until(() => evaluate(`Boolean(document.querySelector('.editor-steps'))`))
     await fill('接口名称', name)
     await select('数据用途', '视频告警')
     if (mode === 'pull') {
@@ -186,6 +205,7 @@ try {
   const pull = await createEndpoint(pullName, 'pull')
   assert.ok(pull?.enabled)
   const beforePreview = (await request(`/api/v1/external-data/records?sourceId=${source.id}`)).total
+  await showEndpoint(pullName)
   await rowAction(pullName, '请求预览')
   await click('运行测试')
   await until(() => evaluate(`document.querySelector('.preview-result')?.innerText.includes('转换成功')`), 'real upstream preview')
@@ -194,8 +214,8 @@ try {
   assert.equal((await request(`/api/v1/external-data/records?sourceId=${source.id}`)).total, beforePreview, 'preview must not ingest')
 
   async function createBinding(externalId) {
-    await click('编号绑定')
-    await click('新增绑定')
+    await click('编号对应')
+    await click('新增编号对应')
     await select('数据来源', sourceName)
     await select('关联类型', '摄像头')
     await fill('外部系统编号', externalId)
@@ -204,6 +224,7 @@ try {
   }
   await createBinding('vendor-camera')
   const push = await createEndpoint(pushName, 'push')
+  await showEndpoint(pushName)
   await rowAction(pushName, '接收设置')
   await click('生成接收密钥')
   await until(() => evaluate(`Boolean([...document.querySelectorAll('.n-modal pre')][1]?.innerText)`), 'receive key shown once')
@@ -231,6 +252,7 @@ try {
   )
   assert.equal(callbackRecord.body.deviceId, 'ext-device')
   assert.equal(callbackRecord.body.cameraId, 'ext-camera')
+  await click('运行记录')
   await click('接收记录')
   await click('刷新')
   await until(() => evaluate(`document.querySelector('.external-data-view').innerText.includes(${JSON.stringify(callbackEvent.eventId)})`))
@@ -286,7 +308,7 @@ try {
     await evaluate(`document.querySelector('.nav-item[aria-label="外部数据接入"]').click()`)
     await until(() => evaluate(`Boolean(document.querySelector('.external-data-view'))`))
   }
-  await click('接入接口')
+  await showEndpoint(pullName)
   await rowAction(pullName, '立即拉取')
   await click('开始正式拉取')
   const job = await waitFor(
@@ -311,11 +333,13 @@ try {
       ),
     'unbound data preserved'
   )
-  await createBinding(missingEvent.camera)
+  await click('运行记录')
   await click('接收记录')
   await click('刷新')
   await until(() => evaluate(`document.querySelector('.external-data-view').innerText.includes(${JSON.stringify(missingEvent.eventId)})`))
-  await rowAction(missingEvent.eventId, '重试')
+  await rowAction(missingEvent.eventId, '关联并重试')
+  await fill('平台摄像头编号', 'ext-camera')
+  await saveEditor()
   await waitFor(
     async () =>
       (await request(`/api/v1/external-data/records?endpointId=${push.id}`)).items.find(

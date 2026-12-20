@@ -10,6 +10,31 @@ import (
 	"iot-platform/internal/model"
 )
 
+func TestKafkaPauseIsScopedAndExpires(t *testing.T) {
+	ctx := context.Background()
+	svc := New(newTestStore())
+	start := time.UnixMilli(1000123)
+	now := start
+	svc.now = func() time.Time { return now }
+	cfg := queryFixture(t, "kafka")
+	other := cfg.Topics[0]
+	other.Topic = "other"
+	cfg.Topics = append(cfg.Topics, other, queryFixture(t, "mqtt").Topics[0])
+	target := Destination("t", cfg.Topics[0])
+	PauseKafkaTopics("t", &cfg, []string{target}, start)
+	PauseKafkaTopics("t", &cfg, []string{target}, start.Add(-time.Second))
+	now = start.Add(30*time.Second - time.Millisecond)
+	for i, route := range cfg.Topics {
+		if svc.topicReady(ctx, "t", cfg, route) != (i != 0) {
+			t.Fatalf("unexpected pause state for route %d", i)
+		}
+	}
+	now = now.Add(time.Millisecond)
+	if !svc.topicReady(ctx, "t", cfg, cfg.Topics[0]) {
+		t.Fatal("topic did not resume at deadline")
+	}
+}
+
 func keyIdentity() MessageTopicIdentity {
 	return MessageTopicIdentity{Permissions: map[string]bool{"menu:devices": true, "menu:messageTopics": true}, DeviceScope: "selected", DeviceIDs: []string{"d"}, Version: "v1"}
 }

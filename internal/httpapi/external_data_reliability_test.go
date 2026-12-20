@@ -116,7 +116,7 @@ func TestExternalDataRecoveryWaitsForAsynchronousRawDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ep, err := api.externalData.SaveEndpoint(ctx, externalTestTenant, externaldata.Endpoint{Name: "异步告警", SourceID: source.ID, Enabled: true, Mode: "push", Kind: "video_alarm", Mapping: externalAlarmMapping()})
+	ep, err := api.externalData.SaveEndpoint(ctx, externalTestTenant, externaldata.Endpoint{Name: "异步告警", SourceID: source.ID, Enabled: true, Mode: "push", Kind: "video_alarm", Mapping: externalAlarmMapping(), MaxAttempts: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,8 +134,13 @@ func TestExternalDataRecoveryWaitsForAsynchronousRawDelivery(t *testing.T) {
 	}
 	receive("alarm-one", "ACTIVE", 1)
 	initial, initialRecord := externalReliabilityRecord(t, api, "alarm-one", 1)
-	if initial.Status != "RETRY" || initialRecord.MessageID == "" {
-		t.Fatalf("initial event falsely completed before raw processing: %+v %+v", initial, initialRecord)
+	if initial.Status != "RETRY" || initialRecord.MessageID == "" || initialRecord.Attempts != 0 {
+		t.Fatalf("waiting for processing consumed the only attempt: status=%s attempts=%d", initial.Status, initialRecord.Attempts)
+	}
+	externalReliabilityRetryNow(t, api, ctx, "alarm-one", 1)
+	poll, pending := externalReliabilityRecord(t, api, "alarm-one", 1)
+	if poll.Status != "RETRY" || pending.Attempts != 0 || pending.MessageID != initialRecord.MessageID {
+		t.Fatal("pending delivery must keep polling the same message without counting failures")
 	}
 	index, err := repo.GetRawIndex(ctx, externalTestTenant, initialRecord.MessageID)
 	if err != nil || index.PublishedAt == 0 {

@@ -368,6 +368,51 @@ func TestAIAnalysisJobReportsProgressAndPersistsResult(t *testing.T) {
 	t.Fatal("AI analysis job did not complete")
 }
 
+func TestAIAnalysisFailureIsNotSuccessfulProgress(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	engine := core.New(devicescope.Wrap(repo), nil, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), log)
+	const diagnostic = "private upstream diagnostic"
+	engine.AIWorkflows = &aitest.Workflows{Answer: func(ports.AIWorkflowRequest) (string, error) {
+		return "", errors.New(diagnostic)
+	}}
+	engine.HarnessTokens, engine.AIRuns = aitest.Tokens(), repo
+	api := New(config.Config{DevMode: true}, engine, metrics.New(), log)
+	alarm := model.Alarm{ID: "failed-analysis", TenantID: "tenant-a", DeviceID: "device-a", AlarmType: "FIRE", AlarmLevel: "HIGH", Status: "ACTIVE", LastTriggeredAt: time.Now().UnixMilli()}
+	if _, _, err := repo.UpsertAlarm(ctx, alarm); err != nil {
+		t.Fatal(err)
+	}
+	job, err := api.startAIAnalysisJob(ctx, alarm.TenantID, alarm.ID, "operator", model.AIAnalysisScopeNone, testRunIdentity("operator"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+		current, found, err := api.loadAIAnalysisJob(ctx, alarm.TenantID, alarm.ID, model.AIAnalysisScopeNone)
+		if err != nil || !found || current.ID != job.ID {
+			t.Fatalf("unexpected job: found=%v err=%v", found, err)
+		}
+		if current.Status == "running" {
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		saved, err := repo.GetAIAnalysis(ctx, alarm.TenantID, alarm.ID, model.AIAnalysisScopeNone)
+		if err != nil || saved.Status != "failed" || saved.Summary == "" || current.Status != saved.Status || current.Error == "" {
+			t.Fatalf("saved status=%s, job status=%s, err=%v", saved.Status, current.Status, err)
+		}
+		runs, total, err := repo.ListAIRuns(ctx, ports.AIRunFilter{TenantID: alarm.TenantID})
+		if err != nil || total == 0 {
+			t.Fatalf("missing failure history: %v", err)
+		}
+		view, err := json.Marshal([]any{aiAnalysisJobView(current), saved, runs})
+		if err != nil || bytes.Contains(view, []byte(diagnostic)) {
+			t.Fatal("failure history or progress exposed an upstream diagnostic")
+		}
+		return
+	}
+	t.Fatal("analysis job never finished")
+}
+
 func TestAIAnalysisProgressCanBeLoadedWithoutJobID(t *testing.T) {
 	repo := memory.NewRepository()
 	archive, err := local.NewArchive(t.TempDir())
@@ -957,7 +1002,7 @@ func (f *captureWorkflowRuntime) StreamChat(_ context.Context, in ports.AIWorkfl
 	if f.fail {
 		if emit != nil {
 			_ = emit(ports.AIWorkflowEvent{Type: "run.started", RunID: in.RunID})
-			_ = emit(ports.AIWorkflowEvent{Type: "run.failed", RunID: in.RunID, Code: "HARNESS_FAILED", Message: "Harness runtime request failed"})
+			_ = emit(ports.AIWorkflowEvent{Type: "run.failed", RunID: in.RunID, Code: "RUN_FAILED", Message: "sensitive internal runtime error", ToolCalls: 3})
 		}
 		return ports.AIWorkflowResult{RunID: in.RunID}, errors.New("sensitive internal runtime error")
 	}
@@ -1150,7 +1195,7 @@ func TestHarnessHTTPBridgeAndTenantScopedConversation(t *testing.T) {
 	}
 	failedBody, _ := io.ReadAll(failedResp.Body)
 	failedResp.Body.Close()
-	if count := strings.Count(string(failedBody), "event: run.failed"); count != 1 || strings.Contains(string(failedBody), "sensitive internal runtime error") {
+	if count := strings.Count(string(failedBody), "event: run.failed"); count != 1 || strings.Contains(string(failedBody), "sensitive internal runtime error") || !bytes.Contains(failedBody, []byte(`"toolCalls":3`)) {
 		t.Fatalf("unsafe or duplicate terminal event: %s", failedBody)
 	}
 
@@ -1274,7 +1319,7 @@ func TestKnowledgeUploadAndTenantScopedList(t *testing.T) {
 		t.Fatalf("unexpected knowledge index details %#v", detail)
 	}
 	chunking := indexDetails["chunking"].(map[string]any)
-	if chunking["size"] != float64(500) || chunking["overlap"] != float64(80) {
+	if chunking["size"] != float64(500) || chunking["overlap"] != float64(80) || chunking["strategy"] != "semantic-with-window-fallback" {
 		t.Fatalf("unexpected chunking policy %#v", chunking)
 	}
 	detailChunks := detail["chunks"].([]any)

@@ -346,7 +346,7 @@ run_docker "${compose[@]}" up -d --build --wait --wait-timeout 900
 [ "$redis" = off ] && run_docker "${compose[@]}" --profile redis rm -sf redis
 [ "$reranker" = off ] && run_docker "${compose[@]}" --profile reranker rm -sf reranker
 if [ "$include_backup" = true ]; then wait_deployment_http http://127.0.0.1:8092/health/ready 180; fi
-wait_deployment_http http://127.0.0.1:8091/health 180
+wait_deployment_http http://127.0.0.1:18093/health 180
 if [ "$include_ops" = true ]; then
   wait_deployment_http http://127.0.0.1:19090/-/ready 180
   wait_deployment_http http://127.0.0.1:13000/api/health 180

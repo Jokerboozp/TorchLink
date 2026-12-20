@@ -120,6 +120,9 @@ services:
       - "${IOT_LOCAL_BIND_ADDRESS:-127.0.0.1}:19092:19092"
       - "${IOT_LOCAL_BIND_ADDRESS:-127.0.0.1}:19644:9644"
     image: redpandadata/redpanda:v25.2.11
+    # Match the online broker. A 1024-file soft limit blocks topic creation.
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
     command: ["redpanda", "start", "--overprovisioned", "--smp", "1", "--memory", "1G", "--reserve-memory", "0M", "--node-id", "0", "--check=false", "--kafka-addr", "internal://0.0.0.0:9092,external://0.0.0.0:19092", "--advertise-kafka-addr", "internal://redpanda:9092,external://${IOT_LOCAL_ADVERTISED_HOST:-127.0.0.1}:19092", "--set", "redpanda.enable_sasl=true", "--set", "redpanda.admin_api_require_auth=true", "--set", 'redpanda.superusers=["${IOT_KAFKA_ADMIN_USERNAME:-admin}"]']
     environment:
       RP_BOOTSTRAP_USER: "${IOT_KAFKA_ADMIN_USERNAME:-admin}:${IOT_KAFKA_ADMIN_PASSWORD:-admin123}:${IOT_KAFKA_SASL_MECHANISM:-SCRAM-SHA-256}"

@@ -416,6 +416,9 @@ func (s *Server) reconcileMessageTopicTenant(ctx context.Context, tenant string)
 			continue
 		}
 		if c.Status != "revoked" {
+			if c.Protocol == "kafka" {
+				messagetopics.PauseKafkaTopics(tenant, &cfg, c.Topics, time.Now())
+			}
 			cfg.Credentials[i].Status = "revoked"
 			changed = true
 		}

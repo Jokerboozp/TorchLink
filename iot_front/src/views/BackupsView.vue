@@ -1,9 +1,10 @@
 <script>
-import { ref as moduleRef } from 'vue'
+import { shallowRef } from 'vue'
 import { registerUnloadWarning } from '../composables/unsavedGuard.js'
 // 备份、文件校验和恢复验证是同步长请求（最长 15 / 60 分钟）。正在执行的任务保存在模块级状态，
 // 切换菜单再回来仍显示进行中并禁止重复触发；请求本身不随页面卸载中断。
-const activeTask = moduleRef(null)
+// 仅替换整个任务，保留原对象身份，让 finally 只清除本次任务。
+const activeTask = shallowRef(null)
 // 刷新或关闭浏览器会中断请求并中断服务端任务；任务进行中时无论当前在哪个页面都先提示。
 registerUnloadWarning(() => Boolean(activeTask.value))
 </script>
@@ -186,8 +187,12 @@ async function restoreDrill(row) {
 
 async function restoreToTarget(row) {
   if (busy.value) return
+  const database = row.type === 'DATABASE'
+  const scope = database
+    ? '将清空专用演练库的 public 模式，恢复 PostgreSQL 并核对表数。此操作不导入 ClickHouse 数据。'
+    : '将数据恢复到独立恢复库并核对记录数。'
   if (
-    !(await confirmed(`将把“${row.id}”恢复到备份服务配置的独立恢复库并核对条数，不会写入当前业务库。是否继续？`, '恢复验证', {
+    !(await confirmed(`备份“${row.id}”的恢复验证不会写入当前业务库。${scope}是否继续？`, '恢复验证', {
       type: 'warning',
       confirmButtonText: '开始恢复',
       cancelButtonText: '取消'
@@ -199,9 +204,9 @@ async function restoreToTarget(row) {
       const result = await api(`/api/v1/backups/${idPath(row.id)}/restore`, { method: 'POST' })
       const kinds = Object.values(result.kinds || {})
       const restored = kinds.reduce((sum, item) => sum + (item.restored || 0), 0)
-      if (result.status === 'COMPLETED') UiMessage.success(`恢复验证完成：写入独立库 ${restored} 条，与备份清单一致`)
-      else if (result.status === 'MISMATCH')
-        UiMessage.warning(`恢复验证未通过：写入独立库 ${restored} 条，与备份清单条数不一致，请在恢复验证记录详情中核对`)
+      const count = database ? `${restored} 张 PostgreSQL 表` : `${restored} 条记录`
+      if (result.status === 'COMPLETED') UiMessage.success(`恢复验证完成，独立库中的 ${count} 已核对`)
+      else if (result.status === 'MISMATCH') UiMessage.warning(`恢复验证未通过，独立库中的 ${count} 与预期数量不一致，请查看恢复验证记录`)
       else UiMessage.error(`恢复验证失败${result.error ? `：${result.error}` : ''}`)
     } catch (error) {
       notifyError(error)

@@ -15,7 +15,7 @@ import { useKnowledgeBinding } from '../composables/useKnowledgeBinding'
 import { confirmDelete } from '../deleteAction'
 import { usePagedList } from '../composables/usePagedList'
 import { formatBytes } from '../format'
-import { agentKey, agentName, categoryLabel, isIndexing, retryable } from '../knowledge'
+import { agentKey, agentName, categoryLabel, isIndexing, needsChunkRefresh, retryable } from '../knowledge'
 
 const emit = defineEmits(['navigate'])
 const documents = ref([])
@@ -142,7 +142,7 @@ async function retryDocument(document) {
     const updated = await api(`/api/v1/knowledge/documents/${encodeURIComponent(document.id)}/retry`, { method: 'POST' })
     documents.value = documents.value.map(item => (item.id === document.id ? updated : item))
     if (selectedDocument.value?.id === document.id) selectedDocument.value = updated
-    UiMessage.success('已提交索引重试，完成后文档可供检索')
+    UiMessage.success('已提交索引任务，完成后文档可供检索')
     await load(true)
   } catch (error) {
     notifyError(error)
@@ -156,7 +156,7 @@ function documentActions(row) {
     { key: 'detail', label: '查看详情', onClick: () => showDocument(row) },
     {
       key: 'retry',
-      label: '重试索引',
+      label: needsChunkRefresh(row) ? '重新索引' : '重试索引',
       hidden: !retryable(row),
       loading: retrying.value.includes(row.id),
       disabled: retrying.value.includes(row.id),

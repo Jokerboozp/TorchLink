@@ -167,6 +167,8 @@ grep -q "^IOT_CAPACITY_MODULE='on'$" "$test_root/.env.local"
 assert_commented_env "$test_root/.env.local"
 assert_call 'compose.local.yaml up -d --build --wait'
 assert_no_call '--profile harness'
+if grep -Fq '127.0.0.1:8091/health' "$TEST_HTTP"; then echo 'Local setup waited for the removed harness' >&2; exit 1; fi
+grep -Fq '127.0.0.1:18093/health' "$TEST_HTTP"
 if grep -Eq ' up .*backup-service' "$TEST_CALLS"; then echo 'Local setup unexpectedly started backup-service' >&2; exit 1; fi
 assert_call 'go mod download'
 assert_call 'npm ci'
@@ -342,6 +344,10 @@ import sys
 
 with open(sys.argv[1]) as config:
     services = json.load(config)["services"]
+# Docker daemons can default to 1024 open files, too few for all Kafka topics.
+nofile = services["redpanda"].get("ulimits", {}).get("nofile", {})
+if min(nofile.get("soft", 0), nofile.get("hard", 0)) < 65536:
+    sys.exit("Local Redpanda needs nofile >= 65536 to initialize all platform topics")
 jobs = {name for name, service in services.items() if service.get("restart") == "no"}
 if not {"postgres-tool-admin", "clickhouse-tool-admin", "redpanda-init"} <= jobs:
     sys.exit(f"Missing local initialization services in rendered Compose: {sorted(jobs)}")

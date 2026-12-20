@@ -7,11 +7,14 @@ import (
 	"errors"
 )
 
+const defaultMaxAttempts = 8
+
 var (
-	ErrNotFound    = errors.New("外部数据记录不存在")
-	ErrConflict    = errors.New("记录已变更，请刷新重试")
-	ErrInvalid     = errors.New("外部数据配置无效")
-	ErrRateLimited = errors.New("外部接口请求频率受限")
+	ErrNotFound        = errors.New("外部数据记录不存在")
+	ErrConflict        = errors.New("记录已变更，请刷新重试")
+	ErrInvalid         = errors.New("外部数据配置无效")
+	ErrRateLimited     = errors.New("外部接口请求频率受限")
+	ErrDeliveryPending = errors.New("原始数据已保存，等待解析及业务处理完成")
 )
 
 // Entry is the durable envelope. Revision is an optimistic concurrency fence;
@@ -187,6 +190,7 @@ type Record struct {
 	ConfigRevision  int64           `json:"configRevision"`
 	Event           *Event          `json:"event,omitempty"`
 	Attempts        int             `json:"attempts"`
+	DeliveryPolls   int             `json:"deliveryPolls,omitempty"`
 	Error           string          `json:"error,omitempty"`
 	DeviceID        string          `json:"deviceId,omitempty"`
 	CameraID        string          `json:"cameraId,omitempty"`

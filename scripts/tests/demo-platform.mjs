@@ -18,14 +18,51 @@ async function req(path,{method='GET',body,device=false,raw=false,binary=false,a
  return binary?Buffer.from(await response.arrayBuffer()):raw?response.text():response.json()
 }
 async function check(name,action){
- const skip=env.IOT_DEMO_SKIP_AI==='1' && /真实模型|智能巡检|巡检成功|模型管理/.test(name) || env.IOT_DEMO_SKIP_BACKUP==='1' && name.startsWith('备份') || env.IOT_DEMO_SKIP_SOCKETS==='1' && /TCP\/UDP 实际/.test(name)
+ const skip=env.IOT_DEMO_SKIP_AI==='1' && /真实模型|智能巡检|巡检成功|模型管理/.test(name) || env.IOT_DEMO_SKIP_BACKUP==='1' && name.startsWith('备份') || env.IOT_DEMO_SKIP_SOCKETS==='1' && (stage==='children'||/TCP\/UDP 实际/.test(name))
  if(skip){state.results.push({stage,name,status:'跳过',detail:'按运行参数跳过',at:new Date().toISOString()});console.log(`跳过：${name}`)}
  else try{const detail=await action();state.results.push({stage,name,status:'通过',detail:detail || '',at:new Date().toISOString()});console.log(`通过：${name}${detail?' · '+detail:''}`)}
  catch(e){const detail=redactDemo(e.message,env);state.results.push({stage,name,status:'未通过',detail,at:new Date().toISOString()});console.log(`未通过：${name} · ${detail}`)}
  await writeFile(`${dir}/results.json`,JSON.stringify(state,null,2))
 }
+function verifyChatStream(text){
+ let completed=false,answered=false
+ for(const block of text.split(/\r?\n\r?\n/)){
+  const name=block.match(/^event:\s*([^\r\n]+)/m)?.[1].trim()
+  const data=block.split(/\r?\n/).filter(line=>line.startsWith('data:')).map(line=>line.slice(5)).join('\n').trim()
+  if(name==='error'||name==='run.failed')throw Error('模型流返回错误事件，详见本地记录')
+  if(!data||data==='[DONE]')continue
+  let event
+  try{event=JSON.parse(data)}catch{throw Error('模型流事件格式错误')}
+  const type=event?.type || name
+  if(type==='run.failed'||type==='error')throw Error('模型流返回错误事件，详见本地记录')
+  if(type==='text.delta'&&event.delta?.trim())answered=true
+  if(type==='run.completed'){
+   completed=true
+   if(event.answer?.trim())answered=true
+  }
+ }
+ if(!completed||!answered)throw Error('模型流未返回完整回答，详见本地记录')
+}
 async function list(path){const items=[];for(let page=1;page<=10000;page++){const value=await req(`${path}${path.includes('?')?'&':'?'}page=${page}&pageSize=100`);items.push(...(value.items||[]));if(!(value.items?.length) || items.length>=Number(value.total??value.count??items.length))return {...value,items}}throw Error('分页超过限制')}
 async function until(path,condition){for(let n=0;n<40;n++){try{const value=await req(path);if(condition(value))return value}catch(e){if(e.status!==404)throw e}await new Promise(r=>setTimeout(r,500))}throw new Error(`等待状态超时 ${path}`)}
+async function verifyTemplate(productId,deviceId){
+ await until(`/api/v1/device-registry/${deviceId}/verification`,v=>v.status==='VERIFIED')
+ const verification=await req(`/api/v1/products/${productId}/verification`,{method:'POST',body:{deviceId}})
+ assert.equal(verification.status,'VERIFIED')
+}
+async function bindDemoProduct(products,product,protocol){
+ const path=`/api/v2/products/${product.id}/protocol-binding`
+ const existing=products.find(p=>p.id===product.id)
+ if(existing){
+  const active=await req(path)
+  if(existing.name!==product.name||active.protocolId!==protocol.id||existing.protocolPackageId!==`${active.protocolId}@${active.version}`)throw Error('模板与演示协议不符，请换用新前缀')
+  // 发布了新版本也不直接切换已有模板，监听和模拟器必须使用同一生效版本。
+  return {id:active.protocolId,version:active.version}
+ }
+ await req('/api/v1/products',{method:'POST',body:{...product,protocolPackageId:`${protocol.id}@${protocol.version}`,status:'ENABLED'}})
+ await req(path,{method:'POST',body:{protocolId:protocol.id,version:protocol.version}})
+ return protocol
+}
 const login=await req('/api/v1/auth/login',{method:'POST',body:{username:env.IOT_ADMIN_USER || 'admin',password:env.IOT_ADMIN_PASSWORD,tenantId:tenant}})
 token=login.accessToken;assert.ok(token)
 const stage=process.argv[2] || 'inspect'
@@ -46,6 +83,7 @@ if(stage==='business'){
  const base=`/api/v1/device-ingest/standard/${tenant}/${productId}/${deviceId}/`
  const ingest=async(kind,data,id)=>{const v=await req(base+kind,{method:'POST',body:{id:id || `demo-${kind}-${Date.now()}`,timestamp:Date.now(),data},device:true});await until(`/api/v1/raw-messages/${v.messageId}`,x=>x.parseStatus==='PARSED');return v}
  await check('属性上报、历史曲线与在线状态',async()=>{for(let n=0;n<8;n++)await ingest('property',{temperature:24+n*0.5,humidity:45+n,demoGroup:prefix});await ingest('state',{connectionStatus:'CONNECTED'});const v=await req(`/api/v1/device-registry/${deviceId}/connection`);assert.ok(v.device);return '温度 24–27.5℃、湿度 45–52%，8 条属性记录'})
+ await check('HTTP 模板首台设备验收',()=>verifyTemplate(productId,deviceId))
  await check('演示规则、告警触发、确认与关闭',async()=>{
   const rule={id:`${prefix}-high-temp`,name:'演示 · 高温告警（仅演示设备）',alarmType:'DEVICE_FAULT',level:'LOW',match:'all',enabled:true,conditions:[{field:'demoGroup',operator:'eq',value:prefix},{field:'temperature',operator:'gt',value:40}]}
   const all=await list('/api/v1/rules');await req(all.items?.some(x=>x.id===rule.id)?`/api/v1/rules/${rule.id}`:'/api/v1/rules',{method:all.items?.some(x=>x.id===rule.id)?'PUT':'POST',body:rule})
@@ -92,14 +130,20 @@ if(stage==='protocols'){
   const value=await req(`/api/v2/protocols/${id}/source-releases`,{method:'POST',body:form});state.ids.tcpProtocol={id,version:value.release?.version || version};return id
  })
  if(state.ids.tcpProtocol)await check('产品协议绑定与多接入网关',async()=>{
-  const {id,version}=state.ids.tcpProtocol,productId=`${prefix}-tcp-product`
-  const product={id:productId,name:'演示 · TCP 消防主机',category:'gateway',transport:'TCP',payloadFormat:'hex',protocolPackageId:`${id}@${version}`,status:'ENABLED',description:'演示软件接入网关与多设备连接',thingModel:{properties:[{identifier:'temperature',name:'温度',dataType:'number',unit:'℃'}],events:[],commands:[{identifier:'ping',name:'探测设备',fields:[]}]}}
-  const products=await list('/api/v1/products');const exists=products.items.some(x=>x.id===productId);await req('/api/v1/products'+(exists?'/'+productId:''),{method:exists?'PUT':'POST',body:product})
-  await req(`/api/v2/products/${productId}/protocol-binding`,{method:'POST',body:{protocolId:id,version}})
+  const {id}=state.ids.tcpProtocol,productId=`${prefix}-tcp-product`,childProduct=`${prefix}-child-product`
+  const product={id:productId,name:'演示 · TCP 消防主机',category:'gateway',transport:'TCP',payloadFormat:'hex',description:'演示软件接入网关与多设备连接',thingModel:{properties:[{identifier:'temperature',name:'温度',dataType:'number',unit:'℃'}],events:[],commands:[{identifier:'ping',name:'探测设备',fields:[]}]}}
+  const {items}=await list('/api/v1/products')
+  assert.ok(state.ids.pointsProtocol,'请先完成子设备点表协议发布')
+  await bindDemoProduct(items,{id:childProduct,name:'演示 · 网关下温湿度传感器',category:'other',transport:'MODBUS_TCP',payloadFormat:'hex'},state.ids.pointsProtocol)
+  state.ids.tcpProtocol=await bindDemoProduct(items,product,state.ids.tcpProtocol)
+  const {version}=state.ids.tcpProtocol
   for(const [network,port] of [['tcp',tcpPort],['udp',udpPort]]){
    const profile={id:`${prefix}-${network}-gateway`,productId,protocolId:id,protocolVersion:version,mode:'listener',network,host:'0.0.0.0',port,timeoutMs:5000,autoRegister:true,enabled:env.IOT_DEMO_SKIP_SOCKETS!=='1',connectionMode:'listen'}
-   const all=await req('/api/v2/device-access-profiles');const exists=all.items.some(x=>x.id===profile.id)
+   if(network==='tcp')profile.childProducts=[{type:'sensor',productId:childProduct}]
+   const all=await list('/api/v2/device-access-profiles');const exists=all.items.find(x=>x.id===profile.id)
+   if(exists&&exists.productId!==productId)throw Error('同名接入点不属于演示模板，拒绝修改')
    if(profile.enabled && all.items.some(x=>x.id!==profile.id && x.enabled && x.mode==='listener' && x.network===network && Number(x.port)===port))throw Error(`演示 ${network} 端口 ${port} 已由其他网关占用，请指定空闲端口`)
+   if(exists&&Object.entries(profile).every(([k,v])=>JSON.stringify(exists[k])===JSON.stringify(v)))continue
    await req('/api/v2/device-access-profiles'+(exists?'/'+profile.id:''),{method:exists?'PUT':'POST',body:profile})
   }
   state.ids.tcpProduct=productId;return `TCP ${tcpPort}、UDP ${udpPort}，网关${env.IOT_DEMO_SKIP_SOCKETS==='1'?'未启用':'已启用'}`
@@ -115,7 +159,7 @@ if(stage==='services'){
  })
  await check('智能助手真实模型回答',async()=>{
   const text=await req('/api/v1/ai/chat/stream',{method:'POST',body:{question:'请查询名称含“演示”的设备及告警，并结合演示消防处置手册给出简短说明。',workflowId:'ops-assistant',conversationId:`${prefix}-chat`,maxTokens:600},raw:true})
-  await writeFile(`${dir}/ai-chat.sse`,text);assert.ok(text.includes('data:'));if(/event: error/.test(text))throw new Error('模型流返回错误事件，详见本地记录');return '已保存真实流式回答'
+  await writeFile(`${dir}/ai-chat.sse`,text);verifyChatStream(text);return '已保存真实流式回答'
  })
  await check('智能巡检任务与结果',async()=>{
   const job=await req('/api/v1/ai/health-inspection/run',{method:'POST',body:{}});state.ids.inspection=job.jobId || job.id
@@ -155,21 +199,42 @@ if(stage==='refine'){
   state.ids.testDevice=v.device.id;return '四种内置模板均完成真实解析'
  })
 }
-if(stage==='refine' || stage==='children'){
+if(stage==='children'){
  await check('演示主子设备登记与归属',async()=>{
-  for(const [id,name,role,gatewayId] of [[`${prefix}-parent`,'演示 · 楼层实体网关','GATEWAY',''],[`${prefix}-child`,'演示 · 网关下烟感','CHILD',`${prefix}-parent`]]){
-   const body={id,name,productId:state.ids.productId,status:'ENABLED',deviceRole:role,gatewayId,description:'功能演示数据'}
-   const all=await list('/api/v1/device-registry');const exists=all.items.some(x=>x.device.id===id);await req('/api/v1/device-registry'+(exists?'/'+id:''),{method:exists?'PUT':'POST',body})
+  const productId=state.ids.tcpProduct,id=`${prefix}-tcp-7`,profileId=`${prefix}-tcp-gateway`
+  assert.ok(productId,'先运行 protocols 阶段准备主子设备模板和接入点')
+  const parent=await req(`/api/v1/device-registry/${id}/connection`).catch(e=>{if(e.status!==404)throw e})
+  if(parent){
+   assert.equal(parent.device.productId,productId)
+   assert.equal(parent.device.connectorProfileId,profileId)
+  }else{
+   await req('/api/v1/onboarding',{method:'POST',body:{requestId:randomUUID(),productId,trial:true,device:{id,name:'演示 · TCP 消防主机 A',deviceRole:'GATEWAY'},connection:{mode:'listener',profileId}}})
   }
-  const children=await req(`/api/v1/device-registry/${prefix}-parent/children`);assert.ok(children.items.length);return '实体网关与子设备归属可查看'
+  const path=`/api/v1/device-registry/${id}/children`
+  const {device}=await req(path,{method:'POST',body:{type:'sensor',address:'1-7',name:'演示 · 网关下温湿度传感器'}})
+  assert.equal(device.gatewayId,id)
+  assert.equal(device.productId,`${prefix}-child-product`)
+  assert.ok((await list(path)).items.some(x=>x.device.id===device.id&&x.device.childAddress==='1-7'))
+  state.ids.childId=device.id
+  return '实体网关与子设备归属可查看'
  })
 }
 if(stage==='mqtt')await check('MQTT 上报、设备控制及命令回执',async()=>{
  const deviceId=`${prefix}-mqtt-sensor`,productId=`${prefix}-mqtt-product`,stamp=Date.now()
- try{await req(`/api/v1/device-registry/${deviceId}/connection`);credential=(await req(`/api/v1/device-registry/${deviceId}/credentials`,{method:'POST'})).credential}
- catch(e){if(e.status!==404)throw e;credential=(await req('/api/v1/onboarding',{method:'POST',body:{requestId:randomUUID(),newProduct:{id:productId,name:'演示 · MQTT 可控设备',category:'other',protocolPackageId:'iot-standard@1.0.0',transport:'MQTT'},device:{id:deviceId,name:'演示 · MQTT 温控器',deviceRole:'DIRECT'},connection:{mode:'standard',transport:'MQTT'}}})).credential} /* 统一添加设备接口同时创建模板与设备。 */
- const products=await list('/api/v1/products');const product=products.items.find(x=>x.id===productId)
- await req(`/api/v1/products/${productId}`,{method:'PUT',body:{...product,thingModel:{properties:[{identifier:'temperature',name:'温度',dataType:'number',unit:'℃'}],events:[],commands:[{identifier:'set-temperature',name:'设置目标温度',fields:[{identifier:'value',name:'目标温度',dataType:'integer',required:true,unit:'℃'}]}]}}})
+ const productName='演示 · MQTT 可控设备',deviceName='演示 · MQTT 温控器'
+ const product=(await list('/api/v1/products')).items.find(x=>x.id===productId)
+ if(!product){
+  // 物模型属于模板配置，在首台试用设备登记前设置，重复执行不改写运行中的模板。
+  const thingModel={properties:[{identifier:'temperature',name:'温度',dataType:'number',unit:'℃'}],events:[],commands:[{identifier:'set-temperature',name:'设置目标温度',fields:[{identifier:'value',name:'目标温度',dataType:'integer',required:true,unit:'℃'}]}]}
+  await req('/api/v1/products',{method:'POST',body:{id:productId,name:productName,category:'other',protocolPackageId:'iot-standard@1.0.0',transport:'MQTT',status:'ENABLED',thingModel}})
+ }else if(product.name!==productName||product.transport!=='MQTT'||product.protocolPackageId!=='iot-standard@1.0.0')throw Error('同名模板与演示配置不符，拒绝复用')
+ const existing=await req(`/api/v1/device-registry/${deviceId}/connection`).catch(e=>{if(e.status!==404)throw e})
+ if(existing){
+  if(existing.device.productId!==productId||existing.device.name!==deviceName)throw Error('同名设备与演示配置不符，拒绝修改')
+  credential=(await req(`/api/v1/device-registry/${deviceId}/credentials`,{method:'POST'})).credential
+ }else{
+  credential=(await req('/api/v1/onboarding',{method:'POST',body:{requestId:randomUUID(),productId,trial:true,device:{id:deviceId,name:deviceName,deviceRole:'DIRECT'},connection:{mode:'standard',transport:'MQTT'}}})).credential
+ }
  const auth=await req('/api/v1/device-mqtt/token',{method:'POST',device:true})
  const mqtt=createRequire(new URL('../../iot_front/package.json',import.meta.url))('mqtt')
  const broker=(env.IOT_DEMO_MQTT_URL || `mqtt://${new URL(origin).hostname}:1883`).replace(/^tcp:/,'mqtt:')
@@ -181,6 +246,7 @@ if(stage==='mqtt')await check('MQTT 上报、设备控制及命令回执',async(
   client.on('message',async(_,bytes)=>{const cmd=JSON.parse(bytes);await client.publishAsync(topic+'/command-reply',JSON.stringify({id:`demo-reply-${cmd.id}`,timestamp:Date.now(),data:{commandId:cmd.id,success:true,result:'演示设备已设置目标温度'}}),{qos:1})})
   await client.publishAsync(topic+'/property',JSON.stringify({id:`demo-mqtt-${stamp}`,timestamp:stamp,data:{temperature:26,humidity:51}}),{qos:1})
   await client.publishAsync(topic+'/state',JSON.stringify({id:`demo-mqtt-state-${stamp}`,timestamp:Date.now(),data:{connectionStatus:'CONNECTED'}}),{qos:1})
+  await verifyTemplate(productId,deviceId)
   const command=await req(`/api/v1/device-registry/${deviceId}/commands`,{method:'POST',body:{id:`demo-command-${stamp}`,type:'set-temperature',data:{value:27},confirmed:true}})
   const history=await until(`/api/v1/device-registry/${deviceId}/commands`,v=>v.items.some(x=>x.id===command.id&&x.status==='SUCCEEDED'))
   state.ids.mqttDevice=deviceId;state.ids.mqttCommand=command.id;return '真实 Broker 上报与回执，命令状态 SUCCEEDED'
@@ -188,6 +254,7 @@ if(stage==='mqtt')await check('MQTT 上报、设备控制及命令回执',async(
 })
 if(stage==='access')await check('用户、角色、租户和设备告警范围验证',async()=>{
  assert.ok(state.ids.deviceId,'先运行 business 阶段')
+ const other=(await list('/api/v1/device-registry')).items.find(x=>x.device.id!==state.ids.deviceId&&x.device.id.startsWith(prefix+'-'))
  const role={id:`${prefix}-reader`,name:'演示 · 设备与告警只读',permissions:['menu:devices','menu:alarms','menu:dashboard']}
  const roles=await req('/api/v1/access/roles')
  await req('/api/v1/access/roles'+(roles.items?.some(x=>x.id===role.id)?'/'+role.id:''),{method:roles.items?.some(x=>x.id===role.id)?'PUT':'POST',body:role})
@@ -207,7 +274,9 @@ if(stage==='access')await check('用户、角色、租户和设备告警范围�
   assert.equal(devices.total,scope==='selected'?1:0)
   assert.ok(events.alarms.every(x=>scope==='selected' && x.deviceId===state.ids.deviceId))
   if(scope==='none'){assert.ok(!events.permissions.includes('menu:alarms'));assert.equal(events.devices.length,0);assert.equal(events.alarms.length,0)}
-  else { const visible=await req('/api/v1/alarms',options);assert.ok(visible.items.length>0);assert.ok(events.alarms.length>0);assert.ok(visible.items.every(x=>x.deviceId===state.ids.deviceId));await assert.rejects(req(`/api/v1/device-registry/${prefix}-parent/connection`,options),e=>e.status===403) }
+  else { const visible=await req('/api/v1/alarms',options);assert.ok(visible.items.length>0);assert.ok(events.alarms.length>0);assert.ok(visible.items.every(x=>x.deviceId===state.ids.deviceId)) }
+  const forbidden=scope==='none'?state.ids.deviceId:other?.device.id
+  if(forbidden)await assert.rejects(req(`/api/v1/device-registry/${forbidden}/connection`,options),e=>e.status===404)
   await assert.rejects(req('/api/v1/mqtt/token',{...options,method:'POST'}),e=>e.status===403)
   state.ids.users.push(user.username)
  }

@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { api, apiAll, formatTime, isAbort, notifyError } from '../api'
 import { useListLoader } from '../composables/useListLoader'
 import { confirmDelete } from '../deleteAction'
+import { can } from '../permissions'
 import { runtimeStatusTones, tone } from '../labels'
 import { statusLabel, transportLabel } from '../presentation'
 import { UiMessage } from '../ui/feedback.js'
@@ -172,11 +173,15 @@ async function testProfile(profile) {
   }
 }
 function removeProfile(row) {
+  const dedicated = !row.enabled && row.deviceId && (row.mode !== 'listener' || row.connectionMode === 'dial')
+  const detach = dedicated && can('menu:devices') && can('PUT /api/v1/device-registry/:id')
+  const query = detach ? `?detachDeviceId=${encodeURIComponent(row.deviceId)}` : ''
   return confirmDelete({
     label: row.id,
-    path: `/api/v2/device-access-profiles/${encodeURIComponent(row.id)}`,
+    path: `/api/v2/device-access-profiles/${encodeURIComponent(row.id)}${query}`,
+    warning: detach ? `将解除设备“${row.deviceId}”与此接入点的关联，保留设备资料。删除后无法恢复。` : undefined,
     onDeleted: load,
-    blockedHint: '请先停用接入点，并解除关联设备后再删除。'
+    blockedHint: dedicated && !detach ? '解除接入点关联还需设备编辑权限。' : '请先停用接入点，并确认没有其他设备关联。'
   })
 }
 function statusText(value) {

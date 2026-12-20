@@ -23,9 +23,10 @@ export function filterMessageTopics(items, { protocol = '', direction = '', keyw
   )
 }
 
-export function topicStatus(item) {
+export function topicStatus(item, now = Date.now()) {
   if (!item.enabled) return { tone: 'neutral', label: '已停用' }
   if (!item.effectiveEnabled) return { tone: 'warning', label: '通道未启用' }
+  if (item.pausedUntil > now) return { tone: 'warning', label: '撤权后暂停' }
   return { tone: 'success', label: '已启用' }
 }
 

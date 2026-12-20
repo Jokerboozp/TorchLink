@@ -15,6 +15,7 @@
 
 ## 预检、保存与诊断
 
+- 删除专属的 Modbus 轮询或主动 TCP 接入点时，先停用接入点，再确认解除与目标设备的关联。平台保留设备资料，更新设备配置时间，重新接入后需重新验证。接口为 `DELETE /api/v2/device-access-profiles/{id}?detachDeviceId={deviceId}`，同时要求接入点删除权限、目标设备编辑权限和对应设备范围。未指定设备时沿用原有引用检查。目标已变化、接入点仍启用、共享监听或另有设备引用时，操作返回冲突并保留原关联。
 - `GET /api/v1/onboarding/preflight?productId={id}` 返回已有模板的接入方式、协议摘要、可用共享监听（含运行状态）和检查项。`canRegister` / `ready` 表示配置允许登记，`connectionReady` 表示接入前置条件齐备，`reusable` 表示模板有匹配当前配置的实机验收记录；日常登记还要求 `reusable=true`。缺少平台对外地址允许保存待配置记录，但不表示已经接通。新模板用 `protocolPackageId`、`transport`、`category` 代替 `productId`。
 - `POST /api/v1/onboarding` 在一个事务中保存设备，并按需创建模板、协议绑定和接入点，任何一步失败都不留下部分资源。请求需带客户端生成的 `requestId`；`connection.mode` 取 `standard`、`managed`、`listener`、`dial` 或 `poll`，须与预检给出的接入方式一致。请求结构见 [onboarding/enroll.go](../internal/onboarding/enroll.go)。
 
@@ -598,6 +599,8 @@ Content-Type: application/json
 修改主题、查询或授权会撤销当前租户已有凭据，需重新获取；密钥停用、轮换、到期、删除，以及绑定用户、角色和设备范围变更也使旧凭据失效。旧授权撤销未确认、权限快照发生变化或凭据过期时，主题自动发送暂停，直到完成撤销；实时消息不补发，定时查询恢复后发送当时快照。已发送和在途消息不会撤回。
 
 撤销先持久标记、再调用 Broker，失败由 `jobs` 每 30 秒重试。MQTT 还依靠 JWT 到期断开；Kafka 依靠平台撤销 SCRAM 和 ACL，应持续运行 `jobs` 与管理 API。平台或 Broker 管理 API 故障期间，历史读取权限是否已撤销以实际 Broker 状态为准。
+
+Broker 确认 Kafka 撤权后，受影响的主题再暂停发送 30 秒，供先前已受理的 Fetch 请求结束。主题列表的 `pausedUntil` 是暂停截止时间（Unix 毫秒）。期间所有订阅方均收不到新数据，实时消息不补发，定时查询按下个调度周期恢复。建议将消费者的 [fetch.max.wait.ms](https://kafka.apache.org/41/configuration/consumer-configs/) 设为明显小于 30 秒的值。平台不能强制终止 Broker 已受理的请求，超过该窗口的长轮询仍有残余风险。
 
 ### 接口与权限
 

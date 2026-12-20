@@ -53,6 +53,15 @@ type ProtocolQuery struct {
 	Params      map[string]any `json:"params,omitempty"`
 }
 
+// CanDetachFrom excludes shared listeners and stale deletion requests.
+// Older Modbus polling profiles may have an empty mode.
+func (p DeviceAccessProfile) CanDetachFrom(deviceID string) bool {
+	if p.Enabled || deviceID == "" || p.DeviceID != deviceID {
+		return false
+	}
+	return p.Mode == "" || p.Mode == "poll" || (p.Mode == "listener" && p.ConnectionMode == "dial")
+}
+
 func ValidateProtocolAccess(p DeviceAccessProfile) error {
 	if p.PublicHost != "" {
 		host := strings.TrimSpace(p.PublicHost)

@@ -31,6 +31,7 @@ type messageTopicView struct {
 	Topic            string                       `json:"topic"`
 	Enabled          bool                         `json:"enabled"`
 	EffectiveEnabled bool                         `json:"effectiveEnabled"`
+	PausedUntil      int64                        `json:"pausedUntil,omitempty"`
 	Description      string                       `json:"description"`
 	Exposure         []model.MessageTopicExposure `json:"exposure"`
 	Query            *model.MessageTopicQuery     `json:"query"`
@@ -79,7 +80,11 @@ func (s *Server) messageTopicResponse(w http.ResponseWriter, r *http.Request, cf
 		if keyIDs == nil {
 			keyIDs = []string{}
 		}
-		items = append(items, messageTopicView{ID: route.ID, Name: route.Name, Protocol: route.Protocol, Topic: messagetopics.Destination(tenant, route), Enabled: route.Enabled, EffectiveEnabled: effective(route.Protocol, source, route.Enabled), Description: route.Description, Exposure: route.Exposure, Query: route.Query, QuerySQL: messagetopics.QuerySQL(*route.Query), KeyIDs: keyIDs})
+		items = append(items, messageTopicView{
+			ID: route.ID, Name: route.Name, Protocol: route.Protocol, Topic: messagetopics.Destination(tenant, route),
+			Enabled: route.Enabled, EffectiveEnabled: effective(route.Protocol, source, route.Enabled), PausedUntil: route.PausedUntil,
+			Description: route.Description, Exposure: route.Exposure, Query: route.Query, QuerySQL: messagetopics.QuerySQL(*route.Query), KeyIDs: keyIDs,
+		})
 	}
 	builtin := []map[string]any{}
 	for _, entry := range messagetopics.Catalog() {

@@ -980,6 +980,11 @@ func TestDeviceMailIntegration(t *testing.T) {
 				status := "RECOVERED"
 				if i == 1 {
 					status = "CLOSED"
+					if _, err := engine.VerifyAlarm(ctx, alarm.TenantID, alarm.ID, model.AlarmDisposition{
+						Result: model.DispositionFalseAlarm, Notes: "测试烟感已现场核实",
+					}, nil, "integration-test"); err != nil {
+						t.Fatal(err)
+					}
 				}
 				if _, err := engine.SetAlarmStatus(ctx, alarm.TenantID, alarm.ID, status, "integration-test"); err != nil {
 					t.Fatal(err)

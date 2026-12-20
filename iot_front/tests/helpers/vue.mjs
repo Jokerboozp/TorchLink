@@ -37,6 +37,7 @@ const helpers = {
   agentName: shared[9],
   categoryLabel: shared[9],
   isIndexing: shared[9],
+  needsChunkRefresh: shared[9],
   retryable: shared[9],
   useKnowledgeBinding: [shared[0], shared[1], shared[9], shared[10]].join('\n')
 }

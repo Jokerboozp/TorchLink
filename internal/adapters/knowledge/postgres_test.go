@@ -3,21 +3,17 @@ package knowledge
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"iot-platform/internal/adapters/postgres"
 	"iot-platform/internal/model"
 	"iot-platform/internal/ports"
+	"iot-platform/internal/repositorytest"
 )
 
 type fakeEmbedder struct {
@@ -155,30 +151,7 @@ func TestPostgresKnowledgePersistenceScopesAndAtomicRebuild(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	admin, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer admin.Close()
-	schemaName := fmt.Sprintf("knowledge_test_%d", time.Now().UnixNano())
-	identifier := pgx.Identifier{schemaName}.Sanitize()
-	if _, err = admin.Exec(ctx, "CREATE SCHEMA "+identifier); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _, _ = admin.Exec(context.Background(), "DROP SCHEMA "+identifier+" CASCADE") }()
-	// Config.ConnString returns the original DSN; editing RuntimeParams and
-	// reparsing it silently loses search_path and would use shared public data.
-	scopedDSN := dsn + " search_path=" + schemaName + ",public"
-	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
-		u, parseErr := url.Parse(dsn)
-		if parseErr != nil {
-			t.Fatal("invalid test PostgreSQL URL")
-		}
-		query := u.Query()
-		query.Set("search_path", schemaName+",public")
-		u.RawQuery = query.Encode()
-		scopedDSN = u.String()
-	}
+	schemaName, scopedDSN := repositorytest.KnowledgeTestSchema(t, ctx, dsn)
 	repo, err := postgres.New(ctx, scopedDSN)
 	if err != nil {
 		t.Fatal(err)

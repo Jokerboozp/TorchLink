@@ -217,6 +217,7 @@ async function pollAnalysis(jobId, alarmId, viewToken = analysisViewToken) {
       return
     }
     if (progress.status === 'failed') {
+      analysis.value = progress.analysis || null
       analysisLoading.value = false
       notifyError(progress.error || '智能研判失败')
       return

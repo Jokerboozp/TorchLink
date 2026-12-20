@@ -27,6 +27,39 @@ func DeleteResourceBlocksReferences(t *testing.T, r ports.Repository) {
 	}
 	wantErr(t, "repeat delete", r.DeleteResource(ctx, "del-one", "device", "device"), model.ErrNotFound)
 
+	t.Run("dedicated connection", func(t *testing.T) {
+		d := model.ManagedDevice{TenantID: "del-link", ID: "meter", ProductID: "p", ConnectorProfileID: "dial", AccessKey: "del-meter", SecretHash: "stored", Name: "meter"}
+		p := model.DeviceAccessProfile{TenantID: d.TenantID, ID: d.ConnectorProfileID, ProductID: d.ProductID, DeviceID: d.ID, Enabled: true, Mode: "listener", ConnectionMode: "dial"}
+		must(t, r.SaveManagedDevice(ctx, d))
+		must(t, r.SaveDeviceAccessProfile(ctx, p))
+		remove := func() error { return r.DeleteDedicatedProfile(ctx, p.TenantID, p.ID, d.ID) }
+		wantErr(t, "enabled profile", remove(), model.ErrResourceInUse)
+		p.Enabled, p.ConnectionMode = false, "listen"
+		must(t, r.SaveDeviceAccessProfile(ctx, p))
+		wantErr(t, "shared listener", remove(), model.ErrResourceInUse)
+		p.ConnectionMode = "dial"
+		must(t, r.SaveDeviceAccessProfile(ctx, p))
+		other := d
+		other.ID, other.AccessKey = "second", "del-second"
+		must(t, r.SaveManagedDevice(ctx, other))
+		wantErr(t, "another reference", remove(), model.ErrResourceInUse)
+		if kept, err := r.GetManagedDevice(ctx, d.TenantID, d.ID); err != nil || kept.ConnectorProfileID != p.ID {
+			t.Fatal("failed delete detached device", err)
+		}
+		must(t, r.DeleteResource(ctx, other.TenantID, "device", other.ID))
+		other.TenantID, other.ID = "del-other", d.ID
+		must(t, r.SaveManagedDevice(ctx, other))
+		must(t, remove())
+		if kept, err := r.GetManagedDevice(ctx, d.TenantID, d.ID); err != nil || kept.ConnectorProfileID != "" || kept.UpdatedAt == 0 || kept.SecretHash != d.SecretHash || kept.Name != d.Name {
+			t.Fatal("device reference or retained fields incorrect", err)
+		}
+		if kept, err := r.GetManagedDevice(ctx, other.TenantID, other.ID); err != nil || kept.ConnectorProfileID != p.ID {
+			t.Fatal("other tenant changed", err)
+		}
+		wantErr(t, "removed profile", remove(), model.ErrNotFound)
+		must(t, r.DeleteResource(ctx, d.TenantID, "device", d.ID))
+	})
+
 	const tenant = "del-refs"
 	must(t, r.SaveProtocolDefinition(ctx, model.ProtocolDefinition{TenantID: tenant, ID: "proto", Name: "协议"}))
 	must(t, r.SaveDeviceAccessProfile(ctx, model.DeviceAccessProfile{TenantID: tenant, ID: "profile", ProtocolID: "proto"}))

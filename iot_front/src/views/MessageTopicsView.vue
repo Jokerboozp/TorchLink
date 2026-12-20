@@ -47,6 +47,19 @@ const queryForm = ref(queryFormFrom()),
 const keyIds = ref([])
 const datasets = computed(() => snapshot.value?.datasets || [])
 const items = computed(() => snapshot.value?.items || [])
+const statusNow = ref(Date.now())
+watch(items, (rows, _, onCleanup) => {
+  let timer
+  function updateStatus() {
+    statusNow.value = Date.now()
+    const deadlines = rows.map(row => row.pausedUntil).filter(time => time > statusNow.value)
+    if (deadlines.length) timer = setTimeout(updateStatus, Math.min(...deadlines) - statusNow.value)
+  }
+  updateStatus()
+  onCleanup(() => {
+    if (timer) clearTimeout(timer)
+  })
+})
 const keys = computed(() => snapshot.value?.keys || [])
 const builtinItems = computed(() => filterMessageTopics(snapshot.value?.builtin || [], filters))
 const keysEditable = computed(() => can('PUT /api/v1/access/api-keys/:id'))
@@ -416,7 +429,7 @@ onBeforeUnmount(() => {
           ></ui-table-column
         >
         <ui-table-column label="主题状态" width="128"
-          ><template #default="{ row }"><StatusDot v-bind="topicStatus(row)" /></template
+          ><template #default="{ row }"><StatusDot v-bind="topicStatus(row, statusNow)" /></template
         ></ui-table-column>
         <ui-table-column label="说明" min-width="220"
           ><template #default="{ row }"

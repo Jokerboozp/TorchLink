@@ -64,6 +64,15 @@ type Manifest struct {
 	Components    map[string]any `json:"components"`
 }
 
+// FULL v3 stores workflows and conversations in PostgreSQL. Other backup
+// types still use v2. Keep the writer and the restore version gate in sync.
+func manifestFormatVersion(kind string) int {
+	if kind == "FULL" {
+		return 3
+	}
+	return 2
+}
+
 type rawLogRecord struct {
 	Storage string          `json:"storage"`
 	Message json.RawMessage `json:"message"`
@@ -198,7 +207,7 @@ func (s *Service) runDeviceData(ctx context.Context, kind string, start, end tim
 	}
 	defer s.mu.Unlock()
 	id := newBackupID(kind, time.Now())
-	manifest = Manifest{FormatVersion: 2, ID: id, Type: kind, CreatedAt: time.Now().UTC(), Components: map[string]any{
+	manifest = Manifest{FormatVersion: manifestFormatVersion(kind), ID: id, Type: kind, CreatedAt: time.Now().UTC(), Components: map[string]any{
 		"scope": "device raw messages and parsed data only", "timezone": s.rawBackupLocation().String(),
 	}}
 	if !start.IsZero() {
@@ -227,7 +236,6 @@ func (s *Service) runDeviceData(ctx context.Context, kind string, start, end tim
 	manifest.Components["parsedMessages"] = map[string]any{"records": parsed.Total, "postgresql": parsed.PostgreSQL, "clickhouse": parsed.ClickHouse}
 	paths := []string{rawPath, parsedPath}
 	if kind == "FULL" {
-		manifest.FormatVersion = 3
 		manifest.Components["scope"] = "device messages, external data ingestion, PostgreSQL knowledge, document originals, AI workflows and conversations"
 		extra, fullErr := s.exportKnowledgeAndAgents(ctx, dir, &manifest)
 		if fullErr != nil {
@@ -397,16 +405,28 @@ func (s *Service) Verify(ctx context.Context, backupID string) (map[string]any, 
 		}
 	}
 	drillID := "drill_" + time.Now().UTC().Format("20060102T150405.000Z")
-	_, _ = s.pool.Exec(ctx, `INSERT INTO backup_task(id,backup_type,status,started_at) VALUES($1,'RESTORE_DRILL','RUNNING',now())`, drillID)
-	key := "backup/" + backupID + "/manifest.json"
-	object, err := s.store.GetObject(ctx, s.cfg.BackupBucket, key)
-	if err != nil {
+	if _, err := s.pool.Exec(ctx, `INSERT INTO backup_task(id,backup_type,status,started_at) VALUES($1,'RESTORE_DRILL','RUNNING',now())`, drillID); err != nil {
 		return nil, err
 	}
-	defer object.Close()
-	var manifest Manifest
-	if err = json.NewDecoder(object).Decode(&manifest); err != nil {
-		return nil, err
+	checked, err := s.verifyArtifacts(ctx, backupID)
+	status := "COMPLETED"
+	if err != nil {
+		status = "FAILED"
+	}
+	details, _ := json.Marshal(map[string]any{"backupId": backupID, "artifactsChecked": checked, "error": errorString(err)})
+	// Record the outcome even when the caller has stopped waiting.
+	updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if _, updateErr := s.pool.Exec(updateCtx, `UPDATE backup_task SET status=$2,details=$3,completed_at=now() WHERE id=$1`, drillID, status, details); updateErr != nil {
+		return nil, errors.Join(err, updateErr)
+	}
+	return map[string]any{"drillId": drillID, "backupId": backupID, "status": status, "artifactsChecked": checked}, err
+}
+
+func (s *Service) verifyArtifacts(ctx context.Context, backupID string) (int, error) {
+	manifest, err := s.ReadManifest(ctx, backupID)
+	if err != nil {
+		return 0, err
 	}
 	checked := 0
 	for _, artifact := range manifest.Artifacts {
@@ -415,25 +435,20 @@ func (s *Service) Verify(ctx context.Context, backupID string) (map[string]any, 
 		}
 		obj, getErr := s.store.GetObject(ctx, s.cfg.BackupBucket, artifact.ObjectKey)
 		if getErr != nil {
-			err = getErr
-			break
+			return checked, getErr
 		}
 		h := sha256.New()
 		_, copyErr := io.Copy(h, obj)
 		obj.Close()
 		if copyErr != nil || hex.EncodeToString(h.Sum(nil)) != artifact.SHA256 {
-			err = fmt.Errorf("checksum mismatch: %s", artifact.Filename)
-			break
+			return checked, fmt.Errorf("checksum mismatch: %s", artifact.Filename)
 		}
 		checked++
 	}
-	status := "COMPLETED"
-	if err != nil {
-		status = "FAILED"
+	if checked == 0 {
+		return 0, errors.New("backup manifest has no data files")
 	}
-	details, _ := json.Marshal(map[string]any{"backupId": backupID, "artifactsChecked": checked, "error": errorString(err)})
-	_, _ = s.pool.Exec(ctx, `UPDATE backup_task SET status=$2,details=$3,completed_at=now() WHERE id=$1`, drillID, status, details)
-	return map[string]any{"drillId": drillID, "backupId": backupID, "status": status, "artifactsChecked": checked}, err
+	return checked, nil
 }
 
 func (s *Service) Metrics() string {

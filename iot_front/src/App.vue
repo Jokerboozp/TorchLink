@@ -94,7 +94,6 @@ const current = computed(() => pages[active.value] || { title: '暂无可用功�
 const currentGroup = computed(() => menuGroups.find(group => group.items.includes(active.value))?.label || '')
 const hasActivePage = computed(() => Boolean(active.value && pages[active.value] && can('menu:' + active.value)))
 const showHeader = computed(() => current.value.layout !== 'full' && current.value.header !== false && hasActivePage.value)
-// 接入点在设备模板详情中管理；没有模板菜单权限的账号仍保留独立入口。
 // 容量测试是可选部署模块：未部署时菜单不出现（直接打开页面会显示启用方法）。
 const capacityModuleOn = ref(true)
 async function refreshModules() {
@@ -105,8 +104,7 @@ async function refreshModules() {
     capacityModuleOn.value = true
   }
 }
-const navigable = name =>
-  can('menu:' + name) && !(name === 'profiles' && can('menu:products')) && !(name === 'opsCapacity' && !capacityModuleOn.value)
+const navigable = name => can('menu:' + name) && !(name === 'opsCapacity' && !capacityModuleOn.value)
 const visibleGroups = computed(() =>
   menuGroups.map(group => ({ ...group, items: group.items.filter(navigable) })).filter(group => group.items.length)
 )
@@ -243,7 +241,11 @@ function rememberScroll() {
 router.beforeEach(async (to, from) => {
   if (!authenticated.value || !permissionState.ready) return true
   const page = to.meta.page
-  if (page === 'profiles' && can('menu:products')) return { path: pathOf('products'), query: { ...to.query, tab: 'access' }, replace: true }
+  // 已指定模板的链接仍定位到“连接与验收”，接入点列表独立管理单台设备的连接。
+  if (page === 'profiles' && to.query.productId && can('menu:products'))
+    return { path: pathOf('products'), query: { ...to.query, tab: 'access' }, replace: true }
+  if (page === 'products' && to.query.tab === 'access' && !to.query.productId && can('menu:profiles'))
+    return { path: pathOf('profiles'), replace: true }
   if (!page || !can('menu:' + page)) {
     const first = firstAllowedPage()
     return first ? { path: pathOf(first), replace: true } : true
@@ -355,9 +357,9 @@ function handleAccountCommand(command) {
 }
 
 function openPage(name, detail, { force = false, confirmed = true } = {}) {
-  if (name === 'profiles' && can('menu:products')) {
+  if (name === 'profiles' && detail?.productId && can('menu:products')) {
     name = 'products'
-    detail = detail && { ...detail, tab: 'access' }
+    detail = { ...detail, tab: 'access' }
   }
   if (!pages[name] || !can('menu:' + name)) return
   navOpen.value = false

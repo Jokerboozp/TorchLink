@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -52,9 +53,19 @@ func (r *Repository) DeleteProtocolRelease(ctx context.Context, tenant, protocol
 	return tx.Commit(ctx)
 }
 
+func (r *Repository) DeleteDedicatedProfile(ctx context.Context, tenant, id, deviceID string) error {
+	if deviceID == "" {
+		return model.ErrResourceInUse
+	}
+	return r.deleteResource(ctx, tenant, "profile", id, deviceID)
+}
+
 // DeleteResource keeps the reference check and database cleanup in one transaction.
-// Identifiers in the SQL below are fixed application constants, never user input.
 func (r *Repository) DeleteResource(ctx context.Context, tenant, kind, id string) error {
+	return r.deleteResource(ctx, tenant, kind, id, "")
+}
+
+func (r *Repository) deleteResource(ctx context.Context, tenant, kind, id, detachID string) error {
 	lookup := map[string]struct{ table, column string }{
 		"device": {"device_registry", "id"}, "product": {"iot_product", "id"},
 		"profile": {"device_access_profile", "id"}, "protocol": {"protocol_definition", "id"},
@@ -76,6 +87,27 @@ func (r *Repository) DeleteResource(ctx context.Context, tenant, kind, id string
 	}
 	if !exists {
 		return model.ErrNotFound
+	}
+	if kind == "profile" && detachID != "" {
+		var profile model.DeviceAccessProfile
+		err = tx.QueryRow(ctx, `SELECT body FROM device_access_profile WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenant, id).Scan(&profile)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return model.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if !profile.CanDetachFrom(detachID) {
+			return model.ErrResourceInUse
+		}
+		// Keep credentials and unrelated edits intact. If any other device still
+		// references this profile, the checks below roll the change back.
+		if _, err = tx.Exec(ctx, `UPDATE device_registry
+			SET body=(body-'connectorProfileId') || jsonb_build_object('updatedAt',$5::bigint), updated_at=now()
+			WHERE tenant_id=$1 AND id=$2 AND product_id=$3 AND body->>'connectorProfileId'=$4`,
+			tenant, detachID, profile.ProductID, id, time.Now().UnixMilli()); err != nil {
+			return err
+		}
 	}
 	checks := map[string][]string{
 		"device": {

@@ -108,6 +108,9 @@ try {
     Assert ((Get-DeploymentEnvValue -Path $localEnv -Key 'IOT_EMBEDDING_API_KEY') -eq '') 'The bundled vector service needs no API key'
     $localModel = & $global:IotTest_composeParser --project-name iot-platform-local --env-file $localEnv -f (Join-Path $scripts '../compose.local.yaml') config --format json | ConvertFrom-Json
     Assert ($LASTEXITCODE -eq 0) 'Local Compose model failed'
+    Assert ($global:IotTest_httpCalls -notcontains 'http://127.0.0.1:8091/health') 'Local setup waited for the removed harness'
+    Assert ($global:IotTest_httpCalls -contains 'http://127.0.0.1:18093/health') 'Embedding readiness was not checked'
+    Assert ($localModel.services.redpanda.ulimits.nofile.soft -ge 65536 -and $localModel.services.redpanda.ulimits.nofile.hard -ge 65536) 'Local Redpanda needs enough open files to initialize all platform topics'
     Assert ($localModel.services.PSObject.Properties.Name -notcontains 'platform-api') 'Local setup starts API container'
     Assert ($localModel.services.PSObject.Properties.Name -notcontains 'platform-web') 'Local setup starts Web container'
     Assert ($localModel.services.postgres.image -eq 'iot-platform-postgres:17-pgvector-0.8.1') 'Local PostgreSQL image lacks the pinned pgvector extension'

@@ -145,7 +145,7 @@ func (e *Service) inspectHealthAdvice(ctx context.Context, tenantID string, repo
 		prompt := aiprompt.HealthInspection(payload)
 		result, adviceErr := e.runBusinessWorkflow(ctx, tenantID, WorkflowHealthInspection, aiprompt.HealthInspectionVersion, prompt, inspectionRetrievalQuery(items), []string{"query_system_overview", "query_device_latest", "query_alarm_list", "query_property_history", "query_knowledge_base"}, 4096)
 		if adviceErr != nil {
-			report.Warnings = append(report.Warnings, "AI 巡检建议生成失败："+adviceErr.Error())
+			report.Warnings = append(report.Warnings, "AI 巡检建议生成失败："+ports.PublicAIError(adviceErr))
 		} else {
 			report.AIAdvice = result.Answer
 		}

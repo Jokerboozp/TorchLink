@@ -11,6 +11,7 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -320,36 +321,47 @@ func ChunkKnowledgeTextDetailed(text string, size, overlap int) []KnowledgeTextC
 		return chunkByRuneWindow(sourceRunes, size, overlap)
 	}
 
-	// Map each semantic segment back to exact rune offsets in sourceRunes so
-	// StartChar/EndChar/OverlapChars invariants hold strictly.
+	// Align semantic segments in order. If the splitter normalizes or skips
+	// source text, preserve the entire document using the window fallback.
 	out := make([]KnowledgeTextChunk, 0, len(rawSegments))
-	searchFrom := 0
-	prevEnd := 0
+	prevStart, prevEnd := -1, 0
+	appendSegment := func(seg string) bool {
+		needle := []rune(seg)
+		// Repeated passages may match many times. Only accept a match that
+		// advances both offsets, respects overlap and skips at most whitespace.
+		first := max(prevStart+1, prevEnd-overlap, prevEnd+1-len(needle))
+		for start := first; start+len(needle) <= len(sourceRunes); start++ {
+			if start > prevEnd && !unicode.IsSpace(sourceRunes[start-1]) {
+				break
+			}
+			end := start + len(needle)
+			if slices.Equal(sourceRunes[start:end], needle) {
+				out = append(out, KnowledgeTextChunk{
+					Index: len(out) + 1, StartChar: start, EndChar: end,
+					CharacterCount: len(needle), OverlapChars: max(0, prevEnd-start), Text: seg,
+				})
+				prevStart, prevEnd = start, end
+				return true
+			}
+		}
+		return false
+	}
 	for _, seg := range rawSegments {
 		seg = strings.TrimSpace(seg)
 		if seg == "" {
 			continue
 		}
-		segRunes := []rune(seg)
-		if len(segRunes) > size {
-			// Ensure no oversized segment exceeds the configured chunk budget.
-			subChunks := chunkByRuneWindow(segRunes, size, overlap)
-			for _, sub := range subChunks {
-				if c, nextFrom, ok := locateChunk(sourceRunes, sub.Text, searchFrom, prevEnd, len(out)+1); ok {
-					out = append(out, c)
-					searchFrom = nextFrom
-					prevEnd = c.EndChar
+		if utf8.RuneCountInString(seg) > size {
+			for _, sub := range chunkByRuneWindow([]rune(seg), size, overlap) {
+				if !appendSegment(sub.Text) {
+					return chunkByRuneWindow(sourceRunes, size, overlap)
 				}
 			}
-			continue
-		}
-		if c, nextFrom, ok := locateChunk(sourceRunes, seg, searchFrom, prevEnd, len(out)+1); ok {
-			out = append(out, c)
-			searchFrom = nextFrom
-			prevEnd = c.EndChar
+		} else if !appendSegment(seg) {
+			return chunkByRuneWindow(sourceRunes, size, overlap)
 		}
 	}
-	if len(out) == 0 {
+	if prevEnd != len(sourceRunes) {
 		return chunkByRuneWindow(sourceRunes, size, overlap)
 	}
 	return out
@@ -400,61 +412,9 @@ func splitWithEino(text string, size, overlap int) []string {
 	return segments
 }
 
-func locateChunk(source []rune, seg string, searchFrom, prevEnd, index int) (KnowledgeTextChunk, int, bool) {
-	needle := []rune(seg)
-	if len(needle) == 0 {
-		return KnowledgeTextChunk{}, searchFrom, false
-	}
-	// Allow overlap lookup slightly behind searchFrom so overlapping segments align accurately.
-	lookFrom := max(0, min(searchFrom, prevEnd-len(needle)))
-	pos := indexRunes(source, needle, lookFrom)
-	if pos < 0 {
-		pos = indexRunes(source, needle, 0)
-	}
-	if pos < 0 {
-		return KnowledgeTextChunk{}, searchFrom, false
-	}
-	end := pos + len(needle)
-	overlapChars := 0
-	if prevEnd > pos {
-		overlapChars = min(prevEnd, end) - pos
-	}
-	return KnowledgeTextChunk{
-		Index:          index,
-		StartChar:      pos,
-		EndChar:        end,
-		CharacterCount: len(needle),
-		OverlapChars:   overlapChars,
-		Text:           string(source[pos:end]),
-	}, pos + 1, true
-}
-
-func indexRunes(haystack, needle []rune, start int) int {
-	if len(needle) == 0 || start < 0 || start+len(needle) > len(haystack) {
-		return -1
-	}
-	limit := len(haystack) - len(needle)
-	for i := start; i <= limit; i++ {
-		if haystack[i] != needle[0] {
-			continue
-		}
-		match := true
-		for j := 1; j < len(needle); j++ {
-			if haystack[i+j] != needle[j] {
-				match = false
-				break
-			}
-		}
-		if match {
-			return i
-		}
-	}
-	return -1
-}
-
 func chunkByRuneWindow(r []rune, size, overlap int) []KnowledgeTextChunk {
 	out := []KnowledgeTextChunk{}
-	previousRawEnd := 0
+	previousEnd := 0
 	for start := 0; start < len(r); {
 		rawEnd := start + size
 		if rawEnd > len(r) {
@@ -467,24 +427,20 @@ func chunkByRuneWindow(r []rune, size, overlap int) []KnowledgeTextChunk {
 		for contentEnd > contentStart && unicode.IsSpace(r[contentEnd-1]) {
 			contentEnd--
 		}
-		if contentStart < contentEnd {
-			overlapChars := 0
-			if previousRawEnd > contentStart {
-				overlapChars = min(previousRawEnd, contentEnd) - contentStart
-			}
+		if contentStart < contentEnd && contentEnd > previousEnd {
 			out = append(out, KnowledgeTextChunk{
 				Index:          len(out) + 1,
 				StartChar:      contentStart,
 				EndChar:        contentEnd,
 				CharacterCount: contentEnd - contentStart,
-				OverlapChars:   overlapChars,
+				OverlapChars:   max(0, previousEnd-contentStart),
 				Text:           string(r[contentStart:contentEnd]),
 			})
+			previousEnd = contentEnd
 		}
 		if rawEnd == len(r) {
 			break
 		}
-		previousRawEnd = rawEnd
 		start = rawEnd - overlap
 	}
 	return out

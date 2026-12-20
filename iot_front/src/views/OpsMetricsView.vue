@@ -304,8 +304,7 @@ onBeforeUnmount(() => {
             class="mono-input"
             placeholder="输入 PromQL，例如 sum by (job) (rate(raw_archive_success_total[5m]))"
             aria-label="PromQL 查询语句"
-            @keydown.ctrl.enter="run"
-            @keydown.meta.enter="run"
+            @keydown.enter="($event.ctrlKey || $event.metaKey) && run()"
           />
           <div class="query-actions">
             <div class="query-actions__left">

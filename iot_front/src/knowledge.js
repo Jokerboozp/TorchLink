@@ -19,6 +19,17 @@ export function categoryLabel(value) {
 export function isIndexing(document) {
   return ['PENDING', 'UPLOADED', 'INDEXING', 'DELETING'].includes(document?.status)
 }
-// Failed documents, and documents waiting for an automatic retry, can be retried now.
+// Old indexes can point repeated passages back to the beginning of the document.
+export function needsChunkRefresh(document) {
+  const meta = document?.metadata
+  return (
+    document?.status === 'INDEXED' &&
+    meta?.chunking?.strategy === 'fixed-window-overlap' &&
+    (meta.chunks > 1 || meta.characters > meta.chunking.size)
+  )
+}
+
 export const retryable = document =>
-  document?.status === 'INDEX_FAILED' || (document?.status === 'UPLOADED' && Boolean(document.metadata?.indexRetryAt))
+  document?.status === 'INDEX_FAILED' ||
+  (document?.status === 'UPLOADED' && Boolean(document.metadata?.indexRetryAt)) ||
+  needsChunkRefresh(document)

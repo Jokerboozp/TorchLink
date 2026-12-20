@@ -3,7 +3,7 @@
 import { FileText } from '@lucide/vue'
 import { formatTime } from '../../api'
 import { formatBytes } from '../../format'
-import { agentKey, agentName, categoryLabel, retryable } from '../../knowledge'
+import { agentKey, agentName, categoryLabel, needsChunkRefresh, retryable } from '../../knowledge'
 import KnowledgeIndexStatus from '../KnowledgeIndexStatus.vue'
 
 const visible = defineModel({ type: Boolean, default: false })
@@ -69,13 +69,15 @@ function agentLabel(id) {
           <div>
             <small>切片策略</small
             ><strong>{{
-              selectedDetail.index.chunking?.strategy === 'fixed-window-overlap'
-                ? '固定窗口 + 重叠'
-                : selectedDetail.index.chunking?.strategy
+              selectedDetail.index.chunking?.strategy === 'semantic-with-window-fallback'
+                ? '语义切分，必要时按窗口切分'
+                : selectedDetail.index.chunking?.strategy === 'fixed-window-overlap'
+                  ? '旧版切分'
+                  : selectedDetail.index.chunking?.strategy
             }}</strong>
           </div>
           <div>
-            <small>窗口 / 重叠</small
+            <small>分片上限 / 目标重叠</small
             ><strong>{{ selectedDetail.index.chunking?.size }} / {{ selectedDetail.index.chunking?.overlap }} 字符</strong>
           </div>
           <div>
@@ -86,6 +88,7 @@ function agentLabel(id) {
           </div>
         </div>
         <p v-if="selectedDetail.index.embeddingModel">向量模型：{{ selectedDetail.index.embeddingModel }}</p>
+        <p v-if="needsChunkRefresh(selectedDocument)">旧版索引可能遗漏重复段落。重新索引会按原件重新切分并计算向量。</p>
       </section>
       <section v-if="selectedDetail" class="knowledge-chunks">
         <div class="knowledge-detail-section-heading">
@@ -116,7 +119,7 @@ function agentLabel(id) {
         :loading="retrying.includes(selectedDocument.id)"
         :disabled="retrying.includes(selectedDocument.id)"
         @click="emit('retry', selectedDocument)"
-        >重试索引</ui-button
+        >{{ needsChunkRefresh(selectedDocument) ? '重新索引' : '重试索引' }}</ui-button
       ><ui-button @click="visible = false">关闭</ui-button></template
     >
   </ui-dialog>

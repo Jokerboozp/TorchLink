@@ -2,15 +2,17 @@ import { defineAsyncComponent, h, type Component } from 'vue'
 import type { RouteComponent } from 'vue-router'
 import PageLoadState from '../components/layout/PageLoadState.vue'
 
-// 页面按需加载：慢网络显示加载提示，加载失败（如升级后旧文件已不存在）提示刷新。
-const lazyView = (loader: () => Promise<Component>): RouteComponent =>
-  defineAsyncComponent({
+// 路由先进入页面容器，容器内部异步加载内容，慢网络和加载失败时仍能显示提示。
+const lazyView = (loader: () => Promise<Component>): RouteComponent => {
+  const view = defineAsyncComponent({
     loader,
     loadingComponent: PageLoadState,
     errorComponent: { render: () => h(PageLoadState, { failed: true }) },
     delay: 200,
     timeout: 30000
   })
+  return { name: 'PageLoader', render: () => h(view) }
+}
 
 const ProtocolsView = lazyView(() => import('../views/ProtocolsView.vue'))
 

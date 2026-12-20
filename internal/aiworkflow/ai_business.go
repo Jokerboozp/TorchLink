@@ -382,7 +382,7 @@ func (e *Service) AnalyzeAlarm(ctx context.Context, tenantID, alarmID string, wi
 			Model:         aiModelName(e.engine.AI),
 			PromptVersion: aiprompt.AlarmFallbackVersion,
 			CreatedAt:     e.engine.Clock.Now().UnixMilli(),
-			Error:         err.Error(),
+			Error:         ports.PublicAIError(err),
 		}
 	}
 	if err == nil && e.engine.Metrics != nil {

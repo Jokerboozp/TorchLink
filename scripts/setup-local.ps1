@@ -251,7 +251,7 @@ try {
     if ($Redis -eq 'off') { Invoke-DockerChecked -Arguments ($compose + @('--profile', 'redis', 'rm', '-sf', 'redis')) }
     if ($Reranker -eq 'off') { Invoke-DockerChecked -Arguments ($compose + @('--profile', 'reranker', 'rm', '-sf', 'reranker')) }
     if ($IncludeBackup) { Wait-DeploymentHttp -Url 'http://127.0.0.1:8092/health/ready' -TimeoutSeconds 180 }
-    Wait-DeploymentHttp -Url 'http://127.0.0.1:8091/health' -TimeoutSeconds 180
+    Wait-DeploymentHttp -Url 'http://127.0.0.1:18093/health' -TimeoutSeconds 180
     if ($IncludeOps) {
         Wait-DeploymentHttp -Url 'http://127.0.0.1:19090/-/ready' -TimeoutSeconds 180
         Wait-DeploymentHttp -Url 'http://127.0.0.1:13000/api/health' -TimeoutSeconds 180

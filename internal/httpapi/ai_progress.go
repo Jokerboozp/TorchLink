@@ -212,14 +212,17 @@ func (s *Server) finishAIAnalysisJob(job model.AlarmAnalysisJob, analysis model.
 	finished := time.Now().UnixMilli()
 	job.UpdatedAt, job.FinishedAt, job.EstimatedRemainingMs, job.Progress = finished, finished, 0, 100
 	job.Analysis = analysis
-	if err != nil {
+	if err != nil || analysis.Status == "failed" {
 		job.Status, job.Stage, job.Message = "failed", "failed", "AI 研判失败"
-		job.Error = strings.TrimSpace(err.Error())
+		job.Error = analysis.Error
+		if err != nil {
+			job.Error = ports.PublicAIError(err)
+		}
 	} else {
 		job.Status, job.Stage, job.Message = "succeeded", "completed", "AI 研判已完成"
 	}
 	s.storeRunningAIAnalysisJob(job)
-	if err == nil {
+	if job.Status == "succeeded" {
 		s.engine.RecordAudit(context.Background(), model.AuditLog{
 			TenantID:   job.TenantID,
 			Actor:      job.Actor,
@@ -260,7 +263,7 @@ func aiAnalysisJobView(job model.AlarmAnalysisJob) map[string]any {
 		"updatedAt":            job.UpdatedAt,
 		"finishedAt":           job.FinishedAt,
 	}
-	if job.Status == "succeeded" {
+	if job.Status == "succeeded" || job.Analysis.Status == "failed" {
 		view["analysis"] = job.Analysis
 	}
 	if job.Error != "" {

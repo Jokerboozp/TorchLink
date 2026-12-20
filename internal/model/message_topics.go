@@ -22,6 +22,7 @@ type MessageTopicRoute struct {
 	Protocol    string                 `json:"protocol"`
 	Topic       string                 `json:"topic"`
 	Enabled     bool                   `json:"enabled"`
+	PausedUntil int64                  `json:"pausedUntil,omitempty"` // Unix milliseconds, maintained by broker revocation
 	Description string                 `json:"description"`
 	Exposure    []MessageTopicExposure `json:"exposure"`
 	Query       *MessageTopicQuery     `json:"query"`

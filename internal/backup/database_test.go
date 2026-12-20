@@ -3,8 +3,11 @@ package backup
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +28,24 @@ func TestPGEnvKeepsPasswordOffTheCommandLine(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("missing %s in %v", want, env)
 		}
+	}
+}
+
+func TestClickHouseNativeExportKeepsConfiguredDatabase(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("database") != "iot" || q.Get("query") != "SELECT * FROM iot_telemetry FORMAT Native" {
+			t.Errorf("unexpected ClickHouse query: %v", q)
+			http.Error(w, "unknown database", http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte("data"))
+	}))
+	defer server.Close()
+	s := &Service{cfg: Config{ClickHouseURL: server.URL + "/?database=iot"}}
+	n, err := s.exportClickHouseNative(t.Context(), "iot_telemetry", filepath.Join(t.TempDir(), "table.native.gz"))
+	if err != nil || n != 4 {
+		t.Fatalf("native export returned %d bytes, %v", n, err)
 	}
 }
 
@@ -65,7 +86,8 @@ func TestDatabaseBackupAndDrillRestore(t *testing.T) {
 	_, err = src.Exec(ctx, `CREATE TABLE backup_task (id text PRIMARY KEY, backup_type text NOT NULL, status text NOT NULL, object_key text, checksum text, details jsonb NOT NULL DEFAULT '{}', started_at timestamptz, completed_at timestamptz);
 CREATE TABLE platform_user_probe (id text PRIMARY KEY, name text);
 INSERT INTO platform_user_probe VALUES ('u1','张三'),('u2','李四');
-CREATE TABLE fire_probe (id serial PRIMARY KEY, body jsonb);
+CREATE TABLE fire_probe (id serial PRIMARY KEY, body jsonb) PARTITION BY RANGE(id);
+CREATE TABLE fire_probe_default PARTITION OF fire_probe DEFAULT;
 INSERT INTO fire_probe(body) VALUES ('{"x":1}')`)
 	src.Close()
 	if err != nil {
@@ -92,8 +114,8 @@ INSERT INTO fire_probe(body) VALUES ('{"x":1}')`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(manifest.ID, "backup_database_") || tableCount(manifest.Components["postgresql"]) != 3 {
-		t.Fatalf("manifest %+v", manifest)
+	if !strings.HasPrefix(manifest.ID, "backup_database_") || tableCount(manifest.Components["postgresql"]) != 4 {
+		t.Errorf("manifest must count the partitioned parent and its partition: %+v", manifest.Components["postgresql"])
 	}
 	offsite := 0
 	for obj := range store.ListObjects(ctx, bucket+"-offsite", minio.ListObjectsOptions{Recursive: true}) {
@@ -104,9 +126,46 @@ INSERT INTO fire_probe(body) VALUES ('{"x":1}')`)
 	if offsite != len(manifest.Artifacts) {
 		t.Fatalf("off-site copies %d, artifacts %d", offsite, len(manifest.Artifacts))
 	}
+	for _, tc := range []struct {
+		id       string
+		manifest *Manifest
+	}{
+		{"missing", nil},
+		{"empty", &Manifest{ID: "empty", Type: "FULL"}},
+		{"self", &Manifest{ID: "self", Type: "FULL", Artifacts: []Artifact{{Filename: "manifest.json"}}}},
+		{"wrong-id", &manifest},
+	} {
+		t.Run("failed verification/"+tc.id, func(t *testing.T) {
+			if tc.manifest != nil {
+				path := filepath.Join(t.TempDir(), "manifest.json")
+				if err := writeJSON(path, tc.manifest); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := service.uploadAndVerify(ctx, tc.id, path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			result, err := service.Verify(ctx, tc.id)
+			if err == nil || result["status"] != "FAILED" {
+				t.Fatalf("expected failed verification: %v, %v", result, err)
+			}
+			task, err := service.GetTask(ctx, result["drillId"].(string))
+			reason, _ := task.Details["error"].(string)
+			if err != nil || task.Status != "FAILED" || task.CompletedAt == nil || task.Details["backupId"] != tc.id || reason == "" {
+				t.Fatalf("failed verification not recorded: %+v, %v", task, err)
+			}
+		})
+	}
 	result, err := service.Restore(ctx, manifest.ID)
 	if err != nil || result.Status != "COMPLETED" {
 		t.Fatalf("restore %+v %v", result, err)
+	}
+	if summary := result.Kinds["postgresql"]; summary.Expected != 4 || summary.Restored != 4 || !summary.Matches {
+		t.Errorf("restored table count: %+v", summary)
+	}
+	page, err := service.ListTasks(ctx, "RESTORE", "", 10, 0)
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != result.RestoreID {
+		t.Errorf("filter by restore task: %+v, %v", page, err)
 	}
 	restored, err := pgx.Connect(ctx, dbDSN(drill))
 	if err != nil {

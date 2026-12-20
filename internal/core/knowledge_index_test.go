@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode"
 
 	"iot-platform/internal/adapters/local"
 	"iot-platform/internal/adapters/memory"
@@ -155,5 +156,38 @@ func TestKnowledgeWhitespaceOverlapKeepsValidOffsets(t *testing.T) {
 		if got := string([]rune(text)[chunk.StartChar:chunk.EndChar]); got != chunk.Text {
 			t.Fatalf("offsets lost text: %q != %q", got, chunk.Text)
 		}
+	}
+}
+
+func TestKnowledgeChunksCoverRepeatedTextInOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+	}{
+		{"single repeated rune", strings.Repeat("甲", 501)},
+		{"repeated rounds", strings.Repeat("巡检记录已复核。", 150)},
+		{"repeated headings", strings.Repeat("## 设备巡检\n\n消防栓状态正常。\n", 80) + "末次复核"},
+		{"whitespace and emoji", strings.Repeat("🧯 已确认。\n\n", 150) + strings.Repeat(" ", 550) + "尾页"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := []rune(tc.text)
+			end := 0
+			for i, c := range ChunkKnowledgeTextDetailed(tc.text, KnowledgeChunkSize, KnowledgeChunkOverlap) {
+				if c.Index != i+1 || c.EndChar <= end || c.StartChar < 0 || c.EndChar > len(source) ||
+					c.CharacterCount != c.EndChar-c.StartChar || c.CharacterCount > KnowledgeChunkSize ||
+					c.OverlapChars != max(0, end-c.StartChar) || c.OverlapChars > KnowledgeChunkOverlap ||
+					string(source[c.StartChar:c.EndChar]) != c.Text {
+					t.Fatalf("chunk %d after offset %d has range [%d,%d) and overlap %d", c.Index, end, c.StartChar, c.EndChar, c.OverlapChars)
+				}
+				for _, ch := range source[end:max(end, c.StartChar)] {
+					if !unicode.IsSpace(ch) {
+						t.Fatalf("chunk %d skipped content after offset %d", c.Index, end)
+					}
+				}
+				end = c.EndChar
+			}
+			if end != len(source) {
+				t.Fatalf("last range ends at %d of %d", end, len(source))
+			}
+		})
 	}
 }

@@ -6,6 +6,18 @@ import { computed, reactive, ref, watch } from 'vue'
 import { setupScript } from './helpers/vue.mjs'
 import { aiProviderOptions, statusLabel } from '../src/presentation.js'
 import { loadAllPages } from '../src/listPagination.js'
+import { retryable } from '../src/knowledge.js'
+
+test('only older multi-chunk indexes need manual reindexing after the offset correction', () => {
+  const metadata = { chunks: 3, characters: 1200, chunking: { strategy: 'fixed-window-overlap', size: 500 } }
+  const doc = { status: 'INDEXED', metadata }
+  assert.equal(retryable(doc), true)
+  assert.equal(retryable({ ...doc, status: 'INDEXING' }), false)
+  assert.equal(retryable({ ...doc, metadata: { ...metadata, chunks: 1, characters: 90 } }), false)
+  assert.equal(retryable({ ...doc, metadata: { ...metadata, chunking: { strategy: 'semantic-with-window-fallback' } } }), false)
+  assert.equal(retryable({ status: 'INDEX_FAILED' }), true)
+  assert.equal(retryable({ status: 'UPLOADED', metadata: { indexRetryAt: 10 } }), true)
+})
 
 function component(file, api, names, allowed = () => true, extra = {}) {
   const notices = []

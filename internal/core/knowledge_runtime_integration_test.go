@@ -5,20 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"iot-platform/internal/adapters/embedding"
 	"iot-platform/internal/adapters/knowledge"
@@ -26,6 +21,7 @@ import (
 	"iot-platform/internal/adapters/postgres"
 	"iot-platform/internal/model"
 	"iot-platform/internal/ports"
+	"iot-platform/internal/repositorytest"
 )
 
 type knowledgeHTTPEmbeddingState struct {
@@ -51,30 +47,7 @@ func TestKnowledgeRuntimePostgresHTTPJobsRecoveryAndModelSwitch(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	admin, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer admin.Close()
-	schemaName := fmt.Sprintf("knowledge_runtime_test_%d", time.Now().UnixNano())
-	schemaIdentifier := pgx.Identifier{schemaName}.Sanitize()
-	if _, err = admin.Exec(ctx, "CREATE SCHEMA "+schemaIdentifier); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _, _ = admin.Exec(context.Background(), "DROP SCHEMA "+schemaIdentifier+" CASCADE") }()
-	// RuntimeParams modifications are not included by Config.ConnString. Put
-	// search_path in the actual DSN passed to the repository constructor.
-	scopedDSN := dsn + " search_path=" + schemaName + ",public"
-	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
-		u, parseErr := url.Parse(dsn)
-		if parseErr != nil {
-			t.Fatal("invalid test PostgreSQL URL")
-		}
-		query := u.Query()
-		query.Set("search_path", schemaName+",public")
-		u.RawQuery = query.Encode()
-		scopedDSN = u.String()
-	}
+	schemaName, scopedDSN := repositorytest.KnowledgeTestSchema(t, ctx, dsn)
 	repo, err := postgres.NewWithOptions(ctx, scopedDSN, postgres.PoolOptions{MaxConns: 8})
 	if err != nil {
 		t.Fatal(err)

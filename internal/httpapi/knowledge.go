@@ -212,6 +212,12 @@ func (s *Server) knowledgeDocumentDetail(w http.ResponseWriter, r *http.Request)
 
 func knowledgeIndexDetails(s *Server, document model.KnowledgeDoc, chunks []model.KnowledgeChunk) map[string]any {
 	_, persistent := s.engine.KB.(ports.EmbeddingRuntime)
+	strategy := core.KnowledgeChunkStrategy
+	if stored, ok := document.Metadata["chunking"].(map[string]any); ok {
+		if name, ok := stored["strategy"].(string); ok && name != "" {
+			strategy = name
+		}
+	}
 	index := map[string]any{
 		"mode":           "local-memory",
 		"persistent":     persistent,
@@ -220,7 +226,7 @@ func knowledgeIndexDetails(s *Server, document model.KnowledgeDoc, chunks []mode
 		"chunkCount":     len(chunks),
 		"extractedChars": document.Metadata["characters"],
 		"chunking": map[string]any{
-			"strategy":         "fixed-window-overlap",
+			"strategy":         strategy,
 			"size":             core.KnowledgeChunkSize,
 			"overlap":          core.KnowledgeChunkOverlap,
 			"unit":             "Unicode 字符（rune/code point）",
@@ -300,7 +306,7 @@ func (s *Server) knowledgeUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	doc := model.KnowledgeDoc{ID: id, TenantID: c.TenantID, WorkflowID: workflowID, ProductID: productID, Category: category, Tags: tags, ObjectBucket: bucket, ObjectKey: objectKey, Filename: h.Filename, Status: "UPLOADED", CreatedAt: time.Now().UnixMilli()}
-	doc.Metadata = map[string]any{"size": len(data), "contentType": h.Header.Get("Content-Type"), "indexStage": "pending", "indexProgress": map[string]int{"done": 0, "total": 0}, "chunking": map[string]any{"strategy": "fixed-window-overlap", "size": core.KnowledgeChunkSize, "overlap": core.KnowledgeChunkOverlap, "unit": "unicode-code-points", "offsetConvention": "start-inclusive,end-exclusive"}}
+	doc.Metadata = map[string]any{"size": len(data), "contentType": h.Header.Get("Content-Type"), "indexStage": "pending", "indexProgress": map[string]int{"done": 0, "total": 0}, "chunking": core.KnowledgeChunkingMetadata()}
 	if run := capacityRequestRunID(r); run != "" {
 		doc.Metadata["capacityRunId"] = run
 	}

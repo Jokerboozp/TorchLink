@@ -120,6 +120,9 @@ func (s *Service) ReadManifest(ctx context.Context, id string) (Manifest, error)
 	if err = json.NewDecoder(object).Decode(&manifest); err != nil {
 		return Manifest{}, err
 	}
+	if manifest.ID != id {
+		return Manifest{}, fmt.Errorf("backup manifest identity mismatch")
+	}
 	return manifest, nil
 }
 
@@ -266,7 +269,11 @@ func validateSegment(value, label string) error {
 }
 
 func validBackupType(value string) bool {
-	return value == "DEVICE_DAILY" || value == "FULL" || value == databaseType || value == "INCREMENTAL" || value == "RAW_LOGS" || value == "RESTORE_DRILL"
+	switch value {
+	case "DEVICE_DAILY", "FULL", databaseType, "INCREMENTAL", "RAW_LOGS", "RESTORE_DRILL", "RESTORE":
+		return true
+	}
+	return false
 }
 
 func validBackupStatus(value string) bool {

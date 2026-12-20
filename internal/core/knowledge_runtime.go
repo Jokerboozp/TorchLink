@@ -370,6 +370,7 @@ func (k *KnowledgeRuntime) indexClaimedDocument(ctx context.Context, doc model.K
 		delete(doc.Metadata, "indexError")
 		doc.Metadata["chunks"] = result.Chunks
 		doc.Metadata["characters"] = result.Characters
+		doc.Metadata["chunking"] = KnowledgeChunkingMetadata()
 		doc.Metadata["embeddingModel"] = k.EmbeddingModel()
 		doc.Metadata["indexProgress"] = map[string]int{"done": result.Chunks, "total": result.Chunks}
 	}

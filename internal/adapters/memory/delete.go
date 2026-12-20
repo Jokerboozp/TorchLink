@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"iot-platform/internal/model"
 )
@@ -44,8 +45,46 @@ func (r *Repository) DeleteProtocolRelease(_ context.Context, tenant, protocolID
 	return nil
 }
 
+func (r *Repository) DeleteDedicatedProfile(_ context.Context, tenant, id, deviceID string) error {
+	if deviceID == "" {
+		return model.ErrResourceInUse
+	}
+	return r.deleteProfile(tenant, id, deviceID)
+}
+
+func (r *Repository) deleteProfile(tenant, id, detachID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := key(tenant, id)
+	profile, ok := r.accessProfiles[k]
+	if !ok {
+		return model.ErrNotFound
+	}
+	if profile.Enabled || (detachID != "" && !profile.CanDetachFrom(detachID)) {
+		return model.ErrResourceInUse
+	}
+	for _, d := range r.devices {
+		if d.TenantID == tenant && d.ConnectorProfileID == id && (detachID == "" || d.ID != detachID || d.ProductID != profile.ProductID) {
+			return model.ErrResourceInUse
+		}
+	}
+	if detachID != "" {
+		deviceKey := key(tenant, detachID)
+		if d, found := r.devices[deviceKey]; found && d.ConnectorProfileID == id {
+			d.ConnectorProfileID = ""
+			d.UpdatedAt = time.Now().UnixMilli()
+			r.devices[deviceKey] = d
+		}
+	}
+	delete(r.accessProfiles, k)
+	return nil
+}
+
 // DeleteResource checks live references under the same lock as the deletion.
 func (r *Repository) DeleteResource(_ context.Context, tenant, kind, id string) error {
+	if kind == "profile" {
+		return r.deleteProfile(tenant, id, "")
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	k := key(tenant, id)
@@ -129,20 +168,6 @@ func (r *Repository) DeleteResource(_ context.Context, tenant, kind, id string) 
 		}
 		delete(r.protocolBindings, k)
 		delete(r.products, k)
-	case "profile":
-		profile, ok := r.accessProfiles[k]
-		if !ok {
-			return model.ErrNotFound
-		}
-		if profile.Enabled {
-			return model.ErrResourceInUse
-		}
-		for _, device := range r.devices {
-			if device.TenantID == tenant && device.ConnectorProfileID == id {
-				return model.ErrResourceInUse
-			}
-		}
-		delete(r.accessProfiles, k)
 	case "protocol":
 		if _, ok := r.protocolDefinitions[k]; !ok {
 			return model.ErrNotFound

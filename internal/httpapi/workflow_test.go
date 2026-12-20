@@ -875,6 +875,38 @@ func TestDeleteResourceRoutesReturnConflictAndNotFound(t *testing.T) {
 	request("DELETE", "/api/v1/products/product", token, nil, 404)
 }
 
+func TestDeleteDedicatedProfilePreservesDevice(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	d := model.ManagedDevice{TenantID: "tenant_a", ID: "meter", ProductID: "p", Name: "电表", ConnectorProfileID: "meter-poll"}
+	p := model.DeviceAccessProfile{TenantID: d.TenantID, ID: d.ConnectorProfileID, ProductID: d.ProductID, DeviceID: d.ID, Mode: "poll"}
+	if err := repo.SaveManagedDevice(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SaveDeviceAccessProfile(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	a := newTestAPI(t, repo, nil)
+	token := a.adminToken(t, d.TenantID)
+	profile := "/api/v2/device-access-profiles/" + p.ID
+	device := "/api/v1/device-registry/" + d.ID
+	a.request(t, "DELETE", device, token, nil, 409)
+	a.request(t, "DELETE", profile, token, nil, 409)
+	a.request(t, "DELETE", profile+"?detachDeviceId=other", token, nil, 409)
+	a.request(t, "POST", "/api/v1/access/users", token, map[string]any{
+		"username": "profile-manager", "password": a.cfg.AdminPassword, "enabled": true, "deviceScope": "all",
+		"permissions": []string{"menu:devices", "menu:profiles", "DELETE /api/v2/device-access-profiles/:id"},
+	}, 200)
+	limited := a.login(t, "profile-manager", a.cfg.AdminPassword, d.TenantID)
+	a.request(t, "DELETE", profile, limited, nil, 409)
+	a.request(t, "DELETE", profile+"?detachDeviceId="+d.ID, limited, nil, 403)
+	a.request(t, "DELETE", profile+"?detachDeviceId="+d.ID, token, nil, 200)
+	if kept, err := repo.GetManagedDevice(ctx, d.TenantID, d.ID); err != nil || kept.ConnectorProfileID != "" || kept.Name != d.Name {
+		t.Fatal("removing the profile must clear only the association", err)
+	}
+	a.request(t, "DELETE", device, token, nil, 200)
+}
+
 func TestDeleteProtocolReleaseOnlyRemovesSelectedVersionAndArtifacts(t *testing.T) {
 	ctx := context.Background()
 	repo := memory.NewRepository()

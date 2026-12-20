@@ -50,6 +50,23 @@ test('createRoutes binds page components and route props for RouterView renderin
   assert.equal(ai.meta.layout, 'full')
 })
 
+test('runtime routes can be entered without async route component warnings', async t => {
+  const { createServer } = await import('vite')
+  const server = await createServer({ server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } })
+  t.after(() => server.close())
+  const { pageViews } = await server.ssrLoadModule('/src/router/views.ts')
+  const warn = t.mock.method(console, 'warn', () => {})
+  const wired = createRouter({ history: createMemoryHistory(), routes: createRoutes(name => pageViews[name]) })
+  for (const { name } of PAGES) {
+    await wired.push({ name })
+    assert.equal(wired.currentRoute.value.name, name)
+  }
+  assert.deepEqual(
+    warn.mock.calls.map(call => call.arguments[0]).filter(message => String(message).includes('VUE_ROUTER_R0029')),
+    []
+  )
+})
+
 test('list filters persist in the address and per-user session storage', async () => {
   const { nextTick, ref } = await import('vue')
   const memory = () => {

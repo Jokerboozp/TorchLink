@@ -147,21 +147,12 @@ func (s *Service) Restore(ctx context.Context, backupID string) (RestoreResult, 
 }
 
 func (s *Service) restore(ctx context.Context, res *RestoreResult) error {
-	object, err := s.store.GetObject(ctx, s.cfg.BackupBucket, "backup/"+res.BackupID+"/manifest.json")
-	if err != nil {
-		return err
-	}
-	var manifest Manifest
-	err = json.NewDecoder(object).Decode(&manifest)
-	object.Close()
+	manifest, err := s.ReadManifest(ctx, res.BackupID)
 	if err != nil {
 		return fmt.Errorf("read manifest: %w", err)
 	}
-	if manifest.FormatVersion > 2 {
+	if manifest.FormatVersion > manifestFormatVersion(manifest.Type) {
 		return fmt.Errorf("unsupported backup manifest version %d", manifest.FormatVersion)
-	}
-	if manifest.ID != res.BackupID {
-		return errors.New("backup manifest identity mismatch")
 	}
 	if err = os.MkdirAll(s.cfg.BackupDir, 0700); err != nil {
 		return err

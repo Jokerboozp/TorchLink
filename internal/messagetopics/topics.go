@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"iot-platform/internal/model"
 )
@@ -289,18 +290,32 @@ func (s *Service) Publications(ctx context.Context, protocol, source string, pay
 	return result
 }
 
+// PauseKafkaTopics gives Fetch requests accepted before ACL removal time to
+// finish. The deadline outlives expired credentials and applies across replicas.
+func PauseKafkaTopics(tenant string, cfg *model.MessageTopicConfig, targets []string, now time.Time) {
+	until := now.Add(30 * time.Second).UnixMilli()
+	for i, route := range cfg.Topics {
+		if route.Protocol == "kafka" && slices.Contains(targets, Destination(tenant, route)) {
+			cfg.Topics[i].PausedUntil = max(route.PausedUntil, until)
+		}
+	}
+}
+
 // topicReady pauses a topic while any issued credential could read it with a
 // stale policy: pending revocations, provisioning races and changed users.
 func (s *Service) topicReady(ctx context.Context, tenant string, cfg model.MessageTopicConfig, route model.MessageTopicRoute) bool {
 	s.mu.Lock()
-	resolver, now := s.resolver, s.now().Unix()
+	resolver, now := s.resolver, s.now()
 	s.mu.Unlock()
+	if now.UnixMilli() < route.PausedUntil {
+		return false
+	}
 	target := Destination(tenant, route)
 	for _, credential := range cfg.Credentials {
 		if credential.Protocol != route.Protocol || !slices.Contains(credential.Topics, target) || credential.Status == "revoked" {
 			continue
 		}
-		if credential.Provisioning || credential.Status != "active" || credential.ExpiresAt <= now || resolver == nil {
+		if credential.Provisioning || credential.Status != "active" || credential.ExpiresAt <= now.Unix() || resolver == nil {
 			return false
 		}
 		identity, err := resolver(ctx, tenant, credential.KeyID)

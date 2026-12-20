@@ -488,8 +488,7 @@ onBeforeUnmount(() => {
               class="mono-input"
               placeholder='输入 LogQL，例如 {service_name="platform-api"} |= "error" 或 sum by (level) (count_over_time({service_name=~".+"}[5m]))'
               aria-label="LogQL 查询语句"
-              @keydown.ctrl.enter="run"
-              @keydown.meta.enter="run"
+              @keydown.enter="($event.ctrlKey || $event.metaKey) && run()"
             />
             <span v-if="validation?.ok" class="check-ok"><CheckCircle2 />语法正确</span>
             <span v-else-if="validation?.error" class="check-error">{{ validation.error }}</span>

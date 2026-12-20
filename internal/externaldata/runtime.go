@@ -301,7 +301,7 @@ func (s *Service) jobFailure(ctx context.Context, e Entry, j Job, maxAttempts in
 	j.Error = detail
 	status := "RETRY"
 	if maxAttempts == 0 {
-		maxAttempts = 8
+		maxAttempts = defaultMaxAttempts
 	}
 	if j.Attempts >= maxAttempts {
 		status = "FAILED"
@@ -319,7 +319,7 @@ func (s *Service) processRecord(ctx context.Context, e Entry) error {
 	}
 	ep, err := s.Endpoint(ctx, e.TenantID, e.EndpointID)
 	if err != nil {
-		return s.recordFailure(ctx, e, r, 8, "FAILED", "接口配置不可用")
+		return s.recordFailure(ctx, e, r, defaultMaxAttempts, "FAILED", "接口配置不可用")
 	}
 	src, err := s.Source(ctx, e.TenantID, e.SourceID)
 	if err != nil || !src.Enabled || !ep.Enabled {
@@ -424,6 +424,17 @@ func (s *Service) processRecord(ctx context.Context, e Entry) error {
 			le.Body = body(previous)
 		}
 		_, _ = s.Store.Put(ctx, le, le.Revision)
+		if errors.Is(deliveryErr, ErrDeliveryPending) {
+			// The queue has accepted this message. Allow the asynchronous
+			// consumer time to finish even when just one attempt is allowed.
+			r.DeliveryPolls++
+			if r.DeliveryPolls >= max(defaultMaxAttempts, ep.MaxAttempts) {
+				r.Error = "等待解析及业务处理结果超时，请确认原文状态后重试"
+				return s.finish(ctx, e, "FAILED", 0, r)
+			}
+			r.Error = deliveryErr.Error()
+			return s.finish(ctx, e, "RETRY", time.Now().Add(backoff(r.DeliveryPolls)).UnixMilli(), r)
+		}
 		return s.recordFailure(ctx, e, r, ep.MaxAttempts, "RETRY", deliveryErr.Error())
 	}
 	le.Status = "PROCESSED"
@@ -445,7 +456,7 @@ func (s *Service) recordFailure(ctx context.Context, e Entry, r Record, maxAttem
 	r.Attempts++
 	r.Error = detail
 	if maxAttempts == 0 {
-		maxAttempts = 8
+		maxAttempts = defaultMaxAttempts
 	}
 	if status == "RETRY" && r.Attempts >= maxAttempts {
 		status = "FAILED"

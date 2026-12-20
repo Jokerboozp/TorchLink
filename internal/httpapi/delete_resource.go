@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"iot-platform/internal/devicescope"
 	"iot-platform/internal/model"
 	"iot-platform/internal/parser"
 )
@@ -61,7 +62,23 @@ func (s *Server) deleteResource(kind string) endpointHandler {
 			problem(w, http.StatusBadRequest, "invalid protocol id")
 			return
 		}
-		err := s.engine.Repo.DeleteResource(r.Context(), claims(r).TenantID, kind, id)
+		tenant := claims(r).TenantID
+		var err error
+		var detachID string
+		if kind == "profile" && r.URL.Query().Has("detachDeviceId") {
+			detachID = strings.TrimSpace(r.URL.Query().Get("detachDeviceId"))
+			if detachID == "" {
+				problem(w, 422, "请选择接入点关联的设备")
+				return
+			}
+			if !requestAllows(r, "PUT", "/api/v1/device-registry/:id") || !devicescope.Allowed(r.Context(), tenant, detachID) {
+				problem(w, 403, "无权解除该设备的接入点关联")
+				return
+			}
+			err = s.engine.Repo.DeleteDedicatedProfile(r.Context(), tenant, id, detachID)
+		} else {
+			err = s.engine.Repo.DeleteResource(r.Context(), tenant, kind, id)
+		}
 		switch {
 		case errors.Is(err, model.ErrNotFound):
 			problem(w, http.StatusNotFound, "resource not found")
@@ -82,7 +99,11 @@ func (s *Server) deleteResource(kind string) endpointHandler {
 				// end its sessions and media tasks so no stream stays reachable.
 				s.liveVideo().CameraChanged(claims(r).TenantID, id, "camera deleted")
 			}
-			s.audit(r, kind+".delete", kind, id, nil)
+			var details map[string]any
+			if detachID != "" {
+				details = map[string]any{"detachDeviceId": detachID}
+			}
+			s.audit(r, kind+".delete", kind, id, details)
 			write(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 		}
 	}

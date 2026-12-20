@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -17,6 +18,9 @@ import (
 	"time"
 
 	"github.com/segmentio/kafka-go"
+	"github.com/segmentio/kafka-go/protocol/listoffsets"
+	"github.com/segmentio/kafka-go/protocol/metadata"
+	"github.com/segmentio/kafka-go/protocol/offsetfetch"
 
 	"iot-platform/internal/adapters/buscommon"
 	"iot-platform/internal/model"
@@ -339,6 +343,52 @@ func TestHealthReportsStalledConsumer(t *testing.T) {
 	p, ok = bus.state.Progress("g")
 	if !ok || p.InFlight != 0 {
 		t.Fatal("finished work must leave the group idle")
+	}
+}
+
+func TestLagDuringCoordinatorStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		first   kafka.Error
+		cancel  bool
+		wantErr error
+	}{
+		{"starting", kafka.NotCoordinatorForGroup, false, nil},
+		{"denied", kafka.GroupAuthorizationFailed, false, kafka.GroupAuthorizationFailed},
+		{"canceled", kafka.GroupLoadInProgress, true, context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				fetches := 0
+				client := &kafka.Client{Addr: kafka.TCP("broker:9092"), Transport: consumerRoundTripFunc(func(_ context.Context, _ net.Addr, req kafka.Request) (kafka.Response, error) {
+					switch req.(type) {
+					case *metadata.Request:
+						return &metadata.Response{Topics: []metadata.ResponseTopic{{Name: "events", Partitions: []metadata.ResponsePartition{{}}}}}, nil
+					case *listoffsets.Request:
+						return &listoffsets.Response{Topics: []listoffsets.ResponseTopic{{Topic: "events", Partitions: []listoffsets.ResponsePartition{
+							{Timestamp: kafka.FirstOffset, Offset: 8}, {Timestamp: kafka.LastOffset, Offset: 13},
+						}}}}, nil
+					case *offsetfetch.Request:
+						fetches++
+						if fetches == 1 {
+							if tc.cancel {
+								cancel()
+							}
+							return &offsetfetch.Response{ErrorCode: int16(tc.first)}, nil
+						}
+						return &offsetfetch.Response{Topics: []offsetfetch.ResponseTopic{{Name: "events", Partitions: []offsetfetch.ResponsePartition{{CommittedOffset: 10}}}}}, nil
+					default:
+						return nil, fmt.Errorf("unexpected request %T", req)
+					}
+				})}
+				lag, err := topicLag(ctx, client, buscommon.Subscription{Topic: "events", Group: "cold"})
+				if !errors.Is(err, tc.wantErr) || (err != nil && fetches != 1) || (err == nil && lag != 3) {
+					t.Fatalf("lag=%d fetches=%d err=%v", lag, fetches, err)
+				}
+			})
+		})
 	}
 }
 

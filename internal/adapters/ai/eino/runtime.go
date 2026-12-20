@@ -458,7 +458,7 @@ func (r *Runtime) finishFailure(
 	}
 	code := "RUN_FAILED"
 	if errors.Is(err, ports.ErrAIWorkflowStopped) {
-		code = "STOPPED"
+		code = "RUN_STOPPED"
 	} else if errors.Is(err, context.DeadlineExceeded) {
 		code = "TIMEOUT"
 	}
@@ -468,7 +468,7 @@ func (r *Runtime) finishFailure(
 		WorkflowID: manifest.ID,
 		Model:      modelName,
 		Code:       code,
-		Message:    err.Error(),
+		Message:    ports.PublicAIError(err),
 		Usage:      usagePtr,
 		ToolCalls:  toolCalls,
 	})
