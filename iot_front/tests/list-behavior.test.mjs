@@ -1106,7 +1106,7 @@ function dashboardSetup(api, can = () => false) {
     window: { removeEventListener() {} }
   })
   return {
-    ...vm.runInContext(script + '\n;({load,data,days,loading,loadError,fire,fireError,fireAllowed})', context),
+    ...vm.runInContext(script + '\n;({load,data,days,loading,loadError})', context),
     cleanup: () => cleanup()
   }
 }
