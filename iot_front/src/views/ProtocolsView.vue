@@ -1,9 +1,8 @@
 <script setup>
 import { takeNavigation } from '../router/paths'
 // 页面统一接收父级导航事件，避免多根节点透传监听器警告。
-const emit = defineEmits(['navigate'])
+defineEmits(['navigate'])
 import AccessPointsPanel from '../components/AccessPointsPanel.vue'
-import ProtocolAssistantView from './ProtocolAssistantView.vue'
 import ProtocolSourceUpload from '../components/ProtocolSourceUpload.vue'
 import ProtocolPreviewPanel from '../components/ProtocolPreviewPanel.vue'
 import { transportLabel, statusLabel } from '../presentation'
@@ -12,9 +11,8 @@ import { label, parsers } from '../labels'
 import { UiMessage } from '../ui/feedback.js'
 import { api, download, formatTime, isAbort, notifyError, pretty } from '../api'
 import { useListLoader } from '../composables/useListLoader'
-import { confirmClose, useUnsavedGuard } from '../composables/unsavedGuard.js'
 import { confirmDelete } from '../deleteAction'
-import { RefreshCw, Upload, Wand2 } from '@lucide/vue'
+import { RefreshCw, Upload } from '@lucide/vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
@@ -38,8 +36,7 @@ const result = ref(null)
 const compiling = ref(false)
 const switching = ref(false)
 const props = defineProps({ section: { type: String, default: 'protocols' } })
-const sourceOpen = ref(false),
-  assistantOpen = ref(false)
+const sourceOpen = ref(false)
 const previewOpen = ref(false),
   previewContext = ref(null)
 const releaseOpen = ref(false),
@@ -60,9 +57,6 @@ function viewRelease(row, release) {
   selectedRelease.value = { ...release, protocolId: row.definition.id }
   releaseOpen.value = true
 }
-const canTestMapping = computed(() =>
-  Boolean(selectedRelease.value?.artifact?.generatedMapping && can('POST /api/v2/protocols/:id/releases/:version/preview'))
-)
 const canPreviewRelease = computed(() => {
   const release = selectedRelease.value
   return Boolean(
@@ -79,35 +73,7 @@ const canPublishRelease = computed(
 const canDownloadSource = computed(
   () => selectedRelease.value?.artifact?.build?.kind === 'go-source' && can('GET /api/v2/protocols/:id/releases/:version/source')
 )
-const hasReleaseActions = computed(
-  () => canTestMapping.value || canPreviewRelease.value || canPublishRelease.value || canDownloadSource.value
-)
-const assistantRelease = ref(null),
-  assistantName = ref(''),
-  assistantState = ref({ working: false, dirty: false })
-function openAssistant(release = null, name = '') {
-  releaseOpen.value = false
-  assistantRelease.value = release
-  assistantName.value = name
-  assistantState.value = { working: false, dirty: false }
-  assistantOpen.value = true
-}
-// 生成或校验进行中、或草稿与字段映射尚未保存时，关闭弹窗、切换菜单和刷新页面都先确认。
-useUnsavedGuard(() => assistantOpen.value && assistantState.value.dirty)
-async function closeAssistant() {
-  const { working, dirty } = assistantState.value
-  const message = working
-    ? '协议正在生成或校验，关闭后将中止当前请求，已填写的资料和字段映射也会丢失。确定关闭？'
-    : '生成的协议草稿尚未保存，关闭后已编辑的字段映射将丢失。确定关闭？'
-  if (!(await confirmClose(dirty, message))) return
-  assistantOpen.value = false
-  assistantState.value = { working: false, dirty: false }
-}
-function assistantNavigate(page) {
-  assistantOpen.value = false
-  assistantState.value = { working: false, dirty: false }
-  emit('navigate', page)
-}
+const hasReleaseActions = computed(() => canPreviewRelease.value || canPublishRelease.value || canDownloadSource.value)
 // 最近一次源码上传或发布结果的中文摘要，原始数据折叠在下方。
 const resultSummary = computed(() => {
   const release = result.value?.release || result.value
@@ -233,14 +199,8 @@ function protocolActions(row) {
     <FilterBar>
       <template #actions>
         <ui-button :loading="loading" @click="load"><RefreshCw />刷新</ui-button>
-        <ui-button
-          v-permission="'POST /api/v1/ai/protocol-assistant/generate'"
-          title="通过报文或 Excel / CSV 点表生成协议"
-          @click="openAssistant()"
-          ><Wand2 />协议生成</ui-button
-        >
         <ui-button v-permission="'POST /api/v2/protocols/:id/source-releases'" type="primary" @click="sourceOpen = true"
-          ><Upload />上传源码</ui-button
+          ><Upload />上传协议包</ui-button
         >
       </template>
     </FilterBar>
@@ -363,15 +323,7 @@ function protocolActions(row) {
         </ui-descriptions>
         <div class="release-buttons release-detail-actions">
           <ui-button
-            v-if="canTestMapping"
-            v-permission="'POST /api/v2/protocols/:id/releases/:version/preview'"
-            plain
-            type="primary"
-            @click="openAssistant(selectedRelease, selectedProtocol.name)"
-            >解析测试</ui-button
-          >
-          <ui-button
-            v-else-if="canPreviewRelease"
+            v-if="canPreviewRelease"
             v-permission="'POST /api/v2/protocols/:id/releases/:version/preview'"
             plain
             type="primary"
@@ -403,24 +355,6 @@ function protocolActions(row) {
         </div>
       </template>
     </ui-dialog>
-    <ui-dialog
-      :model-value="assistantOpen"
-      title="生成协议"
-      width="min(980px, 94vw)"
-      :close-on-click-modal="false"
-      :close-on-press-escape="!assistantState.working"
-      :show-close="!assistantState.working"
-      destroy-on-close
-      @update:model-value="value => (value ? (assistantOpen = true) : closeAssistant())"
-      ><p v-if="!assistantRelease" class="muted-text bottom-gap">通过报文或 Excel / CSV 点表生成协议</p>
-      <ProtocolAssistantView
-        v-if="assistantOpen"
-        :initial-release="assistantRelease"
-        :initial-name="assistantName"
-        @saved="load"
-        @state="value => (assistantState = value)"
-        @navigate="assistantNavigate"
-    /></ui-dialog>
     <ui-dialog v-model="previewOpen" title="协议版本解析预览" width="min(860px, 94vw)" destroy-on-close
       ><ProtocolPreviewPanel
         v-if="previewOpen"

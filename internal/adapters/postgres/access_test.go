@@ -12,12 +12,29 @@ import (
 	"iot-platform/internal/model"
 )
 
-func testRepository(t *testing.T) *Repository {
+func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := strings.TrimSpace(os.Getenv("IOT_TEST_POSTGRES_DSN"))
 	if dsn == "" {
 		t.Skip("IOT_TEST_POSTGRES_DSN is not set")
 	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public;`); err != nil {
+		pool.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+func testRepository(t *testing.T) *Repository {
+	t.Helper()
+	_ = testPool(t)
+	dsn := strings.TrimSpace(os.Getenv("IOT_TEST_POSTGRES_DSN"))
 	ctx := context.Background()
 	r, err := New(ctx, dsn)
 	if err != nil {
@@ -25,11 +42,6 @@ func testRepository(t *testing.T) *Repository {
 	}
 	t.Cleanup(func() { _ = r.Close() })
 	return r
-}
-
-func testPool(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	return testRepository(t).Pool()
 }
 
 func TestRelationalAccessStateRoundTrip(t *testing.T) {

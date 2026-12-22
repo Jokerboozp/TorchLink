@@ -5,7 +5,6 @@ import { can } from '../permissions'
 import { createClientId } from '../clientId'
 import { categories } from '../labels'
 import { protocolOptions, STANDARD_PROTOCOL } from '../onboardingPlan'
-import ProtocolAssistantView from '../views/ProtocolAssistantView.vue'
 import ProtocolSourceUpload from './ProtocolSourceUpload.vue'
 import ProtocolAccessSettings from './ProtocolAccessSettings.vue'
 import DeviceOnboarding from './DeviceOnboarding.vue'
@@ -489,20 +488,12 @@ onBeforeUnmount(() => clearInterval(timer))
       ><ui-alert v-if="managedMQTT" title="当前通过 HTTP 托管接入，不支持任意自定义 MQTT Topic 和认证。" type="info" :closable="false" />
       <div class="preparation-actions">
         <ui-button
-          v-permission="'POST /api/v1/ai/protocol-assistant/generate'"
-          @click="protocolEditor = protocolEditor === 'mapping' ? '' : 'mapping'"
-          >从报文或点表生成</ui-button
-        ><ui-button
           v-permission="'POST /api/v2/protocols/:id/source-releases'"
           @click="protocolEditor = protocolEditor === 'source' ? '' : 'source'"
-          >上传 Go 协议源码</ui-button
+          >上传 Go 协议包</ui-button
         >
       </div>
-      <ProtocolAssistantView
-        v-if="protocolEditor === 'mapping'"
-        :context="{ productId: candidate.product.id }"
-        @selected="selectedProtocol"
-      /><ProtocolSourceUpload
+      <ProtocolSourceUpload
         v-if="protocolEditor === 'source'"
         :initial-name="candidate.product.name"
         :context="{ productId: candidate.product.id }"

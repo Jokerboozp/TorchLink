@@ -706,27 +706,3 @@ test('useListLoader cancels in-flight requests automatically when effectScope di
   assert.equal(aborted, true)
   assert.equal(loader.loading.value, false)
 })
-
-test('overviewCache isolates by token/accessVersion and clears via onSessionReset', async () => {
-  const source = (await readFile(new URL('../src/ops/overviewCache.js', import.meta.url), 'utf8'))
-    .replace(/^import\s+[^\n]+$/gm, '')
-    .replace(/^export\s+/gm, '')
-  const resetHandlers = new Set()
-  const session = { tenant: 't1', user: 'alice', accessVersion: 'v1', token: 'tok-1' }
-  const context = vm.createContext({
-    session,
-    onSessionReset: fn => resetHandlers.add(fn)
-  })
-  const { overviewSnapshot } = vm.runInContext(source + '\n;({ overviewSnapshot })', context)
-
-  const snap1 = overviewSnapshot()
-  snap1.checkedAt = 12345
-  assert.equal(overviewSnapshot().checkedAt, 12345)
-
-  session.accessVersion = 'v2'
-  assert.equal(overviewSnapshot().checkedAt, 0)
-
-  overviewSnapshot().checkedAt = 67890
-  for (const reset of resetHandlers) reset()
-  assert.equal(overviewSnapshot().checkedAt, 0)
-})

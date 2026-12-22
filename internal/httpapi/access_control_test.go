@@ -304,8 +304,7 @@ func checkDeviceScopeHTTPIsolation(t *testing.T, repo ports.Repository) {
 		t.Fatal("events leak scope")
 	}
 	req("POST", "/api/v1/mqtt/token", token, nil, 403)
-	req("POST", "/api/v1/mqtt/load-token", token, nil, 403)
-	if v := req("GET", "/api/v1/backups", token, nil, 403); v["code"] != "ROLE_DENIED" {
+	if v := req("GET", "/api/v1/access/users", token, nil, 403); v["code"] != "ROLE_DENIED" {
 		t.Fatalf("permission denial must be distinguishable: %v", v)
 	}
 	req("POST", "/api/v1/ai/chat", token, map[string]string{"question": "列出所有设备"}, 403)

@@ -22,7 +22,6 @@ const PasswordChangeDialog = defineAsyncComponent(() => import('./components/Pas
 import { resetAIConversation } from './aiConversation'
 import { clearAIHistory } from './aiHistory'
 import { clearHealthInspection } from './healthInspectionState'
-import { resetOverviewCache } from './ops/overviewCache.js'
 import { api, notifyError, session } from './api'
 import { linkablePages, router } from './router'
 import { menuGroups, pages } from './router/navigation'
@@ -322,7 +321,6 @@ function logout() {
     user: identity.value.user || session.user
   }
   resetAIConversation({ persist: false })
-  resetOverviewCache()
   sessionStore.signOut()
   // 在 signOut() 触发的 resetHandlers 结束后再清浏览器历史，防止被 dispose() 重新写回。
   try {

@@ -1835,15 +1835,7 @@ type localWorkflows struct {
 }
 
 func (w *localWorkflows) ListWorkflows(context.Context) ([]ports.AIWorkflowPlugin, error) {
-	if len(w.Plugins) > 0 {
-		return append([]ports.AIWorkflowPlugin(nil), w.Plugins...), nil
-	}
-	return []ports.AIWorkflowPlugin{
-		{ID: "alarm-handler", Name: "alarm-handler", Enabled: true, KnowledgeEnabled: true},
-		{ID: "ops-assistant", Name: "ops-assistant", Enabled: true, KnowledgeEnabled: true},
-		{ID: "device-health-inspector", Name: "device-health-inspector", Enabled: true, KnowledgeEnabled: true},
-		{ID: "rule-drafter", Name: "rule-drafter", Enabled: true, KnowledgeEnabled: true},
-	}, nil
+	return append([]ports.AIWorkflowPlugin(nil), w.Plugins...), nil
 }
 
 func (w *localWorkflows) StreamChat(ctx context.Context, req ports.AIWorkflowRequest, emit func(ports.AIWorkflowEvent) error) (ports.AIWorkflowResult, error) {

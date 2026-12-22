@@ -646,7 +646,7 @@ func (s *Server) knownPermissionsFor(_ string) map[string]bool {
 func (s *Server) validPermissionsFor(tenantID string, values []string) bool {
 	known := s.knownPermissionsFor(tenantID)
 	for _, value := range values {
-		if value != "*" && !known[value] {
+		if !known[value] {
 			return false
 		}
 	}
