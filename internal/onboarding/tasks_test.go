@@ -10,9 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"iot-platform/internal/adapters/clickhouse"
 	"iot-platform/internal/adapters/memory"
-	redisadapter "iot-platform/internal/adapters/redis"
 	"iot-platform/internal/model"
 	"iot-platform/internal/ports"
 )
@@ -206,9 +204,7 @@ func TestBatchDurableResumeEncryptedSingleDeliveryAndPaging(t *testing.T) {
 	s, repo, owner := taskFixture(t)
 	ctx := context.Background()
 	createTask(t, s, owner, batchRequest(3))
-	// Exercise the production decorator shape: new store methods must survive
-	// ClickHouse and Redis embedding without requiring either external service.
-	s.Service.Repo = redisadapter.New(&clickhouse.Repository{Repository: repo}, nil)
+	s.Service.Repo = repo
 	if err := s.RunBatch(ctx, "tenant", "job", "worker-a"); err != nil {
 		t.Fatal(err)
 	}

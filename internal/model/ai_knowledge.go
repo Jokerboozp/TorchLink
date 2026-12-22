@@ -1,7 +1,6 @@
 package model
 
 type AIAnalysis struct {
-	CapacityRunID   string   `json:"capacityRunId,omitempty"`
 	Status          string   `json:"status,omitempty"`
 	TenantID        string   `json:"tenantId,omitempty"`
 	AlarmID         string   `json:"alarmId"`
@@ -72,8 +71,7 @@ type KnowledgeChunk struct {
 }
 
 // WorkflowKnowledgeBinding constrains knowledge retrieval for one tenant and
-// one Harness workflow. The plugin manifest defines what the workflow can do;
-// this record defines which tenant knowledge it may use.
+// one AI workflow.
 type WorkflowKnowledgeBinding struct {
 	TenantID      string   `json:"tenantId"`
 	WorkflowID    string   `json:"workflowId"`
@@ -88,24 +86,21 @@ type WorkflowKnowledgeBinding struct {
 }
 
 type ReplayRequest struct {
-	CapacityRunID string `json:"capacityRunId,omitempty"`
-	ID            string `json:"id"`
-	TenantID      string `json:"tenantId"`
-	ProductID     string `json:"productId,omitempty"`
-	DeviceID      string `json:"deviceId,omitempty"`
-	Start         int64  `json:"start"`
-	End           int64  `json:"end"`
-	ParserVersion string `json:"parserVersion,omitempty"`
-	Mode          string `json:"mode"`
-	RatePerSecond int    `json:"ratePerSecond"`
-	Status        string `json:"status"`
-	Processed     int    `json:"processed"`
-	Failed        int    `json:"failed"`
-	CreatedBy     string `json:"createdBy"`
-	CreatedAt     int64  `json:"createdAt"`
-	CompletedAt   int64  `json:"completedAt,omitempty"`
-	// Owner and HeartbeatAt identify the process running the replay; a
-	// RUNNING task whose heartbeat stopped is reported INTERRUPTED.
+	ID                string         `json:"id"`
+	TenantID          string         `json:"tenantId"`
+	ProductID         string         `json:"productId,omitempty"`
+	DeviceID          string         `json:"deviceId,omitempty"`
+	Start             int64          `json:"start"`
+	End               int64          `json:"end"`
+	ParserVersion     string         `json:"parserVersion,omitempty"`
+	Mode              string         `json:"mode"`
+	RatePerSecond     int            `json:"ratePerSecond"`
+	Status            string         `json:"status"`
+	Processed         int            `json:"processed"`
+	Failed            int            `json:"failed"`
+	CreatedBy         string         `json:"createdBy"`
+	CreatedAt         int64          `json:"createdAt"`
+	CompletedAt       int64          `json:"completedAt,omitempty"`
 	Owner             string         `json:"owner,omitempty"`
 	HeartbeatAt       int64          `json:"heartbeatAt,omitempty"`
 	CancelRequested   bool           `json:"cancelRequested,omitempty"`
@@ -120,67 +115,6 @@ type ReplayDiff struct {
 	Previous     *StandardMessage `json:"previous,omitempty"`
 	Current      *StandardMessage `json:"current,omitempty"`
 	Error        string           `json:"error,omitempty"`
-}
-
-type VideoCameraMapping struct {
-	TenantID         string   `json:"tenantId"`
-	CameraID         string   `json:"cameraId"`
-	CameraName       string   `json:"cameraName"`
-	Brand            string   `json:"brand,omitempty"`
-	CameraPoint      string   `json:"cameraPoint,omitempty"`
-	DeviceID         string   `json:"deviceId,omitempty"`
-	IngestMode       string   `json:"ingestMode,omitempty"`
-	ProjectID        string   `json:"projectId,omitempty"`
-	CityCode         string   `json:"cityCode,omitempty"`
-	DistrictCode     string   `json:"districtCode,omitempty"`
-	Building         string   `json:"building,omitempty"`
-	Floor            string   `json:"floor,omitempty"`
-	Room             string   `json:"room,omitempty"`
-	AreaID           string   `json:"areaId"`
-	RelatedDeviceIDs []string `json:"relatedDeviceIds,omitempty"`
-	RelatedFloorIDs  []string `json:"relatedFloorIds,omitempty"`
-	RelatedRoomIDs   []string `json:"relatedRoomIds,omitempty"`
-	VideoPlatformID  string   `json:"videoPlatformId,omitempty"`
-	StreamURL        string   `json:"streamUrl,omitempty"`
-	StreamType       string   `json:"streamType,omitempty"`
-	SDKEndpoint      string   `json:"sdkEndpoint,omitempty"`
-	SDKCameraID      string   `json:"sdkCameraId,omitempty"`
-	SDKCredentialRef string   `json:"sdkCredentialRef,omitempty"`
-	StreamConfigured bool     `json:"streamConfigured,omitempty"`
-	PreviewEligible  bool     `json:"previewEligible,omitempty"`
-	Enabled          bool     `json:"enabled"`
-	UpdatedAt        int64    `json:"updatedAt"`
-}
-
-// ClearLegacyStreamFields drops the stream address and vendor SDK settings of
-// the removed direct-stream scheme. Camera records keep only metadata and the
-// device link; live viewing is configured in the live video module.
-func (v *VideoCameraMapping) ClearLegacyStreamFields() {
-	v.StreamURL, v.StreamType, v.SDKEndpoint, v.SDKCameraID, v.SDKCredentialRef = "", "", "", "", ""
-}
-
-// CameraSummary is the safe camera metadata attached to an alarm. It
-// deliberately has no stream URL or vendor credential fields: live playback
-// remains an external camera-platform concern.
-type CameraSummary struct {
-	CameraID    string `json:"cameraId"`
-	Brand       string `json:"brand,omitempty"`
-	CameraName  string `json:"cameraName"`
-	CameraPoint string `json:"cameraPoint,omitempty"`
-	DeviceID    string `json:"deviceId,omitempty"`
-	Building    string `json:"building,omitempty"`
-	Floor       string `json:"floor,omitempty"`
-	Room        string `json:"room,omitempty"`
-	Enabled     bool   `json:"enabled"`
-}
-
-// VideoCameraRelation is the normalized camera-to-device edge. A device may
-// have many cameras, while a camera has at most one device association.
-type VideoCameraRelation struct {
-	TenantID     string `json:"tenantId"`
-	CameraID     string `json:"cameraId"`
-	RelationType string `json:"relationType"`
-	TargetID     string `json:"targetId"`
 }
 
 type AIToolCallLog struct {

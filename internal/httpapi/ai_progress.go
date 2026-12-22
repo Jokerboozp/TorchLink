@@ -33,7 +33,6 @@ func (s *Server) startAIAnalysisJob(ctx context.Context, tenantID, alarmID, acto
 	}
 	now := time.Now().UnixMilli()
 	job := model.AlarmAnalysisJob{
-		CapacityRunID:        ports.CapacityRunID(ctx),
 		ID:                   "ai_job_" + randomHex(10),
 		TenantID:             tenantID,
 		AlarmID:              alarmID,
@@ -87,7 +86,6 @@ func (s *Server) runAIAnalysisJob(job model.AlarmAnalysisJob, identity ports.AIR
 	runTrackedAIJob(
 		s,
 		job.StartedAt,
-		job.CapacityRunID,
 		identity,
 		aiAnalysisHeartbeat,
 		s.analysisRuns,
@@ -159,7 +157,6 @@ func storeProgressHeartbeat(log *slog.Logger, label, tenantID, jobID, extraKey, 
 func runTrackedAIJob[R any](
 	s *Server,
 	startedAt int64,
-	capacityRunID string,
 	identity ports.AIRunIdentity,
 	heartbeat time.Duration,
 	estimate *runEstimate,
@@ -170,11 +167,8 @@ func runTrackedAIJob[R any](
 	onFinish func(R, error),
 ) {
 	started := time.UnixMilli(startedAt)
-	// A business run may first wait for a free Harness slot; the job must
-	// outlive that wait plus the run itself.
 	ctx, cancel := context.WithTimeout(ports.WithAIRunIdentity(context.Background(), identity), s.ai.BusinessRunBudget()+30*time.Second)
 	defer cancel()
-	ctx = ports.WithCapacityRunID(ctx, capacityRunID)
 	type workResult struct {
 		value R
 		err   error

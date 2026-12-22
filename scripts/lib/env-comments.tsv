@@ -262,3 +262,6 @@ IOT_KAFKA_MODULE	Redpanda（Kafka）消息队列部署开关（on/off）；关�
 IOT_RUSTFS_MODULE	RustFS（S3 兼容对象存储）部署开关（on/off）；关闭后原件、附件与备份制品保存在本地数据卷
 IOT_BACKUP_OBJECTS_DIR	未启用对象存储时，备份服务读取平台本地归档原件的只读目录
 IOT_BACKUP_RESTORE_OBJECTS_DIR	未配置独立灾备对象存储时，恢复演练写入知识原件的隔离目录
+IOT_CONSUMER_CONCURRENCY	PG Bus 每个消费组的并行通道数（默认 16）
+IOT_ENABLED_PLUGINS	启用的可插拔模块与插件 ID 列表（空为全部启用，-id 表示关闭指定插件）
+IOT_INSPECTION_SCHEDULE_INTERVAL	定时自动智能巡检周期（如 24h，0 表示关闭）

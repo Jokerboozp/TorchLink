@@ -17,7 +17,6 @@ func (e *Engine) applyComponentAlarms(ctx context.Context, msg model.StandardMes
 	// device name and cameras are the same for all of them, and pending
 	// outbox events are drained once after every component is stored.
 	deviceName := e.alarmDeviceName(ctx, msg.TenantID, msg.DeviceID)
-	cameras, _ := e.ListCameraSummaries(ctx, msg.TenantID, msg.DeviceID)
 	defer e.flushOutbox(ctx)
 	for _, component := range components {
 		if len(component.Alarms) == 0 {
@@ -38,15 +37,8 @@ func (e *Engine) applyComponentAlarms(ctx context.Context, msg model.StandardMes
 				AlarmType: kind, AlarmLevel: "HIGH", Status: "ACTIVE", Source: "device", FirstTriggeredAt: now, LastTriggeredAt: now, TriggerCount: 1,
 				CityCode: tag(msg, "cityCode", "unknown"), DistrictCode: tag(msg, "districtCode", "unknown"), BuildingID: tag(msg, "buildingId", "unknown"), AreaID: tag(msg, "areaId", ""), DeviceType: tag(msg, "deviceType", msg.ProductID),
 				Details: map[string]any{"message": msg, "component": component, "direct": true}}
-			a.Cameras, a.Location = cameras, location
-			var saved model.Alarm
-			var event string
-			var err error
-			if externalAlarmEvent(msg) {
-				saved, event, err = e.applyExternalComponentAlarm(ctx, a, msg, component.Alarms[kind])
-			} else {
-				saved, event, err = e.Repo.ApplyComponentAlarm(ctx, a, model.ComponentAlarmState{Timestamp: component.Timestamp, MessageID: msg.MessageID, Active: component.Alarms[kind]})
-			}
+			a.Location = location
+			saved, event, err := e.Repo.ApplyComponentAlarm(ctx, a, model.ComponentAlarmState{Timestamp: component.Timestamp, MessageID: msg.MessageID, Active: component.Alarms[kind]})
 			if err != nil {
 				return nil, err
 			}

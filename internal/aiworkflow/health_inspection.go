@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"iot-platform/internal/model"
+	"iot-platform/internal/plugin"
 	"iot-platform/internal/ports"
 )
 
@@ -112,6 +113,28 @@ func (e *Service) inspectHealthSnapshot(ctx context.Context, tenantID string) (m
 		}
 		if len(states) < inspectionPageSize {
 			break
+		}
+	}
+	// Stage 1: run pluggable deterministic full-fleet InspectionCheckers and
+	// merge structured findings onto device items before Stage 2 AI aggregation.
+	if checkerFindings, err := e.RunDeterministicCheckers(ctx, plugin.InspectionRequest{TenantID: tenantID, Now: now}); err == nil && len(checkerFindings) > 0 {
+		byDevice := make(map[string]int, len(items))
+		for i := range items {
+			byDevice[items[i].DeviceID] = i
+		}
+		rank := map[string]int{"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
+		for _, f := range checkerFindings {
+			idx, ok := byDevice[f.DeviceID]
+			if !ok {
+				continue
+			}
+			if items[idx].Severity == "INFO" {
+				items[idx].Findings = items[idx].Findings[:0]
+			}
+			if rank[f.Severity] < rank[items[idx].Severity] {
+				items[idx].Severity = f.Severity
+			}
+			items[idx].Findings = append(items[idx].Findings, fmt.Sprintf("[%s] %s", f.CheckerID, f.Summary))
 		}
 	}
 	sort.Slice(items, func(i, j int) bool {

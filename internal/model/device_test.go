@@ -117,13 +117,6 @@ func TestDeviceRoles(t *testing.T) {
 	}
 }
 
-func TestClearLegacyStreamFieldsKeepsCameraMetadata(t *testing.T) {
-	v := VideoCameraMapping{CameraID: "c", CameraName: "门厅", DeviceID: "d", StreamURL: "rtsp://10.0.0.1/live", StreamType: "rtsp", SDKEndpoint: "https://sdk", SDKCameraID: "1", SDKCredentialRef: "ref"}
-	v.ClearLegacyStreamFields()
-	if v.StreamURL != "" || v.StreamType != "" || v.SDKEndpoint != "" || v.SDKCameraID != "" || v.SDKCredentialRef != "" || v.CameraName != "门厅" || v.DeviceID != "d" {
-		t.Fatalf("unexpected camera after clearing: %+v", v)
-	}
-}
 
 func TestNewAuditIDIsUniqueAndPrefixed(t *testing.T) {
 	a, b := NewAuditID(), NewAuditID()

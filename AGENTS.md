@@ -25,35 +25,35 @@
 - 不要求读取或更新仓库外的个人知识库；外部笔记缺失不影响开发。用户另行提供的历史资料仅按本次相关性参考。
 - 不记录密码、令牌、私钥、真实环境连接串或含秘密的输出。运行数据和环境凭据不由本文件备份。
 
-## 3. 项目定位与源码入口
+## 3. 项目定位、架构蓝图与工程纪律
 
-平台为独立 Go API 与 Vue 管理端，覆盖设备接入、协议源码发布、报文归档与回放、规则告警、排班、灭火器巡检整改、消防站出勤、摄像头资料与直播、知识库、AI 辅助运维、运维中心、容量测试、备份管理及集群部署。保持独立平台方向，不重新引入已移除的 ThingsPanel 集成，也不把 JetLinks Java 协议包作为平台依赖。
+### 3.1 目标定位与蓝图
+平台定位为**独立、轻底座、可插拔的物联网消防 AI 平台**（架构蓝图见 [docs/ARCHITECTURE_BLUEPRINT.md](docs/ARCHITECTURE_BLUEPRINT.md)）：
+- **独立闭环**：面向无现成 IoT 平台的消防/园区场景，一套系统完成**协议包设备接入 → 监控规则告警 → 云端 AI 告警原因归因与智能巡检**。
+- **AI 聚焦云端，不做边缘 AI 告警**：AI 只做云端告警可能原因分析、智能巡检与运维辅助，**不涉及边缘端 AI 告警、视觉 CV 识别或 AI 自动控制设备**。
+- **类 JetLinks 统一协议包接入（方案 A）**：设备接入统一通过 `pkg/protocolsdk` 编写、本地打包预编译的 Go 协议包（含自描述物模型、消防设备品类、故障码词典与内置样例）上传运行，不再维护零散映射解析器或服务端在线编译。
+- **双重可插拔**：
+  1. **交付可裁剪**：通过 `IOT_ENABLED_PLUGINS` 等配置开关按需启停插件，关闭的插件不启动任务、不挂载接口、不显示前端菜单；默认单机最小运行栈为 `PostgreSQL(pgvector + pg_bigm + PG Bus) + 平台单二进制 (+ 可选 EMQX / Embedding)`。
+  2. **研发可扩展**：采用 **Go 编译期注册 + 运行期配置开关**（及上传 Go 协议包），围绕 4 类极简插槽扩展——协议包接入（`pkg/protocolsdk`）、告警归因插件（`DiagnosisProvider`）、智能巡检插件（`InspectionChecker`）、可选业务插件（`ModulePlugin`）。
+- 保持独立平台方向，不重新引入 ThingsPanel 集成或 JetLinks Java 协议包。
 
-| 路径 | 职责 |
-|---|---|
-| `cmd/iot-platform/`、`cmd/iot-access-gateway/`、`internal/platformapp/` | API 与独立接入网关入口；启动、进程角色与依赖装配 |
-| `internal/httpapi/`、`internal/auth/`、`internal/devicescope/` | HTTP 接口、认证、角色与租户边界；请求设备范围与按范围过滤的仓储 |
-| `internal/core/`、`internal/onboarding/`、`internal/model/`、`internal/ports/` | 业务编排、设备接入登记、领域模型和依赖接口 |
-| `internal/aiworkflow/`、`internal/aiprompt/`、`internal/aioutput/` | 业务 AI 工作流（告警研判、巡检、报告、协议助手、规则草稿）、提示词与版本、模型输出解码；消息链路不依赖它们 |
-| `internal/firesafety/` | 排班与换班审批、灭火器巡检整改、消防站资料与出勤业务 |
-| `internal/sites/` | 单位、建筑、楼层平面图与设备点位；告警位置快照与按单位授权的设备归属 |
-| `internal/messagetopics/`、`internal/externaldata/` | 对外消息主题、订阅授权与分发；第三方推送、拉取和历史补采 |
-| `internal/adapters/`、`internal/durablequeue/` | 数据库、消息、对象存储、AI 等外部实现；MQTT 收件箱使用的本地持久队列 |
-| `internal/parser/`、`internal/modbusframe/`、`internal/connector/` | 报文解析、Modbus 帧编解码与平台提供的设备连接类型 |
-| `internal/protocolbuild/`、`internal/protocolruntime/`、`internal/protocolworker/`、`internal/protocolrunner/` | Go 协议源码构建、版本运行与 Worker 契约；隔离容器中的协议编译与执行服务 |
-| `internal/mcpserver/` | 平台 MCP 工具与访问边界 |
-| `internal/opscenter/`、`internal/adapters/observability/` | 运维中心业务与 Prometheus / Loki / Grafana / Alertmanager 适配 |
-| `internal/config/`、`internal/deploycheck/`、`internal/metrics/`、`internal/logctx/`、`internal/logkey/`、`internal/version/` | 配置、部署检查、指标、日志的请求身份与统一字段名、构建版本 |
-| `internal/netguard/`、`internal/ratelimit/` | 平台主动出站请求的地址守卫；集群共享的限流预算 |
-| `internal/backup/`、`cmd/backup-service/`、`internal/retention/` | 备份逻辑与独立备份服务；PostgreSQL 过期数据清理 |
-| `internal/video/`、`deploy/zlmediakit/` | 摄像头直播模块：直播配置、连接测试、播放会话与媒体任务生命周期；`internal/video/gb28181/` 为 GB28181 SIP 信令；固定版本 ZLMediaKit 媒体服务 |
-| `cmd/loadgen/` | 负载生成工具；按任务使用 |
-| `internal/capacity/`、`cmd/capacity-test/`、`cmd/capacity-check/` | 容量测试模块（计划、发压 Agent、核对、报告与控制服务）和只读容量检查 |
-| `internal/clusterplan/`、`cmd/cluster-render/`、`cmd/cluster-init/`、`cmd/cluster-ssh/`、`deploy/cluster/` | 集群清单校验、按节点渲染、初始化与 SSH 准备 |
-| `cmd/dlq-replay/`、`cmd/clickhouse-migrate/` | 存储死信恢复与 ClickHouse 集群迁移 |
-| `internal/repositorytest/`、`internal/aitest/` | 测试支撑：内存与 PostgreSQL 共用的仓储契约用例、脚本化的 AI 工作流测试替身 |
-| `iot_front/` | Vue 3、Vite 管理端，页面路由用 vue-router，会话与权限状态用 Pinia，核心模块为 TypeScript；复用现有 Naive UI、Tailwind CSS 和 Lucide 图标 |
-| `scripts/`、`compose*.yaml`、`deploy/` | 本地准备、部署、离线打包和服务配置 |
+### 3.2 反过度工程化硬约束（必须遵守）
+- **单一实现不抽空壳接口**：仅在存在明确多实现或属于上述 4 类插件插槽时定义接口；禁止为了形式分层堆砌多层透传包装（如无实质逻辑的 `Handler → Manager → Service → Adapter`），禁止为假设性的未来需求预写抽象工厂、DSL 或通用引擎。
+- **朴素可插拔，拒绝重框架**：插件化坚持 Go 接口 + 编译期注册 + 配置开关；**不引入** `.so` 动态加载、进程外 RPC 插件框架、微服务拆分或外部工作流编排器。
+- **最小依赖优先**：任何核心功能必须能在 `PostgreSQL + 本地文件卷` 下完整运行；不重新引入 ClickHouse、Kafka、Redis、RustFS/MinIO、ZLMediaKit 或自建可观测监控代理。
+- **确定性计算与 AI 分工明确**：能用确定性 SQL/Go 规则算清楚的设备离线、死值、劣化趋势、误报统计绝不交给大模型硬算；大模型只负责多维证据归因、跨设备聚合与处置建议。
+- **不恢复已剥离的非核心重资产**：不再引入容量压测、自建监控代理 UI、多机集群 SSH 编排、独立备份服务、消防行政 ERP（排班/灭火器/消防站）、对外消息主题、摄像头直播或第三方拉推框架。
+- **保持克制**：不保留死代码与无用兼容分支；配置项只留实际在用的开关；避免新增大篇幅重复文档。
+
+### 3.3 源码入口与模块分层
+
+| 层级 | 路径 | 职责与边界 |
+|---|---|---|
+| **精简内核（Core Kernel）** | `cmd/iot-platform/`、`internal/platformapp/`、`internal/plugin/`、`internal/httpapi/`、`internal/auth/`、`internal/devicescope/`、`internal/core/`、`internal/sites/`、`internal/notify/`、`internal/model/`、`internal/ports/`、`internal/config/`、`internal/netguard/`、`internal/ratelimit/` | 进程装配、插件注册与能力裁剪、租户与设备范围权限、单位建筑楼层点位、设备/告警状态机、业务通知与安全边界 |
+| **云端 AI 与知识库** | `internal/aiworkflow/`、`internal/adapters/ai/eino/`、`internal/aitools/`、`internal/aiprompt/`、`internal/aioutput/`、`internal/mcpserver/`、`internal/adapters/knowledge/`、`internal/adapters/embedding/` | 可插拔告警归因（`DiagnosisProvider`）、两段式智能巡检（`InspectionChecker`）、知识库 RAG 与只读受控 AI 工具 |
+| **协议包 SDK 与运行态** | `pkg/protocolsdk/`、`cmd/proto-pack/`、`internal/parser/`、`internal/protocolworker/`、`internal/protocolruntime/`、`internal/protocolrunner/`、`internal/onboarding/`、`internal/connector/` | 类 JetLinks Go 协议包 SDK、本地打包、内置标准协议包、常驻 Worker 池、TCP/UDP 监听与可选隔离运行器 |
+| **存储与传输适配** | `internal/adapters/postgres/`、`internal/adapters/local/`、`internal/adapters/memory/`、`internal/adapters/mqtt/`、`internal/durablequeue/`、`internal/retention/` | 默认 PostgreSQL(pgvector + pg_bigm + PG Bus) + 本地文件卷；可选 MQTT(EMQX) 接入 |
+| **前端与部署** | `iot_front/`、`scripts/`、`compose*.yaml`、`deploy/` | Vue 3 + Vite + TypeScript（Naive UI / Tailwind / Lucide），按 `/api/v1/capabilities` 动态裁剪导航，保留原始报文与模拟测试独立菜单 |
 
 修改业务时沿“页面 / API → 业务逻辑 → 依赖接口 → 存储或外部适配器”追踪完整链路。多个页面出现同类症状，优先查共享 API、公共状态和仓储实现。
 
@@ -63,89 +63,71 @@
 - Go 版本以 `go.mod` 为准；Node 要求和可用脚本以 `iot_front/package.json` 为准。沿用项目依赖与锁文件，非必要不升级或更换包管理器。
 - 本地、在线、离线是三套独立配置：本地为 `compose.local.yaml` / `.env.local`；在线为 `compose.yaml` / `.env.online`；离线为生成包中的 Compose 配置 / `.env.offline`。
 - 首次准备、构建和部署可能启动容器或下载依赖，只在任务需要时运行；单纯修改代码或文档不必重启整套服务。
-- 首次环境准备使用 `scripts/setup-local.sh` / `.ps1`；源码 API 为 `go run ./cmd/iot-platform --env-file .env.local`，前端在 `iot_front` 执行 `npm run dev`，备份服务为 `go run ./cmd/backup-service --env-file .env.local`。虚拟机依赖、参数和 IDE 设置统一见 `docs/DEPLOY_LOCAL.md#本地运行`。
+- 首次环境准备使用 `scripts/setup-local.sh` / `.ps1`；源码 API 为 `go run ./cmd/iot-platform --env-file .env.local`，前端在 `iot_front` 执行 `npm run dev`。虚拟机依赖、参数和 IDE 设置统一见 `docs/DEPLOY_LOCAL.md#本地运行`。
 - Windows 遇到 npm 执行策略问题时使用 `npm.cmd`。前端日常入口为 `http://localhost:5173`；Vite 默认代理 API 到 `http://localhost:8081`，可用 `VITE_API_PROXY_TARGET` 覆盖，具体见 `iot_front/vite.config.js`。
 - 进程环境变量优先于环境文件；排查配置时注意 IDE 遗留变量。不给用户复制硬编码凭据到 IDE 的配置方案。
-- 宿主机连接依赖须使用宿主机可达地址及已发布端口；Compose 服务名供容器内部使用。Linux 虚拟机依赖 / Windows 源码模式通过准备脚本的 `--dependency-host` 和 `--api-host` 指定地址，不固定某台机器的 IP。
-- 项目介绍和文档索引查 README；启动、停止、升级及远程依赖查 `docs/DEPLOYMENT.md`，值守、升级回滚、恢复与告警处置查 `docs/OPERATIONS.md`，开发与测试查 `docs/DEVELOPMENT.md`。在线部署入口为 `scripts/deploy-online.*`，离线打包与部署入口为 `scripts/package-offline.*`、`scripts/deploy-offline.*`。
+- 宿主机连接依赖须使用宿主机可达地址及已发布端口；Compose 服务名供容器内部使用，不固定某台机器的 IP。
+- 项目介绍和文档索引查 README；启动、停止及部署查 `docs/DEPLOYMENT.md`，运维查 `docs/OPERATIONS.md`，开发与测试查 `docs/DEVELOPMENT.md`。
 
 ## 5. 后端、接口与数据约束
 
 - 沿用已有分层、命名、错误响应和 API 契约；优先复用公共能力，不在页面或 HTTP handler 中复制已有业务逻辑。
-- 涉及字段、状态、分页或筛选时，同时检查后端模型、持久化、查询、API 和前端调用。已有字段名优先保留；确需数据库变更时提供与实际存储匹配的可执行迁移及必要说明。
-- 读取、写入、下载、回放和关联校验均保留租户隔离及菜单/操作权限检查，不能只依赖前端隐藏按钮。不要直接信任请求体中的租户或跨资源 ID。普通用户还受用户级设备范围约束；设备、告警、原文、总览、详情和提醒不得扩大到未授权设备。主子设备分别授权，未设置范围默认无设备；按单位授权在请求时按设备本身的点位展开，不写回用户的设备列表。
-- 用户权限按用户、角色、开放密钥和设备授权分表存储，并以租户版本号（`platform_access_revision`）做乐观并发与鉴权缓存失效，当前实现入口为 `internal/httpapi/access_control.go`、`device_scope.go`、`user_events.go`，范围类型与按范围过滤的仓储在 `internal/devicescope/`。范围写入请求上下文，不能把某个用户的范围写入共享全局状态，影响后台接收或其他用户。全租户任务须遵守当前权限前置条件。
-- 消防管理人员是独立业务资料，登记不创建登录账户或授予设备权限。排班、器材占用与流程修改保留租户隔离、版本冲突校验及历史关联；换班申请人和整改提交人不得自审批。业务流程见 `docs/FIRE_SAFETY.md`。
-- 原始报文链路保持 `RawMessage → 原始归档 / 幂等索引 → 内部消息队列 → Parser → StandardMessage → 存储 / 规则 / 告警` 的职责划分。原文详情、下载及回放使用 `rawMessageId`，不可与标准消息 ID 混用。
-- 原始报文使用 PostgreSQL / ClickHouse 分层存储，具体路由及阈值查 `internal/adapters/rawstore/`；单机轻量化关闭 ClickHouse 时落 PostgreSQL，关闭 Kafka 时使用 PostgreSQL 持久事件队列（`internal/adapters/postgres/bus.go`）。对象存储（RustFS，S3 兼容）用于备份制品、知识原件与附件（关闭 RustFS 时退化为本地数据卷），不恢复逐条原始报文上传对象存储的旧方案。
-- 只有成功解析的数据才能对外发布解析结果；失败保留未解析状态和可追溯原文，不能伪造标准消息或将内部原始队列当作对外解析通道。
-- 设备主动上报 `ALARM_REPORT` 即使没有匹配规则，也应保留设备来源告警；匹配规则时沿规则链路处理，不自动创建测试规则。确认、恢复和关闭须正确重算设备状态及剩余活动告警。
-- 设备关系使用主子设备关联，状态来自成功解析的上报；已移除独立孪生拓扑和设备影子，不重新引入其页面、接口或状态投影。
-- 基础摄像头管理（资料、位置、设备关联）始终可用：单个摄像头最多关联一个设备，设备可以关联多个摄像头，不恢复旧多对多方案。直播由独立模块提供，模块未部署、关闭或故障不得影响摄像头资料、设备关联、告警摄像头信息和 API 启动 / 就绪。视频数据只在摄像头、媒体服务和浏览器之间传输，API 不搬运视频、不执行转码；取流目标及 GB28181 设备来源受网段与端口白名单约束，不提供任意 URL 代理；国标设备编号全局唯一且只属于一个租户，注册密码加密保存；观看需单独权限并受设备范围约束，播放会话随权限变化撤销。接入方式与生命周期见 [摄像头](docs/PLATFORM.md#摄像头)，部署开关与默认值统一见 [摄像头部署](docs/DEPLOYMENT.md#摄像头部署)。
-- 对外开放接口 `/api/open/v1` 使用绑定平台用户的密钥，按该用户的权限和设备范围执行，能力项只能收窄；外部上报经标准协议进入原始报文链路。不新增绕过用户权限、可自选租户或跳过原始归档的外部入口。细节见 `docs/INTEGRATION.md`。
-- MQTT / Kafka 对外数据主题对应一份业务查询，只供外部订阅；订阅方使用开通“订阅消息主题”能力的开放接口密钥，平台内置主题只读。查询、实时发送、定时快照及预览均保留字段白名单和设备范围，平台数据不得超出密钥绑定用户的权限。主题保留累计历史数据边界，删除或收窄查询不能缩小历史读取要求；权限撤销未确认时暂停发送。撤销、过期或权限变化后停止相应分发并撤销凭据。基础服务工具管理员账号与这些对接凭据分开，配置见 `docs/DEPLOYMENT.md`，业务流程见 `docs/INTEGRATION.md`。
-- 消防业务告警通知由 `internal/notify` 发送（渠道凭据加密只写不读、接收人按设备范围过滤、确认后停止升级、出站地址受 `IOT_NOTIFY_ALLOWED_CIDRS` 约束），不依赖运维中心组件。
-- 备份操作沿用服务端权限及凭据边界；备份存在、下载成功和恢复成功是不同结论，按本次实际操作表述。
-- 运维中心数据为全平台数据，只在 `IOT_OPS_TENANTS` 运维租户中授权；浏览器只调用平台 `/api/v1/ops/*`，不接触组件地址与凭据，不提供任意上游 URL 的通用代理。组件配置写入保持“校验 → 原子写入 → 确认加载 → 失败恢复”；监控告警由 Alertmanager 统一通知，Grafana 告警保持停用，与消防业务告警分开。细节见 `docs/PLATFORM.md`。
+- 涉及字段、状态、分页或筛选时，同时检查后端模型、持久化、查询、API 和前端调用。已有字段名优先保留；确需数据库变更时提供与实际存储匹配的可执行迁移及必要说明，**不删改既有已编号的 SQL 迁移文件**。
+- **租户与设备范围底线**：所有读取、写入、下载、回放、AI 研判与巡检均必须保留租户隔离及权限检查，不能只依赖前端隐藏按钮；不直接信任请求体中的租户或跨资源 ID。普通用户受用户级 `devicescope` 约束（`internal/devicescope/`，按请求上下文传递，严禁写入全局状态），主子设备分别授权，未设置范围默认无设备，按单位授权在请求时动态展开。
+- **原始报文与标准消息边界**：保持 `RawMessage → 原始归档/索引 → PG Bus 队列 → Parser(协议包) → StandardMessage → 存储/规则/告警` 职责划分；原文详情与回放使用 `rawMessageId`，不与标准消息 ID 混用；解析失败保留原文，不伪造标准消息。
+- **告警状态机边界**：设备主动上报 `ALARM_REPORT` 即使无匹配规则也保留设备来源告警；确认、恢复和关闭须正确重算设备状态及剩余活动告警，并支持沉淀结构化真实根因供后续 AI 归因复用。设备关系使用主子设备关联，不引入独立孪生拓扑或设备影子。
+- **业务通知**：消防告警通知由 `internal/notify` 发送（凭据加密只写不读、接收人按设备范围过滤、确认后停止升级、出站地址受 `IOT_NOTIFY_ALLOWED_CIDRS` 约束）。
+- **外部开放接口安全底线**：`/api/open/v1` 绑定平台用户，能力只能收窄，严禁绕过用户权限和设备范围。
 
-## 6. 协议开发与版本发布
+## 6. 协议包接入与发布边界（方案 A）
 
-- 项目按从零开发推进，Go 协议统一使用 `go-protocol-v2`，不维护旧 Worker 契约、兼容上传入口或解析回退。Go 函数模板和完整 Go 项目遵守同一契约。
-- 当前自定义协议入口为独立 Go 源码包。通用 JSON、路径映射、固定长度 HEX / 校验和 / 固定偏移外的新专用协议，优先由外部 Go 包维护，不继续向平台堆叠内置厂商解析器。
-- 保留现有 Modbus 等兼容能力；历史支持不等于继续扩展旧路线的授权。新接入参考 `docs/INTEGRATION.md`。
-- Go 源码与制品包上传仅限平台级账户（内置管理员或 `IOT_OPS_TENANTS` 运维租户内获授权用户），业务租户只使用已发布协议。
-- Go 源码上传经过校验、构建和样例试跑，发布与用于设备模板是独立操作；不默认发布或切换运行模板。保留源码和制品哈希、不可变版本；构建或样例失败不得替换当前有效版本。
-- 设备模板准备、首台验收、批量登记和配置回滚统一遵守 `docs/INTEGRATION.md`。草稿不启动正式连接；已有设备的模板变更须经隔离试验和修订校验，原子更新完整配置。验收证据须对应当前协议、配置与设备连接，历史成功、候选模板的试验证据或样本预览不能直接充当正式模板的当前现场验收。
-- 接入草稿与批量任务保留租户、操作人、修订和断点恢复边界；批量执行重新校验权限与模板状态，不在任务正文保存明文设备凭据。协议开发中的样本预览只读；模拟测试页须显式准备测试设备后再发送数据，打开页面不自动创建或发送。
-- 第三方依赖随 `vendor` 上传；构建关闭 CGO 与在线依赖下载，不执行上传包里的任意构建脚本。继续校验路径穿越、链接、解压大小、平台、超时及输出限制。
-- `go-protocol-v2` 的 ingress、decode、encode 契约以协议文档和运行时实现为准；TCP 半帧、粘包、UDP 完整帧、设备识别、应答和命令关联必须分别处理。
-- 同连接版本切换尊重完整帧及待应答命令边界；原始报文归档帧前状态和实际协议版本，解析与回放使用同一快照。失败发布与回滚不能破坏历史版本。
-- 部署环境中协议编译与 Worker 只在 `protocol-runner` 容器（无网络、只读根、无平台数据与密钥）内运行，平台经 Unix 套接字调用；宿主机源码调试未配置运行器时仍在进程内执行，不能视为隔离。常驻 Worker 只是复用解析进程，不要描述为常驻边缘采集。中心 TCP 主动连接与定时查询由接入网关配置（`DeviceAccessProfile`）调度，细节见 `docs/INTEGRATION.md`；不把跨副本会话路由或任意连接事件回调视为已有能力。
+- **唯一接入方式**：设备接入统一使用基于 `pkg/protocolsdk` 编写并本地交叉编译打包的 Go 协议包（`.zip` 含 `manifest.json` + 目标架构二进制），外加内置标准 JSON 协议包；不维护零散 JSON/HEX 配置解析器、Modbus 私有解析器或服务端在线 `go build`。
+- **3 步极简闭环**：上传预编译协议包（校验 SHA256、架构与内置样例）→ 产品选择协议包（自动继承物模型、消防设备品类、故障码词典与传输端口配置）→ 设备登记上线。
+- 协议包上传仅限平台级账户，保留不可变版本与 SHA256 哈希，支持版本回滚；样例验证失败不得生效。单机默认以常驻受限子进程运行，生产强隔离场景可选配 `protocol-runner` 容器。
 
 ## 7. AI、知识检索与 MCP
 
-- AI 工作流通过 CloudWeGo Eino 内嵌在 Go 进程中（`internal/adapters/ai/eino/`），无需外部 Harness 侧车容器；所有使用模型的业务功能（告警手动研判、巡检建议、运维报告、协议助手、规则草稿）都通过 Eino 工作流运行，Provider 只负责模型管理页的连接测试与健康检查。告警仅在用户点击“开始研判”或“重新研判”后执行，收到告警和打开详情均不启动研判。
-- 对话与推理默认使用 DeepSeek 云端 API（密钥由用户配置，AES-256-GCM 加密落库，保存不强制连接测试）。知识向量默认由随平台部署的 `embedding` 服务（`deploy/local-ai`，`bge-m3` Q4_K_M，llama.cpp，amd64 / arm64，仅 CPU，模型构建时固定版本并校验）完成，检索重排服务 `reranker`（`deploy/local-reranker`）按需开启，也可改用外部 HTTPS Embedding API；只有 `IOT_LOCAL_AI_HOSTS` 列出的随平台服务允许 HTTP 且无需密钥。知识文档使用 `excelize/v2` 与 Eino Markdown/Recursive 语义切分（500 字 / 80 重叠），向量与全文存于 PostgreSQL + `pgvector` + `pg_bigm`（单条只读 CTE SQL RRF 融合），原件保留在对象存储（RustFS）或本地数据卷。不部署对话大模型、GPU 或独立向量数据库；离线包默认含向量模型（可选打包重排模型），对话推理仍需联网。细节见 `docs/DEPLOYMENT.md#知识库向量服务`。
-- AI 模型切换复用现有模型管理与 Provider 配置，避免新增重复前端入口。默认模型、兼容接口地址和开关查当前部署配置，不把本机配置写成所有环境的固定前提。
-- AI 规则草稿默认禁用，经用户确认后启用；报文与点表生成的协议须经真实样本解析校验后发布，专用 Go 协议仍须通过完整源码编译、样例校验及发布流程。
-- 知识文档上传与检索保留租户及 Agent / `workflowId` 归属；产品、分类、标签筛选落实到 SQL，不静默回退全库。启用知识时首次模型调用前附带授权证据，普通用户权限或设备范围变更使待发送输入失效。上传、失败重试和删除为持久后台任务；模型空间变更时已有可检索文档全部重建成功后原子激活，失败保留旧索引；新待索引及从未成功入库的文档由队列处理。
-- 业务专用 Agent 与聊天 Agent 保持用途区分；内置 Manifest 只读，动态 Agent 按现有管理接口操作，知识配置集中在知识库页。
-- 平台内嵌 Eino 工作流与 `/mcp` 共享 `internal/aitools` 8 个受控工具与精确权限/`devicescope` 校验，禁用 shell、文件系统、jobs、goal、skills、subagent 和设备控制等越界工具。此条限制的是产品内 AI 工具，不是开发助手的全局工具权限。
-- 内部服务令牌、短期 MCP JWT 和浏览器登录凭据用途分开；租户、用户和会话边界由后端校验，不把服务端秘密或完整敏感工具结果传给浏览器。
+- **云端认知定位**：所有 AI 能力均运行在云端 Go 进程内（基于 CloudWeGo Eino，`internal/adapters/ai/eino/`），**不做边缘端 AI 告警**，也不依赖外部 AI 侧车容器。
+- **核心场景 1 — 告警可能原因归因**：通过可插拔 `DiagnosisProvider` 收集核实证据（属性趋势、空间周边联动、规则、协议故障码、历史误报与人工核实真实根因案例、设备健康信号等），结合知识库 RAG 输出带证据引用与优先级的可能原因及排查建议，并将人工核实的真实根因沉淀复用。告警研判遵循显式触发或受配额/开关控制的策略，避免无控循环调用模型。
+- **核心场景 2 — 智能巡检**：遵循“**确定性插件全量扫描 → AI 聚合归因与决策**”两段式设计。先由可插拔 `InspectionChecker` 对全量设备算出结构化隐患（离线抖动、传感器死值/跳变、电池/水压/漏电劣化趋势、高频误报点位等），再由 AI 结合知识库做跨设备根因归纳、维修优先级排序和整改清单；支持定时自动巡检与按建筑/品类定向巡检。
+- **模型与知识库**：对话推理默认支持 DeepSeek / OpenAI 兼容 API（密钥 AES-256-GCM 加密落库）；知识库使用 PostgreSQL + `pgvector` + `pg_bigm` 混合检索，向量由可选本地 `embedding` 服务或外部 HTTPS Embedding API 提供，不部署对话大模型或独立向量库。
+- **安全与只读工具边界**：Eino 工作流与 `/mcp` 共享 `internal/aitools` 的受控只读工具体系（允许 `ModulePlugin` 按统一权限与 `devicescope` 契约注册只读工具）。**严禁**向产品内 AI 暴露 shell、文件系统、设备控制、告警状态直接修改或规则自动启用能力（AI 规则草稿默认禁用，须人工确认启用）。内部服务令牌、短期 MCP JWT 与浏览器登录凭据分离。
 
 ## 8. 前端交互
 
-- MQTT、HTTP、TCP、Modbus、pgvector、Embedding、DeepSeek、OpenAI、JSON、操作系统及 CPU 架构等专业名称保留通用写法，必要时附中文说明；不以泛化中文替代具体技术名称。状态、按钮和业务说明继续用中文。
-- 保持中文、简洁、清爽、低噪声；复用现有组件和样式，按钮小而清楚，优先解决真实任务路径，不堆叠重复入口。
-- 页面内容区、弹窗正文独立滚动；检查窄屏导航、表格溢出及固定列遮挡。全局告警展示设备名称、内容、类型、时间、等级，内部 ID 主要用于导航和关联。
-- 存储与逻辑保留标准状态代码，界面显示中文含义；AI 风险等级兼容大小写，不通过修改后端代码值解决翻译问题。
-- 处理好加载、失败、空数据、重复提交和刷新后的状态；长任务展示实际进度，不能把估算进度写成已经完成。
-- 流式消息避免每个分片触发重渲染，结束后安全渲染 Markdown；浏览器缓存按租户和用户隔离，切换身份不能泄露旧会话内容。
-- UI 问题优先复现真实操作；能运行浏览器时验证修复后的交互，仅源码检查通过时不得声称已完成浏览器验收。
+- MQTT、HTTP、TCP、UDP、pgvector、Embedding、DeepSeek、OpenAI、JSON、操作系统及 CPU 架构等专业名称保留通用写法，必要时附中文说明；状态、按钮和业务说明使用中文。
+- 保持中文、简洁、清爽、低噪声；复用现有 Naive UI / Tailwind / Lucide 组件与样式，不堆叠重复入口。
+- 导航与业务模块按 `/api/v1/capabilities` 动态裁剪：未启用的插件不展示对应菜单、按钮和路由；**保留原始报文（`raw`）和模拟测试（`integration`）独立菜单**。
+- 页面内容区、弹窗正文独立滚动；检查窄屏导航、表格溢出及固定列遮挡。全局告警展示设备名称、内容、类型、时间、等级。
+- 存储与逻辑保留标准状态代码，界面显示中文含义；AI 风险等级兼容大小写。
+- 处理好加载、失败、空数据、重复提交和刷新后的状态；长任务展示实际进度，不能把估算进度写成已经完成；流式消息避免逐分片重渲染，缓存按租户与用户隔离。
+- UI 问题优先复现真实操作；仅源码检查通过时不得声称已完成浏览器验收。
 
-## 9. 修改与验证流程
+## 9. 修改、精简测试与验证流程
 
 1. 开始编辑前检查 `git status --short`，识别用户或其他任务已有修改；不覆盖、不回滚无关工作。
-2. 按问题查找相关源码、调用方和既有测试，优先使用 `rg`；先定位共同原因，再完成影响范围内的修改。
-3. Go 改动使用 `gofmt`，沿用现有风格；接口或配置行为变化同步更新仓库说明。避免无关格式化、大规模搬移文件和生成物污染。
-4. 先运行有针对性的检查；缺陷回归覆盖真实失败场景和关键边界，同一功能优先并入既有测试文件，不按修复批次拆散；清理仅删除无调用代码、重复测试及失效说明，保留权限、持久化和失败恢复等必要回归。不为简单文档或低影响外观修改编写复述实现、固定文案或样式写法的测试。
-5. 按影响范围运行完整测试或构建。已通过后，无新增改动、失败或疑点时不反复执行同一组检查。
-6. 交付前复核 diff 和状态，说明本次改动及实际验证；已有失败与本次引入失败分开记录。
+2. 按问题查找相关源码、调用方和既有测试，优先使用 `rg`；先定位共同原因，再在最小影响范围内修改。
+3. Go 改动使用 `gofmt`，沿用现有风格；接口或配置行为变化同步更新仓库说明。避免无关格式化和大范围搬移文件。
+4. **精简测试纪律（严禁多余测试类）**：
+   - **只写高价值测试**：测试只聚焦于**会引发严重故障的核心边界**——租户/权限/`devicescope` 越界防护、告警与核心数据状态机持久化、协议/插件契约边界、关键失败恢复及真实缺陷回归。
+   - **禁止新增多余测试类与支撑包**：**不要**新建独立的 `mock` / `stub` / `fake` / `testutil` 辅助类或重量级测试框架包（不再扩展 `internal/repositorytest`、`internal/aitest`、`*test` 等测试支撑目录）；需要替身时直接在对应 `_test.go` 中用最小局部结构体实现。
+   - **禁止按修复批次拆散测试文件**：同一功能模块的测试并入极少数核心 `_test.go` 文件，避免到处新建零碎测试文件。
+   - **禁止无意义“凑覆盖率”测试**：不为 getter/setter、简单字段映射、机械透传、JSON 序列化、固定文案、样式写法、文档改动或低影响 UI 调整编写测试。
+   - **做减法时同步删冗测**：重构或剥离模块时，主动删除重复、脆弱或仅复述实现的旧测试，不盲目追求测试行数或覆盖率指标。
+5. 按实际改动范围运行有针对性的检查和构建；已通过且无新改动时不反复执行同一组命令。
+6. 交付前复核 diff 和 `git status --short`，说明实际改动、验证结果与未验证范围；已有失败与本次引入失败分开记录。
 
 常用检查命令：
 
 | 执行目录 | 命令 | 适用范围 |
 |---|---|---|
-| 仓库根目录 | `go test ./internal/core ./internal/httpapi` | 示例：业务及 API 相关包；按改动选择实际包 |
-| 仓库根目录 | `go test ./cmd/... ./internal/... ./deploy/toolaccounts` | 正式后端及工具账号初始化测试，避免扫描运行数据目录中的临时程序 |
-| `iot_front` | `npm test` | 现有前端测试 |
-| `iot_front` | `npm run build` | 前端构建 |
+| 仓库根目录 | `go test ./internal/core ./internal/httpapi` | 按改动选择实际包运行定向测试 |
+| 仓库根目录 | `go build ./cmd/iot-platform` | 快速验证主程序编译 |
+| `iot_front` | `npm run build` | 前端类型/构建验证 |
 | 仓库根目录 | `git diff --check` | 空白错误检查，不能代替功能验证 |
 
-- 部署脚本改动检查 PowerShell / Bash 对应入口、环境变量、Compose 渲染和失败路径。现有冒烟入口为 `scripts/tests/deployment-smoke.ps1` 与 `scripts/tests/deployment-smoke.sh`，须提供可用的独立 Compose 可执行文件路径，具体参数见脚本。
-- 部署冒烟使用真实 Compose 配置解析及模拟 Docker / HTTP 操作；通过不代表已构建镜像、下载模型或部署目标服务器。
-- 文档修改通常只需核对内容、路径、命令和 diff，不必启动应用或运行全套测试。环境缺失时如实说明未运行内容，不能伪造通过。
-- 源码检查、单元测试、模拟集成、真实中间件联调、真实设备和生产验收分别表述；`/health/live` 正常不能独立证明数据库持久化、模型检索或设备链路成功。
+- 文档修改只需核对内容、路径和 `git diff --check`，不必启动应用或运行全套测试。环境缺失时如实说明未运行内容，不伪造通过。
+- 源码检查、单元测试、模拟集成、真实中间件联调与生产验收分别表述。
 
 ## 10. Git、部署与数据保护
 

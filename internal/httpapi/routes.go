@@ -16,15 +16,8 @@ type routeModule func(*Server)
 var routeModules = []routeModule{
 	(*Server).accessRoutes,
 	(*Server).openAPIRoutes,
-	(*Server).messageTopicRoutes,
 	(*Server).deletionRoutes,
-	(*Server).opsRoutes,
-	(*Server).deadLetterRoutes,
 	(*Server).notificationRoutes,
-	(*Server).videoRoutes,
-	(*Server).fireSafetyRoutes,
-	(*Server).externalDataRoutes,
-	(*Server).externalMediaRoutes,
 	(*Server).connectorRoutes,
 	(*Server).deviceOperationsRoutes,
 	(*Server).deviceRegistryRoutes,
@@ -33,7 +26,6 @@ var routeModules = []routeModule{
 	(*Server).templatePreparationRoutes,
 	(*Server).deviceIngestRoutes,
 	(*Server).platformRoutes,
-	(*Server).cameraMappingRoutes,
 	(*Server).productRoutes,
 	(*Server).protocolRoutes,
 	(*Server).rawMessageRoutes,
@@ -43,7 +35,6 @@ var routeModules = []routeModule{
 	(*Server).alarmAttachmentRoutes,
 	(*Server).siteRoutes,
 	(*Server).alarmRoutes,
-	(*Server).backupRoutes,
 	(*Server).aiRoutes,
 	(*Server).knowledgeRoutes,
 	(*Server).conversationRoutes,
@@ -122,16 +113,8 @@ func (s *Server) platformRoutes() {
 	s.router.POST("/api/v1/auth/password", s.endpoint(s.changeOwnPassword))
 	s.probeRoutes()
 	s.router.POST("/api/v1/mqtt/token", s.authorize("viewer"), s.endpoint(s.mqttToken))
-	s.router.POST("/api/v1/mqtt/load-token", s.authorize("admin"), s.endpoint(s.mqttLoadToken))
 	s.router.POST("/api/v1/device-mqtt/token", s.endpoint(s.deviceMQTTToken))
-}
-
-// cameraMappingRoutes registers camera records and their device relations.
-func (s *Server) cameraMappingRoutes() {
-	s.router.GET("/api/v1/integrations/video/cameras", s.authorize("viewer"), s.endpoint(s.videoCameras))
-	s.router.GET("/api/v1/integrations/video/relations", s.authorize("viewer"), s.endpoint(s.videoRelations))
-	s.router.POST("/api/v1/integrations/video/cameras", s.authorize("operator"), s.endpoint(s.saveVideoCamera))
-	s.router.PUT("/api/v1/integrations/video/cameras/:id", s.authorize("operator"), s.endpoint(s.saveVideoCamera, "id"))
+	s.router.GET("/api/v1/capabilities", s.authorize("viewer"), s.endpoint(s.capabilities))
 }
 
 // productRoutes registers device templates.
@@ -157,6 +140,7 @@ func (s *Server) protocolRoutes() {
 	s.router.GET("/api/v2/protocols/:id/releases/:version/source", s.authorize("operator"), s.endpoint(s.downloadProtocolSourceV2, "id", "version"))
 	s.router.GET("/api/v2/protocols/:id/releases/:version/package", s.authorize("operator"), s.endpoint(s.downloadProtocolPackageV2, "id", "version"))
 	s.router.POST("/api/v2/protocols/:id/releases", s.authorize("operator"), s.endpoint(s.createProtocolReleaseV2, "id"))
+	s.router.POST("/api/v2/protocols/packages", s.authorize("operator"), s.endpoint(s.uploadProtocolPackageV2))
 	s.router.POST("/api/v2/protocols/:id/package-releases", s.authorize("operator"), s.endpoint(s.uploadProtocolPackageV2, "id"))
 	s.router.POST("/api/v2/protocols/:id/releases/:version/publish", s.authorize("operator"), s.endpoint(s.publishProtocolReleaseV2, "id", "version"))
 	s.router.GET("/api/v2/products/:id/protocol-binding", s.authorize("viewer"), s.endpoint(s.getProductProtocolBinding, "id"))
@@ -207,18 +191,7 @@ func (s *Server) alarmRoutes() {
 	s.router.POST("/api/v1/alarms/:id/actions", s.authorize("operator"), s.endpoint(s.alarmAction, "id"))
 }
 
-// backupRoutes registers backups and restores.
-func (s *Server) backupRoutes() {
-	s.router.GET("/api/v1/backups/:id/files/:filename", s.authorize("admin"), s.endpoint(s.downloadBackupFile, "id", "filename"))
-	s.router.GET("/api/v1/backups/:id/files", s.authorize("viewer"), s.endpoint(s.backupFiles, "id"))
-	s.router.POST("/api/v1/backups/:id/restore-drill", s.authorize("admin"), s.endpoint(s.restoreBackup, "id"))
-	s.router.POST("/api/v1/backups/:id/restore", s.authorize("admin"), s.endpoint(s.restoreBackupToTarget, "id"))
-	s.router.GET("/api/v1/backups/:id", s.authorize("viewer"), s.endpoint(s.getBackup, "id"))
-	s.router.GET("/api/v1/backups", s.authorize("viewer"), s.endpoint(s.listBackups))
-	s.router.POST("/api/v1/backups", s.authorize("admin"), s.endpoint(s.runBackup))
-}
-
-// aiRoutes registers AI analysis, inspection, protocol assistant, providers, workflows and chat.
+// aiRoutes registers AI analysis, inspection, providers, workflows and chat.
 func (s *Server) aiRoutes() {
 	s.router.GET("/api/v1/ai/alarm-analysis/:alarmId", s.authorize("viewer"), s.endpoint(s.aiAnalysis, "alarmId"))
 	s.router.POST("/api/v1/ai/alarm-analysis/:alarmId/run", s.authorize("operator"), s.endpoint(s.runAIAlarmAnalysis, "alarmId"))

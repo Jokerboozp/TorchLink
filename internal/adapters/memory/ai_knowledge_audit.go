@@ -461,18 +461,11 @@ func cloneAnyMap(src map[string]any) map[string]any {
 				}
 			}
 			dst[k] = items
-		case model.VideoAlarmEvent:
-			dst[k] = cloneVideoEvent(typed)
 		default:
 			dst[k] = value
 		}
 	}
 	return dst
-}
-
-func cloneVideoEvent(v model.VideoAlarmEvent) model.VideoAlarmEvent {
-	v.Raw = cloneAnyMap(v.Raw)
-	return v
 }
 
 func cloneAlarm(v model.Alarm) model.Alarm {

@@ -25,7 +25,7 @@ const (
 var errInspectionChanged = errors.New("巡检任务已变化，请刷新进度")
 
 func (s *Server) runHealthInspection(w http.ResponseWriter, r *http.Request) {
-	job, err := s.startHealthInspectionJob(capacityJobContext(r), claims(r).TenantID, claims(r).Username, aiRunIdentity(r.Context(), claims(r)), r.URL.Query().Get("resumeJobId"))
+	job, err := s.startHealthInspectionJob(r.Context(), claims(r).TenantID, claims(r).Username, aiRunIdentity(r.Context(), claims(r)), r.URL.Query().Get("resumeJobId"))
 	if errors.Is(err, errInspectionChanged) {
 		problem(w, 409, err.Error())
 		return
@@ -37,16 +37,16 @@ func (s *Server) runHealthInspection(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusAccepted, healthInspectionJobView(job))
 }
 
-// identity is the caller; the job keeps it for its Harness advice run.
+// identity is the caller; the job keeps it for its AI advice run.
 func (s *Server) startHealthInspectionJob(ctx context.Context, tenantID, actor string, identity ports.AIRunIdentity, resumeID string) (model.HealthInspectionJob, error) {
 	existing, found, err := s.loadHealthInspectionJob(ctx, tenantID)
 	if err != nil {
 		return existing, err
 	}
-	if resumeID == "" && found && existing.Status == "interrupted" && existing.CapacityRunID == ports.CapacityRunID(ctx) {
+	if resumeID == "" && found && existing.Status == "interrupted" {
 		resumeID = existing.ID
 	}
-	if resumeID != "" && (!found || existing.ID != resumeID || existing.CapacityRunID != ports.CapacityRunID(ctx)) {
+	if resumeID != "" && (!found || existing.ID != resumeID) {
 		return existing, errInspectionChanged
 	}
 	if found && existing.Status == "running" {
@@ -81,7 +81,6 @@ func (s *Server) startHealthInspectionJob(ctx context.Context, tenantID, actor s
 	now := time.Now()
 	estimate := s.inspectionRuns.get()
 	job := model.HealthInspectionJob{
-		CapacityRunID:        ports.CapacityRunID(ctx),
 		ID:                   "inspection_job_" + randomHex(10),
 		TenantID:             tenantID,
 		Actor:                actor,
@@ -98,7 +97,6 @@ func (s *Server) startHealthInspectionJob(ctx context.Context, tenantID, actor s
 		return job, err
 	}
 	if !created {
-		// Another request or replica started an inspection first; report that one.
 		existing, found, loadErr := s.loadHealthInspectionJob(ctx, tenantID)
 		if loadErr == nil && !found {
 			loadErr = errors.New("智能巡检任务创建冲突，请稍后重试")
@@ -117,7 +115,6 @@ func (s *Server) loadHealthInspectionJob(ctx context.Context, tenantID string) (
 			return s.engine.Repo.LatestHealthInspectionSummary(ctx, tenantID, "")
 		},
 		func(job model.HealthInspectionJob) bool {
-			// Older releases persisted interrupted jobs as ordinary failures.
 			legacy := job.Status == "failed" && job.Stage == "failed" && job.Message == "智能巡检已中断"
 			return legacy || job.Status == "running" && time.Since(time.UnixMilli(job.UpdatedAt)) > healthInspectionStaleAfter
 		},
@@ -144,7 +141,6 @@ func (s *Server) runHealthInspectionJob(job model.HealthInspectionJob, identity 
 	runTrackedAIJob(
 		s,
 		job.UpdatedAt,
-		job.CapacityRunID,
 		identity,
 		500*time.Millisecond,
 		s.inspectionRuns,

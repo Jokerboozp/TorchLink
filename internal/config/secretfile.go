@@ -45,6 +45,9 @@ func ApplySecretFiles() error {
 }
 
 func isSecretName(name string) bool {
+	if !strings.HasPrefix(name, "IOT_") && !strings.HasPrefix(name, "DEEPSEEK_") && !strings.HasPrefix(name, "OPENAI_") {
+		return false
+	}
 	for _, suffix := range secretSuffixes {
 		if strings.HasSuffix(name, suffix) {
 			return true

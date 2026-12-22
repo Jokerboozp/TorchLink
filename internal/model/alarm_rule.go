@@ -76,10 +76,9 @@ type Alarm struct {
 	RecoveredAt       int64           `json:"recoveredAt,omitempty"`
 	AckedAt           int64           `json:"ackedAt,omitempty"`
 	ClosedAt          int64           `json:"closedAt,omitempty"`
-	Confidence        float64         `json:"confidence,omitempty"`
-	MultiSource       bool            `json:"multiSource"`
-	Cameras           []CameraSummary `json:"cameras,omitempty"`
-	Details           map[string]any  `json:"details,omitempty"`
+	Confidence       float64         `json:"confidence,omitempty"`
+	MultiSource      bool            `json:"multiSource"`
+	Details          map[string]any  `json:"details,omitempty"`
 	// Disposition records what the on-site verification found.
 	Disposition *AlarmDisposition `json:"disposition,omitempty"`
 	// Location is the site position of the device or component when the
@@ -100,12 +99,14 @@ const (
 
 // AlarmDisposition is the outcome of verifying an alarm on site.
 type AlarmDisposition struct {
-	Result     string `json:"result"`
-	Notes      string `json:"notes,omitempty"`
-	Handler    string `json:"handler"`
-	ArrivedAt  int64  `json:"arrivedAt,omitempty"`
-	DispatchID string `json:"dispatchId,omitempty"`
-	VerifiedAt int64  `json:"verifiedAt"`
+	Result            string `json:"result"`
+	RootCauseCategory string `json:"rootCauseCategory,omitempty"`
+	RootCauseDetail   string `json:"rootCauseDetail,omitempty"`
+	Notes             string `json:"notes,omitempty"`
+	Handler           string `json:"handler"`
+	ArrivedAt         int64  `json:"arrivedAt,omitempty"`
+	DispatchID        string `json:"dispatchId,omitempty"`
+	VerifiedAt        int64  `json:"verifiedAt"`
 	// The AI analysis the alarm had when it was verified, copied by the
 	// platform so analysis quality can be compared with on-site results.
 	AIAnalysisAt    int64  `json:"aiAnalysisAt,omitempty"`
@@ -169,27 +170,4 @@ func AlarmReportEvent(saved, report Alarm) OutboxEvent {
 func AlarmRecoveredEvent(alarm Alarm) OutboxEvent {
 	payload, _ := json.Marshal(alarm)
 	return OutboxEvent{Topic: TopicAlarmRecovered, Key: alarm.ID, Payload: payload}
-}
-
-type VideoAlarmEvent struct {
-	EventID      string         `json:"eventId"`
-	Source       string         `json:"source"`
-	TenantID     string         `json:"tenantId"`
-	ProjectID    string         `json:"projectId"`
-	CameraID     string         `json:"cameraId"`
-	CameraName   string         `json:"cameraName"`
-	AreaID       string         `json:"areaId"`
-	AlarmType    string         `json:"alarmType"`
-	AlarmName    string         `json:"alarmName"`
-	AlarmLevel   string         `json:"alarmLevel"`
-	Confidence   float64        `json:"confidence"`
-	EventTime    int64          `json:"eventTime"`
-	ReceivedAt   int64          `json:"receivedAt"`
-	SnapshotURL  string         `json:"snapshotUrl,omitempty"`
-	VideoClipURL string         `json:"videoClipUrl,omitempty"`
-	CityCode     string         `json:"cityCode"`
-	DistrictCode string         `json:"districtCode"`
-	BuildingID   string         `json:"buildingId"`
-	Location     map[string]any `json:"location,omitempty"`
-	Raw          map[string]any `json:"raw,omitempty"`
 }

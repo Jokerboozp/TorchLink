@@ -136,7 +136,6 @@ func loadEventSnapshot(ctx context.Context, repo eventSnapshotStore, tenant stri
 	// permission-checked detail and paginated list endpoints.
 	for i := range alarms {
 		alarms[i].Details = nil
-		alarms[i].Cameras = nil
 	}
 
 	return alarms, states, total, nil

@@ -13,10 +13,10 @@ import (
 func TestInstallSetsDependenciesOnlyBeforeStart(t *testing.T) {
 	engine := New(memory.NewRepository(), nil, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), nil)
 	raw := engine.RawStore
-	if err := engine.Install(Deps{PublishExternalTopics: true, BusinessRunTimeout: 3}); err != nil {
+	if err := engine.Install(Deps{BusinessRunTimeout: 3}); err != nil {
 		t.Fatal(err)
 	}
-	if !engine.PublishExternalTopics || engine.BusinessRunTimeout != 3 || engine.RawStore != raw {
+	if engine.BusinessRunTimeout != 3 || engine.RawStore != raw {
 		t.Fatalf("Install did not apply the dependencies: %+v", engine)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

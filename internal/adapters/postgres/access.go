@@ -257,30 +257,6 @@ func saveAccess(ctx context.Context, tx pgx.Tx, tenant string, current, next mod
 
 var errAccessChanged = errors.New("access state changed concurrently")
 
-// pruneAccessDevices removes deleted devices from every grant inside the
-// caller's transaction, ending the sessions whose effective scope shrank
-// (see model.PruneCapacityAccessReferences). It returns the removed grants.
-func pruneAccessDevices(ctx context.Context, tx pgx.Tx, tenant string, devices []string) (int64, error) {
-	current, err := loadAccess(ctx, tx, tenant, true)
-	if err != nil || current.Revision == 0 {
-		return 0, err
-	}
-	body, err := json.Marshal(current)
-	if err != nil {
-		return 0, err
-	}
-	pruned, refs, err := model.PruneCapacityAccessReferences(body, devices)
-	if err != nil || refs == 0 {
-		return 0, err
-	}
-	var next model.AccessState
-	if err = json.Unmarshal(pruned, &next); err != nil {
-		return 0, err
-	}
-	next.Revision = current.Revision
-	return refs, saveAccess(ctx, tx, tenant, current, next)
-}
-
 // migrateAccessDocuments moves every tenant's legacy JSON access document
 // into the relational tables and keeps the document as platform_access_legacy
 // for one release in case of rollback.

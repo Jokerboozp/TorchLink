@@ -26,30 +26,6 @@ func (r *Repository) GetDeviceStatesByIDs(ctx context.Context, tenant string, id
 	return r.Repository.GetDeviceStatesByIDs(ctx, tenant, r.scopedIDs(ctx, tenant, ids))
 }
 
-func (r *Repository) ListMessageTopicDevices(ctx context.Context, tenant string, ids []string, limit int) ([]model.MessageTopicDeviceRecord, error) {
-	if scope, ok := FromContext(ctx); ok {
-		if scope.Tenant != tenant {
-			ids = []string{}
-		} else if !scope.All {
-			if ids == nil {
-				ids = GrantedIDs(ctx, tenant)
-			} else {
-				ids = r.scopedIDs(ctx, tenant, ids)
-			}
-		}
-	}
-	rows, err := r.Repository.ListMessageTopicDevices(ctx, tenant, ids, limit)
-	if err != nil {
-		return nil, err
-	}
-	for i := range rows {
-		if !Allowed(ctx, tenant, rows[i].Device.GatewayID) {
-			rows[i].Device.GatewayID = ""
-		}
-	}
-	return rows, nil
-}
-
 func (r *Repository) GetStandardMessagesByRawIDs(ctx context.Context, tenant string, ids []string) (map[string]model.StandardMessage, error) {
 	items, err := r.Repository.GetStandardMessagesByRawIDs(ctx, tenant, ids)
 	if err != nil {
@@ -69,10 +45,6 @@ func (r *Repository) ListRecentDeviceMessages(ctx context.Context, tenant string
 		return map[string][]model.StandardMessage{}, nil
 	}
 	return r.Repository.ListRecentDeviceMessages(ctx, tenant, allowed, perDeviceLimit)
-}
-
-func (r *Repository) ListVideoCameraMappingsByDeviceIDs(ctx context.Context, tenant string, ids []string) (map[string][]model.VideoCameraMapping, error) {
-	return r.Repository.ListVideoCameraMappingsByDeviceIDs(ctx, tenant, r.scopedIDs(ctx, tenant, ids))
 }
 
 // Wrap wraps repo with per-request device scope checks; wrapping twice is a
@@ -465,13 +437,6 @@ func (r *Repository) UpdateAlarmIfWithOutbox(ctx context.Context, v model.Alarm,
 	return r.Repository.UpdateAlarmIfWithOutbox(ctx, v, events...)
 }
 
-func (r *Repository) UpsertExternalAlarm(ctx context.Context, v model.Alarm) (model.Alarm, bool, bool, error) {
-	if !Allowed(ctx, v.TenantID, v.DeviceID) {
-		return v, false, false, ErrDenied
-	}
-	return r.Repository.UpsertExternalAlarm(ctx, v)
-}
-
 func (r *Repository) UpdateAlarm(ctx context.Context, v model.Alarm) error {
 	if !Allowed(ctx, v.TenantID, v.DeviceID) {
 		return ErrDenied
@@ -492,20 +457,6 @@ func (r *Repository) PropertyHistory(ctx context.Context, t, d, p string, start,
 		return nil, ErrDenied
 	}
 	return r.Repository.PropertyHistory(ctx, t, d, p, start, end, limit)
-}
-
-func (r *Repository) ListVideoCameraMappings(ctx context.Context, tenant string) ([]model.VideoCameraMapping, error) {
-	rows, err := r.Repository.ListVideoCameraMappings(ctx, tenant)
-	if err != nil {
-		return nil, err
-	}
-	out := []model.VideoCameraMapping{}
-	for _, item := range rows {
-		if Allowed(ctx, tenant, item.DeviceID) {
-			out = append(out, item)
-		}
-	}
-	return out, nil
 }
 
 func (r *Repository) CountManagedDeviceChildrenForDevices(ctx context.Context, tenant string, parents, children []string) (map[string]int, error) {

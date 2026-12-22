@@ -71,7 +71,7 @@ func TestEveryConfigVariableIsDescribed(t *testing.T) {
 			return true
 		})
 	}
-	if len(read) < 100 {
+	if len(read) < 50 {
 		t.Fatalf("found only %d configuration variables; the scan is broken", len(read))
 	}
 	var missing []string

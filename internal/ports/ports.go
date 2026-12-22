@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"iot-platform/internal/externaldata"
 	"iot-platform/internal/model"
 )
 
@@ -33,7 +32,7 @@ type RawCursor struct {
 }
 
 type AlarmFilter struct {
-	Summary                                   bool // omit telemetry details/camera payloads for notifications and AI summaries
+	Summary                                   bool // omit telemetry details for notifications and AI summaries
 	TenantID, DeviceID, Status, Level, Source string
 	// RuleID, when set, restricts results to one exact rule ID.
 	RuleID string
@@ -41,19 +40,14 @@ type AlarmFilter struct {
 	RuleIDPrefix string
 	// ExcludeComponent, when true, restricts results to alarms without a component ID.
 	ExcludeComponent bool
-	// ExcludeExternal, when true, excludes external-event alarms (RuleID containing ":external:").
-	ExcludeExternal bool
-	Start, End      int64
-	Limit, Offset   int
+	Start, End       int64
+	Limit, Offset    int
 	// DeviceIDs, when non-nil, restricts results to these devices.
 	DeviceIDs []string
 	// AlarmType, when set, restricts results to one alarm type.
 	AlarmType string
 	// AlarmTypes, when non-empty, restricts results to these alarm types.
 	AlarmTypes []string
-	// VideoEventID, when set, matches alarms whose videoEvent, latestVideoEvent,
-	// or videoConfirmation details carry this eventId.
-	VideoEventID string
 }
 
 // ObjectCleanupStore queues object storage files whose records are gone,
@@ -88,18 +82,15 @@ type DeviceOverviewStore interface {
 }
 
 // Repository is the platform store: the domain stores below plus resource
-// deletion, external data and lifecycle. Callers should depend on the
-// smallest domain store they use.
+// deletion and lifecycle. Callers should depend on the smallest domain store
+// they use.
 type Repository interface {
-	ExternalDataStore() externaldata.Store
 	DeleteResource(context.Context, string, string, string) error
 	// DeleteDedicatedProfile removes a disabled poll/dial profile and clears
 	// its target device's matching reference in the same transaction.
 	DeleteDedicatedProfile(ctx context.Context, tenant, profileID, deviceID string) error
 	DeleteProtocolRelease(context.Context, string, string, string) error
 	AccessStore
-	MessageTopicStore
-	FireSafetyStore
 	SiteStore
 	AlarmReportStore
 	DeviceOverviewStore
@@ -113,8 +104,6 @@ type Repository interface {
 	DeviceStateStore
 	RuleStore
 	AlarmStore
-	VideoEventStore
-	CameraMappingStore
 	AIStore
 	KnowledgeStore
 	OperationsStore

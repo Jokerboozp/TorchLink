@@ -29,10 +29,8 @@ import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
 import StatusDot from '../components/layout/StatusDot.vue'
-import LinkedCameras from '../components/LinkedCameras.vue'
 import FailedNotifications from '../components/FailedNotifications.vue'
 import AlarmNotifications from '../components/AlarmNotifications.vue'
-import AlarmMediaPanel from '../components/AlarmMediaPanel.vue'
 import AlarmDisposition from '../components/AlarmDisposition.vue'
 import AlarmAttachments from '../components/AlarmAttachments.vue'
 import AlarmLocation from '../components/AlarmLocation.vue'
@@ -559,14 +557,9 @@ function rowActions(row) {
       ><ui-descriptions-item label="最后发生">{{ formatTime(detail.lastTriggeredAt) }}</ui-descriptions-item
       ><ui-descriptions-item label="触发次数">{{ detail.triggerCount }}</ui-descriptions-item>
     </ui-descriptions>
-    <ui-card v-if="detail" shadow="never" class="top-gap">
-      <template #header><strong>关联摄像头</strong></template>
-      <LinkedCameras :cameras="detail.cameras || []" />
-    </ui-card>
     <AlarmLocation v-if="detailVisible && detail" :alarm="detail" />
     <AlarmDisposition v-if="detailVisible && detail" ref="dispositionPanel" :alarm="detail" @updated="dispositionUpdated" />
     <AlarmAttachments v-if="detailVisible && detail" :alarm="detail" @updated="dispositionUpdated" />
-    <AlarmMediaPanel v-if="detailVisible && detail" :alarm="detail" @refresh="refreshMediaDetail" />
     <AlarmNotifications v-if="detailVisible && detail" :alarm-id="detail.alarmId" />
     <ui-card shadow="never" class="top-gap">
       <template #header

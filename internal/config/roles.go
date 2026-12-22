@@ -97,8 +97,8 @@ func (c Config) validateRole() error {
 	switch c.ProcessRole {
 	case "", RoleCombined:
 	case RoleAPI, RoleGateway, RoleParser, RoleProcessor, RoleJobs:
-		if c.PostgresDSN == "" || len(c.KafkaBrokers) == 0 {
-			return fmt.Errorf("split process roles require shared IOT_POSTGRES_DSN and IOT_KAFKA_BROKERS")
+		if c.PostgresDSN == "" {
+			return fmt.Errorf("split process roles require shared IOT_POSTGRES_DSN")
 		}
 		if c.ProcessRole == RoleAPI && c.AccessGatewayURL == "" {
 			return fmt.Errorf("api role requires IOT_ACCESS_GATEWAY_URL")

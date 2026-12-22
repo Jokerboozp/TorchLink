@@ -35,9 +35,9 @@ func (e *Engine) durationSatisfied(ctx context.Context, rule model.AlarmRule, ms
 func (e *Engine) raiseRuleAlarm(ctx context.Context, rule model.AlarmRule, msg model.StandardMessage) (model.Alarm, bool, error) {
 	now := e.Clock.Now().UnixMilli()
 	a := model.Alarm{ID: id("alarm"), TenantID: msg.TenantID, RuleID: rule.ID, TriggerID: msg.MessageID, DeviceID: msg.DeviceID, DeviceName: e.alarmDeviceName(ctx, msg.TenantID, msg.DeviceID), AlarmType: rule.AlarmType, AlarmLevel: rule.Level, Status: "ACTIVE", Source: "device", CityCode: tag(msg, "cityCode", "unknown"), DistrictCode: tag(msg, "districtCode", "unknown"), BuildingID: tag(msg, "buildingId", "unknown"), DeviceType: tag(msg, "deviceType", msg.ProductID), AreaID: tag(msg, "areaId", ""), FirstTriggeredAt: now, LastTriggeredAt: now, TriggerCount: 1, Content: alarmContent(msg, rule.Description, rule.Name), Details: map[string]any{"message": msg, "ruleName": rule.Name}}
-	a.Cameras, _ = e.ListCameraSummaries(ctx, msg.TenantID, msg.DeviceID)
 	a.Location = e.alarmLocation(ctx, msg.TenantID, msg.DeviceID, "")
-	saved, created, reportChanged, err := e.upsertReportedAlarm(ctx, a, msg)
+	saved, created, err := e.Repo.UpsertAlarm(ctx, a)
+	reportChanged := created || saved.TriggerID != msg.MessageID
 	if err != nil {
 		return saved, false, err
 	}

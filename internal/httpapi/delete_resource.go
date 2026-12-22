@@ -17,12 +17,10 @@ func (s *Server) deletionRoutes() {
 	s.router.DELETE("/api/v1/device-registry/:id", s.authorize("operator"), s.endpoint(s.deleteResource("device"), "id"))
 	s.router.DELETE("/api/v1/products/:id", s.authorize("operator"), s.endpoint(s.deleteResource("product"), "id"))
 	s.router.DELETE("/api/v2/device-access-profiles/:id", s.authorize("operator"), s.endpoint(s.deleteResource("profile"), "id"))
-	s.router.DELETE("/api/v1/integrations/video/cameras/:id", s.authorize("operator"), s.endpoint(s.deleteResource("camera"), "id"))
 	s.router.DELETE("/api/v2/protocols/:id", s.authorize("operator"), s.endpoint(s.deleteResource("protocol"), "id"))
 	s.router.DELETE("/api/v2/protocols/:id/releases/:version", s.authorize("operator"), s.endpoint(s.deleteProtocolRelease, "id", "version"))
 	s.router.DELETE("/api/v1/alarms/:id", s.authorize("admin"), s.endpoint(s.deleteResource("alarm"), "id"))
 	s.router.DELETE("/api/v1/knowledge/documents/:id", s.authorize("operator"), s.endpoint(s.deleteKnowledgeDocument, "id"))
-	s.router.DELETE("/api/v1/backups/:id", s.authorize("admin"), s.endpoint(s.deleteBackup, "id"))
 }
 
 func (s *Server) deleteProtocolRelease(w http.ResponseWriter, r *http.Request) {
@@ -93,11 +91,6 @@ func (s *Server) deleteResource(kind string) endpointHandler {
 					s.fail(w, r, err, "protocol deleted but artifact cleanup failed")
 					return
 				}
-			}
-			if kind == "camera" && s.liveVideo() != nil {
-				// Live configuration and credentials were removed with the camera;
-				// end its sessions and media tasks so no stream stays reachable.
-				s.liveVideo().CameraChanged(claims(r).TenantID, id, "camera deleted")
 			}
 			var details map[string]any
 			if detachID != "" {

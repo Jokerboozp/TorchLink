@@ -264,7 +264,6 @@ func (s *Server) startReplay(w http.ResponseWriter, r *http.Request) {
 	c := claims(r)
 	v.TenantID = c.TenantID
 	v.CreatedBy = c.Username
-	v.CapacityRunID = capacityRequestRunID(r)
 	task, err := s.engine.StartReplay(r.Context(), v)
 	if errors.Is(err, core.ErrReplayBusy) {
 		problem(w, http.StatusConflict, err.Error())

@@ -28,7 +28,6 @@ import (
 	"iot-platform/internal/adapters/knowledge"
 	"iot-platform/internal/adapters/local"
 	"iot-platform/internal/adapters/memory"
-	"iot-platform/internal/aitest"
 	"iot-platform/internal/auth"
 	"iot-platform/internal/config"
 	"iot-platform/internal/core"
@@ -336,7 +335,7 @@ func TestAIAnalysisJobReportsProgressAndPersistsResult(t *testing.T) {
 	}
 	release := make(chan struct{})
 	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	engine.AIWorkflows, engine.HarnessTokens = &aitest.Workflows{Answer: func(ports.AIWorkflowRequest) (string, error) { <-release; return testAnalysisAnswer, nil }}, aitest.Tokens()
+	engine.AIWorkflows, engine.HarnessTokens = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { <-release; return testAnalysisAnswer, nil }}, localAITokens()
 	api := New(config.Config{DevMode: true}, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	_, _, err = repo.UpsertAlarm(context.Background(), model.Alarm{ID: "alarm-progress", TenantID: "tenant-a", DeviceID: "device-a", AlarmType: "SMOKE_DETECTED", AlarmLevel: "HIGH", Status: "ACTIVE", LastTriggeredAt: time.Now().UnixMilli()})
 	if err != nil {
@@ -374,10 +373,10 @@ func TestAIAnalysisFailureIsNotSuccessfulProgress(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	engine := core.New(devicescope.Wrap(repo), nil, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), log)
 	const diagnostic = "private upstream diagnostic"
-	engine.AIWorkflows = &aitest.Workflows{Answer: func(ports.AIWorkflowRequest) (string, error) {
+	engine.AIWorkflows = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) {
 		return "", errors.New(diagnostic)
 	}}
-	engine.HarnessTokens, engine.AIRuns = aitest.Tokens(), repo
+	engine.HarnessTokens, engine.AIRuns = localAITokens(), repo
 	api := New(config.Config{DevMode: true}, engine, metrics.New(), log)
 	alarm := model.Alarm{ID: "failed-analysis", TenantID: "tenant-a", DeviceID: "device-a", AlarmType: "FIRE", AlarmLevel: "HIGH", Status: "ACTIVE", LastTriggeredAt: time.Now().UnixMilli()}
 	if _, _, err := repo.UpsertAlarm(ctx, alarm); err != nil {
@@ -422,7 +421,7 @@ func TestAIAnalysisProgressCanBeLoadedWithoutJobID(t *testing.T) {
 	release := make(chan struct{})
 	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	engine.KB = knowledge.NewLocal()
-	engine.AIWorkflows, engine.HarnessTokens = &aitest.Workflows{Answer: func(ports.AIWorkflowRequest) (string, error) { <-release; return testAnalysisAnswer, nil }}, aitest.Tokens()
+	engine.AIWorkflows, engine.HarnessTokens = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { <-release; return testAnalysisAnswer, nil }}, localAITokens()
 	api := New(config.Config{DevMode: true}, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	_, _, err = repo.UpsertAlarm(context.Background(), model.Alarm{ID: "alarm-progress-resume", TenantID: "tenant-a", DeviceID: "device-a", AlarmType: "SMOKE_DETECTED", AlarmLevel: "HIGH", Status: "ACTIVE", LastTriggeredAt: time.Now().UnixMilli()})
 	if err != nil {
@@ -753,7 +752,7 @@ func TestHealthInspectionJobCanBeLoadedWithoutJobID(t *testing.T) {
 	var releaseOnce sync.Once
 	releaseJob := func() { releaseOnce.Do(func() { close(release) }) }
 	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	engine.AIWorkflows, engine.HarnessTokens = &aitest.Workflows{Answer: func(ports.AIWorkflowRequest) (string, error) { <-release; return "巡检建议已生成", nil }}, aitest.Tokens()
+	engine.AIWorkflows, engine.HarnessTokens = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { <-release; return "巡检建议已生成", nil }}, localAITokens()
 	api := New(config.Config{DevMode: true}, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	server := newTestHTTPServer(api)
 	defer server.Close()
@@ -801,7 +800,7 @@ func TestHealthInspectionJobIsSharedAcrossServerInstances(t *testing.T) {
 	releaseJob := func() { releaseOnce.Do(func() { close(release) }) }
 	defer releaseJob()
 	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	engine.AIWorkflows, engine.HarnessTokens = &aitest.Workflows{Answer: func(ports.AIWorkflowRequest) (string, error) { <-release; return "巡检建议已生成", nil }}, aitest.Tokens()
+	engine.AIWorkflows, engine.HarnessTokens = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { <-release; return "巡检建议已生成", nil }}, localAITokens()
 	first := New(config.Config{DevMode: true}, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	second := New(config.Config{DevMode: true}, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	firstServer, secondServer := newTestHTTPServer(first), newTestHTTPServer(second)
@@ -895,8 +894,8 @@ const testAnalysisAnswer = `{"summary":"研判完成","possibleReasons":["现场
 
 // installEndpointWorkflows answers every business workflow through the Harness
 // fake: rule drafts and protocol drafts reuse protocolEndpointAI's content.
-func installEndpointWorkflows(engine *core.Engine) *aitest.Workflows {
-	workflows := &aitest.Workflows{Answer: func(req ports.AIWorkflowRequest) (string, error) {
+func installEndpointWorkflows(engine *core.Engine) *localWorkflows {
+	workflows := &localWorkflows{Answer: func(req ports.AIWorkflowRequest) (string, error) {
 		switch req.WorkflowID {
 		case aiworkflow.WorkflowRuleDraft:
 			rule, err := protocolEndpointAI{}.RuleDraft(context.Background(), "", "")
@@ -912,7 +911,7 @@ func installEndpointWorkflows(engine *core.Engine) *aitest.Workflows {
 		}
 		return testAnalysisAnswer, nil
 	}}
-	engine.AIWorkflows, engine.HarnessTokens = workflows, aitest.Tokens()
+	engine.AIWorkflows, engine.HarnessTokens = workflows, localAITokens()
 	return workflows
 }
 
@@ -1524,8 +1523,8 @@ func TestAlarmAnalysisNearbyAlarmsFollowDeviceScope(t *testing.T) {
 	base := memory.NewRepository()
 	repo := devicescope.Wrap(base)
 	engine := &core.Engine{Repo: devicescope.Wrap(repo), Clock: ports.RealClock{}, Bus: local.NewBus(), Realtime: local.NewRealtime(), Locator: sites.New(repo)}
-	workflows := &aitest.Workflows{Answer: func(ports.AIWorkflowRequest) (string, error) { return testAnalysisAnswer, nil }}
-	engine.AIWorkflows, engine.HarnessTokens = workflows, aitest.Tokens()
+	workflows := &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { return testAnalysisAnswer, nil }}
+	engine.AIWorkflows, engine.HarnessTokens = workflows, localAITokens()
 	for _, id := range []string{"mine", "visible", "hidden"} {
 		_ = base.SaveManagedDevice(ctx, model.ManagedDevice{ID: id, TenantID: "t1", ProductID: "p", AccessKey: "ak-" + id})
 	}
@@ -1546,7 +1545,7 @@ func TestAlarmAnalysisNearbyAlarmsFollowDeviceScope(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	scoped := devicescope.With(aitest.Context(ctx), devicescope.Scope{Tenant: "t1", IDs: map[string]bool{"mine": true, "visible": true}})
+	scoped := devicescope.With(localAIContext(ctx), devicescope.Scope{Tenant: "t1", IDs: map[string]bool{"mine": true, "visible": true}})
 	if _, err := aiworkflow.New(engine, nil).AnalyzeAlarm(scoped, "t1", "alarm-mine", false); err != nil {
 		t.Fatal(err)
 	}
@@ -1824,43 +1823,79 @@ func TestAIQuotaLimitsRunsAndDailyTokens(t *testing.T) {
 	}
 }
 
-type capacityCtxRepo struct {
-	ports.Repository
-	seen chan string
+const localTestHarnessSecret = "test-harness-secret-for-unit-tests-0123456789"
+
+type localWorkflows struct {
+	mu      sync.Mutex
+	reqs    []ports.AIWorkflowRequest
+	Answer  func(ports.AIWorkflowRequest) (string, error)
+	Plugins []ports.AIWorkflowPlugin
+	Model   string
+	Version string
 }
 
-func (r capacityCtxRepo) EachAlarm(ctx context.Context, f ports.AlarmFilter, fn func(model.Alarm) error) error {
-	select {
-	case r.seen <- ports.CapacityRunID(ctx):
-	default:
+func (w *localWorkflows) ListWorkflows(context.Context) ([]ports.AIWorkflowPlugin, error) {
+	if len(w.Plugins) > 0 {
+		return append([]ports.AIWorkflowPlugin(nil), w.Plugins...), nil
 	}
-	return r.Repository.EachAlarm(ctx, f, fn)
+	return []ports.AIWorkflowPlugin{
+		{ID: "alarm-handler", Name: "alarm-handler", Enabled: true, KnowledgeEnabled: true},
+		{ID: "ops-assistant", Name: "ops-assistant", Enabled: true, KnowledgeEnabled: true},
+		{ID: "device-health-inspector", Name: "device-health-inspector", Enabled: true, KnowledgeEnabled: true},
+		{ID: "rule-drafter", Name: "rule-drafter", Enabled: true, KnowledgeEnabled: true},
+	}, nil
 }
 
-func TestHealthInspectionJobPropagatesCapacityRunID(t *testing.T) {
-	gotRunID := make(chan string, 1)
-	repo := capacityCtxRepo{Repository: memory.NewRepository(), seen: gotRunID}
-	archive, err := local.NewArchive(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+func (w *localWorkflows) StreamChat(ctx context.Context, req ports.AIWorkflowRequest, emit func(ports.AIWorkflowEvent) error) (ports.AIWorkflowResult, error) {
+	w.mu.Lock()
+	w.reqs = append(w.reqs, req)
+	w.mu.Unlock()
+	modelName := w.Model
+	if modelName == "" {
+		modelName = "aitest-model"
 	}
-	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	engine.AIWorkflows, engine.HarnessTokens = &aitest.Workflows{}, aitest.Tokens()
-	s := New(config.Config{DevMode: true}, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	ctx := ports.WithCapacityRunID(context.Background(), "cap-run-42")
-	job, err := s.startHealthInspectionJob(ctx, "tenant-a", "inspector", testRunIdentity("inspector"), "")
-	if err != nil {
-		t.Fatal(err)
+	ver := w.Version
+	if ver == "" {
+		ver = "1.0.0"
 	}
-	if job.CapacityRunID != "cap-run-42" {
-		t.Fatalf("job.CapacityRunID = %q, want cap-run-42", job.CapacityRunID)
-	}
-	select {
-	case runID := <-gotRunID:
-		if runID != "cap-run-42" {
-			t.Fatalf("workflow received CapacityRunID = %q, want cap-run-42", runID)
+	ans := "{}"
+	if w.Answer != nil {
+		var err error
+		ans, err = w.Answer(req)
+		if err != nil {
+			return ports.AIWorkflowResult{}, err
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for InspectDeviceHealth workflow")
 	}
+	if emit != nil {
+		_ = emit(ports.AIWorkflowEvent{Type: "delta", Delta: ans, Text: ans, Model: modelName})
+		_ = emit(ports.AIWorkflowEvent{Type: "final", Answer: ans, Model: modelName})
+	}
+	return ports.AIWorkflowResult{RunID: req.RunID, WorkflowID: req.WorkflowID, Model: modelName, Answer: ans, WorkflowVersion: ver}, nil
+}
+
+func (w *localWorkflows) Health(context.Context) error { return nil }
+
+func (w *localWorkflows) Requests() []ports.AIWorkflowRequest {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]ports.AIWorkflowRequest(nil), w.reqs...)
+}
+
+func (w *localWorkflows) Last() ports.AIWorkflowRequest {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.reqs) == 0 {
+		return ports.AIWorkflowRequest{}
+	}
+	return w.reqs[len(w.reqs)-1]
+}
+
+func localAITokens() *auth.Manager { return auth.New(localTestHarnessSecret) }
+
+func localAIContext(ctx context.Context) context.Context {
+	return ports.WithAIRunIdentity(ctx, ports.AIRunIdentity{TenantID: "t1", Username: "aitest", Scopes: auth.HarnessReadScopes()})
+}
+
+func localAIClaims(req ports.AIWorkflowRequest) (auth.Claims, error) {
+	return localAITokens().Parse(req.MCPToken)
 }

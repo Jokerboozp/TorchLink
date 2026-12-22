@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"iot-platform/internal/model"
+	"iot-platform/internal/plugin"
 	"iot-platform/internal/ports"
 )
 
@@ -35,12 +36,12 @@ var alarmContextBudgets = map[string]int{
 	"rule":               1536,
 	"dispositionHistory": 1 << 10,
 	"similarAlarms":      2560,
-	"cameras":            1536,
 	"deviceSignals":      1 << 10,
+	"domainEvidence":     3 << 10,
 }
 
 // alarmContextOrder is the order of the blocks in the prompt.
-var alarmContextOrder = []string{"alarm", "device", "propertyHistory", "location", "siteAlarms", "rule", "dispositionHistory", "similarAlarms", "cameras", "deviceSignals"}
+var alarmContextOrder = []string{"alarm", "device", "propertyHistory", "location", "siteAlarms", "rule", "dispositionHistory", "similarAlarms", "deviceSignals", "domainEvidence"}
 
 // alarmContext is the verified data an alarm analysis is given.
 type alarmContext struct {
@@ -115,14 +116,55 @@ func (e *Service) buildAlarmContext(ctx context.Context, alarm model.Alarm) alar
 		}
 		c.blocks["similarAlarms"] = items
 	}
-	if cameras := alarmCameraContext(alarm); cameras != nil {
-		c.blocks["cameras"] = cameras
-	}
 	if signals := e.deviceSignalsContext(ctx, alarm.TenantID, alarm.DeviceID); signals != nil {
 		c.blocks["deviceSignals"] = signals
 	}
+	if domainEvidence := e.collectDomainEvidence(ctx, alarm, product); len(domainEvidence) > 0 {
+		c.blocks["domainEvidence"] = domainEvidence
+	}
 	c.fitBudgets()
 	return c
+}
+
+func (e *Service) collectDomainEvidence(ctx context.Context, alarm model.Alarm, product *model.Product) []plugin.EvidenceBlock {
+	var providers []plugin.DiagnosisProvider
+	if e.Plugins != nil {
+		providers = e.Plugins.ActiveDiagnosisProviders()
+	} else {
+		providers = []plugin.DiagnosisProvider{
+			&protocolFaultCodesProvider{engine: e.engine},
+			&verifiedRootCauseMemoryProvider{engine: e.engine},
+			&smokeFalseAlarmProvider{engine: e.engine},
+			&waterSystemCorrelationProvider{engine: e.engine},
+			&electricalFireTrendProvider{engine: e.engine},
+		}
+	}
+	req := plugin.DiagnosisRequest{
+		TenantID:    alarm.TenantID,
+		AlarmID:     alarm.ID,
+		DeviceID:    alarm.DeviceID,
+		AlarmType:   alarm.AlarmType,
+		AlarmLevel:  alarm.AlarmLevel,
+		TriggeredAt: alarm.LastTriggeredAt,
+		Details:     alarm.Details,
+	}
+	if product != nil {
+		req.ProductID = product.ID
+		req.DeviceCategory = product.Category
+		req.Metadata = product.Metadata
+	}
+	var out []plugin.EvidenceBlock
+	for _, provider := range providers {
+		if !provider.Match(req) {
+			continue
+		}
+		block, err := provider.Collect(ctx, req)
+		if err != nil || block.Key == "" || block.Data == nil {
+			continue
+		}
+		out = append(out, block)
+	}
+	return out
 }
 
 // payload returns the context blocks in prompt order.
@@ -285,31 +327,6 @@ func (e *Service) alarmDispositionHistory(ctx context.Context, alarm model.Alarm
 		out["partial"] = fmt.Sprintf("仅统计最近 %d 条告警", alarmContextHistoryScan)
 	}
 	return out
-}
-
-// alarmCameraContext lists the alarm's cameras and the video events attached
-// to it, without snapshot or clip addresses.
-func alarmCameraContext(alarm model.Alarm) map[string]any {
-	cameras := []map[string]any{}
-	for _, camera := range alarm.Cameras {
-		cameras = append(cameras, map[string]any{"cameraId": camera.CameraID, "cameraName": camera.CameraName, "point": camera.CameraPoint, "building": camera.Building, "floor": camera.Floor, "room": camera.Room, "enabled": camera.Enabled})
-	}
-	events := []map[string]any{}
-	for _, slot := range []string{"videoEvent", "latestVideoEvent", "videoConfirmation"} {
-		value, ok := alarm.Details[slot]
-		if !ok {
-			continue
-		}
-		var event model.VideoAlarmEvent
-		if b, err := json.Marshal(value); err != nil || json.Unmarshal(b, &event) != nil || event.EventID == "" && event.CameraID == "" {
-			continue
-		}
-		events = append(events, map[string]any{"slot": slot, "cameraId": event.CameraID, "alarmType": event.AlarmType, "alarmName": event.AlarmName, "confidence": event.Confidence, "eventTime": event.EventTime, "hasSnapshot": event.SnapshotURL != "", "hasClip": event.VideoClipURL != ""})
-	}
-	if len(cameras) == 0 && len(events) == 0 {
-		return nil
-	}
-	return map[string]any{"cameras": cameras, "videoEvents": events}
 }
 
 // alarmSymptoms describes the measurements behind an alarm for the knowledge

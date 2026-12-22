@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,21 +20,28 @@ import (
 	"iot-platform/internal/model"
 	"iot-platform/internal/parser"
 	"iot-platform/internal/protocolworker"
+	"iot-platform/pkg/protocolsdk"
 
 	"go.yaml.in/yaml/v3"
 )
 
 type protocolPackageManifestV2 struct {
-	SchemaVersion int               `yaml:"schemaVersion"`
-	ID            string            `yaml:"id"`
-	Name          string            `yaml:"name"`
-	Version       string            `yaml:"version"`
-	Transport     string            `yaml:"transport"`
-	PayloadFormat string            `yaml:"payloadFormat"`
-	Runtime       string            `yaml:"runtime"`
-	Entrypoints   map[string]string `yaml:"entrypoints"`
-	Capabilities  []string          `yaml:"capabilities"`
-	Description   string            `yaml:"description"`
+	SchemaVersion    int                           `yaml:"schemaVersion" json:"schemaVersion"`
+	ID               string                        `yaml:"id" json:"id"`
+	Name             string                        `yaml:"name" json:"name"`
+	Version          string                        `yaml:"version" json:"version"`
+	Transport        string                        `yaml:"transport" json:"transport"`
+	PayloadFormat    string                        `yaml:"payloadFormat" json:"payloadFormat"`
+	Runtime          string                        `yaml:"runtime" json:"runtime"`
+	DeviceCategory   string                        `yaml:"deviceCategory" json:"deviceCategory,omitempty"`
+	Entrypoints      map[string]string             `yaml:"entrypoints" json:"entrypoints"`
+	Checksums        map[string]string             `yaml:"checksums" json:"checksums,omitempty"`
+	Capabilities     []string                      `yaml:"capabilities" json:"capabilities"`
+	Description      string                        `yaml:"description" json:"description"`
+	Properties       []protocolsdk.PropertyDef     `yaml:"properties" json:"properties,omitempty"`
+	FaultCodes       map[string]string             `yaml:"faultCodes" json:"faultCodes,omitempty"`
+	Samples          []protocolsdk.Sample          `yaml:"samples" json:"samples,omitempty"`
+	OperationSamples []protocolsdk.OperationSample `yaml:"operationSamples" json:"operationSamples,omitempty"`
 }
 
 const maxProtocolPackageV2 = int64(64 << 20)
@@ -77,20 +85,48 @@ func (s *Server) uploadProtocolPackageV2(w http.ResponseWriter, r *http.Request)
 		problem(w, 422, err.Error())
 		return
 	}
-	manifestData, ok := entries["manifest.yaml"]
-	if !ok {
-		manifestData = entries["manifest.yml"]
-	}
-	if len(manifestData) == 0 {
-		problem(w, 422, "manifest.yaml is required at the package root")
-		return
-	}
 	var manifest protocolPackageManifestV2
-	if err = yaml.Unmarshal(manifestData, &manifest); err != nil {
-		problem(w, 422, "manifest.yaml is invalid: "+err.Error())
-		return
+	if jsonData, ok := entries["manifest.json"]; ok && len(jsonData) > 0 {
+		if err = json.Unmarshal(jsonData, &manifest); err != nil {
+			problem(w, 422, "manifest.json is invalid: "+err.Error())
+			return
+		}
+		if manifest.SchemaVersion == 0 {
+			manifest.SchemaVersion = 1
+		}
+		// Normalize os/arch keys (proto-pack) into os-arch keys used internally.
+		if len(manifest.Entrypoints) > 0 {
+			normalized := make(map[string]string, len(manifest.Entrypoints))
+			for k, v := range manifest.Entrypoints {
+				normalized[strings.ReplaceAll(k, "/", "-")] = v
+			}
+			manifest.Entrypoints = normalized
+		}
+		if len(manifest.Checksums) > 0 {
+			normalized := make(map[string]string, len(manifest.Checksums))
+			for k, v := range manifest.Checksums {
+				normalized[strings.ReplaceAll(k, "/", "-")] = v
+			}
+			manifest.Checksums = normalized
+		}
+	} else {
+		manifestData, ok := entries["manifest.yaml"]
+		if !ok {
+			manifestData = entries["manifest.yml"]
+		}
+		if len(manifestData) == 0 {
+			problem(w, 422, "manifest.json or manifest.yaml is required at the package root")
+			return
+		}
+		if err = yaml.Unmarshal(manifestData, &manifest); err != nil {
+			problem(w, 422, "manifest.yaml is invalid: "+err.Error())
+			return
+		}
 	}
-	protocolID := r.PathValue("id")
+	protocolID := strings.TrimSpace(r.PathValue("id"))
+	if protocolID == "" {
+		protocolID = strings.TrimSpace(manifest.ID)
+	}
 	if err = validateProtocolManifestV2(protocolID, manifest); err != nil {
 		problem(w, 422, err.Error())
 		return
@@ -124,6 +160,11 @@ func (s *Server) installProtocolPackageV2(w http.ResponseWriter, r *http.Request
 		problem(w, 422, "package does not contain an entrypoint for "+targetPlatform)
 		return
 	}
+	workerDigest := sha256.Sum256(worker)
+	if expectedSum := strings.TrimSpace(manifest.Checksums[targetPlatform]); expectedSum != "" && !strings.EqualFold(expectedSum, hex.EncodeToString(workerDigest[:])) {
+		problem(w, 422, "binary sha256 checksum mismatch for "+targetPlatform)
+		return
+	}
 	tenant, now := claims(r).TenantID, time.Now().UnixMilli()
 	if _, getErr := s.engine.Repo.GetProtocolRelease(r.Context(), tenant, protocolID, manifest.Version); getErr == nil {
 		problem(w, 409, "protocol release already exists")
@@ -154,7 +195,7 @@ func (s *Server) installProtocolPackageV2(w http.ResponseWriter, r *http.Request
 		problem(w, 409, "protocol release worker already exists")
 		return
 	}
-	packageDigest, workerDigest := sha256.Sum256(data), sha256.Sum256(worker)
+	packageDigest := sha256.Sum256(data)
 	relativeWorker, _ := filepath.Rel(root, workerPath)
 	relativePackage, _ := filepath.Rel(root, packagePath)
 	status, publishedAt := "VALIDATED", int64(0)
@@ -165,7 +206,26 @@ func (s *Server) installProtocolPackageV2(w http.ResponseWriter, r *http.Request
 	if old, getErr := s.engine.Repo.GetProtocolDefinition(r.Context(), tenant, protocolID); getErr == nil {
 		definition.CreatedAt = old.CreatedAt
 	}
-	artifact := map[string]any{"path": filepath.ToSlash(relativeWorker), "packagePath": filepath.ToSlash(relativePackage), "filename": filename, "sha256": hex.EncodeToString(workerDigest[:]), "packageSha256": hex.EncodeToString(packageDigest[:]), "size": len(worker), "runtime": manifest.Runtime, "platform": targetPlatform, "uploadedAt": now}
+	artifact := map[string]any{
+		"path":          filepath.ToSlash(relativeWorker),
+		"packagePath":   filepath.ToSlash(relativePackage),
+		"filename":      filename,
+		"sha256":        hex.EncodeToString(workerDigest[:]),
+		"packageSha256": hex.EncodeToString(packageDigest[:]),
+		"size":          len(worker),
+		"runtime":       manifest.Runtime,
+		"platform":      targetPlatform,
+		"uploadedAt":    now,
+	}
+	if manifest.DeviceCategory != "" {
+		artifact["deviceCategory"] = manifest.DeviceCategory
+	}
+	if len(manifest.Properties) > 0 {
+		artifact["properties"] = manifest.Properties
+	}
+	if len(manifest.FaultCodes) > 0 {
+		artifact["faultCodes"] = manifest.FaultCodes
+	}
 	if buildInfo != nil {
 		artifact["build"] = buildInfo
 	}
@@ -231,7 +291,85 @@ func (s *Server) installProtocolPackageV2(w http.ResponseWriter, r *http.Request
 type protocolPackageCaseV2 = protocolworker.SampleCase
 
 func validateProtocolPackageCasesContextV2(parent context.Context, root string, artifact map[string]any, entries map[string][]byte, manifest protocolPackageManifestV2, required bool) (int, error) {
+	if len(manifest.Samples) > 0 || len(manifest.OperationSamples) > 0 {
+		return validateSDKSamples(parent, root, artifact, manifest)
+	}
 	return protocolworker.ValidateSamples(parent, root, artifact, entries, protocolworker.SampleManifest{ID: manifest.ID, Runtime: manifest.Runtime, Transport: manifest.Transport, PayloadFormat: manifest.PayloadFormat, Capabilities: manifest.Capabilities}, required)
+}
+
+func validateSDKSamples(ctx context.Context, root string, artifact map[string]any, manifest protocolPackageManifestV2) (int, error) {
+	release := model.ProtocolRelease{
+		ProtocolID:    manifest.ID,
+		Version:       manifest.Version,
+		Transport:     strings.ToUpper(manifest.Transport),
+		PayloadFormat: strings.ToLower(manifest.PayloadFormat),
+		ParserType:    parser.GoProtocolParserName,
+		Capabilities:  manifest.Capabilities,
+		Config:        map[string]any{"artifact": artifact, "timeoutMs": 5000},
+		Artifact:      artifact,
+	}
+	count := 0
+	for i, sample := range manifest.Samples {
+		payloadBytes, err := json.Marshal(sample.Payload)
+		if err != nil {
+			return 0, fmt.Errorf("sample[%d] (%s): invalid payload: %w", i, sample.Name, err)
+		}
+		format := firstNonBlank(sample.PayloadFormat, manifest.PayloadFormat)
+		devID := firstNonBlank(sample.DeviceID, "sample-device")
+		raw := model.RawMessage{
+			MessageID:     fmt.Sprintf("sample_%d", i),
+			TenantID:      "sample",
+			ProductID:     "sample",
+			DeviceID:      devID,
+			Protocol:      manifest.ID,
+			PayloadFormat: format,
+			ReceivedAt:    time.Now().UnixMilli(),
+			Payload:       payloadBytes,
+		}
+		resp, err := protocolworker.Call(ctx, root, release, protocolworker.Request{
+			Operation: "decode",
+			Raw:       &raw,
+			Now:       raw.ReceivedAt,
+		})
+		if err != nil {
+			return 0, fmt.Errorf("sample[%d] (%s) decode failed: %w", i, sample.Name, err)
+		}
+		if sample.ExpectedType != "" && string(resp.StandardMessage.MessageType) != sample.ExpectedType {
+			return 0, fmt.Errorf("sample[%d] (%s): messageType=%q, want %q", i, sample.Name, resp.StandardMessage.MessageType, sample.ExpectedType)
+		}
+		for k, want := range sample.ExpectedProperties {
+			got, exists := resp.StandardMessage.Properties[k]
+			if !exists || fmt.Sprintf("%v", got) != fmt.Sprintf("%v", want) {
+				return 0, fmt.Errorf("sample[%d] (%s): property %q=%v, want %v", i, sample.Name, k, got, want)
+			}
+		}
+		count++
+	}
+	for i, op := range manifest.OperationSamples {
+		resp, err := protocolworker.Call(ctx, root, release, protocolworker.Request{
+			Operation: op.Operation,
+			Data:      op.Data,
+			Command:   op.Command,
+			Now:       time.Now().UnixMilli(),
+		})
+		if err != nil {
+			return 0, fmt.Errorf("operationSample[%d] (%s) %s failed: %w", i, op.Name, op.Operation, err)
+		}
+		if op.ExpectedDevice != "" && resp.DeviceID != op.ExpectedDevice {
+			return 0, fmt.Errorf("operationSample[%d] (%s): deviceId=%q, want %q", i, op.Name, resp.DeviceID, op.ExpectedDevice)
+		}
+		if op.ExpectedConsume > 0 && resp.Consumed != op.ExpectedConsume {
+			return 0, fmt.Errorf("operationSample[%d] (%s): consumed=%d, want %d", i, op.Name, resp.Consumed, op.ExpectedConsume)
+		}
+		if op.ExpectedReply != "" && !strings.EqualFold(resp.Reply, op.ExpectedReply) {
+			return 0, fmt.Errorf("operationSample[%d] (%s): reply=%q, want %q", i, op.Name, resp.Reply, op.ExpectedReply)
+		}
+		count++
+	}
+	if count == 0 {
+		return 0, errors.New("protocol package must declare at least one passing sample")
+	}
+	return count, nil
 }
 
 func inspectProtocolPackageV2(reader *zip.Reader) (map[string][]byte, error) {

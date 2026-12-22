@@ -108,18 +108,6 @@ func (r *Repository) DeleteResource(_ context.Context, tenant, kind, id string) 
 				return model.ErrResourceInUse
 			}
 		}
-		for _, mapping := range r.videoMappings {
-			if mapping.TenantID == tenant && (mapping.DeviceID == id || slices.Contains(mapping.RelatedDeviceIDs, id)) {
-				return model.ErrResourceInUse
-			}
-		}
-		for _, relations := range r.videoRelations {
-			for _, relation := range relations {
-				if relation.TenantID == tenant && relation.RelationType == "device" && relation.TargetID == id {
-					return model.ErrResourceInUse
-				}
-			}
-		}
 		delete(r.devices, k)
 		delete(r.states, k)
 		for pendingKey := range r.rulePending {
@@ -198,28 +186,6 @@ func (r *Repository) DeleteResource(_ context.Context, tenant, kind, id string) 
 			}
 		}
 		delete(r.protocolDefinitions, k)
-	case "camera":
-		if _, ok := r.videoMappings[k]; !ok {
-			return model.ErrNotFound
-		}
-		for _, relations := range r.videoRelations {
-			for _, relation := range relations {
-				if relation.TenantID == tenant && relation.CameraID == id {
-					return model.ErrResourceInUse
-				}
-			}
-		}
-		for _, rule := range r.rules {
-			if rule.TenantID == tenant {
-				for _, action := range rule.Actions {
-					if action.CameraID == id {
-						return model.ErrResourceInUse
-					}
-				}
-			}
-		}
-		delete(r.videoMappings, k)
-		r.deleteCameraLiveLocked(tenant, id)
 	case "alarm":
 		alarm, ok := r.alarms[k]
 		if !ok {

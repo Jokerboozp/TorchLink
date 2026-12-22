@@ -18,9 +18,7 @@ import {
 } from '@lucide/vue'
 import { UiMessage } from './ui/feedback.js'
 const GlobalAlertPopup = defineAsyncComponent(() => import('./components/GlobalAlertPopup.vue'))
-const LivePlayerDialog = defineAsyncComponent(() => import('./components/LivePlayerDialog.vue'))
 const PasswordChangeDialog = defineAsyncComponent(() => import('./components/PasswordChangeDialog.vue'))
-import { liveUsable, loadLiveStatus, resetLiveState } from './liveVideo'
 import { resetAIConversation } from './aiConversation'
 import { clearAIHistory } from './aiHistory'
 import { clearHealthInspection } from './healthInspectionState'
@@ -41,7 +39,6 @@ import { useMediaQuery } from './composables/useMediaQuery'
 const sessionStore = useSessionStore()
 const { authenticated, identity, platformVersion } = storeToRefs(sessionStore)
 // 退出登录时由会话仓库统一清理：直播状态缓存与后台运行的智能助手对话。
-const unbindLiveReset = onSessionReset(resetLiveState)
 const unbindAIReset = onSessionReset(resetAIConversation)
 onBeforeUnmount(() => {
   unbindLiveReset?.()
@@ -321,7 +318,6 @@ function passwordChanged(data) {
 function logout() {
   stopRealtime()
   // 先关闭直播弹窗（卸载时释放播放会话），再清除身份与直播状态缓存。
-  livePlayerVisible.value = false
   const currentIdentity = {
     tenant: identity.value.tenant || session.tenant,
     user: identity.value.user || session.user
@@ -389,29 +385,6 @@ function closeNavigationOnEscape(event) {
 
 function openAlertSettings() {
   globalAlertPopup.value?.openSettings()
-}
-
-const livePlayerVisible = ref(false)
-const livePlayerCamera = ref(null)
-
-// 规则联动打开摄像头：直播可用且当前用户有权观看时直接播放，否则保留原有的资料定位。
-async function openCameraAction(cameraId, actionId) {
-  try {
-    await loadLiveStatus()
-    if (liveUsable()) {
-      const camera = await api(`/api/v1/video/cameras/${encodeURIComponent(cameraId)}`)
-      if (camera?.liveAvailable) {
-        livePlayerCamera.value = camera
-        livePlayerVisible.value = true
-        UiMessage.info(`规则联动：正在打开摄像头直播 ${camera.cameraName || cameraId}`)
-        return
-      }
-    }
-  } catch {
-    /* 无权观看或模块不可用时退回资料定位。 */
-  }
-  openPage('cameras', { cameraId, actionId })
-  UiMessage.info(`规则联动：已定位摄像头信息 ${cameraId}`)
 }
 
 function handleUIAction(payload) {
@@ -686,7 +659,6 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <GlobalAlertPopup v-if="authenticated && permissionState.ready && can('menu:alarms')" ref="globalAlertPopup" @navigate="navigate" />
-    <LivePlayerDialog v-if="authenticated" v-model="livePlayerVisible" :camera="livePlayerCamera" />
     <PasswordChangeDialog
       v-model="passwordDialog"
       :required="passwordChange.required"

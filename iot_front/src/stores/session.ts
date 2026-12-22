@@ -38,12 +38,23 @@ export const useSessionStore = defineStore('session', () => {
   const accessVersion = ref(storage.accessVersion)
   /** Shown for troubleshooting; from /api/v1/auth/me and the login response. */
   const platformVersion = ref('')
+  const enabledMenus = ref<string[] | null>(null)
+  const capabilities = ref<Record<string, unknown> | null>(null)
 
   const isAdmin = computed(() => identity.value.role === 'admin')
 
+  function menuEnabled(page: string): boolean {
+    if (!enabledMenus.value) return true
+    return enabledMenus.value.includes(page)
+  }
+
   function can(permission: string | string[]): boolean {
+    if (Array.isArray(permission)) return permission.some(can)
+    if (permission.startsWith('menu:') && !menuEnabled(permission.slice(5))) {
+      return false
+    }
     if (items.value.includes('*')) return true
-    return Array.isArray(permission) ? permission.some(can) : items.value.includes(permission)
+    return items.value.includes(permission)
   }
 
   function applyAccessVersion(value = '') {
@@ -57,6 +68,16 @@ export const useSessionStore = defineStore('session', () => {
     localStorage.setItem('iot_permissions', JSON.stringify(values))
   }
 
+  async function loadCapabilities() {
+    try {
+      const caps = await api('/api/v1/capabilities')
+      capabilities.value = caps
+      enabledMenus.value = Array.isArray(caps?.enabledMenus) ? caps.enabledMenus : null
+    } catch {
+      /* Capabilities fall back to full static menu when unavailable. */
+    }
+  }
+
   /** Starts a session from a login or password-change response. */
   function start(data: LoginResult & { platformVersion?: string }, username: string) {
     storage.save(data, username)
@@ -65,15 +86,17 @@ export const useSessionStore = defineStore('session', () => {
     authenticated.value = true
     accessVersion.value = String(data.accessVersion || '')
     setPermissions(data.permissions || [])
+    void loadCapabilities()
   }
 
-  /** Reloads permissions and the platform version from the server. */
+  /** Reloads permissions, platform version, and active plugin capabilities from the server. */
   async function refresh() {
     const me = await api('/api/v1/auth/me')
     applyAccessVersion(String(me.accessVersion ?? ''))
     setPermissions(me.permissions || [])
     identity.value = { ...identity.value, roleNames: Array.isArray(me.roleNames) ? me.roleNames : [] }
     platformVersion.value = me.platformVersion || ''
+    await loadCapabilities()
     return me
   }
 
@@ -87,6 +110,8 @@ export const useSessionStore = defineStore('session', () => {
     ready.value = false
     accessVersion.value = ''
     platformVersion.value = ''
+    enabledMenus.value = null
+    capabilities.value = null
   }
 
   return {
@@ -96,10 +121,14 @@ export const useSessionStore = defineStore('session', () => {
     ready,
     accessVersion,
     platformVersion,
+    enabledMenus,
+    capabilities,
     isAdmin,
+    menuEnabled,
     can,
     applyAccessVersion,
     setPermissions,
+    loadCapabilities,
     start,
     refresh,
     signOut

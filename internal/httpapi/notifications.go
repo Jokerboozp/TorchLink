@@ -48,7 +48,6 @@ func (d notificationDirectory) UserContacts(ctx context.Context, tenant, deviceI
 			continue
 		}
 		permissions := effectivePermissions(state, u)
-		d.s.stripOpsPermissions(tenant, permissions)
 		scope := d.s.scopeFor(resolveUserDeviceScope(state, u), permissions, tenant)
 		if !permissions["menu:alarms"] || !scope.Has(deviceID) {
 			continue
@@ -65,27 +64,8 @@ func (d notificationDirectory) UserContacts(ctx context.Context, tenant, deviceI
 // Contact aliases notify.Contact for readability in this file.
 type Contact = notify.Contact
 
-func (d notificationDirectory) OnDutyContacts(ctx context.Context, tenant string, at time.Time, stations []string) ([]Contact, error) {
-	state, err := d.s.fireSafety.Snapshot(ctx, tenant)
-	if err != nil {
-		return nil, err
-	}
-	now := at.UnixMilli()
-	onDuty := map[string]bool{}
-	for _, a := range state.Assignments {
-		if a.StartAt <= now && now < a.EndAt && (len(stations) == 0 || slices.Contains(stations, a.StationID)) {
-			for _, id := range a.PersonnelIDs {
-				onDuty[id] = true
-			}
-		}
-	}
-	out := []Contact{}
-	for _, p := range state.Personnel {
-		if p.Enabled && onDuty[p.ID] {
-			out = append(out, Contact{Name: p.Name, Phone: p.Phone})
-		}
-	}
-	return out, nil
+func (d notificationDirectory) OnDutyContacts(_ context.Context, _ string, _ time.Time, _ []string) ([]Contact, error) {
+	return nil, nil
 }
 
 const notificationFailuresPath = "/api/v1/alarms/notifications/failed"
@@ -355,13 +335,6 @@ func (s *Server) notificationOptions(w http.ResponseWriter, r *http.Request) {
 			}
 			for _, role := range state.Roles {
 				roles = append(roles, option{ID: role.ID, Name: role.Name})
-			}
-		}
-	}
-	if state, err := s.fireSafety.Snapshot(r.Context(), tenant); err == nil {
-		for _, st := range state.Stations {
-			if st.Enabled {
-				stations = append(stations, option{ID: st.ID, Name: st.Name})
 			}
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"context"
 
 	"iot-platform/internal/core"
+	"iot-platform/internal/plugin"
 )
 
 // Authorizer checks that the identity in ctx may still start a workflow and
@@ -25,6 +26,8 @@ type Service struct {
 	Authorizer Authorizer
 	// Quota, when set, admits each run against the tenant's AI budget.
 	Quota Quota
+	// Plugins provides active DiagnosisProvider and InspectionChecker plugins.
+	Plugins *plugin.Registry
 }
 
 // Quota decides whether a tenant may start another AI run; a refusal is a

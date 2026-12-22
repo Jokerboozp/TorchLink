@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,13 +43,8 @@ func effectivePermissions(state model.AccessState, user model.PlatformUser) map[
 		delete(p, "GET /api/v1/ai/runs/history")
 		delete(p, "GET /api/v1/ai/runs/usage")
 		delete(p, "POST /api/v1/ai/runs/:id/stop")
-		delete(p, "PUT /api/v1/message-topics/:id")
-		delete(p, "DELETE /api/v1/message-topics/:id")
-		for _, action := range []string{"POST /api/v1/message-topics", "POST /api/v1/message-topics/query/preview"} {
-			delete(p, action)
-		}
 		// These services produce tenant-wide artifacts or launch tenant-wide jobs.
-		for _, menu := range []string{"inspection", "backups", "profiles", "integration", "rules", "cameras", "access", "notifications"} {
+		for _, menu := range []string{"inspection", "profiles", "integration", "rules", "access", "notifications"} {
 			delete(p, "menu:"+menu)
 		}
 		for _, action := range []string{"POST /api/v1/device-registry", "POST /api/v1/device-registry/:id/children", "POST /api/v1/device-states", "POST /api/v1/raw-messages", "POST /api/v1/raw-messages/replay"} {
@@ -89,27 +85,17 @@ func permissionList(p map[string]bool) []string {
 	return out
 }
 func allowsRoute(p map[string]bool, method, path string) bool {
-	if path == "/api/v1/fire-safety/options" {
-		return method == "GET" && (p["menu:duty"] || p["menu:extinguishers"] || p["menu:fireStations"])
-	}
-	if capacityCleanupRoute(path) {
-		return p[capacityCleanupPermission] && p["menu:opsCapacity"]
-	}
 	if aiConversationRoute(path) {
 		return chatAllowed(p)
 	}
-	if path == "/api/v1/auth/me" {
+	if path == "/api/v1/auth/me" || path == "/api/v1/capabilities" {
 		return true
 	}
 	// Broker token is restricted separately. Managed users cannot access generic MCP.
 	if path == "/api/v1/events" {
 		return p["menu:devices"] || p["menu:alarms"] || p["menu:dashboard"] || p["menu:raw"]
 	}
-	// The browser MQTT token grants tenant-wide wildcard topics. Managed users
-	// may be limited to some devices, so they receive realtime data through
-	// /api/v1/events, which filters by their device scope. Opening this route
-	// to them would need per-device topics, never wildcards.
-	if path == "/api/v1/mqtt/token" || path == "/api/v1/mqtt/load-token" {
+	if path == "/api/v1/mqtt/token" {
 		return false
 	}
 	if method == "POST" && path == "/api/v1/onboarding" {
@@ -129,15 +115,6 @@ func allowsRoute(p map[string]bool, method, path string) bool {
 	}
 	if path == "/api/v1/device-registry/:id/verification" {
 		return p["menu:devices"]
-	}
-	if opsSharedRoute(path) {
-		return hasOpsMenu(p)
-	}
-	if path == "/api/v1/video/status" {
-		return true
-	}
-	if videoSessionRoute(path) {
-		return p["menu:devices"] && p[videoPlayPermission]
 	}
 	menu := routeMenu(path)
 	if menu == "" {
@@ -180,7 +157,6 @@ func (s *Server) managedIdentity(ctx context.Context, c auth.Claims) (model.Plat
 	for _, u := range state.Users {
 		if u.Username == c.Username && u.Enabled && u.SessionVersion == c.SessionVersion {
 			permissions := effectivePermissions(state, u)
-			s.stripOpsPermissions(c.TenantID, permissions)
 			return resolveUserDeviceScope(state, u), permissions, nil
 		}
 	}
@@ -191,7 +167,7 @@ func (s *Server) accessRoutes() {
 	s.router.GET("/api/v1/access/device-options", s.authorize("admin"), s.endpoint(s.accessDeviceOptions))
 	s.router.GET("/api/v1/auth/me", s.authorize("viewer"), s.endpoint(s.currentIdentity))
 	s.router.GET("/api/v1/access/permissions", s.authorize("admin"), s.endpoint(func(w http.ResponseWriter, r *http.Request) {
-		write(w, 200, map[string]any{"items": s.permissionCatalogFor(claims(r).TenantID)})
+		write(w, 200, map[string]any{"items": s.permissionCatalog()})
 	}))
 	s.router.GET("/api/v1/access/users", s.authorize("admin"), s.endpoint(s.accessList))
 	s.router.GET("/api/v1/access/roles", s.authorize("admin"), s.endpoint(s.accessList))
@@ -256,22 +232,7 @@ func (s *Server) commitAccess(w http.ResponseWriter, r *http.Request, store port
 		problem(w, 409, "配置已被其他操作更新，请刷新重试")
 		return
 	}
-	if s.liveVideo() != nil {
-		// Users, roles and device scopes changed: end live playback that is no
-		// longer permitted now rather than at the next periodic check.
-		go s.liveVideo().RevalidateTenant(context.WithoutCancel(r.Context()), claims(r).TenantID)
-	}
-	result := map[string]any{"success": true}
-	if s.engine.MessageTopics != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-		err := s.reconcileMessageTopicTenant(ctx, claims(r).TenantID)
-		cancel()
-		if err != nil {
-			result["warning"] = "用户权限已保存，主题订阅旧凭据的撤销仍在重试。"
-			s.log.WarnContext(r.Context(), "revalidate message topic credentials failed", "error", err)
-		}
-	}
-	write(w, 200, result)
+	write(w, 200, map[string]any{"success": true})
 }
 func (s *Server) accessList(w http.ResponseWriter, r *http.Request) {
 	_, state, ok := s.accessState(w, r)
@@ -657,4 +618,49 @@ func (s *Server) accessAudits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeList(w, 200, items, total, pagination, nil)
+}
+
+func (s *Server) platformActionAllowed(r *http.Request) bool {
+	c := claims(r)
+	if c.TokenUse == "" && c.Role == "admin" {
+		return true
+	}
+	if c.TokenUse == "user" && c.Role == "admin" && adminTenantAllowed(s.cfg.AdminTenants, c.TenantID) {
+		return true
+	}
+	return false
+}
+
+func (s *Server) protocolCodeAllowed(r *http.Request) bool {
+	return s.platformActionAllowed(r)
+}
+
+func (s *Server) knownPermissionsFor(_ string) map[string]bool {
+	known := map[string]bool{}
+	for _, item := range s.permissionCatalog() {
+		known[item.ID] = true
+	}
+	return known
+}
+
+func (s *Server) validPermissionsFor(tenantID string, values []string) bool {
+	known := s.knownPermissionsFor(tenantID)
+	for _, value := range values {
+		if value != "*" && !known[value] {
+			return false
+		}
+	}
+	return true
+}
+
+func queryInt64(r *http.Request, name string) int64 {
+	raw := strings.TrimSpace(r.URL.Query().Get(name))
+	if raw == "" {
+		return 0
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return v
 }

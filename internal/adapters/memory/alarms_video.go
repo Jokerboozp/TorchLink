@@ -2,12 +2,9 @@ package memory
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"iot-platform/internal/model"
 	"iot-platform/internal/ports"
@@ -161,7 +158,6 @@ func (r *Repository) ListAlarms(_ context.Context, f ports.AlarmFilter) ([]model
 		}
 		if f.Summary {
 			v.Details = nil
-			v.Cameras = nil
 		}
 		out = append(out, cloneAlarm(v))
 	}
@@ -195,51 +191,10 @@ func matchesAlarmFilter(v model.Alarm, f ports.AlarmFilter) bool {
 		(f.RuleID == "" || v.RuleID == f.RuleID) &&
 		(f.RuleIDPrefix == "" || strings.HasPrefix(v.RuleID, f.RuleIDPrefix)) &&
 		(!f.ExcludeComponent || v.ComponentID == "") &&
-		(!f.ExcludeExternal || !strings.Contains(v.RuleID, ":external:")) &&
 		(f.Start <= 0 || v.LastTriggeredAt >= f.Start) &&
 		(f.End <= 0 || v.LastTriggeredAt <= f.End) &&
 		(f.AlarmType == "" || v.AlarmType == f.AlarmType) &&
-		(len(f.AlarmTypes) == 0 || slices.Contains(f.AlarmTypes, v.AlarmType)) &&
-		(f.VideoEventID == "" || alarmHasVideoEventID(v, f.VideoEventID))
-}
-
-func alarmHasVideoEventID(v model.Alarm, eventID string) bool {
-	if eventID == "" || len(v.Details) == 0 {
-		return false
-	}
-	for _, slot := range []string{"videoEvent", "latestVideoEvent", "videoConfirmation"} {
-		if slotVideoEventID(v.Details[slot]) == eventID {
-			return true
-		}
-	}
-	return false
-}
-
-func slotVideoEventID(raw any) string {
-	switch ev := raw.(type) {
-	case nil:
-		return ""
-	case model.VideoAlarmEvent:
-		return ev.EventID
-	case *model.VideoAlarmEvent:
-		if ev != nil {
-			return ev.EventID
-		}
-	case map[string]any:
-		if id, ok := ev["eventId"].(string); ok {
-			return id
-		}
-	default:
-		if data, err := json.Marshal(raw); err == nil {
-			var decoded struct {
-				EventID string `json:"eventId"`
-			}
-			if json.Unmarshal(data, &decoded) == nil {
-				return decoded.EventID
-			}
-		}
-	}
-	return ""
+		(len(f.AlarmTypes) == 0 || slices.Contains(f.AlarmTypes, v.AlarmType))
 }
 func (r *Repository) UpdateAlarm(_ context.Context, v model.Alarm) error {
 	r.mu.Lock()
@@ -271,159 +226,4 @@ func (r *Repository) UpdateAlarmIfWithOutbox(_ context.Context, v model.Alarm, e
 		r.addOutbox(ev)
 	}
 	return true, nil
-}
-func (r *Repository) SaveVideoEvent(_ context.Context, v model.VideoAlarmEvent) (bool, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.video[key(v.TenantID, v.EventID)]; ok {
-		return false, nil
-	}
-	r.video[key(v.TenantID, v.EventID)] = cloneVideoEvent(v)
-	return true, nil
-}
-func (r *Repository) UpdateVideoEvent(_ context.Context, v model.VideoAlarmEvent) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.video[key(v.TenantID, v.EventID)] = cloneVideoEvent(v)
-	return nil
-}
-func (r *Repository) GetVideoEvent(_ context.Context, tenant, id string) (model.VideoAlarmEvent, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	v, ok := r.video[key(tenant, id)]
-	if !ok {
-		return v, ErrNotFound
-	}
-	return cloneVideoEvent(v), nil
-}
-
-func videoMediaTime(v model.VideoAlarmEvent, field string) int64 {
-	switch value := v.Raw[field].(type) {
-	case int64:
-		return value
-	case int:
-		return int64(value)
-	case float64:
-		return int64(value)
-	case json.Number:
-		n, _ := value.Int64()
-		return n
-	}
-	return 0
-}
-func (r *Repository) ListPendingVideoEvents(_ context.Context, limit int) ([]model.VideoAlarmEvent, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := []model.VideoAlarmEvent{}
-	now := time.Now().UnixMilli()
-	if limit <= 0 {
-		limit = 100
-	}
-	for _, v := range r.video {
-		status, _ := v.Raw["mediaTransferStatus"].(string)
-		if (status == "PENDING" || status == "FAILED") && videoMediaTime(v, "mediaRetryAt") <= now {
-			out = append(out, cloneVideoEvent(v))
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		a, b := videoMediaTime(out[i], "mediaLastAttemptAt"), videoMediaTime(out[j], "mediaLastAttemptAt")
-		if a != b {
-			return a < b
-		}
-		if out[i].EventTime != out[j].EventTime {
-			return out[i].EventTime < out[j].EventTime
-		}
-		return key(out[i].TenantID, out[i].EventID) < key(out[j].TenantID, out[j].EventID)
-	})
-	return out[:min(limit, len(out))], nil
-}
-func (r *Repository) SaveVideoCameraMapping(_ context.Context, v model.VideoCameraMapping) error {
-	legacyDeviceIDs := uniqueStrings(v.RelatedDeviceIDs)
-	if v.DeviceID == "" && len(legacyDeviceIDs) == 1 {
-		v.DeviceID = legacyDeviceIDs[0]
-	}
-	if len(legacyDeviceIDs) > 1 || v.DeviceID != "" && len(legacyDeviceIDs) == 1 && legacyDeviceIDs[0] != v.DeviceID {
-		return errors.New("a camera can be associated with at most one device")
-	}
-	v.RelatedDeviceIDs, v.RelatedFloorIDs, v.RelatedRoomIDs = nil, nil, nil
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.videoMappings[key(v.TenantID, v.CameraID)] = clone(v)
-	relations := make([]model.VideoCameraRelation, 0, 1)
-	if v.DeviceID != "" {
-		relations = append(relations, model.VideoCameraRelation{TenantID: v.TenantID, CameraID: v.CameraID, RelationType: "device", TargetID: v.DeviceID})
-	}
-	r.videoRelations[key(v.TenantID, v.CameraID)] = clone(relations)
-	return nil
-}
-func (r *Repository) GetVideoCameraMapping(_ context.Context, tenant, camera string) (model.VideoCameraMapping, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	v, ok := r.videoMappings[key(tenant, camera)]
-	if !ok {
-		return v, ErrNotFound
-	}
-	return clone(v), nil
-}
-func (r *Repository) ListVideoCameraMappings(_ context.Context, tenant string) ([]model.VideoCameraMapping, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := []model.VideoCameraMapping{}
-	for _, v := range r.videoMappings {
-		if v.TenantID == tenant {
-			out = append(out, clone(v))
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CameraID < out[j].CameraID })
-	return out, nil
-}
-func (r *Repository) ListVideoCameraMappingsPage(ctx context.Context, tenant string, limit, offset int) ([]model.VideoCameraMapping, int, error) {
-	items, err := r.ListVideoCameraMappings(ctx, tenant)
-	if err != nil {
-		return nil, 0, err
-	}
-	return page(items, offset, limit), len(items), nil
-}
-func (r *Repository) ReplaceVideoCameraRelations(_ context.Context, tenant, camera string, relations []model.VideoCameraRelation) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	copyRelations := make([]model.VideoCameraRelation, 0, len(relations))
-	deviceID := ""
-	for _, relation := range relations {
-		if relation.RelationType != "device" || strings.TrimSpace(relation.TargetID) == "" {
-			continue
-		}
-		if deviceID != "" && deviceID != relation.TargetID {
-			return errors.New("a camera can be associated with at most one device")
-		}
-		deviceID = relation.TargetID
-		relation.TenantID, relation.CameraID = tenant, camera
-		copyRelations = append(copyRelations, relation)
-	}
-	r.videoRelations[key(tenant, camera)] = clone(copyRelations)
-	if mapping, ok := r.videoMappings[key(tenant, camera)]; ok {
-		mapping.DeviceID = deviceID
-		mapping.RelatedDeviceIDs, mapping.RelatedFloorIDs, mapping.RelatedRoomIDs = nil, nil, nil
-		r.videoMappings[key(tenant, camera)] = clone(mapping)
-	}
-	return nil
-}
-func (r *Repository) ListVideoCameraRelations(_ context.Context, tenant, camera string) ([]model.VideoCameraRelation, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return clone(r.videoRelations[key(tenant, camera)]), nil
-}
-func (r *Repository) ListVideoCameraRelationsByTarget(_ context.Context, tenant, relationType, targetID string) ([]model.VideoCameraRelation, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := []model.VideoCameraRelation{}
-	for _, relations := range r.videoRelations {
-		for _, relation := range relations {
-			if relation.TenantID == tenant && relation.RelationType == relationType && relation.TargetID == targetID {
-				out = append(out, clone(relation))
-			}
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CameraID < out[j].CameraID })
-	return out, nil
 }

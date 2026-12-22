@@ -25,14 +25,13 @@ import (
 	"iot-platform/internal/adapters/knowledge"
 	"iot-platform/internal/adapters/local"
 	"iot-platform/internal/adapters/memory"
-	"iot-platform/internal/aitest"
 	"iot-platform/internal/auth"
 	"iot-platform/internal/model"
 	"iot-platform/internal/parser"
 	"iot-platform/internal/ports"
 )
 
-func newBusinessEngine(t *testing.T, answer func(ports.AIWorkflowRequest) (string, error)) (*testEngine, *memory.Repository, *aitest.Workflows) {
+func newBusinessEngine(t *testing.T, answer func(ports.AIWorkflowRequest) (string, error)) (*testEngine, *memory.Repository, *localWorkflows) {
 	t.Helper()
 	repo := memory.NewRepository()
 	archive, err := local.NewArchive(t.TempDir())
@@ -40,8 +39,8 @@ func newBusinessEngine(t *testing.T, answer func(ports.AIWorkflowRequest) (strin
 		t.Fatal(err)
 	}
 	e := wrap(core.New(repo, archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil))))
-	workflows := &aitest.Workflows{Answer: answer}
-	e.AIWorkflows, e.HarnessTokens = workflows, aitest.Tokens()
+	workflows := &localWorkflows{Answer: answer}
+	e.AIWorkflows, e.HarnessTokens = workflows, localAITokens()
 	e.KB = knowledge.NewLocal()
 	return e, repo, workflows
 }
@@ -55,7 +54,7 @@ func sortedScopes(c auth.Claims) string {
 // Every business feature runs its own Harness workflow with only the tool
 // scopes that feature needs.
 func TestBusinessFeaturesRunTheirHarnessWorkflows(t *testing.T) {
-	ctx := aitest.Context(context.Background())
+	ctx := localAIContext(context.Background())
 	e, repo, workflows := newBusinessEngine(t, func(req ports.AIWorkflowRequest) (string, error) {
 		switch req.WorkflowID {
 		case WorkflowRuleDraft:
@@ -87,7 +86,7 @@ func TestBusinessFeaturesRunTheirHarnessWorkflows(t *testing.T) {
 		WorkflowHealthInspection: strings.Join([]string{auth.ScopeQueryAlarmList, auth.ScopeQueryDeviceLatest, auth.ScopeQueryKnowledgeBase, auth.ScopeQueryPropertyHistory, auth.ScopeQuerySystemOverview}, ","),
 	}
 	for _, req := range workflows.Requests() {
-		claims, err := aitest.Claims(req)
+		claims, err := localAIClaims(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -107,7 +106,7 @@ func TestBusinessFeaturesRunTheirHarnessWorkflows(t *testing.T) {
 	// Knowledge follows each Agent's binding: disabled for the report, bound to
 	// the inspector's own documents otherwise.
 	for _, req := range workflows.Requests() {
-		claims, _ := aitest.Claims(req)
+		claims, _ := localAIClaims(req)
 		if req.WorkflowID == WorkflowHealthInspection && (claims.Knowledge == nil || claims.Knowledge.WorkflowID != WorkflowHealthInspection) {
 			t.Fatalf("inspection knowledge must be bound to its Agent: %#v", claims.Knowledge)
 		}
@@ -125,7 +124,7 @@ func TestBusinessRunNeverExceedsCallerScopes(t *testing.T) {
 	if _, err := e.GenerateReport(ctx, "t1", "日报", 1, 2); err != nil {
 		t.Fatal(err)
 	}
-	claims, err := aitest.Claims(workflows.Last())
+	claims, err := localAIClaims(workflows.Last())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +139,7 @@ func TestBusinessRunRequiresIdentityAndHarness(t *testing.T) {
 		t.Fatalf("a run without identity must be refused, err=%v", err)
 	}
 	e.AIWorkflows = nil
-	if _, err := e.DraftRule(aitest.Context(context.Background()), "t1", "高温报警"); !errors.Is(err, ErrAIWorkflowsUnavailable) {
+	if _, err := e.DraftRule(localAIContext(context.Background()), "t1", "高温报警"); !errors.Is(err, ErrAIWorkflowsUnavailable) {
 		t.Fatalf("missing Harness must be reported, got %v", err)
 	}
 }
@@ -175,7 +174,7 @@ func (k *businessKnowledgeIndex) Requests() []ports.KnowledgeSearchRequest {
 func installBusinessHarnessHTTP(t *testing.T, engine *testEngine, beforeRun func(ports.AIWorkflowRequest)) <-chan ports.AIWorkflowRequest {
 	t.Helper()
 	received := make(chan ports.AIWorkflowRequest, 8)
-	engine.AIWorkflows = &aitest.Workflows{
+	engine.AIWorkflows = &localWorkflows{
 		Answer: func(request ports.AIWorkflowRequest) (string, error) {
 			if beforeRun != nil {
 				beforeRun(request)
@@ -198,7 +197,7 @@ func TestBusinessFirstHarnessRequestContainsScopedKnowledgeEvidence(t *testing.T
 		{WorkflowRuleDraft, []string{"query_system_overview"}},
 	} {
 		t.Run(feature.workflow, func(t *testing.T) {
-			ctx := aitest.Context(context.Background())
+			ctx := localAIContext(context.Background())
 			engine, repo, _ := newBusinessEngine(t, nil)
 			index := &businessKnowledgeIndex{Local: knowledge.NewLocal()}
 			engine.KB = index
@@ -226,7 +225,7 @@ func TestBusinessFirstHarnessRequestContainsScopedKnowledgeEvidence(t *testing.T
 				t.Fatalf("run result: %#v err=%v", result, err)
 			}
 			request := <-received
-			claims, err := aitest.Claims(request)
+			claims, err := localAIClaims(request)
 			if err != nil || claims.TenantID != "t1" || claims.Workflow != feature.workflow {
 				t.Fatalf("unexpected run credentials: %#v err=%v", claims, err)
 			}
@@ -252,7 +251,7 @@ func TestBusinessFirstHarnessRequestContainsScopedKnowledgeEvidence(t *testing.T
 // "auto" (按需检索) leaves retrieval to the knowledge tool: no prefetch, but
 // the tool scope and an instruction to use it when needed.
 func TestAutoRetrievalLeavesSearchToTheKnowledgeTool(t *testing.T) {
-	ctx := aitest.Context(context.Background())
+	ctx := localAIContext(context.Background())
 	engine, repo, _ := newBusinessEngine(t, nil)
 	index := &businessKnowledgeIndex{Local: knowledge.NewLocal()}
 	engine.KB = index
@@ -264,7 +263,7 @@ func TestAutoRetrievalLeavesSearchToTheKnowledgeTool(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := <-received
-	claims, _ := aitest.Claims(request)
+	claims, _ := localAIClaims(request)
 	if len(index.Requests()) != 0 || !claims.HasScope(auth.ScopeQueryKnowledgeBase) || !strings.Contains(request.Question, "需要时调用知识库工具") {
 		t.Fatalf("auto must not prefetch but must offer the tool: searches=%d scope=%v", len(index.Requests()), claims.HasScope(auth.ScopeQueryKnowledgeBase))
 	}
@@ -295,7 +294,7 @@ func TestBusinessKnowledgePermissionAndRequiredEvidenceBeforeHarness(t *testing.
 				t.Fatal(err)
 			}
 			request := <-received
-			claims, _ := aitest.Claims(request)
+			claims, _ := localAIClaims(request)
 			if claims.HasScope(auth.ScopeQueryKnowledgeBase) || claims.Knowledge != nil || !strings.Contains(request.Question, "未授权知识库") {
 				t.Fatalf("the default always policy must keep unauthorized runs free of knowledge: %#v", request)
 			}
@@ -308,7 +307,7 @@ func TestBusinessKnowledgeEvidenceStaysInsideHarnessInputBudget(t *testing.T) {
 	index := &businessKnowledgeIndex{Local: knowledge.NewLocal(), hits: []ports.KnowledgeHit{{DocumentID: "manual", ChunkID: "manual-1", WorkflowID: WorkflowProtocolAssist, Content: strings.Repeat("知识", 6000)}}}
 	engine.KB = index
 	received := installBusinessHarnessHTTP(t, engine, nil)
-	if _, err := engine.runBusinessWorkflow(aitest.Context(context.Background()), "t1", WorkflowProtocolAssist, "", strings.Repeat("上", 7000), "上", []string{"query_knowledge_base"}, 2048); err != nil {
+	if _, err := engine.runBusinessWorkflow(localAIContext(context.Background()), "t1", WorkflowProtocolAssist, "", strings.Repeat("上", 7000), "上", []string{"query_knowledge_base"}, 2048); err != nil {
 		t.Fatal(err)
 	}
 	request := <-received
@@ -323,7 +322,7 @@ func TestBusinessKnowledgeFailuresNeverReachHarness(t *testing.T) {
 			engine, repo, _ := newBusinessEngine(t, nil)
 			index := &businessKnowledgeIndex{Local: knowledge.NewLocal()}
 			engine.KB = index
-			ctx := aitest.Context(context.Background())
+			ctx := localAIContext(context.Background())
 			question := "高温 核实"
 			if err := repo.SaveWorkflowKnowledgeBinding(ctx, model.WorkflowKnowledgeBinding{TenantID: "t1", WorkflowID: WorkflowProtocolAssist, RetrievalMode: "always", TopK: 5, NoMatchPolicy: "require-evidence"}); err != nil {
 				t.Fatal(err)
@@ -358,10 +357,10 @@ func TestBusinessKnowledgeFailuresNeverReachHarness(t *testing.T) {
 func TestBusinessMissingKnowledgeAllowModelAndAlarmPrefetchGuards(t *testing.T) {
 	engine, _, workflows := newBusinessEngine(t, func(ports.AIWorkflowRequest) (string, error) { return "结论", nil })
 	engine.KB = nil
-	if _, err := engine.runBusinessWorkflow(aitest.Context(context.Background()), "t1", WorkflowOpsReport, "", "高温", "高温", []string{"query_knowledge_base"}, 2048); err != nil {
+	if _, err := engine.runBusinessWorkflow(localAIContext(context.Background()), "t1", WorkflowOpsReport, "", "高温", "高温", []string{"query_knowledge_base"}, 2048); err != nil {
 		t.Fatal(err)
 	}
-	claims, _ := aitest.Claims(workflows.Last())
+	claims, _ := localAIClaims(workflows.Last())
 	if claims.HasScope(auth.ScopeQueryKnowledgeBase) || !strings.Contains(workflows.Last().Question, "知识库不可用") {
 		t.Fatal("missing optional knowledge must be explicit and grant no tool scope")
 	}
@@ -373,7 +372,7 @@ func TestBusinessMissingKnowledgeAllowModelAndAlarmPrefetchGuards(t *testing.T) 
 	index := &businessKnowledgeIndex{Local: knowledge.NewLocal()}
 	engine.KB = index
 	workflows.Answer = func(ports.AIWorkflowRequest) (string, error) { return analysisAnswer, nil }
-	if _, err := engine.runAlarmAnalysisWorkflow(aitest.Context(context.Background()), model.Alarm{TenantID: "t1", ID: "alarm"}, alarmContext{}, []ports.KnowledgeHit{{Content: "已检索告警证据", DocumentID: "doc-1"}}, true); err != nil || len(index.Requests()) != 0 {
+	if _, err := engine.runAlarmAnalysisWorkflow(localAIContext(context.Background()), model.Alarm{TenantID: "t1", ID: "alarm"}, alarmContext{}, []ports.KnowledgeHit{{Content: "已检索告警证据", DocumentID: "doc-1"}}, true); err != nil || len(index.Requests()) != 0 {
 		t.Fatalf("already prefetched alarm knowledge must not be searched twice: %v", err)
 	}
 }
@@ -400,7 +399,7 @@ func TestAlarmEventsDoNotStartAnalysis(t *testing.T) {
 	if _, err := repo.GetAIAnalysis(ctx, alarm.TenantID, alarm.ID, model.AIAnalysisScopeNone); !errors.Is(err, model.ErrNotFound) {
 		t.Fatalf("alarm events must not persist analysis: %v", err)
 	}
-	if _, err := e.AnalyzeAlarm(aitest.Context(ctx), alarm.TenantID, alarm.ID, false); err != nil || len(workflows.Requests()) != 1 {
+	if _, err := e.AnalyzeAlarm(localAIContext(ctx), alarm.TenantID, alarm.ID, false); err != nil || len(workflows.Requests()) != 1 {
 		t.Fatalf("explicit analysis must still run once: %v", err)
 	}
 	if saved, err := repo.GetAIAnalysis(ctx, alarm.TenantID, alarm.ID, model.AIAnalysisScopeNone); err != nil || saved.Summary != "研判完成" || saved.Model != "aitest-model" {
@@ -422,7 +421,7 @@ func TestBusinessRunWaitsWhileHarnessIsBusy(t *testing.T) {
 		}
 		return "结论", nil
 	})
-	if report, err := e.GenerateReport(aitest.Context(context.Background()), "t1", "日报", 1, 2); err != nil || report != "结论" {
+	if report, err := e.GenerateReport(localAIContext(context.Background()), "t1", "日报", 1, 2); err != nil || report != "结论" {
 		t.Fatalf("run must succeed after the Harness frees a slot: %q %v", report, err)
 	}
 	if len(workflows.Requests()) != 3 {
@@ -431,7 +430,7 @@ func TestBusinessRunWaitsWhileHarnessIsBusy(t *testing.T) {
 
 	e, _, _ = newBusinessEngine(t, func(ports.AIWorkflowRequest) (string, error) { return "", ports.ErrAIWorkflowBusy })
 	started := time.Now()
-	if _, err := e.GenerateReport(aitest.Context(context.Background()), "t1", "日报", 1, 2); !errors.Is(err, ports.ErrAIWorkflowBusy) {
+	if _, err := e.GenerateReport(localAIContext(context.Background()), "t1", "日报", 1, 2); !errors.Is(err, ports.ErrAIWorkflowBusy) {
 		t.Fatalf("a Harness that stays busy must fail after the wait, got %v", err)
 	}
 	if time.Since(started) > 3*time.Second {
@@ -442,9 +441,9 @@ func TestBusinessRunWaitsWhileHarnessIsBusy(t *testing.T) {
 const analysisAnswer = `{"summary":"研判完成","possibleReasons":["现场存在烟雾"],"suggestions":["核实现场"],"riskLevel":"HIGH","confidence":0.8}`
 
 // lastPrompt returns the prompt of the latest alarm analysis run.
-func lastPrompt(w *aitest.Workflows) string { return w.Last().Question }
+func lastPrompt(w *localWorkflows) string { return w.Last().Question }
 
-func newAlarmKnowledgeEngine(t *testing.T) (*testEngine, *memory.Repository, *local.Realtime, *aitest.Workflows) {
+func newAlarmKnowledgeEngine(t *testing.T) (*testEngine, *memory.Repository, *local.Realtime, *localWorkflows) {
 	t.Helper()
 	ctx := context.Background()
 	repo := memory.NewRepository()
@@ -454,8 +453,8 @@ func newAlarmKnowledgeEngine(t *testing.T) (*testEngine, *memory.Repository, *lo
 	}
 	realtime := local.NewRealtime()
 	e := wrap(core.New(repo, archive, local.NewBus(), realtime, parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil))))
-	ai := &aitest.Workflows{Answer: func(ports.AIWorkflowRequest) (string, error) { return analysisAnswer, nil }}
-	e.AIWorkflows, e.HarnessTokens = ai, aitest.Tokens()
+	ai := &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { return analysisAnswer, nil }}
+	e.AIWorkflows, e.HarnessTokens = ai, localAITokens()
 	kb := knowledge.NewLocal()
 	e.KB = kb
 	for _, doc := range []struct{ workflow, id, text string }{
@@ -473,14 +472,14 @@ func newAlarmKnowledgeEngine(t *testing.T) (*testEngine, *memory.Repository, *lo
 }
 
 func TestAlarmAnalysisKnowledgeUsesOnlyAlarmAgentDocuments(t *testing.T) {
-	ctx := aitest.Context(context.Background())
+	ctx := localAIContext(context.Background())
 	e, repo, realtime, ai := newAlarmKnowledgeEngine(t)
 
 	base, err := e.AnalyzeAlarm(ctx, "t1", "alarm-kb", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	claims, err := aitest.Claims(ai.Last())
+	claims, err := localAIClaims(ai.Last())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -500,7 +499,7 @@ func TestAlarmAnalysisKnowledgeUsesOnlyAlarmAgentDocuments(t *testing.T) {
 	if !strings.Contains(got, "先核实现场烟雾") || strings.Contains(got, "运维助手专用") {
 		t.Fatalf("alarm analysis must search only alarm-handler documents, got %q", got)
 	}
-	if claims, err = aitest.Claims(ai.Last()); err != nil || !claims.HasScope(auth.ScopeQueryKnowledgeBase) || claims.Knowledge == nil || claims.Knowledge.WorkflowID != model.AlarmAnalysisWorkflowID {
+	if claims, err = localAIClaims(ai.Last()); err != nil || !claims.HasScope(auth.ScopeQueryKnowledgeBase) || claims.Knowledge == nil || claims.Knowledge.WorkflowID != model.AlarmAnalysisWorkflowID {
 		t.Fatalf("knowledge run must bind the knowledge tool to alarm-handler: %#v err=%v", claims, err)
 	}
 	if scoped.KnowledgeScope != model.AlarmAnalysisWorkflowID || len(scoped.KnowledgeDocuments) != 1 || scoped.KnowledgeDocuments[0] != "doc-alarm" {
@@ -521,7 +520,7 @@ func TestAlarmAnalysisKnowledgeUsesOnlyAlarmAgentDocuments(t *testing.T) {
 }
 
 func TestAlarmAnalysisKnowledgeHonorsAgentBinding(t *testing.T) {
-	ctx := aitest.Context(context.Background())
+	ctx := localAIContext(context.Background())
 	e, repo, _, ai := newAlarmKnowledgeEngine(t)
 
 	if err := repo.SaveWorkflowKnowledgeBinding(ctx, model.WorkflowKnowledgeBinding{TenantID: "t1", WorkflowID: model.AlarmAnalysisWorkflowID, RetrievalMode: "disabled", TopK: 5, MinScore: 0.25, NoMatchPolicy: "allow-model"}); err != nil {
@@ -530,7 +529,7 @@ func TestAlarmAnalysisKnowledgeHonorsAgentBinding(t *testing.T) {
 	if _, err := e.AnalyzeAlarm(ctx, "t1", "alarm-kb", true); err != nil {
 		t.Fatal(err)
 	}
-	if claims, err := aitest.Claims(ai.Last()); err != nil || strings.Contains(lastPrompt(ai), "先核实现场烟雾") || claims.HasScope(auth.ScopeQueryKnowledgeBase) {
+	if claims, err := localAIClaims(ai.Last()); err != nil || strings.Contains(lastPrompt(ai), "先核实现场烟雾") || claims.HasScope(auth.ScopeQueryKnowledgeBase) {
 		t.Fatalf("disabled binding must skip retrieval and the knowledge tool: scopes=%v err=%v", claims.Scopes, err)
 	}
 
@@ -556,7 +555,7 @@ func (unscopedKnowledgeBase) Search(context.Context, string, string, int) ([]str
 func (unscopedKnowledgeBase) Health(context.Context) error { return nil }
 
 func TestAlarmAnalysisKnowledgeRejectsUnscopedIndex(t *testing.T) {
-	ctx := aitest.Context(context.Background())
+	ctx := localAIContext(context.Background())
 	e, _, _, ai := newAlarmKnowledgeEngine(t)
 	e.KB = unscopedKnowledgeBase{}
 	analysis, err := e.AnalyzeAlarm(ctx, "t1", "alarm-kb", true)
@@ -744,7 +743,7 @@ func TestOpsReportBoundsContextAtLargeDevicePopulation(t *testing.T) {
 		}
 		return "报告", nil
 	})
-	ctx := aitest.Context(context.Background())
+	ctx := localAIContext(context.Background())
 	for i := 0; i < 500; i++ {
 		_ = repo.UpsertDeviceState(ctx, model.DeviceState{TenantID: "t1", DeviceID: strconv.Itoa(i), BusinessStatus: "ONLINE", Reason: strings.Repeat("设备详情", 100)})
 	}
@@ -783,14 +782,14 @@ func TestKnowledgeEvidenceFitsCharacterAndEscapedJSONBudgets(t *testing.T) {
 func TestBusinessRunsAreOneShotWithTheirOwnTimeout(t *testing.T) {
 	e, _, workflows := newBusinessEngine(t, nil)
 	e.BusinessRunTimeout = 7 * time.Minute
-	if _, err := e.runBusinessWorkflow(aitest.Context(context.Background()), "t1", WorkflowOpsReport, "", "高温", "高温", []string{"query_alarm_list"}, 2048); err != nil {
+	if _, err := e.runBusinessWorkflow(localAIContext(context.Background()), "t1", WorkflowOpsReport, "", "高温", "高温", []string{"query_alarm_list"}, 2048); err != nil {
 		t.Fatal(err)
 	}
 	request := workflows.Last()
 	if !request.OneShot || request.Timeout != 7*time.Minute {
 		t.Fatalf("business run request %+v", request)
 	}
-	claims, err := aitest.Claims(request)
+	claims, err := localAIClaims(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -804,7 +803,7 @@ func TestBusinessRunsAreOneShotWithTheirOwnTimeout(t *testing.T) {
 // the vector service: it can exceed the model's input limit and dilutes the
 // match. Keyword-only evidence is marked in the prompt.
 func TestBusinessFeaturesRetrieveWithShortQuestions(t *testing.T) {
-	ctx := aitest.Context(context.Background())
+	ctx := localAIContext(context.Background())
 	e, repo, workflows := newBusinessEngine(t, func(ports.AIWorkflowRequest) (string, error) { return "结论", nil })
 	index := &businessKnowledgeIndex{Local: knowledge.NewLocal(), hits: []ports.KnowledgeHit{{DocumentID: "sop", ChunkID: "c1", WorkflowID: WorkflowHealthInspection, Content: "烟感离线处置", KeywordOnly: true}}}
 	e.KB = index
@@ -846,7 +845,7 @@ func TestBusinessRunsAreRecorded(t *testing.T) {
 	engine.AIRuns, engine.Metrics, engine.KB = store, registry, nil
 	workflows.Usage = &model.AIUsage{InputTokens: 120, OutputTokens: 30, CacheReadTokens: 7}
 	workflows.WorkflowVersion = "1.0.0"
-	ctx := aitest.Context(context.Background())
+	ctx := localAIContext(context.Background())
 	if _, err := engine.runBusinessWorkflow(ctx, "t1", WorkflowOpsReport, aiprompt.OpsReportVersion, "高温", "高温", []string{"query_alarm_list"}, 2048); err != nil {
 		t.Fatal(err)
 	}
@@ -929,12 +928,12 @@ func TestRunChatCredentialAndRecord(t *testing.T) {
 	engine.AIRuns, engine.KB = store, nil
 	engine.ChatRunTimeout = 3 * time.Minute
 	workflows.WorkflowVersion = "2.0.0"
-	result, err := engine.RunChat(aitest.Context(context.Background()), ChatRequest{TenantID: "t1", WorkflowID: "ops-assistant", ConversationID: "c1", Question: " 设备状态？ "}, nil)
+	result, err := engine.RunChat(localAIContext(context.Background()), ChatRequest{TenantID: "t1", WorkflowID: "ops-assistant", ConversationID: "c1", Question: " 设备状态？ "}, nil)
 	if err != nil || result.Answer != "回答" {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 	request := workflows.Last()
-	claims, err := aitest.Claims(request)
+	claims, err := localAIClaims(request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -948,7 +947,7 @@ func TestRunChatCredentialAndRecord(t *testing.T) {
 	if err != nil || len(runs) != 1 || runs[0].PromptVersion != aiprompt.ChatVersion+"@2.0.0" {
 		t.Fatalf("chat run record %+v err=%v", runs, err)
 	}
-	if _, err = engine.RunChat(aitest.Context(context.Background()), ChatRequest{TenantID: "t1", Question: "  "}, nil); err == nil {
+	if _, err = engine.RunChat(localAIContext(context.Background()), ChatRequest{TenantID: "t1", Question: "  "}, nil); err == nil {
 		t.Fatal("empty question accepted")
 	}
 }
@@ -961,4 +960,91 @@ func TestChatRefusesBusinessAgents(t *testing.T) {
 			t.Fatalf("%s: chat must refuse business agents, got %v", id, err)
 		}
 	}
+}
+
+const localTestHarnessSecret = "test-harness-secret-for-unit-tests-0123456789"
+
+type localWorkflows struct {
+	mu              sync.Mutex
+	reqs            []ports.AIWorkflowRequest
+	Answer          func(ports.AIWorkflowRequest) (string, error)
+	Plugins         []ports.AIWorkflowPlugin
+	Model           string
+	WorkflowVersion string
+	Usage           *model.AIUsage
+}
+
+func (w *localWorkflows) ListWorkflows(context.Context) ([]ports.AIWorkflowPlugin, error) {
+	if len(w.Plugins) > 0 {
+		return append([]ports.AIWorkflowPlugin(nil), w.Plugins...), nil
+	}
+	return []ports.AIWorkflowPlugin{
+		{ID: "alarm-handler", Name: "alarm-handler", Enabled: true, KnowledgeEnabled: true},
+		{ID: "ops-assistant", Name: "ops-assistant", Enabled: true, KnowledgeEnabled: true},
+		{ID: "device-health-inspector", Name: "device-health-inspector", Enabled: true, KnowledgeEnabled: true},
+		{ID: "rule-drafter", Name: "rule-drafter", Enabled: true, KnowledgeEnabled: true},
+	}, nil
+}
+
+func (w *localWorkflows) StreamChat(ctx context.Context, req ports.AIWorkflowRequest, emit func(ports.AIWorkflowEvent) error) (ports.AIWorkflowResult, error) {
+	w.mu.Lock()
+	w.reqs = append(w.reqs, req)
+	w.mu.Unlock()
+	modelName := w.Model
+	if modelName == "" {
+		modelName = "aitest-model"
+	}
+	ver := w.WorkflowVersion
+	if ver == "" {
+		ver = "1.0.0"
+	}
+	var usage model.AIUsage
+	usageReported := w.Usage != nil
+	toolCalls := 0
+	if w.Usage != nil {
+		usage = *w.Usage
+		toolCalls = 1
+	}
+	res := ports.AIWorkflowResult{RunID: req.RunID, WorkflowID: req.WorkflowID, Model: modelName, WorkflowVersion: ver, Usage: usage, UsageReported: usageReported, ToolCalls: toolCalls}
+	ans := "{}"
+	if w.Answer != nil {
+		var err error
+		ans, err = w.Answer(req)
+		if err != nil {
+			return res, err
+		}
+	}
+	res.Answer = ans
+	if emit != nil {
+		_ = emit(ports.AIWorkflowEvent{Type: "delta", Delta: ans, Text: ans, Model: modelName})
+		_ = emit(ports.AIWorkflowEvent{Type: "final", Answer: ans, Model: modelName})
+	}
+	return res, nil
+}
+
+func (w *localWorkflows) Health(context.Context) error { return nil }
+
+func (w *localWorkflows) Requests() []ports.AIWorkflowRequest {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]ports.AIWorkflowRequest(nil), w.reqs...)
+}
+
+func (w *localWorkflows) Last() ports.AIWorkflowRequest {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.reqs) == 0 {
+		return ports.AIWorkflowRequest{}
+	}
+	return w.reqs[len(w.reqs)-1]
+}
+
+func localAITokens() *auth.Manager { return auth.New(localTestHarnessSecret) }
+
+func localAIContext(ctx context.Context) context.Context {
+	return ports.WithAIRunIdentity(ctx, ports.AIRunIdentity{TenantID: "t1", Username: "aitest", Scopes: auth.HarnessReadScopes()})
+}
+
+func localAIClaims(req ports.AIWorkflowRequest) (auth.Claims, error) {
+	return localAITokens().Parse(req.MCPToken)
 }

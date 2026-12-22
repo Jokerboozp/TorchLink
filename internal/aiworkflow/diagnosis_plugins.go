@@ -1,0 +1,317 @@
+package aiworkflow
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"iot-platform/internal/core"
+	"iot-platform/internal/model"
+	"iot-platform/internal/plugin"
+	"iot-platform/internal/ports"
+)
+
+// RegisterDefaultPlugins registers the built-in fire-safety DiagnosisProvider
+// and InspectionChecker plugins on reg.
+func RegisterDefaultPlugins(reg *plugin.Registry, engine *core.Engine) {
+	if reg == nil || engine == nil {
+		return
+	}
+	for _, m := range plugin.DefaultModules() {
+		reg.RegisterModule(m)
+	}
+	reg.RegisterDiagnosis(&protocolFaultCodesProvider{engine: engine})
+	reg.RegisterDiagnosis(&verifiedRootCauseMemoryProvider{engine: engine})
+	reg.RegisterDiagnosis(&smokeFalseAlarmProvider{engine: engine})
+	reg.RegisterDiagnosis(&waterSystemCorrelationProvider{engine: engine})
+	reg.RegisterDiagnosis(&electricalFireTrendProvider{engine: engine})
+
+	reg.RegisterInspection(&offlineCommChecker{engine: engine})
+	reg.RegisterInspection(&sensorStuckChecker{engine: engine})
+	reg.RegisterInspection(&degradationTrendChecker{engine: engine})
+	reg.RegisterInspection(&alarmNoiseChecker{engine: engine})
+}
+
+// 1. protocol_fault_codes: resolves protocol-declared faultCodes and thing-model
+// metadata from the device's product so cloud AI understands device fault semantics.
+type protocolFaultCodesProvider struct{ engine *core.Engine }
+
+func (p *protocolFaultCodesProvider) ID() string   { return "protocol_fault_codes" }
+func (p *protocolFaultCodesProvider) Name() string { return "协议故障码与物模型语义" }
+func (p *protocolFaultCodesProvider) Match(req plugin.DiagnosisRequest) bool {
+	return req.ProductID != ""
+}
+func (p *protocolFaultCodesProvider) Collect(ctx context.Context, req plugin.DiagnosisRequest) (plugin.EvidenceBlock, error) {
+	product, err := p.engine.Repo.GetProduct(ctx, req.TenantID, req.ProductID)
+	if err != nil {
+		return plugin.EvidenceBlock{}, err
+	}
+	data := map[string]any{}
+	if product.Category != "" {
+		data["deviceCategory"] = product.Category
+	}
+	if product.Metadata != nil {
+		if fc, ok := product.Metadata["faultCodes"]; ok && fc != nil {
+			data["faultCodes"] = fc
+		}
+	}
+	if product.ThingModel != nil && len(product.ThingModel.Properties) > 0 {
+		props := make([]map[string]any, 0, len(product.ThingModel.Properties))
+		for _, f := range product.ThingModel.Properties {
+			entry := map[string]any{"code": f.Identifier, "name": f.Name, "type": f.DataType}
+			if f.Unit != "" {
+				entry["unit"] = f.Unit
+			}
+			if f.Min != nil {
+				entry["min"] = *f.Min
+			}
+			if f.Max != nil {
+				entry["max"] = *f.Max
+			}
+			props = append(props, entry)
+		}
+		data["thingModelProperties"] = props
+	}
+	if len(data) == 0 {
+		return plugin.EvidenceBlock{}, nil
+	}
+	return plugin.EvidenceBlock{Key: "protocolSemantics", Title: p.Name(), Data: data}, nil
+}
+
+// 2. verified_root_cause_memory: retrieves past human-verified root causes for
+// the same device or alarm type so AI learns from real on-site confirmations.
+type verifiedRootCauseMemoryProvider struct{ engine *core.Engine }
+
+func (p *verifiedRootCauseMemoryProvider) ID() string   { return "verified_root_cause_memory" }
+func (p *verifiedRootCauseMemoryProvider) Name() string { return "历史人工核实根因库" }
+func (p *verifiedRootCauseMemoryProvider) Match(req plugin.DiagnosisRequest) bool {
+	return req.DeviceID != ""
+}
+func (p *verifiedRootCauseMemoryProvider) Collect(ctx context.Context, req plugin.DiagnosisRequest) (plugin.EvidenceBlock, error) {
+	now := req.TriggeredAt
+	if now == 0 {
+		now = time.Now().UnixMilli()
+	}
+	since := now - int64(180*24*time.Hour/time.Millisecond)
+	var cases []map[string]any
+	categoryCounts := map[string]int{}
+	_ = p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, DeviceID: req.DeviceID}, func(a model.Alarm) error {
+		if a.ID == req.AlarmID || a.Disposition == nil || a.LastTriggeredAt < since {
+			return nil
+		}
+		d := a.Disposition
+		if d.RootCauseCategory == "" && d.RootCauseDetail == "" && d.Notes == "" {
+			return nil
+		}
+		if d.RootCauseCategory != "" {
+			categoryCounts[d.RootCauseCategory]++
+		}
+		if len(cases) < 8 {
+			item := map[string]any{
+				"alarmId":    a.ID,
+				"alarmType":  a.AlarmType,
+				"result":     d.Result,
+				"verifiedAt": d.VerifiedAt,
+			}
+			if d.RootCauseCategory != "" {
+				item["rootCauseCategory"] = d.RootCauseCategory
+			}
+			if d.RootCauseDetail != "" {
+				item["rootCauseDetail"] = d.RootCauseDetail
+			}
+			if d.Notes != "" {
+				item["notes"] = d.Notes
+			}
+			cases = append(cases, item)
+		}
+		return nil
+	})
+	if len(cases) == 0 {
+		return plugin.EvidenceBlock{}, nil
+	}
+	return plugin.EvidenceBlock{
+		Key:   "verifiedRootCauseMemory",
+		Title: p.Name(),
+		Data: map[string]any{
+			"windowDays":     180,
+			"categoryCounts": categoryCounts,
+			"recentCases":    cases,
+		},
+	}, nil
+}
+
+// 3. smoke_false_alarm: fire smoke detector false-alarm pattern evidence.
+type smokeFalseAlarmProvider struct{ engine *core.Engine }
+
+func (p *smokeFalseAlarmProvider) ID() string   { return "smoke_false_alarm" }
+func (p *smokeFalseAlarmProvider) Name() string { return "烟感误报特征分析" }
+func (p *smokeFalseAlarmProvider) Match(req plugin.DiagnosisRequest) bool {
+	cat := strings.ToLower(req.DeviceCategory)
+	at := strings.ToUpper(req.AlarmType)
+	return strings.Contains(cat, "smoke") || strings.Contains(at, "SMOKE") || strings.Contains(at, "FIRE")
+}
+func (p *smokeFalseAlarmProvider) Collect(ctx context.Context, req plugin.DiagnosisRequest) (plugin.EvidenceBlock, error) {
+	now := req.TriggeredAt
+	if now == 0 {
+		now = time.Now().UnixMilli()
+	}
+	since30d := now - int64(30*24*time.Hour/time.Millisecond)
+	total30d, false30d, real30d := 0, 0, 0
+	_ = p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, DeviceID: req.DeviceID}, func(a model.Alarm) error {
+		if a.ID == req.AlarmID || a.LastTriggeredAt < since30d {
+			return nil
+		}
+		total30d++
+		if a.Disposition != nil {
+			switch a.Disposition.Result {
+			case model.DispositionFalseAlarm:
+				false30d++
+			case model.DispositionRealFire:
+				real30d++
+			}
+		}
+		return nil
+	})
+	hour := time.UnixMilli(now).In(model.ReportZone).Hour()
+	period := "夜间时段(22:00-06:00)"
+	if hour >= 6 && hour < 19 {
+		period = "日间施工/作业活跃时段(06:00-19:00)"
+	} else if hour >= 19 && hour < 22 {
+		period = "晚间餐饮/生活时段(19:00-22:00)"
+	}
+	data := map[string]any{
+		"triggeredLocalHour": hour,
+		"timePeriodHint":     period,
+		"last30dAlarms":      total30d,
+		"last30dFalseAlarms": false30d,
+		"last30dRealFires":   real30d,
+	}
+	if total30d > 0 {
+		data["falseAlarmRatio"] = float64(false30d) / float64(total30d)
+	}
+	return plugin.EvidenceBlock{Key: "smokeFalseAlarmPattern", Title: p.Name(), Data: data}, nil
+}
+
+// 4. water_system_correlation: correlates water pressure/level devices across the tenant.
+type waterSystemCorrelationProvider struct{ engine *core.Engine }
+
+func (p *waterSystemCorrelationProvider) ID() string   { return "water_system_correlation" }
+func (p *waterSystemCorrelationProvider) Name() string { return "消防水系统跨设备关联" }
+func (p *waterSystemCorrelationProvider) Match(req plugin.DiagnosisRequest) bool {
+	cat := strings.ToLower(req.DeviceCategory)
+	at := strings.ToUpper(req.AlarmType)
+	return strings.Contains(cat, "water") || strings.Contains(at, "PRESSURE") || strings.Contains(at, "WATER")
+}
+func (p *waterSystemCorrelationProvider) Collect(ctx context.Context, req plugin.DiagnosisRequest) (plugin.EvidenceBlock, error) {
+	now := req.TriggeredAt
+	if now == 0 {
+		now = time.Now().UnixMilli()
+	}
+	since2h := now - 2*60*60*1000
+	var peerAlarms []map[string]any
+	_ = p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID}, func(a model.Alarm) error {
+		if a.ID == req.AlarmID || a.DeviceID == req.DeviceID || a.LastTriggeredAt < since2h {
+			return nil
+		}
+		at := strings.ToUpper(a.AlarmType)
+		if strings.Contains(at, "PRESSURE") || strings.Contains(at, "WATER") || strings.Contains(at, "PUMP") {
+			if len(peerAlarms) < 10 {
+				peerAlarms = append(peerAlarms, map[string]any{
+					"alarmId":         a.ID,
+					"deviceId":        a.DeviceID,
+					"deviceName":      a.DeviceName,
+					"alarmType":       a.AlarmType,
+					"status":          a.Status,
+					"lastTriggeredAt": a.LastTriggeredAt,
+				})
+			}
+		}
+		return nil
+	})
+	return plugin.EvidenceBlock{
+		Key:   "waterSystemCorrelation",
+		Title: p.Name(),
+		Data: map[string]any{
+			"windowMinutes":        120,
+			"concurrentPeerAlarms": len(peerAlarms),
+			"peers":                peerAlarms,
+			"hint":                 "若同建筑/同管网多台水压或液位设备同步失压，优先排查稳压泵、主阀门或干管爆漏；仅单台异常优先核查传感器接线与表计本身。",
+		},
+	}, nil
+}
+
+// 5. electrical_fire_trend: checks residual current / cable temperature trend.
+type electricalFireTrendProvider struct{ engine *core.Engine }
+
+func (p *electricalFireTrendProvider) ID() string   { return "electrical_fire_trend" }
+func (p *electricalFireTrendProvider) Name() string { return "电气火灾基线漂移分析" }
+func (p *electricalFireTrendProvider) Match(req plugin.DiagnosisRequest) bool {
+	cat := strings.ToLower(req.DeviceCategory)
+	at := strings.ToUpper(req.AlarmType)
+	return strings.Contains(cat, "electric") || strings.Contains(at, "CURRENT") || strings.Contains(at, "ELECTRIC") || strings.Contains(at, "CABLE")
+}
+func (p *electricalFireTrendProvider) Collect(ctx context.Context, req plugin.DiagnosisRequest) (plugin.EvidenceBlock, error) {
+	now := req.TriggeredAt
+	if now == 0 {
+		now = time.Now().UnixMilli()
+	}
+	since24h := now - int64(24*time.Hour/time.Millisecond)
+	points, err := p.engine.Repo.PropertyHistory(ctx, req.TenantID, req.DeviceID, "residual_current", since24h, now, 50)
+	if err != nil || len(points) == 0 {
+		points, _ = p.engine.Repo.PropertyHistory(ctx, req.TenantID, req.DeviceID, "temperature", since24h, now, 50)
+	}
+	if len(points) == 0 {
+		return plugin.EvidenceBlock{}, nil
+	}
+	minVal, maxVal := 0.0, 0.0
+	var first, last float64
+	count := 0
+	for _, pt := range points {
+		v, ok := toFloat(pt["value"])
+		if !ok {
+			continue
+		}
+		if count == 0 {
+			minVal, maxVal, first = v, v, v
+		}
+		if v < minVal {
+			minVal = v
+		}
+		if v > maxVal {
+			maxVal = v
+		}
+		last = v
+		count++
+	}
+	if count == 0 {
+		return plugin.EvidenceBlock{}, nil
+	}
+	return plugin.EvidenceBlock{
+		Key:   "electricalFireTrend",
+		Title: p.Name(),
+		Data: map[string]any{
+			"windowHours": 24,
+			"samples":     count,
+			"firstValue":  first,
+			"lastValue":   last,
+			"minValue":    minVal,
+			"maxValue":    maxVal,
+			"delta":       last - first,
+		},
+	}, nil
+}
+
+func toFloat(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	default:
+		return 0, false
+	}
+}

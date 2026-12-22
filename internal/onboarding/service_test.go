@@ -11,9 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"iot-platform/internal/adapters/clickhouse"
 	"iot-platform/internal/adapters/memory"
-	redisadapter "iot-platform/internal/adapters/redis"
 	"iot-platform/internal/model"
 	"iot-platform/internal/parser"
 	"iot-platform/internal/ports"
@@ -295,19 +293,6 @@ func TestEnrollCreatesStandardTemplateAtomically(t *testing.T) {
 	}
 }
 
-func TestEnrollThroughProductionRepositoryDecorators(t *testing.T) {
-	s, repo := enrollFixture(t)
-	telemetry := &clickhouse.Repository{Repository: repo}
-	// Onboarding must be forwarded without touching the external cache or
-	// telemetry service. This is the same nesting as the production wiring.
-	s.Repo = redisadapter.New(telemetry, redisadapter.NewClient(redisadapter.Options{Addr: "127.0.0.1:1"}))
-	if _, err := s.Enroll(context.Background(), "tenant", enrollRequest("device")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := repo.GetManagedDevice(context.Background(), "tenant", "device"); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func TestConcurrentEnrollRecoversWithoutCredentialRotation(t *testing.T) {
 	s, repo := enrollFixture(t)

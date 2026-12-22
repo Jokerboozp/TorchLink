@@ -96,18 +96,11 @@ func TestRuleDraftValidatesThingModelAndConflicts(t *testing.T) {
 	}
 	draft.ProductID = ""
 	draft.Conditions[0].Field = "temperature"
-	draft.Actions = []model.RuleAction{{Type: "OPEN_CAMERA", CameraID: "missing-camera"}}
-	if _, _, err = engine.ValidateRuleDraft(ctx, draft); err == nil || !strings.Contains(err.Error(), "not available") {
-		t.Fatalf("expected unavailable camera action to fail, got %v", err)
-	}
-	if err = repo.SaveVideoCameraMapping(ctx, model.VideoCameraMapping{TenantID: "t1", CameraID: "camera-1", CameraName: "camera-1", Brand: "测试品牌", Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
-	draft.Actions = []model.RuleAction{{Type: "OPEN_CAMERA", CameraID: "camera-1"}, {Type: "OPEN_PAGE", Page: "alarms"}}
+	draft.Actions = []model.RuleAction{{Type: "OPEN_PAGE", Page: "alarms"}}
 	if _, _, err = engine.ValidateRuleDraft(ctx, draft); err != nil {
 		t.Fatalf("expected allowlisted UI actions to pass: %v", err)
 	}
-	for _, page := range []string{"protocolAssistant", "inspection"} {
+	for _, page := range []string{"alarms", "inspection"} {
 		draft.Actions = []model.RuleAction{{Type: "OPEN_PAGE", Page: page}}
 		if _, _, err = engine.ValidateRuleDraft(ctx, draft); err != nil {
 			t.Fatalf("expected %s UI action to pass: %v", page, err)

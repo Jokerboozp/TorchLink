@@ -330,13 +330,6 @@ func BuildSystemOverview(ctx context.Context, engine *core.Engine, tenant string
 			return nil, err
 		}
 	}
-	var cameras []model.VideoCameraMapping
-	if can("cameras") {
-		cameras, err = engine.Repo.ListVideoCameraMappings(ctx, tenant)
-		if err != nil {
-			return nil, err
-		}
-	}
 	var knowledgeSummary model.KnowledgeSummary
 	if can("knowledge") {
 		knowledgeSummary, err = engine.Repo.KnowledgeDocSummary(ctx, tenant)
@@ -358,15 +351,6 @@ func BuildSystemOverview(ctx context.Context, engine *core.Engine, tenant string
 	for _, item := range rules {
 		if item.Enabled {
 			ruleEnabled++
-		}
-	}
-	cameraEnabled, linkedDevices := 0, 0
-	for _, item := range cameras {
-		if item.Enabled {
-			cameraEnabled++
-		}
-		if item.Enabled && strings.TrimSpace(item.DeviceID) != "" {
-			linkedDevices++
 		}
 	}
 
@@ -391,10 +375,9 @@ func BuildSystemOverview(ctx context.Context, engine *core.Engine, tenant string
 		"devices":          map[string]any{"total": devices.Total, "byStatus": devices.ByStatus, "byRole": devices.ByRole, "autoRegistered": devices.AutoRegistered, "reported": devices.Reported, "neverReported": max(0, devices.Total-devices.Reported), "discoveredUnregistered": devices.DiscoveredUnregistered, "connectionStatus": devices.ConnectionStatus, "dataStatus": devices.DataStatus, "businessStatus": devices.BusinessStatus, "latestSeenAt": devices.LatestSeenAt},
 		"alarms":           map[string]any{"total": alarms.Total, "active": alarms.Active, "highRiskActive": alarms.HighRiskActive, "triggeredLast24h": alarms.Recent, "byStatus": alarms.ByStatus, "byLevel": alarms.ByLevel, "bySource": alarms.BySource},
 		"rules":            map[string]any{"total": len(rules), "enabled": ruleEnabled, "disabled": len(rules) - ruleEnabled},
-		"cameras":          map[string]any{"total": len(cameras), "enabled": cameraEnabled, "linkedDevices": linkedDevices},
 		"knowledge":        map[string]any{"documents": knowledgeSummary.Documents, "indexed": knowledgeSummary.Indexed, "chunks": knowledgeSummary.Chunks},
 	}
-	for field, menu := range map[string]string{"products": "products", "protocolPackages": "protocols", "devices": "devices", "alarms": "alarms", "rules": "rules", "cameras": "cameras", "knowledge": "knowledge"} {
+	for field, menu := range map[string]string{"products": "products", "protocolPackages": "protocols", "devices": "devices", "alarms": "alarms", "rules": "rules", "knowledge": "knowledge"} {
 		if !can(menu) {
 			delete(result, field)
 		}

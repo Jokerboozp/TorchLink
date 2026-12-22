@@ -8,79 +8,6 @@ import (
 	"time"
 )
 
-func TestKafkaSecurityConfiguration(t *testing.T) {
-	t.Setenv("IOT_KAFKA_PUBLIC_BROKERS", "kafka.example:9093, [2001:db8::1]:9093")
-	t.Setenv("IOT_KAFKA_SASL_USERNAME", "service")
-	t.Setenv("IOT_KAFKA_SASL_PASSWORD", "private-password")
-	t.Setenv("IOT_KAFKA_SASL_MECHANISM", "scram-sha-512")
-	t.Setenv("IOT_KAFKA_TLS", "true")
-	t.Setenv("IOT_KAFKA_TLS_CA_FILE", "/certs/ca.pem")
-	t.Setenv("IOT_KAFKA_ADMIN_URL", "https://redpanda:9644/")
-	t.Setenv("IOT_KAFKA_ADMIN_USERNAME", "manager")
-	t.Setenv("IOT_KAFKA_ADMIN_PASSWORD", "private-admin-password")
-	cfg := Load()
-	if err := cfg.validateKafkaSecurity(); err != nil {
-		t.Fatal(err)
-	}
-	if len(cfg.KafkaPublicBrokers) != 2 || cfg.KafkaPublicBrokers[1] != "[2001:db8::1]:9093" || cfg.KafkaSASLUsername != "service" || cfg.KafkaSASLMechanism != "SCRAM-SHA-512" || !cfg.KafkaTLS || cfg.KafkaTLSCAFile != "/certs/ca.pem" || cfg.KafkaAdminURL != "https://redpanda:9644" || cfg.KafkaAdminUsername != "manager" {
-		t.Fatal("Kafka security configuration was not loaded")
-	}
-	t.Setenv("IOT_KAFKA_TLS", "tru")
-	if Load().Validate() == nil {
-		t.Fatal("invalid TLS boolean silently disabled transport security")
-	}
-}
-
-func TestKafkaDisabledKeepsSavedAdminCredentials(t *testing.T) {
-	// setup-local --minimal clears both endpoints but retains credentials so
-	// re-enabling Kafka can connect to an already initialized broker.
-	cfg := Config{DevMode: true, KafkaAdminUsername: "saved-admin", KafkaAdminPassword: "saved-password"}
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("disabled Kafka rejected saved credentials: %v", err)
-	}
-	cfg.KafkaBrokers = []string{"broker:9092"}
-	if err := cfg.Validate(); err == nil {
-		t.Fatal("enabled Kafka accepted admin credentials without an endpoint")
-	}
-	cfg.KafkaAdminURL = "http://broker:9644"
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("re-enabled Kafka rejected saved credentials: %v", err)
-	}
-}
-
-func TestKafkaSecurityConfigurationRejectsPartialCredentials(t *testing.T) {
-	for _, cfg := range []Config{
-		{KafkaPublicBrokers: []string{"https://broker:9093"}}, {KafkaPublicBrokers: []string{"broker:0"}}, {KafkaPublicBrokers: []string{"private-password@broker:9093"}},
-		{KafkaSASLUsername: "user"}, {KafkaSASLPassword: "private-password"}, {KafkaSASLMechanism: "PLAIN"},
-		{KafkaTLSCAFile: "/certs/ca.pem"}, {KafkaAdminURL: "http://redpanda:9644"},
-		{KafkaAdminURL: "http://user:private-password@redpanda:9644", KafkaAdminUsername: "admin", KafkaAdminPassword: "private-admin-password"},
-	} {
-		err := cfg.validateKafkaSecurity()
-		if err == nil || strings.Contains(err.Error(), "private-password") || strings.Contains(err.Error(), "private-admin-password") {
-			t.Fatal("invalid configuration accepted or secret exposed")
-		}
-	}
-}
-
-func TestLocalCapacityConfigurationAndExplicitDisable(t *testing.T) {
-	t.Setenv("IOT_OPS_CAPACITY_LOCAL", "true")
-	t.Setenv("IOT_CAPACITY_MODULE", "on")
-	t.Setenv("IOT_OPS_CAPACITY_URL", "http://capacity:7080")
-	t.Setenv("IOT_OPS_CAPACITY_TOKEN", strings.Repeat("s", 32))
-	if ops := Load().Ops; !ops.CapacityLocal || ops.CapacityURL == "" || ops.CapacityToken == "" {
-		t.Fatal("local capacity opt-in or configured remote service was lost")
-	}
-	t.Setenv("IOT_CAPACITY_MODULE", "off")
-	if ops := Load().Ops; ops.CapacityLocal || ops.CapacityURL != "" || ops.CapacityToken != "" {
-		t.Fatal("explicit opt-out left a capacity service enabled")
-	}
-	t.Setenv("IOT_CAPACITY_MODULE", "")
-	t.Setenv("IOT_OPS_CAPACITY_LOCAL", "")
-	if Load().Ops.CapacityLocal {
-		t.Fatal("ordinary deployments must not implicitly start an in-process controller")
-	}
-}
-
 func TestAIKeyFallbackIsProviderScoped(t *testing.T) {
 	t.Setenv("IOT_AI_PROVIDER", "openai-compatible")
 	t.Setenv("IOT_AI_API_KEY", "")
@@ -197,7 +124,6 @@ func TestSplitRolesRequireSharedDependencies(t *testing.T) {
 		t.Fatal("split mode accepted process-local storage")
 	}
 	cfg.PostgresDSN = "test-dsn"
-	cfg.KafkaBrokers = []string{"broker:9092"}
 	if cfg.Validate() == nil {
 		t.Fatal("API accepted missing gateway")
 	}
@@ -219,18 +145,18 @@ func TestSplitRolesRequireSharedDependencies(t *testing.T) {
 	if cfg.Validate() == nil {
 		t.Fatal("unknown role accepted")
 	}
-	// Worker roles need the shared stores but not Harness.
+	// Worker roles need PostgreSQL.
 	for _, role := range []string{RoleParser, RoleProcessor, RoleJobs} {
-		worker := Config{DevMode: true, ProcessRole: role, PostgresDSN: "dsn", KafkaBrokers: []string{"b:9092"}}
+		worker := Config{DevMode: true, ProcessRole: role, PostgresDSN: "dsn"}
 		if err := worker.Validate(); err != nil {
 			t.Fatal(role, err)
 		}
-		worker.KafkaBrokers = nil
+		worker.PostgresDSN = ""
 		if worker.Validate() == nil {
-			t.Fatal(role, "accepted process-local queue")
+			t.Fatal(role, "accepted process-local storage")
 		}
 	}
-	if (Config{DevMode: true, ProcessRole: RoleParser, PostgresDSN: "dsn", KafkaBrokers: []string{"b:9092"}, InstanceID: "bad id!"}).Validate() == nil {
+	if (Config{DevMode: true, ProcessRole: RoleParser, PostgresDSN: "dsn", InstanceID: "bad id!"}).Validate() == nil {
 		t.Fatal("invalid instance ID accepted")
 	}
 }
@@ -257,7 +183,7 @@ func TestRoleComponents(t *testing.T) {
 		}
 	}
 	t.Setenv("IOT_INSTANCE_ID", "")
-	if cfg := Load(); !cfg.APIEmbeddedWorkers || cfg.InstanceIDExplicit || cfg.InstanceID == "" || !cfg.PublishExternalTopics {
+	if cfg := Load(); !cfg.APIEmbeddedWorkers || cfg.InstanceIDExplicit || cfg.InstanceID == "" {
 		t.Fatalf("defaults must keep existing deployments unchanged: %+v", cfg)
 	}
 	t.Setenv("IOT_INSTANCE_ID", "gw-2")
@@ -298,7 +224,7 @@ func TestEmbeddedEinoRequiresNoExternalHarness(t *testing.T) {
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("combined role must not require external Harness: %v", err)
 	}
-	gateway := Config{DevMode: true, ProcessRole: "gateway", PostgresDSN: "dsn", KafkaBrokers: []string{"broker:9092"}}
+	gateway := Config{DevMode: true, ProcessRole: "gateway", PostgresDSN: "dsn"}
 	if err := gateway.Validate(); err != nil {
 		t.Fatalf("access gateway validation failed: %v", err)
 	}
@@ -510,17 +436,6 @@ func TestIngestBacklogZeroDisablesThePause(t *testing.T) {
 	}
 }
 
-func TestProductionRejectsPlaceholderServiceTokens(t *testing.T) {
-	base := Config{PostgresDSN: "test-dsn", JWTSecret: strings.Repeat("j", 48), AdminPassword: "p", EmbeddingURL: "https://api.example.com/v1", BackupURL: "http://backup-service:8090", BackupToken: strings.Repeat("b", 40)}
-	if err := base.Validate(); err != nil {
-		t.Fatalf("strong service tokens rejected: %v", err)
-	}
-	backup := base
-	backup.BackupToken = "change-me-backup-admin-token"
-	if err := backup.Validate(); err == nil || !strings.Contains(err.Error(), "IOT_BACKUP_ADMIN_TOKEN") {
-		t.Fatalf("IOT_BACKUP_ADMIN_TOKEN placeholder accepted: %v", err)
-	}
-}
 
 func TestSecretsAreReadFromFiles(t *testing.T) {
 	dir := t.TempDir()
@@ -563,89 +478,13 @@ func TestSecretsAreReadFromFiles(t *testing.T) {
 	}
 }
 
-func TestVideoConfigZeroValuesAndOptionalIsolation(t *testing.T) {
-	t.Setenv("IOT_DEV_MODE", "true")
-	t.Setenv("IOT_VIDEO_MEDIA_API_URL", "")
-	t.Setenv("IOT_VIDEO_SESSION_LEASE", "bad")
-	t.Setenv("IOT_VIDEO_IDLE_GRACE", "0s")
-	t.Setenv("IOT_VIDEO_CREDENTIAL_KEY", "not-base64")
-	t.Setenv("IOT_GB28181_SIP_PORT", "0")
-	cfg := Load()
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("broken optional video env must not block Config.Validate: %v", err)
-	}
-	if cfg.Video.IdleGrace != 0 {
-		t.Fatalf("IOT_VIDEO_IDLE_GRACE=0s was overridden to %v", cfg.Video.IdleGrace)
-	}
-	if cfg.Video.GB28181.SIPPort != 0 {
-		t.Fatalf("IOT_GB28181_SIP_PORT=0 was overridden to %d", cfg.Video.GB28181.SIPPort)
-	}
-	if err := cfg.Video.Problem(); err != nil {
-		t.Fatalf("undeployed video must not report Problem: %v", err)
-	}
-	if err := cfg.Video.GB28181.Problem(); err != nil {
-		t.Fatalf("valid GB28181 with port 0 reported Problem: %v", err)
-	}
-
-	t.Setenv("IOT_VIDEO_MEDIA_API_URL", "http://zlmediakit:80")
-	t.Setenv("IOT_VIDEO_MEDIA_SECRET", strings.Repeat("m", 32))
-	t.Setenv("IOT_VIDEO_HOOK_SECRET", strings.Repeat("h", 32))
-	deployed := Load()
-	if deployed.Video.Problem() == nil {
-		t.Fatal("deployed video with invalid lease/credential key must report Problem")
-	}
-
-	// Valid deployed video with 0s idle grace must pass Problem().
-	t.Setenv("IOT_VIDEO_SESSION_LEASE", "45s")
-	t.Setenv("IOT_VIDEO_CREDENTIAL_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
-	valid := Load()
-	if err := valid.Video.Problem(); err != nil {
-		t.Fatalf("valid video with 0s idle grace failed Problem: %v", err)
-	}
-}
-
-func TestKafkaAdminRequiresBrokersAndReadDSNInheritsPassword(t *testing.T) {
+func TestReadDSNInheritsPassword(t *testing.T) {
 	t.Setenv("IOT_DEV_MODE", "true")
 	t.Setenv("IOT_POSTGRES_DSN", "postgres://iot@db:5432/iot")
 	t.Setenv("IOT_POSTGRES_READ_DSN", "postgres://iot@replica:5432/iot")
 	t.Setenv("IOT_POSTGRES_PASSWORD", "secret-pass")
-	t.Setenv("IOT_KAFKA_BROKERS", "")
-	t.Setenv("IOT_KAFKA_ADMIN_URL", "http://redpanda:9644")
-	t.Setenv("IOT_KAFKA_ADMIN_USERNAME", "admin")
-	t.Setenv("IOT_KAFKA_ADMIN_PASSWORD", "pw")
 	cfg := Load()
 	if !strings.Contains(cfg.PostgresReadDSN, "secret-pass") {
 		t.Fatalf("PostgresReadDSN missing password: %q", cfg.PostgresReadDSN)
-	}
-	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "IOT_KAFKA_BROKERS") {
-		t.Fatalf("KafkaAdminURL without KafkaBrokers accepted: %v", err)
-	}
-
-	t.Setenv("IOT_KAFKA_ADMIN_URL", "")
-	t.Setenv("IOT_KAFKA_ADMIN_USERNAME", "")
-	t.Setenv("IOT_KAFKA_ADMIN_PASSWORD", "")
-	t.Setenv("IOT_REDIS_MASTER_NAME", "mymaster")
-	t.Setenv("IOT_REDIS_SENTINELS", "")
-	if err := Load().Validate(); err == nil || !strings.Contains(err.Error(), "IOT_REDIS_SENTINELS") {
-		t.Fatalf("half-configured Redis Sentinel accepted: %v", err)
-	}
-
-	t.Setenv("IOT_REDIS_MASTER_NAME", "")
-	t.Setenv("IOT_OPS_CAPACITY_URL", "ftp://capacity:8092")
-	if err := Load().Validate(); err == nil || !strings.Contains(err.Error(), "IOT_OPS_CAPACITY_URL") {
-		t.Fatalf("invalid IOT_OPS_CAPACITY_URL accepted: %v", err)
-	}
-	prod := Config{
-		PostgresDSN:   "postgres://iot:p@db:5432/iot",
-		JWTSecret:     strings.Repeat("j", 48),
-		AdminPassword: "p",
-		EmbeddingURL:  "https://api.example.com/v1",
-		Ops: OpsConfig{
-			CapacityURL:   "http://capacity:8092",
-			CapacityToken: "change-me-capacity-token-1234567890",
-		},
-	}
-	if err := prod.Validate(); err == nil || !strings.Contains(err.Error(), "IOT_OPS_CAPACITY_TOKEN") {
-		t.Fatalf("placeholder CapacityToken accepted in production: %v", err)
 	}
 }

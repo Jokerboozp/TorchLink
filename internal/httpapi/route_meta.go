@@ -27,15 +27,12 @@ type routeMetadata struct {
 }
 
 var menuNames = map[string]string{
-	"messageTopics": "消息主题",
-	"externalData":  "外部数据接入",
 	"dashboard":     "运行总览",
 	"protocols":     "协议开发",
 	"products":      "设备模板",
 	"devices":       "设备管理",
 	"profiles":      "平台接入点",
 	"integration":   "模拟设备测试",
-	"cameras":       "摄像头映射",
 	"alarms":        "告警中心",
 	"inspection":    "智能巡检",
 	"raw":           "原始报文",
@@ -43,11 +40,7 @@ var menuNames = map[string]string{
 	"knowledge":     "知识库",
 	"aiProviders":   "模型管理",
 	"ai":            "智能助手",
-	"backups":       "备份中心",
 	"access":        "用户与权限",
-	"duty":          "排班",
-	"extinguishers": "灭火器管理",
-	"fireStations":  "消防站管理",
 	"notifications": "告警通知",
 	"sites":         "单位建筑",
 }
@@ -73,9 +66,6 @@ var accessGatewayRules = []accessRouteRule{
 	{prefix: "/api/v2/device-access-profiles/", suffix: "/test"},
 }
 
-// accessRoute reports whether a request path belongs to the process that owns
-// device transport sessions. Authentication is preserved and re-evaluated by
-// the destination API handlers.
 func accessRoute(path string) bool {
 	for _, rule := range accessGatewayRules {
 		if rule.exact != "" {
@@ -108,8 +98,8 @@ var readLookupMenus = map[string][]string{
 }
 
 var readDependencyMenus = map[string][]string{
-	"/api/v1/products":         {"devices", "profiles", "protocols", "integration", "cameras", "rules", "knowledge"},
-	"/api/v1/device-registry":  {"profiles", "integration", "cameras", "alarms", "inspection"},
+	"/api/v1/products":         {"devices", "profiles", "protocols", "integration", "rules", "knowledge"},
+	"/api/v1/device-registry":  {"profiles", "integration", "alarms", "inspection"},
 	"/api/v2/protocols":        {"products", "devices", "profiles", "integration"},
 	"/api/v1/connectors":       {"devices", "integration"},
 	"/api/v1/connectors/types": {"products", "integration"},
@@ -137,41 +127,27 @@ var routeMenuContains = [][2]string{
 	{"/device-states", "devices"},
 	{"/discovered-devices", "devices"},
 	{"/connectors", "profiles"},
-	{"/integrations/video", "cameras"},
 	{"/raw-messages", "raw"},
 	{"/replays", "raw"},
 	{"/alarms", "alarms"},
 	{"/rules", "rules"},
-	{"/backups", "backups"},
 	{"/dashboard", "dashboard"},
 }
 
 var exactRouteActions = map[string]string{
-	"POST " + notificationRetryPath:                                     "补发失败通知",
-	"POST /api/v1/alarms/:id/disposition":                               "填写告警核实结论",
-	"POST /api/v1/ai/reports":                                           "生成运维报告",
-	"GET " + alarmExportPath:                                            "导出告警",
-	"GET " + alarmMonthlyPath:                                           "下载告警月报",
-	"POST " + alarmAttachmentPath:                                       "上传告警附件",
-	"DELETE " + alarmAttachmentPath + "/:attachmentId":                  "删除告警附件",
-	"POST /api/v1/alarms/:id/media/retry":                               "重试告警媒体归档",
-	"PUT /api/v1/message-topics/:id":                                    "编辑消息主题",
-	"POST /api/v1/message-topics":                                       "新增消息主题",
-	"DELETE /api/v1/message-topics/:id":                                 "删除消息主题",
-	"POST /api/v1/message-topics/query/preview":                         "预览主题数据查询",
-	"POST /api/v1/access/api-keys/:id/rotate":                           "轮换开放接口密钥",
-	"GET /api/v1/access/audits":                                         "查看审计日志",
-	"GET /api/v1/ai/runs":                                               "查看运行中的 AI 工作流",
-	"GET /api/v1/ai/runs/history":                                       "查看 AI 运行记录",
-	"GET /api/v1/ai/runs/usage":                                         "查看 AI 用量统计",
-	"POST /api/v1/ai/runs/:id/stop":                                     "强制停止 AI 工作流",
-	videoPlayPermission:                                                 "观看摄像头直播",
-	"PUT /api/v1/integrations/video/cameras/:id/live":                   "配置摄像头直播",
-	"POST /api/v1/integrations/video/cameras/:id/live/onvif-profiles":   "查询 ONVIF 媒体配置",
-	"POST /api/v1/integrations/video/cameras/:id/live/test":             "直播连接测试",
-	"PUT /api/v1/integrations/video/gb28181/devices/:deviceId":          "配置国标设备",
-	"DELETE /api/v1/integrations/video/gb28181/devices/:deviceId":       "删除国标设备",
-	"POST /api/v1/integrations/video/gb28181/devices/:deviceId/refresh": "刷新国标设备目录",
+	"POST " + notificationRetryPath:                    "补发失败通知",
+	"POST /api/v1/alarms/:id/disposition":              "填写告警核实结论",
+	"POST /api/v1/ai/reports":                          "生成运维报告",
+	"GET " + alarmExportPath:                           "导出告警",
+	"GET " + alarmMonthlyPath:                          "下载告警月报",
+	"POST " + alarmAttachmentPath:                      "上传告警附件",
+	"DELETE " + alarmAttachmentPath + "/:attachmentId": "删除告警附件",
+	"POST /api/v1/access/api-keys/:id/rotate":          "轮换开放接口密钥",
+	"GET /api/v1/access/audits":                        "查看审计日志",
+	"GET /api/v1/ai/runs":                              "查看运行中的 AI 工作流",
+	"GET /api/v1/ai/runs/history":                      "查看 AI 运行记录",
+	"GET /api/v1/ai/runs/usage":                        "查看 AI 用量统计",
+	"POST /api/v1/ai/runs/:id/stop":                    "强制停止 AI 工作流",
 }
 
 var routeActionContains = [][2]string{
@@ -179,6 +155,7 @@ var routeActionContains = [][2]string{
 	{"/commands", "设备控制"},
 	{"/source-releases", "上传源码"},
 	{"/package-releases", "上传制品"},
+	{"/protocols/packages", "上传协议包"},
 	{"/source", "下载源码"},
 	{"/package", "下载制品"},
 	{"/publish", "发布"},
@@ -186,9 +163,6 @@ var routeActionContains = [][2]string{
 	{"/generate", "生成协议"},
 	{"/rollback", "回滚"},
 	{"/protocol-binding", "绑定协议"},
-	{"/restore-drill", "校验备份"},
-	{"/restore", "恢复到独立库"},
-	{"/files/", "下载备份"},
 	{"/download", "下载报文"},
 	{"/replay", "回放报文"},
 	{"/debug", "发送测试报文"},
@@ -202,14 +176,11 @@ var routeActionContains = [][2]string{
 }
 
 var protectedReadExact = map[string]bool{
-	"/api/v1/ai/runs":                      true,
-	"/api/v1/ai/runs/history":              true,
-	"/api/v1/ai/runs/usage":                true,
-	"/api/v1/ops/datasources/:uid":         true,
-	"/api/v1/ops/capacity/runs/:id/report": true,
-	deadLettersPath:                        true,
-	alarmExportPath:                        true,
-	alarmMonthlyPath:                       true,
+	"/api/v1/ai/runs":         true,
+	"/api/v1/ai/runs/history": true,
+	"/api/v1/ai/runs/usage":   true,
+	alarmExportPath:           true,
+	alarmMonthlyPath:          true,
 }
 
 // Route permissions use the router's canonical pattern, never a caller-supplied URL.
@@ -220,23 +191,8 @@ func routeMenu(path string) string {
 	if strings.HasPrefix(path, "/api/v1/sites") {
 		return "sites"
 	}
-	if strings.HasPrefix(path, "/api/v1/message-topics") {
-		return "messageTopics"
-	}
-	if strings.HasPrefix(path, "/api/v1/external-data") {
-		return "externalData"
-	}
-	if menu := fireSafetyMenu(path); menu != "" {
-		return menu
-	}
 	if strings.HasPrefix(path, "/api/v1/ai/embedding-") || strings.HasPrefix(path, "/api/v1/ai/runs") {
 		return "aiProviders"
-	}
-	if menu, ok := opsRouteMenu(path); ok {
-		return menu
-	}
-	if menu, ok := videoRouteMenu(path); ok {
-		return menu
 	}
 	if strings.Contains(path, "/knowledge-binding") {
 		return "knowledge"
@@ -256,13 +212,7 @@ func routeMenu(path string) string {
 }
 
 func routeAction(method, path string) string {
-	if name := fireSafetyAction(method, path); name != "" {
-		return name
-	}
 	if name := siteRouteAction(method, path); name != "" {
-		return name
-	}
-	if name, ok := opsActionName(method, path); ok {
 		return name
 	}
 	if method == "POST" && strings.HasSuffix(path, "/device-registry/:id/children") {
@@ -354,15 +304,10 @@ func protectedRead(path string) bool {
 }
 
 func isCatalogActionExcluded(path string) bool {
-	// The add-device wizard is covered by the ordinary add-device permission.
-	// Open API routes authenticate API keys and reuse console permissions.
-	return capacityCleanupRoute(path) ||
-		videoSessionRoute(path) ||
-		aiConversationRoute(path) ||
+	return aiConversationRoute(path) ||
 		strings.HasPrefix(path, "/api/open/") ||
 		strings.Contains(path, "/device-ingest") ||
-		strings.HasPrefix(path, "/api/v1/onboarding") ||
-		path == "/api/v1/integrations/video/alarm"
+		strings.HasPrefix(path, "/api/v1/onboarding")
 }
 
 // buildRouteMeta indexes all registered routes once at startup.

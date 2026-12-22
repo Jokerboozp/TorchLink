@@ -307,9 +307,6 @@ func (s *Server) knowledgeUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	doc := model.KnowledgeDoc{ID: id, TenantID: c.TenantID, WorkflowID: workflowID, ProductID: productID, Category: category, Tags: tags, ObjectBucket: bucket, ObjectKey: objectKey, Filename: h.Filename, Status: "UPLOADED", CreatedAt: time.Now().UnixMilli()}
 	doc.Metadata = map[string]any{"size": len(data), "contentType": h.Header.Get("Content-Type"), "indexStage": "pending", "indexProgress": map[string]int{"done": 0, "total": 0}, "chunking": core.KnowledgeChunkingMetadata()}
-	if run := capacityRequestRunID(r); run != "" {
-		doc.Metadata["capacityRunId"] = run
-	}
 	if err = s.engine.Repo.SaveKnowledgeDoc(r.Context(), doc); err != nil {
 		s.fail(w, r, err, "文档记录保存失败")
 		return

@@ -23,9 +23,8 @@ func (e *Engine) raiseDirectAlarm(ctx context.Context, msg model.StandardMessage
 		AreaID: tag(msg, "areaId", ""), FirstTriggeredAt: now, LastTriggeredAt: now, TriggerCount: 1,
 		Content: alarmContent(msg), Details: map[string]any{"message": msg, "direct": true},
 	}
-	a.Cameras, _ = e.ListCameraSummaries(ctx, msg.TenantID, msg.DeviceID)
 	a.Location = e.alarmLocation(ctx, msg.TenantID, msg.DeviceID, "")
-	saved, created, _, err := e.upsertReportedAlarm(ctx, a, msg)
+	saved, created, err := e.Repo.UpsertAlarm(ctx, a)
 	if err != nil {
 		return saved, false, err
 	}
@@ -257,7 +256,6 @@ func (e *Engine) recoverDirectAlarms(ctx context.Context, msg model.StandardMess
 			Status:           status,
 			RuleIDPrefix:     directAlarmRulePrefix,
 			ExcludeComponent: true,
-			ExcludeExternal:  true,
 			AlarmTypes:       clearedTypes,
 			Summary:          true,
 			Limit:            alarmRecoveryBatchSize,

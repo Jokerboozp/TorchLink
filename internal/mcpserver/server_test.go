@@ -150,7 +150,7 @@ func TestAlarmToolsReturnSummaryPages(t *testing.T) {
 			alarmType = "HIGH_TEMPERATURE"
 		}
 		a := model.Alarm{ID: fmt.Sprintf("alarm-%02d", i), RuleID: fmt.Sprintf("rule-%02d", i), TenantID: "tenant-a", DeviceID: "device-1", AlarmType: alarmType, Status: "ACTIVE", LastTriggeredAt: now - int64(30-i)*1000,
-			Details: map[string]any{"telemetry": strings.Repeat("x", 100)}, Cameras: []model.CameraSummary{{CameraID: "cam"}}}
+			Details: map[string]any{"telemetry": strings.Repeat("x", 100)}}
 		if _, _, err := repo.UpsertAlarm(ctx, a); err != nil {
 			t.Fatal(err)
 		}

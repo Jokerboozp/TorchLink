@@ -50,7 +50,7 @@ func loadRetention() RetentionConfig {
 		At:            strings.TrimSpace(get("IOT_RETENTION_TIME", "03:30")),
 		Timezone:      strings.TrimSpace(get("IOT_RETENTION_TIMEZONE", get("IOT_BACKUP_TIMEZONE", "Asia/Shanghai"))),
 		RequireBackup: boolValue("IOT_RETENTION_REQUIRE_BACKUP", false),
-		BatchSize:     intValue("IOT_RETENTION_BATCH_SIZE", 5000),
+		BatchSize:     int(int64Value("IOT_RETENTION_BATCH_SIZE", 5000)),
 		BatchPause:    duration("IOT_RETENTION_BATCH_PAUSE", 200*time.Millisecond),
 	}
 	for _, item := range []struct {

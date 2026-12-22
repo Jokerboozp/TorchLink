@@ -24,7 +24,6 @@ import (
 	"iot-platform/internal/adapters/knowledge"
 	"iot-platform/internal/adapters/local"
 	"iot-platform/internal/adapters/memory"
-	"iot-platform/internal/aitest"
 	"iot-platform/internal/auth"
 	"iot-platform/internal/config"
 	"iot-platform/internal/core"
@@ -187,12 +186,12 @@ func TestRoleDeviceScopeResolution(t *testing.T) {
 		})
 	}
 	// Tenant-wide menus require the resolved all-device scope, not the raw inherit value.
-	user := model.PlatformUser{DeviceScope: "inherit", RoleIDs: []string{"admin"}, Permissions: []string{"menu:devices", "menu:backups"}}
-	if !effectivePermissions(state, user)["menu:backups"] {
+	user := model.PlatformUser{DeviceScope: "inherit", RoleIDs: []string{"admin"}, Permissions: []string{"menu:devices", "menu:access"}}
+	if !effectivePermissions(state, user)["menu:access"] {
 		t.Fatal("inherited all-device menu lost")
 	}
 	user.RoleIDs = []string{"east"}
-	if effectivePermissions(state, user)["menu:backups"] {
+	if effectivePermissions(state, user)["menu:access"] {
 		t.Fatal("limited scope grants tenant-wide menu")
 	}
 }
@@ -208,9 +207,6 @@ func checkDeviceScopeHTTPIsolation(t *testing.T, repo ports.Repository) {
 	cfg.AdminUser = "root"
 	cfg.AdminPassword = "scope-root-test"
 	cfg.AdminTenants = []string{"tenant_a", "tenant_b"}
-	// This test isolates the device-scope prerequisite, after the platform
-	// tenant prerequisite for assigning backup permissions has been met.
-	cfg.Ops.Tenants = []string{"tenant_a"}
 	cfg.JWTSecret = "scope-test-secret-at-least-32-bytes"
 	cfg.DevMode = true
 	must := func(e error) {
@@ -257,7 +253,7 @@ func checkDeviceScopeHTTPIsolation(t *testing.T, repo ports.Repository) {
 			t.Fatal("administrator events leak another tenant")
 		}
 	}
-	perms := []string{"menu:devices", "menu:alarms", "menu:dashboard", "menu:raw", "menu:ai", "menu:inspection", "menu:backups", "POST /api/v1/alarms/:id/actions"}
+	perms := []string{"menu:devices", "menu:alarms", "menu:dashboard", "menu:raw", "menu:ai", "menu:inspection", "menu:access", "POST /api/v1/alarms/:id/actions"}
 	ids := []string{}
 	for i := 0; i < 46; i += 2 {
 		ids = append(ids, fmt.Sprintf("device-%02d", i))
@@ -712,11 +708,11 @@ func TestAlarmAnalysisKnowledgeVariantFollowsRole(t *testing.T) {
 	must(kb.IndexKnowledge(ctx, ports.KnowledgeIndexInput{TenantID: "tenant-a", WorkflowID: model.AlarmAnalysisWorkflowID, DocumentID: "doc-alarm", ChunkID: "doc-alarm-0", Content: []byte("烟感处置 SOP 维修：核实现场")}))
 	captured := make(chan string, 4)
 	engine := &core.Engine{Repo: devicescope.Wrap(repo), Clock: ports.RealClock{}, Bus: local.NewBus(), Realtime: local.NewRealtime(), KB: kb}
-	engine.AIWorkflows = &aitest.Workflows{Answer: func(req ports.AIWorkflowRequest) (string, error) {
+	engine.AIWorkflows = &localWorkflows{Answer: func(req ports.AIWorkflowRequest) (string, error) {
 		captured <- req.Question
 		return strings.Replace(testAnalysisAnswer, "研判完成", "手动研判", 1), nil
 	}}
-	engine.HarnessTokens = aitest.Tokens()
+	engine.HarnessTokens = localAITokens()
 
 	cfg := config.Load()
 	cfg.AdminUser, cfg.AdminPassword = "root", "scope-root-password"
@@ -937,8 +933,8 @@ func TestAIRejectsPermissionChangesDuringKnowledgePrefetch(t *testing.T) {
 			requestCtx := context.WithValue(ctx, permissionsKey{}, permissions)
 			requestCtx = devicescope.With(requestCtx, (&Server{}).scopeFor(user, permissions, "tenant-a"))
 			c := auth.Claims{TenantID: "tenant-a", Username: "expert", TokenUse: "user", SessionVersion: 1}
-			workflows := &aitest.Workflows{}
-			engine := &core.Engine{Repo: devicescope.Wrap(repo), Clock: ports.RealClock{}, AIWorkflows: workflows, HarnessTokens: aitest.Tokens()}
+			workflows := &localWorkflows{}
+			engine := &core.Engine{Repo: devicescope.Wrap(repo), Clock: ports.RealClock{}, AIWorkflows: workflows, HarnessTokens: localAITokens()}
 			api := New(config.Config{DevMode: true}, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 			engine.KB = changingKnowledgeBase{change: func() {
 				current, err := repo.LoadAccessState(ctx, "tenant-a")
@@ -973,7 +969,6 @@ func TestProtocolCodeUploadIsPlatformOnly(t *testing.T) {
 	cfg := config.Load()
 	cfg.AdminUser, cfg.AdminPassword = "root", "protocol-root-test"
 	cfg.AdminTenants = []string{"tenant_ops", "tenant_biz"}
-	cfg.Ops.Tenants = []string{"tenant_ops"}
 	cfg.JWTSecret = "protocol-test-secret-at-least-32-bytes"
 	cfg.DevMode = true
 	cfg.DataDir = t.TempDir()
@@ -986,7 +981,7 @@ func TestProtocolCodeUploadIsPlatformOnly(t *testing.T) {
 	}
 	upload := func(token string) int {
 		t.Helper()
-		r, _ := http.NewRequest("POST", srv.URL+"/api/v2/protocols/vendor/source-releases", strings.NewReader(""))
+		r, _ := http.NewRequest("POST", srv.URL+"/api/v2/protocols/vendor/package-releases", strings.NewReader(""))
 		r.Header.Set("Authorization", "Bearer "+token)
 		r.Header.Set("Content-Type", "multipart/form-data; boundary=x")
 		resp, err := srv.Client().Do(r)
@@ -996,34 +991,21 @@ func TestProtocolCodeUploadIsPlatformOnly(t *testing.T) {
 		resp.Body.Close()
 		return resp.StatusCode
 	}
-	const action = "POST /api/v2/protocols/:id/source-releases"
 	login := func(tenant, user, password string) string {
 		return req("POST", "/api/v1/auth/login", "", map[string]any{"username": user, "password": password, "tenantId": tenant}, 200)["accessToken"].(string)
 	}
-	bizRoot, opsRoot := login("tenant_biz", "root", cfg.AdminPassword), login("tenant_ops", "root", cfg.AdminPassword)
-	for _, item := range req("GET", "/api/v1/access/permissions", bizRoot, nil, 200)["items"].([]any) {
-		if id := item.(map[string]any)["id"]; id == action || id == "POST /api/v2/protocols/:id/package-releases" {
-			t.Fatalf("business tenant catalog offers %v", id)
-		}
-	}
-	user := map[string]any{"username": "developer", "password": "protocol-user-test", "enabled": true, "permissions": []string{"menu:protocols", action}, "deviceScope": "all"}
-	req("POST", "/api/v1/access/users", bizRoot, user, 422)
-	req("POST", "/api/v1/access/users", opsRoot, user, 200)
-	if status := upload(login("tenant_ops", "developer", "protocol-user-test")); status == 403 {
-		t.Fatal("ops tenant developer must pass the platform boundary")
-	}
-	// A grant stored before the boundary existed is not effective.
+	bizRoot := login("tenant_biz", "root", cfg.AdminPassword)
 	state, err := repo.LoadAccessState(ctx, "tenant_biz")
 	if err != nil {
 		t.Fatal(err)
 	}
 	hash, _ := bcrypt.GenerateFromPassword([]byte("protocol-user-test"), bcrypt.MinCost)
-	state.Users = append(state.Users, model.PlatformUser{Username: "legacy", PasswordHash: string(hash), Enabled: true, Permissions: []string{"menu:protocols", action}, DeviceScope: "all"})
+	state.Users = append(state.Users, model.PlatformUser{Username: "legacy", PasswordHash: string(hash), Enabled: true, Permissions: []string{"menu:protocols", "POST /api/v2/protocols/:id/package-releases"}, DeviceScope: "all"})
 	if ok, err := repo.SaveAccessState(ctx, "tenant_biz", state); err != nil || !ok {
 		t.Fatal("save legacy grant", err)
 	}
 	if status := upload(login("tenant_biz", "legacy", "protocol-user-test")); status != 403 {
-		t.Fatalf("legacy business grant uploaded: %d", status)
+		t.Fatalf("non-admin user uploaded protocol package: %d", status)
 	}
 	operator, _ := api.auth.Issue("operator", "tenant_biz", "operator", nil, time.Hour)
 	if status := upload(operator); status != 403 {
@@ -1034,15 +1016,12 @@ func TestProtocolCodeUploadIsPlatformOnly(t *testing.T) {
 	}
 }
 
-// Model, embedding and agent configuration serve every tenant, so business
-// tenants cannot grant or use the actions that change it.
 func TestAIConfigurationIsPlatformOnly(t *testing.T) {
 	repo := memory.NewRepository()
 	ctx := context.Background()
 	cfg := config.Load()
 	cfg.AdminUser, cfg.AdminPassword = "root", "ai-config-root-test"
 	cfg.AdminTenants = []string{"tenant_ops", "tenant_biz"}
-	cfg.Ops.Tenants = []string{"tenant_ops"}
 	cfg.JWTSecret = "ai-config-test-secret-at-least-32-bytes"
 	cfg.DevMode = true
 	api := New(cfg, &core.Engine{Repo: devicescope.Wrap(repo), Clock: ports.RealClock{}}, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -1055,13 +1034,6 @@ func TestAIConfigurationIsPlatformOnly(t *testing.T) {
 	login := func(tenant, user, password string) string {
 		return req("POST", "/api/v1/auth/login", "", map[string]any{"username": user, "password": password, "tenantId": tenant}, 200)["accessToken"].(string)
 	}
-	bizRoot := login("tenant_biz", "root", cfg.AdminPassword)
-	for _, item := range req("GET", "/api/v1/access/permissions", bizRoot, nil, 200)["items"].([]any) {
-		if id, _ := item.(map[string]any)["id"].(string); isAIPlatformPermission(id) {
-			t.Fatalf("business tenant catalog offers %s", id)
-		}
-	}
-	// A grant stored before the boundary existed is neither effective nor usable.
 	state, err := repo.LoadAccessState(ctx, "tenant_biz")
 	if err != nil {
 		t.Fatal(err)

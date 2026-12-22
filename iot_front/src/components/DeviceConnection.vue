@@ -1,7 +1,6 @@
 <script setup>
 import { useMediaQuery } from '../composables/useMediaQuery'
 import { createClientId } from '../clientId'
-import LinkedCameras from './LinkedCameras.vue'
 import OnboardingDiagnosis from './OnboardingDiagnosis.vue'
 import DeviceChildrenPanel from './device-connection/DeviceChildrenPanel.vue'
 import DeviceCommandsPanel from './device-connection/DeviceCommandsPanel.vue'
@@ -369,11 +368,6 @@ onBeforeUnmount(() => {
                 :label="`${p.id} · ${p.host}:${p.port} · ${p.runtimeStatus || '待确认'}`"
             /></ui-select>
           </div>
-        </section>
-
-        <section class="connection-section device-cameras">
-          <h3>关联摄像头</h3>
-          <LinkedCameras :device-id="data.device.id" />
         </section>
 
         <section v-if="standardAccess" class="connection-section device-access-info">

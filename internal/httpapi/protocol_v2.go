@@ -263,6 +263,7 @@ func (s *Server) bindProtocolRelease(r *http.Request, protocolID, version, produ
 		product.Transport = release.Transport
 	}
 	product.PayloadFormat = release.PayloadFormat
+	applyProtocolMetadataToProduct(&product, release)
 	product.UpdatedAt = binding.UpdatedAt
 	if err = s.engine.Repo.SwitchProductProtocol(r.Context(), model.ProtocolSwitch{Product: product, Package: shim, Binding: binding, Expected: expected, RequireUnused: true}); err != nil {
 		return binding, err
@@ -270,6 +271,65 @@ func (s *Server) bindProtocolRelease(r *http.Request, protocolID, version, produ
 	s.engine.ProtocolsChanged(tenant)
 	s.audit(r, "protocol.v2.binding.switch", "product", productID, map[string]any{"protocolId": protocolID, "version": version, "previousVersion": previous})
 	return binding, nil
+}
+
+// applyProtocolMetadataToProduct inherits self-declared deviceCategory,
+// thingModel properties, and faultCodes from a Go SDK protocol release.
+func applyProtocolMetadataToProduct(product *model.Product, release model.ProtocolRelease) {
+	if product == nil || len(release.Artifact) == 0 {
+		return
+	}
+	if product.Category == "" {
+		if cat, ok := release.Artifact["deviceCategory"].(string); ok && strings.TrimSpace(cat) != "" {
+			product.Category = strings.TrimSpace(cat)
+		}
+	}
+	if rawProps, ok := release.Artifact["properties"]; ok && rawProps != nil {
+		if product.ThingModel == nil || len(product.ThingModel.Properties) == 0 {
+			if data, err := json.Marshal(rawProps); err == nil {
+				var defs []struct {
+					Code string   `json:"code"`
+					Name string   `json:"name"`
+					Type string   `json:"type"`
+					Unit string   `json:"unit"`
+					Min  *float64 `json:"min"`
+					Max  *float64 `json:"max"`
+				}
+				if json.Unmarshal(data, &defs) == nil && len(defs) > 0 {
+					fields := make([]model.ThingField, 0, len(defs))
+					for _, d := range defs {
+						if strings.TrimSpace(d.Code) == "" {
+							continue
+						}
+						dt := strings.TrimSpace(d.Type)
+						if dt == "" {
+							dt = "number"
+						}
+						fields = append(fields, model.ThingField{
+							Identifier: d.Code,
+							Name:       firstNonBlank(d.Name, d.Code),
+							DataType:   dt,
+							Unit:       d.Unit,
+							Min:        d.Min,
+							Max:        d.Max,
+						})
+					}
+					if len(fields) > 0 {
+						if product.ThingModel == nil {
+							product.ThingModel = &model.ThingModel{}
+						}
+						product.ThingModel.Properties = fields
+					}
+				}
+			}
+		}
+	}
+	if rawFaults, ok := release.Artifact["faultCodes"]; ok && rawFaults != nil {
+		if product.Metadata == nil {
+			product.Metadata = map[string]any{}
+		}
+		product.Metadata["faultCodes"] = rawFaults
+	}
 }
 
 func validateProtocolReleaseV2(release model.ProtocolRelease) error {

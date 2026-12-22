@@ -50,8 +50,7 @@ func alarmContextFixture(t *testing.T) (*testEngine, model.Alarm) {
 	now := int64(1_800_000_000_000)
 	location := &model.AlarmLocation{UnitID: "u1", BuildingID: "b1", FloorID: "f1", PointID: "p1", PointName: "301 室"}
 	alarm := model.Alarm{ID: "a-now", TenantID: "t1", RuleID: "r-temp", DeviceID: "d1", AlarmType: "HIGH_TEMPERATURE", AlarmLevel: "HIGH", Status: "ACTIVE", FirstTriggeredAt: now, LastTriggeredAt: now,
-		Location: location, Cameras: []model.CameraSummary{{CameraID: "cam-1", CameraName: "三楼走廊", Enabled: true}},
-		Details: map[string]any{"videoEvent": model.VideoAlarmEvent{EventID: "v1", CameraID: "cam-1", AlarmType: "SMOKE", Confidence: 0.8, EventTime: now - 1000, SnapshotURL: "https://secret.example/snap.jpg"}, "temperature": 85}}
+		Location: location, Details: map[string]any{"temperature": 85}}
 	alarms := []model.Alarm{
 		alarm,
 		{ID: "a-neighbour", TenantID: "t1", RuleID: "r-n", DeviceID: "d2", AlarmType: "SMOKE_DETECTED", AlarmLevel: "HIGH", Status: "ACTIVE", LastTriggeredAt: now - 600_000, Location: &model.AlarmLocation{PointName: "302 室"}},
@@ -77,7 +76,7 @@ func alarmContextFixture(t *testing.T) (*testEngine, model.Alarm) {
 func TestAlarmContextCoversTheSiteRuleHistoryAndCameras(t *testing.T) {
 	e, alarm := alarmContextFixture(t)
 	c := e.buildAlarmContext(context.Background(), alarm)
-	for _, name := range []string{"alarm", "device", "location", "siteAlarms", "rule", "dispositionHistory", "similarAlarms", "cameras"} {
+	for _, name := range []string{"alarm", "device", "location", "siteAlarms", "rule", "dispositionHistory", "similarAlarms"} {
 		if _, ok := c.blocks[name]; !ok {
 			t.Errorf("missing context block %s", name)
 		}
@@ -99,9 +98,6 @@ func TestAlarmContextCoversTheSiteRuleHistoryAndCameras(t *testing.T) {
 	}
 	payload, _ := json.Marshal(c.payload())
 	text := string(payload)
-	if strings.Contains(text, "secret.example") || !strings.Contains(text, `"hasSnapshot":true`) || !strings.Contains(text, `"cameraName":"三楼走廊"`) {
-		t.Fatalf("camera context must describe media without its addresses: %s", text)
-	}
 	if !strings.Contains(text, `"temperature":85`) {
 		t.Fatalf("small alarm details are kept: %s", text)
 	}

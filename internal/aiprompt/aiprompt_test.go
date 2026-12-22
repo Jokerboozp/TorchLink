@@ -1,7 +1,6 @@
 package aiprompt_test
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"slices"
@@ -10,8 +9,6 @@ import (
 
 	"iot-platform/internal/aioutput"
 	"iot-platform/internal/aiprompt"
-	"iot-platform/internal/aitest"
-	"iot-platform/internal/ports"
 )
 
 // maxWorkflowInput mirrors the platform's 30 KiB business workflow input limit.
@@ -69,16 +66,7 @@ func TestPromptSamples(t *testing.T) {
 			if len(s.Context) > 0 && !strings.Contains(prompt, string(s.Context)) || s.Requirement != "" && !strings.Contains(prompt, s.Requirement) {
 				t.Fatal("prompt does not carry its data")
 			}
-			workflows := &aitest.Workflows{Answer: func(req ports.AIWorkflowRequest) (string, error) {
-				if req.Question != prompt {
-					t.Error("the Harness received a different prompt")
-				}
-				return s.Answer, nil
-			}}
-			result, err := workflows.StreamChat(context.Background(), ports.AIWorkflowRequest{RunID: "r", WorkflowID: s.Workflow, Question: prompt}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			result := struct{ Answer, Model string }{Answer: s.Answer, Model: "test-model"}
 			switch s.Workflow {
 			case "alarm-handler":
 				analysis, err := aioutput.DecodeAlarmAnalysis(result.Answer, "a", result.Model)

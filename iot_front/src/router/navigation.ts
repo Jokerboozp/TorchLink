@@ -1,32 +1,20 @@
 import type { Component } from 'vue'
 import {
-  Activity,
   Bell,
-  BellRing,
   Bot,
   Boxes,
   BrainCircuit,
   Building2,
-  Cable,
-  CalendarDays,
   ClipboardCheck,
   Cpu,
-  Database,
   FileText,
-  FireExtinguisher,
   FlaskConical,
-  Gauge,
-  House,
   LayoutDashboard,
-  LayoutGrid,
   Library,
-  LineChart,
   Megaphone,
   Network,
-  ScrollText,
   ShieldCheck,
-  SlidersHorizontal,
-  Video
+  SlidersHorizontal
 } from '@lucide/vue'
 import { pageGuide } from '../pageGuide.js'
 
@@ -52,27 +40,13 @@ const pageIcons: Record<string, Component> = {
   notifications: Megaphone,
   devices: Cpu,
   products: Boxes,
-  profiles: Cable,
   protocols: Network,
-  cameras: Video,
-  externalData: Cable,
-  messageTopics: Network,
   integration: FlaskConical,
   ai: Bot,
   knowledge: Library,
   aiProviders: BrainCircuit,
-  backups: Database,
-  access: ShieldCheck,
-  duty: CalendarDays,
-  extinguishers: FireExtinguisher,
-  fireStations: House,
   sites: Building2,
-  opsOverview: Gauge,
-  opsMetrics: LineChart,
-  opsLogs: ScrollText,
-  opsDashboards: LayoutGrid,
-  opsAlerts: BellRing,
-  opsCapacity: Activity
+  access: ShieldCheck
 }
 
 const guide = pageGuide as Record<string, { title: string; sub?: string; header?: boolean }>
@@ -91,12 +65,8 @@ export const pages: Record<string, PageMetaItem> = Object.fromEntries(
 
 export const menuGroups: MenuGroup[] = [
   { label: '运行监控', items: ['dashboard', 'alarms', 'notifications', 'inspection', 'raw', 'rules'] },
-  {
-    label: '设备与接入',
-    items: ['devices', 'products', 'profiles', 'protocols', 'cameras', 'externalData', 'messageTopics', 'integration']
-  },
+  { label: '设备与接入', items: ['devices', 'products', 'protocols', 'integration'] },
   { label: '智能助手', items: ['ai', 'knowledge', 'aiProviders'] },
-  { label: '消防管理', items: ['sites', 'duty', 'extinguishers', 'fireStations'] },
-  { label: '运维中心', items: ['opsOverview', 'opsMetrics', 'opsLogs', 'opsDashboards', 'opsAlerts', 'opsCapacity'] },
-  { label: '系统', items: ['backups', 'access'] }
+  { label: '消防管理', items: ['sites'] },
+  { label: '系统', items: ['access'] }
 ]

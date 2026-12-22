@@ -2,12 +2,6 @@
 
 本文件由 `IOT_UPDATE_ROUTES=1 go test ./internal/httpapi -run TestRegisteredRoutesMatchSnapshot` 根据已注册路由生成，请勿手工编辑。“菜单”为可见该接口所需的菜单权限；“单独授权的操作”为角色与用户权限中需另外勾选的操作，“—”表示随菜单或登录状态授权。所有业务接口还受租户隔离与用户设备范围约束，开放接口 `/api/open/v1` 使用绑定用户的密钥，见 [设备接入与协议](INTEGRATION.md)。
 
-## `/api/external/v1`
-
-| 方法 | 路径 | 菜单 | 单独授权的操作 |
-| --- | --- | --- | --- |
-| `POST` | `/api/external/v1/:tenantId/:id` | — | — |
-
 ## `/api/open/v1`
 
 | 方法 | 路径 | 菜单 | 单独授权的操作 |
@@ -23,7 +17,6 @@
 | `GET` | `/api/open/v1/devices/:deviceId/properties/history` | 设备管理 | — |
 | `GET` | `/api/open/v1/devices` | 设备管理 | — |
 | `GET` | `/api/open/v1/me` | — | — |
-| `POST` | `/api/open/v1/message-topics/credentials` | — | — |
 
 ## `/api/v1/access`
 
@@ -101,8 +94,6 @@
 | `POST` | `/api/v1/alarms/:id/attachments` | 告警中心 | 上传告警附件 |
 | `POST` | `/api/v1/alarms/:id/disposition` | 告警中心 | 填写告警核实结论 |
 | `GET` | `/api/v1/alarms/:id/location-plan` | 告警中心 | — |
-| `GET` | `/api/v1/alarms/:id/media/:kind` | 告警中心 | — |
-| `POST` | `/api/v1/alarms/:id/media/retry` | 告警中心 | 重试告警媒体归档 |
 | `POST` | `/api/v1/alarms/:id/notifications/:taskId/retry` | 告警中心 | 补发失败通知 |
 | `GET` | `/api/v1/alarms/:id/notifications` | 告警中心 | — |
 | `DELETE` | `/api/v1/alarms/:id` | 告警中心 | 删除告警中心 |
@@ -122,18 +113,11 @@
 | `GET` | `/api/v1/auth/me` | — | — |
 | `POST` | `/api/v1/auth/password` | — | — |
 
-## `/api/v1/backups`
+## `/api/v1/capabilities`
 
 | 方法 | 路径 | 菜单 | 单独授权的操作 |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/backups/:id/files/:filename` | 备份中心 | 下载备份 |
-| `GET` | `/api/v1/backups/:id/files` | 备份中心 | — |
-| `POST` | `/api/v1/backups/:id/restore-drill` | 备份中心 | 校验备份 |
-| `POST` | `/api/v1/backups/:id/restore` | 备份中心 | 恢复到独立库 |
-| `DELETE` | `/api/v1/backups/:id` | 备份中心 | 删除备份中心 |
-| `GET` | `/api/v1/backups/:id` | 备份中心 | — |
-| `GET` | `/api/v1/backups` | 备份中心 | — |
-| `POST` | `/api/v1/backups` | 备份中心 | 新增 / 执行备份中心 |
+| `GET` | `/api/v1/capabilities` | — | — |
 
 ## `/api/v1/connectors`
 
@@ -202,148 +186,11 @@
 | --- | --- | --- | --- |
 | `POST` | `/api/v1/discovered-devices/:id/register` | 设备管理 | 新增 / 执行设备管理 |
 
-## `/api/v1/duty`
-
-| 方法 | 路径 | 菜单 | 单独授权的操作 |
-| --- | --- | --- | --- |
-| `POST` | `/api/v1/duty/assignments/:id/handover` | 排班 | 登记交班 |
-| `POST` | `/api/v1/duty/assignments/:id/takeover` | 排班 | 登记接班 |
-| `DELETE` | `/api/v1/duty/assignments/:id` | 排班 | 删除排班 |
-| `GET` | `/api/v1/duty/assignments/:id` | 排班 | — |
-| `PUT` | `/api/v1/duty/assignments/:id` | 排班 | 编辑排班 |
-| `POST` | `/api/v1/duty/assignments/batch` | 排班 | 批量排班 |
-| `GET` | `/api/v1/duty/assignments` | 排班 | — |
-| `POST` | `/api/v1/duty/assignments` | 排班 | 新增排班 |
-| `DELETE` | `/api/v1/duty/shifts/:id` | 排班 | 删除班次模板 |
-| `GET` | `/api/v1/duty/shifts/:id` | 排班 | — |
-| `PUT` | `/api/v1/duty/shifts/:id` | 排班 | 编辑班次模板 |
-| `GET` | `/api/v1/duty/shifts` | 排班 | — |
-| `POST` | `/api/v1/duty/shifts` | 排班 | 新增班次模板 |
-| `POST` | `/api/v1/duty/swaps/:id/review` | 排班 | 审批换班 |
-| `GET` | `/api/v1/duty/swaps/:id` | 排班 | — |
-| `GET` | `/api/v1/duty/swaps` | 排班 | — |
-| `POST` | `/api/v1/duty/swaps` | 排班 | 申请换班 |
-
 ## `/api/v1/events`
 
 | 方法 | 路径 | 菜单 | 单独授权的操作 |
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/events` | — | — |
-
-## `/api/v1/external-data`
-
-| 方法 | 路径 | 菜单 | 单独授权的操作 |
-| --- | --- | --- | --- |
-| `DELETE` | `/api/v1/external-data/bindings/:id` | 外部数据接入 | 删除外部数据接入 |
-| `PUT` | `/api/v1/external-data/bindings/:id` | 外部数据接入 | 编辑外部数据接入 |
-| `GET` | `/api/v1/external-data/bindings` | 外部数据接入 | — |
-| `POST` | `/api/v1/external-data/bindings` | 外部数据接入 | 新增 / 执行外部数据接入 |
-| `POST` | `/api/v1/external-data/endpoints/:id/pull` | 外部数据接入 | 新增 / 执行外部数据接入 |
-| `POST` | `/api/v1/external-data/endpoints/:id/receive` | 外部数据接入 | 新增 / 执行外部数据接入 |
-| `POST` | `/api/v1/external-data/endpoints/:id/rotate-key` | 外部数据接入 | 新增 / 执行外部数据接入 |
-| `POST` | `/api/v1/external-data/endpoints/:id/test-fetch` | 外部数据接入 | 连接测试 |
-| `POST` | `/api/v1/external-data/endpoints/:id/test` | 外部数据接入 | 连接测试 |
-| `DELETE` | `/api/v1/external-data/endpoints/:id` | 外部数据接入 | 删除外部数据接入 |
-| `PUT` | `/api/v1/external-data/endpoints/:id` | 外部数据接入 | 编辑外部数据接入 |
-| `GET` | `/api/v1/external-data/endpoints` | 外部数据接入 | — |
-| `POST` | `/api/v1/external-data/endpoints` | 外部数据接入 | 新增 / 执行外部数据接入 |
-| `POST` | `/api/v1/external-data/jobs/:id/retry` | 外部数据接入 | 新增 / 执行外部数据接入 |
-| `GET` | `/api/v1/external-data/jobs` | 外部数据接入 | — |
-| `POST` | `/api/v1/external-data/records/:id/retry` | 外部数据接入 | 新增 / 执行外部数据接入 |
-| `GET` | `/api/v1/external-data/records/:id` | 外部数据接入 | — |
-| `GET` | `/api/v1/external-data/records` | 外部数据接入 | — |
-| `DELETE` | `/api/v1/external-data/sources/:id` | 外部数据接入 | 下载源码 |
-| `PUT` | `/api/v1/external-data/sources/:id` | 外部数据接入 | 下载源码 |
-| `GET` | `/api/v1/external-data/sources` | 外部数据接入 | — |
-| `POST` | `/api/v1/external-data/sources` | 外部数据接入 | 下载源码 |
-
-## `/api/v1/extinguisher-inspections`
-
-| 方法 | 路径 | 菜单 | 单独授权的操作 |
-| --- | --- | --- | --- |
-| `POST` | `/api/v1/extinguisher-inspections/:id/cancel` | 灭火器管理 | 取消巡检任务 |
-| `POST` | `/api/v1/extinguisher-inspections/:id/inspect` | 灭火器管理 | 提交巡检结果 |
-| `POST` | `/api/v1/extinguisher-inspections/:id/rectify` | 灭火器管理 | 提交整改 |
-| `POST` | `/api/v1/extinguisher-inspections/:id/review` | 灭火器管理 | 复核整改 |
-| `GET` | `/api/v1/extinguisher-inspections/:id` | 灭火器管理 | — |
-| `POST` | `/api/v1/extinguisher-inspections/batch` | 灭火器管理 | 批量创建巡检任务 |
-| `GET` | `/api/v1/extinguisher-inspections` | 灭火器管理 | — |
-| `POST` | `/api/v1/extinguisher-inspections` | 灭火器管理 | 创建巡检任务 |
-
-## `/api/v1/extinguishers`
-
-| 方法 | 路径 | 菜单 | 单独授权的操作 |
-| --- | --- | --- | --- |
-| `DELETE` | `/api/v1/extinguishers/:id` | 灭火器管理 | 删除灭火器 |
-| `GET` | `/api/v1/extinguishers/:id` | 灭火器管理 | — |
-| `PUT` | `/api/v1/extinguishers/:id` | 灭火器管理 | 编辑灭火器 |
-| `GET` | `/api/v1/extinguishers/statistics` | 灭火器管理 | — |
-| `GET` | `/api/v1/extinguishers` | 灭火器管理 | — |
-| `POST` | `/api/v1/extinguishers` | 灭火器管理 | 新增灭火器 |
-
-## `/api/v1/fire-dispatches`
-
-| 方法 | 路径 | 菜单 | 单独授权的操作 |
-| --- | --- | --- | --- |
-| `POST` | `/api/v1/fire-dispatches/:id/return` | 消防站管理 | 登记归队 |
-| `GET` | `/api/v1/fire-dispatches/:id` | 消防站管理 | — |
-| `GET` | `/api/v1/fire-dispatches` | 消防站管理 | — |
-| `POST` | `/api/v1/fire-dispatches` | 消防站管理 | 登记出勤 |
-
-## `/api/v1/fire-equipment`
-
-| 方法 | 路径 | 菜单 | 单独授权的操作 |
-| --- | --- | --- | --- |
-| `DELETE` | `/api/v1/fire-equipment/:id` | 消防站管理 | 删除消防器材 |
-| `GET` | `/api/v1/fire-equipment/:id` | 消防站管理 | — |
-| `PUT` | `/api/v1/fire-equipment/:id` | 消防站管理 | 编辑消防器材 |
-| `GET` | `/api/v1/fire-equipment` | 消防站管理 | — |
-| `POST` | `/api/v1/fire-equipment` | 消防站管理 | 新增消防器材 |
-
-## `/api/v1/fire-personnel`
-
-| 方法 | 路径 | 菜单 | 单独授权的操作 |
-| --- | --- | --- | --- |
-| `DELETE` | `/api/v1/fire-personnel/:id` | 消防站管理 | 删除消防人员 |
-| `GET` | `/api/v1/fire-personnel/:id` | 消防站管理 | — |
-| `PUT` | `/api/v1/fire-personnel/:id` | 消防站管理 | 编辑消防人员 |
-| `GET` | `/api/v1/fire-personnel` | 消防站管理 | — |
-| `POST` | `/api/v1/fire-personnel` | 消防站管理 | 新增消防人员 |
-
-## `/api/v1/fire-safety`
-
-| 方法 | 路径 | 菜单 | 单独授权的操作 |
-| --- | --- | --- | --- |
-| `GET` | `/api/v1/fire-safety/options` | 消防站管理 | — |
-
-## `/api/v1/fire-stations`
-
-| 方法 | 路径 | 菜单 | 单独授权的操作 |
-| --- | --- | --- | --- |
-| `DELETE` | `/api/v1/fire-stations/:id` | 消防站管理 | 删除消防站 |
-| `GET` | `/api/v1/fire-stations/:id` | 消防站管理 | — |
-| `PUT` | `/api/v1/fire-stations/:id` | 消防站管理 | 编辑消防站 |
-| `GET` | `/api/v1/fire-stations/statistics` | 消防站管理 | — |
-| `GET` | `/api/v1/fire-stations` | 消防站管理 | — |
-| `POST` | `/api/v1/fire-stations` | 消防站管理 | 新增消防站 |
-
-## `/api/v1/integrations`
-
-| 方法 | 路径 | 菜单 | 单独授权的操作 |
-| --- | --- | --- | --- |
-| `POST` | `/api/v1/integrations/video/cameras/:id/live/onvif-profiles` | 摄像头映射 | 查询 ONVIF 媒体配置 |
-| `POST` | `/api/v1/integrations/video/cameras/:id/live/test` | 摄像头映射 | 直播连接测试 |
-| `GET` | `/api/v1/integrations/video/cameras/:id/live` | 摄像头映射 | — |
-| `PUT` | `/api/v1/integrations/video/cameras/:id/live` | 摄像头映射 | 配置摄像头直播 |
-| `DELETE` | `/api/v1/integrations/video/cameras/:id` | 摄像头映射 | 删除摄像头映射 |
-| `PUT` | `/api/v1/integrations/video/cameras/:id` | 摄像头映射 | 编辑摄像头映射 |
-| `GET` | `/api/v1/integrations/video/cameras` | 摄像头映射 | — |
-| `POST` | `/api/v1/integrations/video/cameras` | 摄像头映射 | 新增 / 执行摄像头映射 |
-| `POST` | `/api/v1/integrations/video/gb28181/devices/:deviceId/refresh` | 摄像头映射 | 刷新国标设备目录 |
-| `DELETE` | `/api/v1/integrations/video/gb28181/devices/:deviceId` | 摄像头映射 | 删除国标设备 |
-| `PUT` | `/api/v1/integrations/video/gb28181/devices/:deviceId` | 摄像头映射 | 配置国标设备 |
-| `GET` | `/api/v1/integrations/video/gb28181/devices` | 摄像头映射 | — |
-| `GET` | `/api/v1/integrations/video/relations` | 摄像头映射 | — |
 
 ## `/api/v1/knowledge`
 
@@ -355,21 +202,10 @@
 | `GET` | `/api/v1/knowledge/documents` | 知识库 | — |
 | `POST` | `/api/v1/knowledge/documents` | 知识库 | 新增 / 执行知识库 |
 
-## `/api/v1/message-topics`
-
-| 方法 | 路径 | 菜单 | 单独授权的操作 |
-| --- | --- | --- | --- |
-| `DELETE` | `/api/v1/message-topics/:id` | 消息主题 | 删除消息主题 |
-| `PUT` | `/api/v1/message-topics/:id` | 消息主题 | 编辑消息主题 |
-| `POST` | `/api/v1/message-topics/query/preview` | 消息主题 | 预览主题数据查询 |
-| `GET` | `/api/v1/message-topics` | 消息主题 | — |
-| `POST` | `/api/v1/message-topics` | 消息主题 | 新增消息主题 |
-
 ## `/api/v1/mqtt`
 
 | 方法 | 路径 | 菜单 | 单独授权的操作 |
 | --- | --- | --- | --- |
-| `POST` | `/api/v1/mqtt/load-token` | — | — |
 | `POST` | `/api/v1/mqtt/token` | — | — |
 
 ## `/api/v1/notifications`
@@ -402,102 +238,6 @@
 | `GET` | `/api/v1/onboarding/drafts` | 设备管理 | — |
 | `GET` | `/api/v1/onboarding/preflight` | 设备管理 | — |
 | `POST` | `/api/v1/onboarding` | 设备管理 | — |
-
-## `/api/v1/ops`
-
-| 方法 | 路径 | 菜单 | 单独授权的操作 |
-| --- | --- | --- | --- |
-| `GET` | `/api/v1/ops/alerts/groups` | 监控告警 | — |
-| `GET` | `/api/v1/ops/alerts/history` | 监控告警 | — |
-| `GET` | `/api/v1/ops/alerts/rules` | 监控告警 | — |
-| `GET` | `/api/v1/ops/alerts` | 监控告警 | — |
-| `POST` | `/api/v1/ops/capacity/cleanup-data` | 容量测试 | — |
-| `GET` | `/api/v1/ops/capacity/cleanup-fixtures` | 容量测试 | — |
-| `GET` | `/api/v1/ops/capacity/cleanup/status` | 容量测试 | — |
-| `GET` | `/api/v1/ops/capacity/cleanup` | 容量测试 | — |
-| `POST` | `/api/v1/ops/capacity/cleanup` | 容量测试 | — |
-| `GET` | `/api/v1/ops/capacity/environments` | 容量测试 | — |
-| `POST` | `/api/v1/ops/capacity/plans/validate` | 容量测试 | 校验容量测试计划 |
-| `GET` | `/api/v1/ops/capacity/runs/:id/cleanup` | 容量测试 | — |
-| `GET` | `/api/v1/ops/capacity/runs/:id/report` | 容量测试 | 下载容量测试报告 |
-| `POST` | `/api/v1/ops/capacity/runs/:id/stop` | 容量测试 | 停止容量测试 |
-| `DELETE` | `/api/v1/ops/capacity/runs/:id` | 容量测试 | 清理容量测试数据和缓存 |
-| `GET` | `/api/v1/ops/capacity/runs/:id` | 容量测试 | — |
-| `GET` | `/api/v1/ops/capacity/runs` | 容量测试 | — |
-| `POST` | `/api/v1/ops/capacity/runs` | 容量测试 | 启动容量测试 |
-| `GET` | `/api/v1/ops/capacity/status` | 容量测试 | — |
-| `POST` | `/api/v1/ops/dashboards/:uid/copy` | 仪表盘 | 复制仪表盘 |
-| `GET` | `/api/v1/ops/dashboards/:uid/export` | 仪表盘 | — |
-| `GET` | `/api/v1/ops/dashboards/:uid/panels/:panelId/data` | 仪表盘 | — |
-| `GET` | `/api/v1/ops/dashboards/:uid/variables/:name/options` | 仪表盘 | — |
-| `DELETE` | `/api/v1/ops/dashboards/:uid` | 仪表盘 | 删除仪表盘 |
-| `GET` | `/api/v1/ops/dashboards/:uid` | 仪表盘 | — |
-| `PUT` | `/api/v1/ops/dashboards/:uid` | 仪表盘 | 编辑仪表盘 |
-| `POST` | `/api/v1/ops/dashboards/import` | 仪表盘 | 导入仪表盘 |
-| `POST` | `/api/v1/ops/dashboards/preview` | 仪表盘 | 预览面板查询 |
-| `GET` | `/api/v1/ops/dashboards/templates` | 仪表盘 | — |
-| `GET` | `/api/v1/ops/dashboards` | 仪表盘 | — |
-| `POST` | `/api/v1/ops/dashboards` | 仪表盘 | 新建仪表盘 |
-| `POST` | `/api/v1/ops/datasources/:uid/test` | 仪表盘 | 测试数据源连接 |
-| `DELETE` | `/api/v1/ops/datasources/:uid` | 仪表盘 | 删除数据源 |
-| `GET` | `/api/v1/ops/datasources/:uid` | 仪表盘 | 查看数据源配置 |
-| `PUT` | `/api/v1/ops/datasources/:uid` | 仪表盘 | 编辑数据源 |
-| `GET` | `/api/v1/ops/datasources` | 仪表盘 | — |
-| `POST` | `/api/v1/ops/datasources` | 仪表盘 | 新建数据源 |
-| `DELETE` | `/api/v1/ops/folders/:uid` | 仪表盘 | 删除仪表盘文件夹 |
-| `PUT` | `/api/v1/ops/folders/:uid` | 仪表盘 | 重命名仪表盘文件夹 |
-| `GET` | `/api/v1/ops/folders` | 仪表盘 | — |
-| `POST` | `/api/v1/ops/folders` | 仪表盘 | 新建仪表盘文件夹 |
-| `GET` | `/api/v1/ops/logs/context` | 日志中心 | — |
-| `DELETE` | `/api/v1/ops/logs/delete-requests/:id` | 日志中心 | 取消日志删除请求 |
-| `GET` | `/api/v1/ops/logs/delete-requests` | 日志中心 | — |
-| `POST` | `/api/v1/ops/logs/delete-requests` | 日志中心 | 提交日志删除请求 |
-| `POST` | `/api/v1/ops/logs/export` | 日志中心 | 导出日志 |
-| `GET` | `/api/v1/ops/logs/label-values` | 日志中心 | — |
-| `GET` | `/api/v1/ops/logs/labels` | 日志中心 | — |
-| `POST` | `/api/v1/ops/logs/query` | 日志中心 | 执行 LogQL 查询 |
-| `GET` | `/api/v1/ops/logs/retention` | 日志中心 | — |
-| `PUT` | `/api/v1/ops/logs/retention` | 日志中心 | 修改日志保留策略 |
-| `DELETE` | `/api/v1/ops/logs/rule-groups/:name` | 日志中心 | 删除日志规则组 |
-| `PUT` | `/api/v1/ops/logs/rule-groups/:name` | 日志中心 | 编辑 / 启停日志规则组 |
-| `POST` | `/api/v1/ops/logs/rule-groups` | 日志中心 | 新建日志规则组 |
-| `GET` | `/api/v1/ops/logs/rules` | 日志中心 | — |
-| `GET` | `/api/v1/ops/logs/search` | 日志中心 | — |
-| `GET` | `/api/v1/ops/logs/tail` | 日志中心 | — |
-| `GET` | `/api/v1/ops/logs/validate` | 日志中心 | — |
-| `GET` | `/api/v1/ops/logs/volume` | 日志中心 | — |
-| `GET` | `/api/v1/ops/metrics/catalog` | 指标中心 | — |
-| `GET` | `/api/v1/ops/metrics/explore` | 指标中心 | — |
-| `GET` | `/api/v1/ops/metrics/label-values` | 指标中心 | — |
-| `GET` | `/api/v1/ops/metrics/labels` | 指标中心 | — |
-| `POST` | `/api/v1/ops/metrics/query` | 指标中心 | 执行 PromQL 查询 |
-| `DELETE` | `/api/v1/ops/metrics/rule-groups/:name` | 指标中心 | 删除指标规则组 |
-| `PUT` | `/api/v1/ops/metrics/rule-groups/:name` | 指标中心 | 编辑 / 启停指标规则组 |
-| `POST` | `/api/v1/ops/metrics/rule-groups` | 指标中心 | 新建指标规则组 |
-| `GET` | `/api/v1/ops/metrics/rules` | 指标中心 | — |
-| `GET` | `/api/v1/ops/metrics/targets` | 指标中心 | — |
-| `GET` | `/api/v1/ops/metrics/validate` | 指标中心 | — |
-| `POST` | `/api/v1/ops/notifications/receivers/:name/test` | 监控告警 | 发送测试通知 |
-| `GET` | `/api/v1/ops/notifications` | 监控告警 | — |
-| `PUT` | `/api/v1/ops/notifications` | 监控告警 | 修改通知路由与渠道 |
-| `GET` | `/api/v1/ops/overview/components/:id` | 运维总览 | — |
-| `POST` | `/api/v1/ops/overview/dead-letters/:group/:partition/:offset/replay` | 运维总览 | 重新投递死信消息 |
-| `GET` | `/api/v1/ops/overview/dead-letters` | 运维总览 | 查看死信消息 |
-| `GET` | `/api/v1/ops/overview/kpis` | 运维总览 | — |
-| `GET` | `/api/v1/ops/overview/series` | 运维总览 | — |
-| `GET` | `/api/v1/ops/overview` | 运维总览 | — |
-| `DELETE` | `/api/v1/ops/preferences/favorites/:uid` | — | — |
-| `PUT` | `/api/v1/ops/preferences/favorites/:uid` | — | — |
-| `DELETE` | `/api/v1/ops/preferences/history` | — | — |
-| `GET` | `/api/v1/ops/preferences/history` | — | — |
-| `DELETE` | `/api/v1/ops/preferences/saved-queries/:id` | — | — |
-| `GET` | `/api/v1/ops/preferences/saved-queries` | — | — |
-| `POST` | `/api/v1/ops/preferences/saved-queries` | — | — |
-| `DELETE` | `/api/v1/ops/silences/:id` | 监控告警 | 解除静默 |
-| `PUT` | `/api/v1/ops/silences/:id` | 监控告警 | 编辑静默 |
-| `GET` | `/api/v1/ops/silences` | 监控告警 | — |
-| `POST` | `/api/v1/ops/silences` | 监控告警 | 新建静默 |
-| `GET` | `/api/v1/ops/status` | — | — |
 
 ## `/api/v1/products`
 
@@ -580,21 +320,6 @@
 | --- | --- | --- | --- |
 | `POST` | `/api/v1/test-devices/provision` | 模拟设备测试 | 连接测试 |
 
-## `/api/v1/video`
-
-| 方法 | 路径 | 菜单 | 单独授权的操作 |
-| --- | --- | --- | --- |
-| `POST` | `/api/v1/video/cameras/:id/play-sessions` | 设备管理 | 观看摄像头直播 |
-| `GET` | `/api/v1/video/cameras/:id` | 设备管理 | — |
-| `GET` | `/api/v1/video/devices/:deviceId/cameras` | 设备管理 | — |
-| `POST` | `/api/v1/video/hooks/:event` | — | — |
-| `GET` | `/api/v1/video/media-auth` | — | — |
-| `PUT` | `/api/v1/video/module` | — | — |
-| `POST` | `/api/v1/video/play-sessions/:id/heartbeat` | 设备管理 | — |
-| `POST` | `/api/v1/video/play-sessions/:id/whep` | 设备管理 | — |
-| `DELETE` | `/api/v1/video/play-sessions/:id` | 设备管理 | — |
-| `GET` | `/api/v1/video/status` | — | — |
-
 ## `/api/v2/device-access-profiles`
 
 | 方法 | 路径 | 菜单 | 单独授权的操作 |
@@ -640,6 +365,7 @@
 | `POST` | `/api/v2/protocols/:id/releases` | 协议开发 | 新增 / 执行协议开发 |
 | `POST` | `/api/v2/protocols/:id/source-releases` | 协议开发 | 上传源码 |
 | `DELETE` | `/api/v2/protocols/:id` | 协议开发 | 删除协议开发 |
+| `POST` | `/api/v2/protocols/packages` | 协议开发 | 上传协议包 |
 | `GET` | `/api/v2/protocols` | 协议开发 | — |
 | `POST` | `/api/v2/protocols` | 协议开发 | 新增 / 执行协议开发 |
 

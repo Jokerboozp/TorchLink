@@ -8,7 +8,6 @@ import { UiMessage } from '../ui/feedback.js'
 import { useAIConversation } from '../aiConversation'
 import { reconcileRuleDraftMessages, ruleDraftView } from '../ruleDraftStatus'
 import HarnessTraceDrawer from '../components/HarnessTraceDrawer.vue'
-import OpsReportDialog from '../components/OpsReportDialog.vue'
 import AgentManager from '../components/AgentManager.vue'
 import ChatPanel from '../components/ai/ChatPanel.vue'
 import ConversationList from '../components/ai/ConversationList.vue'
@@ -39,7 +38,6 @@ const stopConversationUpdates = conversation.onUpdate(() => chatPanel.value?.sch
 
 const selectedRunKey = ref('')
 const traceVisible = ref(false)
-const reportVisible = ref(false)
 // 页面分为对话与智能体管理两部分；管理只对有权限的账号显示。
 const view = ref('chat')
 
@@ -240,8 +238,7 @@ onBeforeUnmount(() => {
         ><span>{{ providerLabel(runtime.config?.provider || runtime.active?.id) }} · {{ runConfig.model || '无活动模型' }}</span
         ><i :class="{ online: activeHealthy }" />{{ healthMessage }}
       </div>
-      <ui-button v-permission="'POST /api/v1/ai/reports'" size="small" @click="reportVisible = true">运维报告</ui-button
-      ><ui-radio-group v-if="isAdmin" v-model="view" size="small" class="segmented-choice-group" aria-label="页面内容"
+      <ui-radio-group v-if="isAdmin" v-model="view" size="small" class="segmented-choice-group" aria-label="页面内容"
         ><ui-radio-button value="chat">对话</ui-radio-button><ui-radio-button value="agents">智能体</ui-radio-button></ui-radio-group
       ><ui-button size="small" :loading="runtimeLoading" @click="loadRuntime">刷新状态</ui-button>
     </div>
@@ -281,7 +278,6 @@ onBeforeUnmount(() => {
   </div>
 
   <HarnessTraceDrawer v-model="traceVisible" :run="selectedRun" />
-  <OpsReportDialog v-model="reportVisible" />
 </template>
 
 <style scoped>

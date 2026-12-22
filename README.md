@@ -52,6 +52,6 @@ npm --prefix iot_front run build
 | 使用平台 | [平台功能与权限](docs/PLATFORM.md) · [消防业务](docs/FIRE_SAFETY.md) |
 | 接入与对接 | [设备、协议与开放接口](docs/INTEGRATION.md) · [第三方数据](docs/EXTERNAL_DATA.md) · [API 路由清单](docs/API.md) |
 | 部署与值守 | [部署配置](docs/DEPLOYMENT.md) · [日常运维、恢复与回滚](docs/OPERATIONS.md) · [版本发布](https://github.com/Jokerboozp/TorchLink/releases) |
-| 参与开发 | [源码目录与协作规范](AGENTS.md) · [开发与测试](docs/DEVELOPMENT.md) · [安全问题报告](SECURITY.md) |
+| 参与开发 | [精简架构蓝图](docs/ARCHITECTURE_BLUEPRINT.md) · [源码目录与协作规范](AGENTS.md) · [开发与测试](docs/DEVELOPMENT.md) · [安全问题报告](SECURITY.md) |
 
 项目与提交的贡献均按 [MIT 许可证](LICENSE) 发布。

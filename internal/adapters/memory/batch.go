@@ -94,24 +94,3 @@ func (r *Repository) ListRecentDeviceMessages(_ context.Context, tenant string, 
 	}
 	return out, nil
 }
-
-func (r *Repository) ListVideoCameraMappingsByDeviceIDs(_ context.Context, tenant string, ids []string) (map[string][]model.VideoCameraMapping, error) {
-	wanted := idSet(ids)
-	out := make(map[string][]model.VideoCameraMapping, len(ids))
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	for _, relations := range r.videoRelations {
-		for _, relation := range relations {
-			if relation.TenantID != tenant || relation.RelationType != "device" || !wanted[relation.TargetID] {
-				continue
-			}
-			if mapping, ok := r.videoMappings[key(tenant, relation.CameraID)]; ok {
-				out[relation.TargetID] = append(out[relation.TargetID], clone(mapping))
-			}
-		}
-	}
-	for id := range out {
-		sort.Slice(out[id], func(i, j int) bool { return out[id][i].CameraID < out[id][j].CameraID })
-	}
-	return out, nil
-}

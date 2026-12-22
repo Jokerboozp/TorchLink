@@ -27,7 +27,7 @@ func (telemetryLayer) DeviceReportStats(context.Context, string, int64, int64) (
 func TestStoresComeFromTheLayerThatProvidesThem(t *testing.T) {
 	base := memory.NewRepository()
 	got := storesOf(devicescope.Wrap(telemetryLayer{base}))
-	if got.aiRunStore != ports.AIRunStore(base) || got.videoStore != ports.VideoStore(base) {
+	if got.aiRunStore != ports.AIRunStore(base) {
 		t.Fatal("business stores must come from the base repository below the decorators")
 	}
 	if _, ok := got.telemetryStats.(telemetryLayer); !ok {

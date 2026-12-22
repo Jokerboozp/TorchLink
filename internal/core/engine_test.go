@@ -18,7 +18,6 @@ import (
 
 	"iot-platform/internal/adapters/local"
 	"iot-platform/internal/adapters/memory"
-	"iot-platform/internal/messagetopics"
 	"iot-platform/internal/model"
 	"iot-platform/internal/parser"
 	"iot-platform/internal/ports"
@@ -72,25 +71,25 @@ func TestParsedMessageFanoutRequiresSuccessfulParsing(t *testing.T) {
 	if _, _, err = e.IngestRaw(ctx, normal); err != nil {
 		t.Fatal(err)
 	}
-	if !hasTopic(bus.seen(), model.TopicRaw) || !hasTopic(bus.seen(), model.TopicPropertyReport) {
-		t.Fatalf("normal parsed message did not reach Kafka topics: %#v", bus.seen())
+	if !hasTopic(bus.seen(), model.TopicRaw) || !hasTopic(bus.seen(), model.TopicDeviceBusiness) {
+		t.Fatalf("normal parsed message did not reach bus topics: %#v", bus.seen())
 	}
-	foundParsedMQTT := false
+	foundStateMQTT := false
 	for _, published := range realtime.Messages {
-		if published.Topic == "/iot/parsed/t1/json_sensor/device_fanout/PROPERTY_REPORT" {
-			foundParsedMQTT = true
+		if published.Topic == "/iot/device/state/t1/json_sensor/device_fanout" {
+			foundStateMQTT = true
 			break
 		}
 	}
-	if !foundParsedMQTT {
-		t.Fatalf("normal parsed message did not reach MQTT: %#v", realtime.Messages)
+	if !foundStateMQTT {
+		t.Fatalf("normal parsed message did not update device state via MQTT: %#v", realtime.Messages)
 	}
 	event := model.RawMessage{MessageID: "raw_fanout_event", TenantID: "t1", ProductID: "json_sensor", DeviceID: "device_fanout", Protocol: "json", PayloadFormat: "json", ReceivedAt: 1001, Payload: json.RawMessage(`{"event":{"type":"FAULT"}}`)}
 	if _, _, err = e.IngestRaw(ctx, event); err != nil {
 		t.Fatal(err)
 	}
-	if !hasTopic(bus.seen(), model.TopicEventReport) {
-		t.Fatalf("event parsed message did not reach Kafka event topic: %#v", bus.seen())
+	if !hasTopic(bus.seen(), model.TopicDeviceBusiness) {
+		t.Fatalf("event parsed message did not reach bus topic: %#v", bus.seen())
 	}
 	failure := model.RawMessage{MessageID: "raw_fanout_failure", TenantID: "t1", ProductID: "json_sensor", DeviceID: "device_fanout", Protocol: "json", PayloadFormat: "json", ReceivedAt: 1002, Payload: json.RawMessage(`[]`)}
 	// Device state updates of the earlier messages may still be published
@@ -114,58 +113,6 @@ func TestParsedMessageFanoutRequiresSuccessfulParsing(t *testing.T) {
 	}
 	if parsedTopics() != before || hasTopic(bus.seen(), model.TopicParseFailed) {
 		t.Fatalf("parse failure was forwarded: topics=%#v realtime=%#v", bus.seen(), realtime.Snapshot())
-	}
-	// Query topics are evaluated on the actual parsing path, while the
-	// business stream still persists and processes every message.
-	settings := model.MessageTopicConfig{Topics: []model.MessageTopicRoute{
-		{ID: "kafka-rule", Name: "Kafka 自定义消息", Protocol: "kafka", Topic: messagetopics.KafkaPrefix("t1") + "selected-values", Enabled: true},
-		{ID: "mqtt-rule", Name: "MQTT 自定义消息", Protocol: "mqtt", Topic: messagetopics.MQTTPrefix("t1") + "selected-values", Enabled: true},
-	}}
-	var busBefore, mqttBefore int
-	query, err := messagetopics.CompileQuerySQL("SELECT deviceId, properties.temperature AS temperature FROM device_reports WHERE properties.temperature >= 25")
-	if err != nil {
-		t.Fatal(err)
-	}
-	query.DeviceScope, query.DeviceIDs = "selected", []string{"device_fanout"}
-	for i := range settings.Topics {
-		settings.Topics[i].Query = &query
-		if err := messagetopics.AccumulateQueryExposure(&settings, settings.Topics[i].ID, query); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if saved, err := e.MessageTopics.Save(ctx, "t1", settings); err != nil || !saved {
-		t.Fatal("save data query", saved, err)
-	}
-	for _, tc := range []struct {
-		id, device, payload string
-		want                bool
-	}{
-		{"below", "device_fanout", `{"properties":{"temperature":23}}`, false},
-		{"matched", "device_fanout", `{"properties":{"temperature":26}}`, true},
-		{"scope", "other_device", `{"properties":{"temperature":26}}`, false},
-		{"invalid", "device_fanout", `[]`, false},
-	} {
-		normal.MessageID, normal.DeviceID, normal.Payload = "query_"+tc.id, tc.device, json.RawMessage(tc.payload)
-		normal.ReceivedAt++
-		busBefore, mqttBefore = len(bus.seen()), len(realtime.Messages)
-		if _, _, err := e.IngestRaw(ctx, normal); err != nil {
-			t.Fatal(tc.id, err)
-		}
-		if got := hasTopic(bus.seen()[busBefore:], settings.Topics[0].Topic); got != tc.want {
-			t.Fatalf("%s Kafka query match=%t", tc.id, got)
-		}
-		count := 0
-		for _, message := range realtime.Messages[mqttBefore:] {
-			if message.Topic == settings.Topics[1].Topic {
-				count++
-				if string(message.Payload) != `{"deviceId":"device_fanout","temperature":26}` {
-					t.Fatalf("query projection=%s", message.Payload)
-				}
-			}
-		}
-		if (count == 1) != tc.want || count > 1 {
-			t.Fatalf("%s MQTT query deliveries=%d", tc.id, count)
-		}
 	}
 }
 

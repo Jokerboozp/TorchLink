@@ -3,8 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"iot-platform/internal/netguard"
-	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -26,19 +24,14 @@ type Config struct {
 	// InstanceIDExplicit is true when IOT_INSTANCE_ID was set; only then do
 	// durable per-instance paths (MQTT inbox) include the ID.
 	InstanceIDExplicit bool
-	// ClusterInstances is the replica count used to split budgets when the
-	// shared rate-limit store is unavailable (1 = single process).
+	// ClusterInstances is the replica count used to split rate-limit budgets (1 = single process).
 	ClusterInstances int64
 	// APIEmbeddedWorkers keeps parser/processor/jobs inside the api role.
 	APIEmbeddedWorkers bool
-	// PublishExternalTopics keeps publishing parsed messages to the external
-	// property/event/parsed topics in addition to the internal business stream.
-	PublishExternalTopics bool
-	AccessCoordination    bool
-	AccessNodeURL         string
-	// NodeURL is this API instance's own reachable origin; setting it on
-	// several API instances elects one to run live video control.
-	NodeURL            string
+	// EnabledPlugins lists enabled optional/AI plugins (comma-separated, empty = defaults).
+	EnabledPlugins     []string
+	AccessCoordination bool
+	AccessNodeURL      string
 	ProcessRole        string
 	AccessGatewayURL   string
 	HTTPAddr           string
@@ -47,72 +40,36 @@ type Config struct {
 	// MetricsToken, when set, is the bearer token /metrics requires.
 	MetricsToken string
 	JWTSecret    string
-	// HarnessJWTSecret signs Harness MCP credentials; empty derives one from
-	// JWTSecret (see auth.HarnessSecret).
+	// HarnessJWTSecret signs AI MCP credentials; empty derives one from JWTSecret.
 	HarnessJWTSecret string
 	AdminUser        string
 	AdminPassword    string
 	AdminTenants     []string
 	PostgresDSN      string
-	RedisAddr        string
-	RedisPassword    string
-	// RedisMasterName and RedisSentinels select Sentinel failover instead of
-	// the single RedisAddr.
-	RedisMasterName string
-	RedisSentinels  []string
-	ClickHouseURL   string
-	// ClickHouseCluster enables replicated/distributed tables on that
-	// cluster; ClickHouseInsertQuorum sets the replica acknowledgement.
-	ClickHouseCluster      string
-	ClickHouseInsertQuorum string
 	// Postgres pool and replica tuning (see postgres.PoolOptions).
-	PostgresMaxConnLifetime   time.Duration
-	PostgresHealthCheckPeriod time.Duration
-	PostgresConnectTimeout    time.Duration
-	PostgresReadDSN           string
-	PostgresMaxReplicaLag     time.Duration
-	// KafkaAutoCreateTopics lets publishing create missing topics (local).
-	KafkaAutoCreateTopics       bool
+	PostgresMaxConnLifetime     time.Duration
+	PostgresHealthCheckPeriod   time.Duration
+	PostgresConnectTimeout      time.Duration
+	PostgresReadDSN             string
+	PostgresMaxReplicaLag       time.Duration
 	RawHighFrequencyIntervalSec int64
-	// MQTTDeviceTokenTTL is the lifetime of standard MQTT/HTTP device tokens
-	// when EMQX revocation (ban and kick) is configured; without it tokens
-	// stay at five minutes because expiry is the only revocation.
+	// MQTTDeviceTokenTTL is the lifetime of standard MQTT/HTTP device tokens.
 	MQTTDeviceTokenTTL time.Duration
 	// IngestMaxBacklog pauses new raw ingest while the parser plus storage
 	// backlog exceeds it; ingest resumes below 80%. Zero disables the pause.
 	IngestMaxBacklog int64
 	// ProtocolListenerMaxSessions bounds concurrent peers per TCP/UDP listener.
 	ProtocolListenerMaxSessions int64
-	// PostgresMaxConns sizes this process's PostgreSQL pool unless the DSN sets
-	// pool_max_conns. The sum over all processes must stay below the server's
-	// max_connections.
+	// PostgresMaxConns sizes this process's PostgreSQL pool unless the DSN sets pool_max_conns.
 	PostgresMaxConns int64
-	// KafkaConsumerConcurrency is the parallel lanes per Kafka subscription;
-	// messages of one device keep their order within a lane.
-	KafkaConsumerConcurrency int64
-	// ConsumerMaxBlock bounds how long a dependency outage may hold a
-	// message before it is moved to the dead-letter topic.
+	// ConsumerConcurrency is the parallel lanes per PG Bus subscription.
+	ConsumerConcurrency int64
+	// ConsumerMaxBlock bounds how long a dependency outage may hold a message.
 	ConsumerMaxBlock time.Duration
-	// ProtocolRunnerSocket is the protocol runner's Unix socket; empty runs
-	// uploaded protocol code in-process (DevMode or IOT_PROTOCOL_SANDBOX=none).
+	// ProtocolRunnerSocket is the optional protocol runner's Unix socket.
 	ProtocolRunnerSocket string
-	// ProtocolSandbox is "runner" (the runner is required), "none" (in-process
-	// on purpose) or empty (use the runner when configured, otherwise warn).
+	// ProtocolSandbox is "runner", "none" or empty.
 	ProtocolSandbox     string
-	MinIOEndpoint       string
-	MinIOAccessKey      string
-	MinIOSecretKey      string
-	MinIOUseTLS         bool
-	KafkaBrokers        []string
-	KafkaPublicBrokers  []string
-	KafkaSASLUsername   string
-	KafkaSASLPassword   string
-	KafkaSASLMechanism  string
-	KafkaTLS            bool
-	KafkaTLSCAFile      string
-	KafkaAdminURL       string
-	KafkaAdminUsername  string
-	KafkaAdminPassword  string
 	EMQXAPIURL          string
 	EMQXAPIKey          string
 	EMQXAPISecret       string
@@ -129,8 +86,7 @@ type Config struct {
 	AIAPIKey            string
 	AIHarnessTimeout    time.Duration
 	AIBusinessTimeout   time.Duration
-	// AIDailyTokenBudget caps the input plus output tokens one tenant may use
-	// per day (0: unlimited); AIRunsPerMinute caps its AI runs per minute.
+	// AIDailyTokenBudget caps input+output tokens per tenant per day (0: unlimited).
 	AIDailyTokenBudget   int64
 	AIRunsPerMinute      int64
 	EmbeddingDimensions  int
@@ -143,26 +99,18 @@ type Config struct {
 	LocalAIHosts         string
 	RerankURL            string
 	RerankTimeout        time.Duration
-	BackupURL            string
-	BackupToken          string
 	OfflineScan          time.Duration
-	// DeviceSignalInterval is how often the jobs role recomputes device health
-	// signals over DeviceSignalWindow; DeviceSignalAlarm turns strong signals
-	// into DEVICE_HEALTH alarms.
+	// DeviceSignalInterval recomputes device health signals over DeviceSignalWindow.
 	DeviceSignalInterval time.Duration
 	DeviceSignalWindow   time.Duration
 	DeviceSignalAlarm    bool
-	ModbusAllowedCIDRs   []string
-	// ExternalDataAllowedCIDRs lists internal networks that external data
-	// interfaces and third-party media downloads may reach; public addresses
-	// are always allowed, platform and metadata addresses never.
-	ExternalDataAllowedCIDRs []netip.Prefix
-	DevMode                  bool
-	Ops                      OpsConfig
-	Video                    VideoConfig
-	Retention                RetentionConfig
-	Notify                   NotifyConfig
-	loadErr                  error
+	// InspectionScheduleInterval runs scheduled automatic smart inspections when > 0.
+	InspectionScheduleInterval time.Duration
+	ModbusAllowedCIDRs         []string
+	DevMode                    bool
+	Retention                  RetentionConfig
+	Notify                     NotifyConfig
+	loadErr                    error
 }
 
 func Load() Config {
@@ -174,14 +122,7 @@ func Load() Config {
 }
 
 func load() Config {
-	externalAllowed, externalAllowedErr := netguard.ParsePrefixes(get("IOT_EXTERNAL_DATA_ALLOWED_CIDRS", ""))
-	if externalAllowedErr != nil {
-		externalAllowedErr = fmt.Errorf("IOT_EXTERNAL_DATA_ALLOWED_CIDRS: %w", externalAllowedErr)
-	}
-	// Development mode skips the production secret checks, so it must be
-	// asked for explicitly; an unset variable means production.
 	devMode, devModeErr := strictBoolValue("IOT_DEV_MODE", false)
-	kafkaTLS, kafkaTLSErr := strictBoolValue("IOT_KAFKA_TLS", false)
 	aiProvider := strings.ToLower(strings.TrimSpace(os.Getenv("IOT_AI_PROVIDER")))
 	deepSeekAPIKey := strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY"))
 	if aiProvider == "" {
@@ -193,42 +134,32 @@ func load() Config {
 	}
 	instance, explicitInstance := instanceID()
 	return Config{
-		InstanceID:            instance,
-		InstanceIDExplicit:    explicitInstance,
-		ClusterInstances:      int64Value("IOT_CLUSTER_INSTANCES", 1),
-		APIEmbeddedWorkers:    boolValue("IOT_API_EMBEDDED_WORKERS", true),
-		PublishExternalTopics: boolValue("IOT_PUBLISH_EXTERNAL_TOPICS", true),
-		AccessCoordination:    boolValue("IOT_ACCESS_COORDINATION", false),
-		AccessNodeURL:         strings.TrimRight(os.Getenv("IOT_ACCESS_NODE_URL"), "/"),
-		NodeURL:               strings.TrimRight(os.Getenv("IOT_NODE_URL"), "/"),
-		ProcessRole:           strings.ToLower(get("IOT_PROCESS_ROLE", "combined")),
-		AccessGatewayURL:      strings.TrimRight(os.Getenv("IOT_ACCESS_GATEWAY_URL"), "/"),
-		HTTPAddr:              get("IOT_HTTP_ADDR", ":8080"),
-		CORSAllowedOrigins:    split(os.Getenv("IOT_CORS_ALLOWED_ORIGINS")),
-		DataDir:               get("IOT_DATA_DIR", "./data"),
-		JWTSecret:             get("IOT_JWT_SECRET", defaultJWTSecret),
-		HarnessJWTSecret:      get("IOT_HARNESS_JWT_SECRET", ""),
-		MetricsToken:          get("IOT_METRICS_TOKEN", ""),
-		AdminUser:             get("IOT_ADMIN_USER", "admin"),
-		AdminPassword:         get("IOT_ADMIN_PASSWORD", defaultAdminPassword),
-		AdminTenants:          split(get("IOT_ADMIN_TENANTS", "tenant_001")),
-		// IOT_POSTGRES_PASSWORD (or its _FILE) keeps the password out of the DSN.
+		InstanceID:                  instance,
+		InstanceIDExplicit:          explicitInstance,
+		ClusterInstances:            int64Value("IOT_CLUSTER_INSTANCES", 1),
+		APIEmbeddedWorkers:          boolValue("IOT_API_EMBEDDED_WORKERS", true),
+		EnabledPlugins:              split(os.Getenv("IOT_ENABLED_PLUGINS")),
+		AccessCoordination:          boolValue("IOT_ACCESS_COORDINATION", false),
+		AccessNodeURL:               strings.TrimRight(os.Getenv("IOT_ACCESS_NODE_URL"), "/"),
+		ProcessRole:                 strings.ToLower(get("IOT_PROCESS_ROLE", "combined")),
+		AccessGatewayURL:            strings.TrimRight(os.Getenv("IOT_ACCESS_GATEWAY_URL"), "/"),
+		HTTPAddr:                    get("IOT_HTTP_ADDR", ":8080"),
+		CORSAllowedOrigins:          split(os.Getenv("IOT_CORS_ALLOWED_ORIGINS")),
+		DataDir:                     get("IOT_DATA_DIR", "./data"),
+		JWTSecret:                   get("IOT_JWT_SECRET", defaultJWTSecret),
+		HarnessJWTSecret:            get("IOT_HARNESS_JWT_SECRET", ""),
+		MetricsToken:                get("IOT_METRICS_TOKEN", ""),
+		AdminUser:                   get("IOT_ADMIN_USER", "admin"),
+		AdminPassword:               get("IOT_ADMIN_PASSWORD", defaultAdminPassword),
+		AdminTenants:                split(get("IOT_ADMIN_TENANTS", "tenant_001")),
 		PostgresDSN:                 withPassword(os.Getenv("IOT_POSTGRES_DSN"), os.Getenv("IOT_POSTGRES_PASSWORD")),
-		RedisAddr:                   os.Getenv("IOT_REDIS_ADDR"),
-		RedisPassword:               os.Getenv("IOT_REDIS_PASSWORD"),
-		RedisMasterName:             strings.TrimSpace(os.Getenv("IOT_REDIS_MASTER_NAME")),
-		RedisSentinels:              split(os.Getenv("IOT_REDIS_SENTINELS")),
-		ClickHouseURL:               os.Getenv("IOT_CLICKHOUSE_URL"),
-		ClickHouseCluster:           strings.TrimSpace(os.Getenv("IOT_CLICKHOUSE_CLUSTER")),
-		ClickHouseInsertQuorum:      strings.TrimSpace(os.Getenv("IOT_CLICKHOUSE_INSERT_QUORUM")),
 		PostgresMaxConnLifetime:     duration("IOT_POSTGRES_MAX_CONN_LIFETIME", 30*time.Minute),
 		PostgresHealthCheckPeriod:   duration("IOT_POSTGRES_HEALTH_CHECK_PERIOD", 15*time.Second),
 		PostgresConnectTimeout:      duration("IOT_POSTGRES_CONNECT_TIMEOUT", 5*time.Second),
 		PostgresReadDSN:             withPassword(os.Getenv("IOT_POSTGRES_READ_DSN"), os.Getenv("IOT_POSTGRES_PASSWORD")),
 		PostgresMaxReplicaLag:       duration("IOT_POSTGRES_MAX_REPLICA_LAG", 5*time.Second),
-		KafkaAutoCreateTopics:       boolValue("IOT_KAFKA_AUTO_CREATE_TOPICS", true),
 		RawHighFrequencyIntervalSec: int64Value("IOT_RAW_HIGH_FREQUENCY_INTERVAL_SEC", 60),
-		KafkaConsumerConcurrency:    int64Value("IOT_KAFKA_CONSUMER_CONCURRENCY", 64),
+		ConsumerConcurrency:         int64Value("IOT_CONSUMER_CONCURRENCY", 16),
 		ConsumerMaxBlock:            duration("IOT_CONSUMER_MAX_BLOCK", 30*time.Minute),
 		ProtocolRunnerSocket:        strings.TrimSpace(get("IOT_PROTOCOL_RUNNER_SOCKET", "")),
 		ProtocolSandbox:             strings.ToLower(strings.TrimSpace(get("IOT_PROTOCOL_SANDBOX", ""))),
@@ -236,20 +167,6 @@ func load() Config {
 		ProtocolListenerMaxSessions: int64Value("IOT_PROTOCOL_LISTENER_MAX_SESSIONS", 20000),
 		MQTTDeviceTokenTTL:          duration("IOT_MQTT_DEVICE_TOKEN_TTL", 24*time.Hour),
 		IngestMaxBacklog:            int64ValueOrZero("IOT_INGEST_MAX_BACKLOG", 50000),
-		MinIOEndpoint:               os.Getenv("IOT_MINIO_ENDPOINT"),
-		MinIOAccessKey:              os.Getenv("IOT_MINIO_ACCESS_KEY"),
-		MinIOSecretKey:              os.Getenv("IOT_MINIO_SECRET_KEY"),
-		MinIOUseTLS:                 boolValue("IOT_MINIO_USE_TLS", false),
-		KafkaBrokers:                split(os.Getenv("IOT_KAFKA_BROKERS")),
-		KafkaPublicBrokers:          split(os.Getenv("IOT_KAFKA_PUBLIC_BROKERS")),
-		KafkaSASLUsername:           strings.TrimSpace(os.Getenv("IOT_KAFKA_SASL_USERNAME")),
-		KafkaSASLPassword:           os.Getenv("IOT_KAFKA_SASL_PASSWORD"),
-		KafkaSASLMechanism:          strings.ToUpper(strings.TrimSpace(get("IOT_KAFKA_SASL_MECHANISM", "SCRAM-SHA-256"))),
-		KafkaTLS:                    kafkaTLS,
-		KafkaTLSCAFile:              strings.TrimSpace(os.Getenv("IOT_KAFKA_TLS_CA_FILE")),
-		KafkaAdminURL:               strings.TrimRight(strings.TrimSpace(os.Getenv("IOT_KAFKA_ADMIN_URL")), "/"),
-		KafkaAdminUsername:          strings.TrimSpace(os.Getenv("IOT_KAFKA_ADMIN_USERNAME")),
-		KafkaAdminPassword:          os.Getenv("IOT_KAFKA_ADMIN_PASSWORD"),
 		EMQXAPIURL:                  os.Getenv("IOT_EMQX_API_URL"),
 		EMQXAPIKey:                  os.Getenv("IOT_EMQX_API_KEY"),
 		EMQXAPISecret:               os.Getenv("IOT_EMQX_API_SECRET"),
@@ -278,29 +195,22 @@ func load() Config {
 		EmbeddingAPIKey:             strings.TrimSpace(os.Getenv("IOT_EMBEDDING_API_KEY")),
 		EmbeddingQueryPrompt:        embeddingQueryPrompt(),
 		EmbeddingTimeout:            duration("IOT_EMBEDDING_TIMEOUT", time.Minute),
-		BackupURL:                   strings.TrimRight(strings.TrimSpace(os.Getenv("IOT_BACKUP_URL")), "/"),
-		BackupToken:                 strings.TrimSpace(os.Getenv("IOT_BACKUP_ADMIN_TOKEN")),
 		OfflineScan:                 duration("IOT_OFFLINE_SCAN_INTERVAL", 30*time.Second),
 		DeviceSignalInterval:        duration("IOT_DEVICE_SIGNAL_INTERVAL", 10*time.Minute),
 		DeviceSignalWindow:          duration("IOT_DEVICE_SIGNAL_WINDOW", 24*time.Hour),
 		DeviceSignalAlarm:           boolValue("IOT_DEVICE_SIGNAL_ALARM", false),
+		InspectionScheduleInterval:  duration("IOT_INSPECTION_SCHEDULE_INTERVAL", 0),
 		ModbusAllowedCIDRs:          split(get("IOT_MODBUS_ALLOWED_CIDRS", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,fc00::/7,::1/128")),
 		DevMode:                     devMode,
-		Ops:                         loadOps(),
-		Video:                       loadVideo(),
 		Retention:                   loadRetention(),
 		Notify:                      loadNotify(),
-		ExternalDataAllowedCIDRs:    externalAllowed,
-		loadErr:                     errors.Join(devModeErr, kafkaTLSErr, externalAllowedErr),
+		loadErr:                     devModeErr,
 	}
 }
 
 func (c Config) Validate() error {
 	if c.loadErr != nil {
 		return c.loadErr
-	}
-	if err := c.Ops.validate(); err != nil {
-		return err
 	}
 	if c.Notify.loadErr != nil {
 		return c.Notify.loadErr
@@ -310,20 +220,8 @@ func (c Config) Validate() error {
 			return err
 		}
 	}
-	if err := c.validateKafkaSecurity(); err != nil {
-		return err
-	}
-	if c.KafkaAdminURL != "" && len(c.KafkaBrokers) == 0 {
-		return errors.New("IOT_KAFKA_ADMIN_URL requires IOT_KAFKA_BROKERS")
-	}
-	if (c.RedisMasterName == "") != (len(c.RedisSentinels) == 0) {
-		return fmt.Errorf("IOT_REDIS_MASTER_NAME and IOT_REDIS_SENTINELS must be configured together")
-	}
 	if c.AccessCoordination && (c.PostgresDSN == "" || c.AccessNodeURL == "") {
 		return fmt.Errorf("access coordination requires PostgreSQL and IOT_ACCESS_NODE_URL")
-	}
-	if c.AccessCoordination && len(c.KafkaBrokers) == 0 {
-		return fmt.Errorf("access coordination (multi-replica mode) requires IOT_KAFKA_BROKERS")
 	}
 	if err := c.validateRole(); err != nil {
 		return err
@@ -331,8 +229,8 @@ func (c Config) Validate() error {
 	if c.ConsumerMaxBlock < 0 || c.ConsumerMaxBlock > 24*time.Hour {
 		return fmt.Errorf("IOT_CONSUMER_MAX_BLOCK must be between 0 and 24h (0 uses the default 30m)")
 	}
-	if c.KafkaConsumerConcurrency < 0 || c.KafkaConsumerConcurrency > 64 {
-		return fmt.Errorf("IOT_KAFKA_CONSUMER_CONCURRENCY must be between 1 and 64 (0 uses the default 64)")
+	if c.ConsumerConcurrency < 0 || c.ConsumerConcurrency > 64 {
+		return fmt.Errorf("IOT_CONSUMER_CONCURRENCY must be between 1 and 64 (0 uses the default 16)")
 	}
 	if c.PostgresMaxConns < 0 || c.PostgresMaxConns > 1000 {
 		return fmt.Errorf("IOT_POSTGRES_MAX_CONNS must be between 1 and 1000 (0 uses the default 64)")
@@ -346,8 +244,6 @@ func (c Config) Validate() error {
 	if c.ProtocolListenerMaxSessions < 0 || c.ProtocolListenerMaxSessions > 100000 {
 		return fmt.Errorf("IOT_PROTOCOL_LISTENER_MAX_SESSIONS must be between 1 and 100000 (0 uses the default 20000)")
 	}
-	// The persistent knowledge index uses the bundled vector service or an
-	// external HTTPS embedding API.
 	if c.Runs(ComponentManagement) && !c.DevMode && c.PostgresDSN == "" {
 		return fmt.Errorf("IOT_POSTGRES_DSN is required for the persistent PostgreSQL knowledge index")
 	}
@@ -367,10 +263,7 @@ func (c Config) Validate() error {
 	if (c.EmbeddingDimensions != 0 && (c.EmbeddingDimensions < 1 || c.EmbeddingDimensions > 2000)) || (c.EmbeddingBatchSize != 0 && (c.EmbeddingBatchSize < 1 || c.EmbeddingBatchSize > 100)) {
 		return fmt.Errorf("embedding dimensions must be 1..2000 and batch size 1..100")
 	}
-	if c.NodeURL != "" && c.PostgresDSN == "" {
-		return fmt.Errorf("IOT_NODE_URL (live video control election) requires shared PostgreSQL")
-	}
-	for _, origin := range []string{c.AccessGatewayURL, c.AccessNodeURL, c.NodeURL} {
+	for _, origin := range []string{c.AccessGatewayURL, c.AccessNodeURL} {
 		if origin == "" {
 			continue
 		}
@@ -400,14 +293,6 @@ func (c Config) Validate() error {
 	}
 	if c.MetricsToken != "" && (len(c.MetricsToken) < 32 || insecurePlaceholder(c.MetricsToken)) {
 		invalid = append(invalid, "IOT_METRICS_TOKEN must be at least 32 characters and not be a placeholder")
-	}
-	// Service tokens guard the backup service's restore API; public Compose
-	// placeholders must never reach production.
-	if c.BackupURL != "" && (len(c.BackupToken) < 32 || insecurePlaceholder(c.BackupToken)) {
-		invalid = append(invalid, "IOT_BACKUP_ADMIN_TOKEN must be at least 32 characters and not be a placeholder")
-	}
-	if c.Ops.CapacityURL != "" && (len(c.Ops.CapacityToken) < 32 || insecurePlaceholder(c.Ops.CapacityToken)) {
-		invalid = append(invalid, "IOT_OPS_CAPACITY_TOKEN must be at least 32 characters and not be a placeholder")
 	}
 	if len(invalid) > 0 {
 		return fmt.Errorf("invalid production security configuration: %s", strings.Join(invalid, "; "))

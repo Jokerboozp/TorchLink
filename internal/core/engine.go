@@ -9,15 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"iot-platform/internal/logkey"
-	"iot-platform/internal/netguard"
 	"log/slog"
-	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"iot-platform/internal/messagetopics"
 	"iot-platform/internal/model"
 	"iot-platform/internal/parser"
 	"iot-platform/internal/ports"
@@ -39,7 +36,6 @@ type Engine struct {
 	RawStore      ports.RawMessageStore
 	Bus           ports.EventBus
 	Realtime      ports.RealtimePublisher
-	MessageTopics *messagetopics.Service
 	AI            ports.AIClient
 	AIPlugins     ports.AIPluginRegistry
 	AIWorkflows   ports.AIWorkflowRuntime
@@ -52,8 +48,7 @@ type Engine struct {
 	DeviceSignals  ports.DeviceSignalStore
 	TelemetryStats ports.DeviceTelemetryStats
 	SignalOptions  DeviceSignalOptions
-	// HarnessTokens signs MCP credentials for business runs (alarm analysis,
-	// inspection, reports, protocol assistant, rule drafts) executed by Harness.
+	// HarnessTokens signs MCP credentials for AI business runs.
 	HarnessTokens    ports.HarnessTokenIssuer
 	KB               ports.KnowledgeBase
 	KnowledgeReindex *KnowledgeReindexer
@@ -68,25 +63,14 @@ type Engine struct {
 	runCtx       context.Context
 	identity     string
 	identityOnce sync.Once
-	// PublishExternalTopics keeps publishing parsed messages to the
-	// property/event/parsed topics for external subscribers.
-	PublishExternalTopics bool
 	// BusinessRunTimeout bounds one business AI run (zero: 4 minutes).
 	BusinessRunTimeout time.Duration
-	// ChatRunTimeout is the Harness client's limit for one chat turn
-	// (zero: 90 seconds); chat MCP credentials outlive it by a minute.
+	// ChatRunTimeout bounds one chat turn (zero: 90 seconds).
 	ChatRunTimeout time.Duration
-	// MediaOutbound limits which addresses third-party media downloads may
-	// reach (zero value: public addresses only).
-	MediaOutbound       netguard.Policy
-	mediaMu             sync.Mutex
-	mediaTransportCache *http.Transport
-	mediaTransportKey   string
 }
 
 func New(repo ports.Repository, archive ports.Archive, bus ports.EventBus, realtime ports.RealtimePublisher, parsers *parser.Registry, log *slog.Logger) *Engine {
-	topics := messagetopics.New(repo)
-	engine := &Engine{Repo: repo, Archive: archive, Bus: topics.WrapBus(bus), Realtime: topics.WrapRealtime(realtime), MessageTopics: topics, Parsers: parsers, Clock: ports.RealClock{}, Log: log, outboxWake: make(chan struct{}, 1), PublishExternalTopics: true}
+	engine := &Engine{Repo: repo, Archive: archive, Bus: bus, Realtime: realtime, Parsers: parsers, Clock: ports.RealClock{}, Log: log, outboxWake: make(chan struct{}, 1)}
 	if rawStore, ok := archive.(ports.RawMessageStore); ok {
 		engine.RawStore = rawStore
 	}
@@ -381,16 +365,6 @@ func (e *Engine) handleRaw(ctx context.Context, b []byte) error {
 		if productErr == nil {
 			e.markThingQuality(product, msg)
 		}
-		if raw.Source == "external-data" {
-			if msg.Tags == nil {
-				msg.Tags = map[string]string{}
-			}
-			for _, name := range []string{"externalEventKey", "externalSourceId", "externalEventId", "externalVideoEvent"} {
-				if value, ok := raw.Metadata[name].(string); ok {
-					msg.Tags[name] = value
-				}
-			}
-		}
 	}
 	parseError := ""
 	if err != nil {
@@ -406,64 +380,15 @@ func (e *Engine) handleRaw(ctx context.Context, b []byte) error {
 		if e.Log != nil {
 			e.Log.Warn("raw message was not forwarded because parsing failed", "messageId", raw.MessageID, logkey.Device, raw.DeviceID, "error", err)
 		}
-		// A parse failure is deliberately terminal for the forwarding path. The
-		// raw payload is already archived and remains available for replay, but
-		// no parsed Kafka or MQTT message is emitted.
 		return nil
 	}
 	if e.Metrics != nil {
 		e.Metrics.Inc("parse_success_total")
 	}
 	out, _ := json.Marshal(msg)
-	// Publish only to the internal device-ordered business stream. Business
-	// processing and external Kafka/MQTT dispatch consume this stream in
-	// separate consumer groups so outbound failures never retry parsing.
 	key := model.DeviceKey(msg.TenantID, msg.DeviceID)
 	if err := e.Bus.Publish(ctx, model.TopicDeviceBusiness, key, out); err != nil {
 		return fmt.Errorf("publish parsed message to device business stream: %w", err)
-	}
-	return nil
-}
-
-func externalKafkaTopic(messageType model.MessageType) string {
-	switch messageType {
-	case model.EventReport, model.AlarmReport:
-		return model.TopicEventReport
-	case model.PropertyReport:
-		return model.TopicPropertyReport
-	default:
-		return model.TopicParsed
-	}
-}
-
-// handleExternalDispatch fans out parsed standard messages from the internal
-// business stream to external Kafka and MQTT topics in its own consumer group.
-// Outbound failures retry here without blocking or re-running parsing or
-// business processing, and MessageTopics evaluates current authorization at
-// send time.
-func (e *Engine) handleExternalDispatch(ctx context.Context, b []byte) error {
-	var msg model.StandardMessage
-	if err := json.Unmarshal(b, &msg); err != nil {
-		return model.Permanent(err)
-	}
-	if msg.TenantID == "" || msg.DeviceID == "" {
-		return model.Permanent(errors.New("external dispatch message missing tenantId or deviceId"))
-	}
-	key := model.DeviceKey(msg.TenantID, msg.DeviceID)
-	if e.PublishExternalTopics && e.Bus != nil {
-		topic := externalKafkaTopic(msg.MessageType)
-		if err := e.Bus.Publish(ctx, topic, key, b); err != nil {
-			return fmt.Errorf("publish parsed message to kafka topic %s: %w", topic, err)
-		}
-	}
-	if e.Realtime == nil {
-		return nil
-	}
-	if err := e.Realtime.Publish(ctx, msg.MQTTTopic(), b, 1, false); err != nil {
-		if e.Metrics != nil {
-			e.Metrics.Inc("parsed_mqtt_publish_failed_total")
-		}
-		return fmt.Errorf("publish parsed message to mqtt: %w", err)
 	}
 	return nil
 }
@@ -502,7 +427,6 @@ func (e *Engine) handleStandard(ctx context.Context, b []byte) error {
 	ruleAlarmHandled := false
 	checkedOpenAlarm := false
 	hasOpenAlarm := false
-	externalAlarmIDs := []string{}
 	for _, rule := range rules {
 		// Rules of other products can neither raise nor recover this device's
 		// alarms; skip their per-message queries.
@@ -520,13 +444,11 @@ func (e *Engine) handleStandard(ctx context.Context, b []byte) error {
 				}
 			}
 			ruleAlarmHandled = true
-			if alarm, _, err := e.raiseRuleAlarm(ctx, rule, msg); err != nil {
+			if _, _, err := e.raiseRuleAlarm(ctx, rule, msg); err != nil {
 				return err
-			} else {
-				checkedOpenAlarm = true
-				hasOpenAlarm = true
-				externalAlarmIDs = append(externalAlarmIDs, alarm.ID)
 			}
+			checkedOpenAlarm = true
+			hasOpenAlarm = true
 		} else if MatchConditions(rule.Recovery, msg) {
 			if err := e.clearDuration(ctx, rule, msg); err != nil {
 				return err
@@ -552,26 +474,19 @@ func (e *Engine) handleStandard(ctx context.Context, b []byte) error {
 	// classify it and trigger actions when they match, but a missing rule must
 	// never discard a device-originated alarm.
 	if len(components) > 0 {
-		ids, err := e.applyComponentAlarms(ctx, msg, components)
-		if err != nil {
+		if _, err := e.applyComponentAlarms(ctx, msg, components); err != nil {
 			return err
 		}
-		externalAlarmIDs = append(externalAlarmIDs, ids...)
 	}
 	if len(components) == 0 && msg.MessageType == model.AlarmReport && !ruleAlarmHandled {
-		if alarm, _, err := e.raiseDirectAlarm(ctx, msg); err != nil {
+		if _, _, err := e.raiseDirectAlarm(ctx, msg); err != nil {
 			return err
-		} else {
-			externalAlarmIDs = append(externalAlarmIDs, alarm.ID)
 		}
 	}
 	if len(components) == 0 && msg.MessageType != model.AlarmReport && directAlarmCleared(msg) {
 		if err := e.recoverDirectAlarms(ctx, msg); err != nil {
 			return err
 		}
-	}
-	if err := e.saveExternalDelivery(ctx, msg, externalAlarmIDs); err != nil {
-		return err
 	}
 	return e.completeStandard(ctx, msg, claim.Token)
 }

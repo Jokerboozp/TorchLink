@@ -10,10 +10,6 @@ import (
 type AlarmStore interface {
 	ApplyComponentAlarm(context.Context, model.Alarm, model.ComponentAlarmState) (model.Alarm, string, error)
 	UpsertAlarm(context.Context, model.Alarm) (model.Alarm, bool, error)
-	// UpsertExternalAlarm uses an external event's deterministic alarm identity.
-	// It returns created and triggerChanged, preserving terminal states and
-	// committing each new trigger with its report event atomically.
-	UpsertExternalAlarm(context.Context, model.Alarm) (model.Alarm, bool, bool, error)
 	// Alarm upserts, ApplyComponentAlarm and UpdateAlarmIfWithOutbox commit
 	// their outbox events atomically with the alarm write. DrainOutbox publishes
 	// pending events in order and removes each one after publish succeeds,

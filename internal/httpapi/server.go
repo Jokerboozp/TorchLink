@@ -10,25 +10,20 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"iot-platform/internal/aiworkflow"
 	"iot-platform/internal/auth"
 	"iot-platform/internal/config"
 	"iot-platform/internal/core"
-	"iot-platform/internal/externaldata"
-	"iot-platform/internal/firesafety"
 	"iot-platform/internal/logctx"
 	"iot-platform/internal/metrics"
-	"iot-platform/internal/netguard"
 	"iot-platform/internal/notify"
 	"iot-platform/internal/onboarding"
-	"iot-platform/internal/opscenter"
+	"iot-platform/internal/plugin"
 	"iot-platform/internal/ports"
 	"iot-platform/internal/sites"
 	"iot-platform/internal/version"
-	"iot-platform/internal/video"
 )
 
 type ctxKey string
@@ -61,34 +56,23 @@ type Server struct {
 	protocolListeners  protocolCommander
 	onboarding         *onboarding.Service
 	events             *eventSnapshots
-	ops                *opscenter.Service
-	video              atomic.Pointer[video.Service]
-	videoOwner         func() (local bool, endpoint string)
-	fireSafety         *firesafety.Service
 	sites              *sites.Service
 	notifications      *notify.Service
 	access             accessCache
-	externalData       *externaldata.Service
-	capacityMQTT       ports.CapacityRetainedCleaner
-	topicBrokers       topicBrokers
-	// aiSync serialises AI settings and Agent changes with the periodic
-	// reconciliation of API replicas and Harness instances.
+	// aiSync serialises AI settings and Agent changes.
 	aiSync          sync.Locker
 	aiManifestStore ports.AIWorkflowManifestStore
 	// optionalHealth lists dependencies that degrade but never fail readiness.
 	optionalHealth map[string]func(context.Context) error
+	plugins        *plugin.Registry
 }
 
 func New(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.Logger) *Server {
-	// Handler logs carry the request ID, tenant and user from the request
-	// context; wrap a logger that does not do so already.
 	if log != nil {
 		if _, ok := log.Handler().(*logctx.Handler); !ok {
 			log = slog.New(logctx.NewHandler(log.Handler()))
 		}
 	}
-	// New only reads the engine: the process installs the scoped repository and
-	// the Harness token issuer before the API and the engine's consumers start.
 	if _, ok := engine.Repo.(*devicescope.Repository); !ok && log != nil {
 		log.Warn("engine repository is not device-scoped; requests are not limited to granted devices")
 	}
@@ -100,7 +84,6 @@ func New(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.
 	s := &Server{
 		cfg:            cfg,
 		engine:         engine,
-		fireSafety:     firesafety.New(engine.Repo),
 		sites:          siteService(engine),
 		onboarding:     newOnboardingService(cfg, engine),
 		auth:           auth.New(cfg.JWTSecret),
@@ -116,7 +99,6 @@ func New(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.
 	}
 	s.ai = aiworkflow.New(engine, s)
 	s.ai.Quota = &aiQuota{server: s, now: time.Now}
-	s.initExternalData(cfg, log)
 	router.Use(requestID(), s.cors(), s.security(), s.accessLog(), s.recovery())
 	s.routes()
 	return s
@@ -131,22 +113,6 @@ func newOnboardingService(cfg config.Config, engine *core.Engine) *onboarding.Se
 	return svc
 }
 
-func (s *Server) initExternalData(cfg config.Config, log *slog.Logger) {
-	var err error
-	s.externalData, err = externaldata.New(s.unscopedRepo().ExternalDataStore(), cfg.JWTSecret, s.authorizeExternalSource, s.deliverExternalEvent)
-	if err != nil {
-		if log != nil {
-			log.Error("external data initialization failed", "error", err)
-		}
-		return
-	}
-	s.externalData.SetOutbound(netguard.Policy{Allowed: cfg.ExternalDataAllowedCIDRs})
-}
-
-// newWorkerServer constructs the minimal runtime needed by parser, processor
-// and jobs processes: health/metrics endpoints, request-scope resolution, and
-// (for jobs) background onboarding, fire-safety on-duty lookup and external
-// data runners, without registering management routes or UI/AI subsystems.
 func newWorkerServer(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.Logger, router *routerEngine) *Server {
 	s := &Server{
 		cfg:     cfg,
@@ -158,16 +124,14 @@ func newWorkerServer(cfg config.Config, engine *core.Engine, m *metrics.Registry
 		router:  router,
 	}
 	if cfg.Runs(config.ComponentJobs) {
-		s.fireSafety = firesafety.New(engine.Repo)
 		s.onboarding = newOnboardingService(cfg, engine)
-		s.initExternalData(cfg, log)
 	}
 	router.Use(requestID(), s.recovery())
 	s.workerRoutes()
 	return s
 }
 
-func (s *Server) Handler() http.Handler { return s.videoRouting(s.roleHandler()) }
+func (s *Server) Handler() http.Handler { return s.roleHandler() }
 
 // harnessIssuer verifies Harness MCP credentials with the issuer the engine
 // signs them with, or with one built from the same key when none is installed.

@@ -54,22 +54,6 @@ func TestRouteMetadataIntegrity(t *testing.T) {
 			t.Fatalf("accessRoute mismatch for %s (%s): meta=%v concrete=%v", key, concrete, meta.AccessGateway, accessRoute(concrete))
 		}
 	}
-	// Ensure explicit permission maps do not drift from actual registered routes.
-	for name, table := range map[string]map[string]bool{
-		"protocolCodePermissions": protocolCodePermissions,
-		"aiPlatformPermissions":   aiPlatformPermissions,
-	} {
-		for key := range table {
-			if _, ok := api.routeMeta[key]; !ok {
-				t.Fatalf("%s references unregistered route %q", name, key)
-			}
-		}
-	}
-	for key := range opsActionNames {
-		if _, ok := api.routeMeta[key]; !ok {
-			t.Fatalf("opsActionNames references unregistered route %q", key)
-		}
-	}
 	for key := range exactRouteActions {
 		if _, ok := api.routeMeta[key]; !ok {
 			t.Fatalf("exactRouteActions references unregistered route %q", key)
@@ -93,10 +77,7 @@ func apiReference(api *Server) string {
 		if len(parts) > 2 && parts[0] == "api" {
 			group = "/" + strings.Join(parts[:3], "/")
 		}
-		menu, ok := opsRouteMenu(r.Path)
-		if !ok {
-			menu = routeMenu(r.Path)
-		}
+		menu := routeMenu(r.Path)
 		name := menuNames[menu]
 		if name == "" {
 			name = "—"

@@ -44,7 +44,6 @@ func (e *Engine) StartWith(ctx context.Context, c Components) error {
 	if c.Processor {
 		subs = append(subs,
 			sub{model.TopicDeviceBusiness, GroupProcessor, e.handleStandard},
-			sub{model.TopicDeviceBusiness, GroupExternalDispatch, e.handleExternalDispatch},
 			sub{model.TopicDeviceState, GroupState, e.handleState},
 		)
 	}
@@ -65,7 +64,6 @@ func (e *Engine) StartWith(ctx context.Context, c Components) error {
 			interval = 30 * time.Second
 		}
 		e.RunSingleton(ctx, "raw-publish-retry", 5*time.Second, e.retryPendingRawOnce)
-		e.RunSingleton(ctx, "video-media-retry", 30*time.Second, e.retryPendingVideoMediaOnce)
 		e.RunSingleton(ctx, "offline-scan", interval, e.ScanOffline)
 		if c.DeviceSignals > 0 && e.DeviceSignals != nil && e.TelemetryStats != nil {
 			e.RunSingleton(ctx, "device-signals", c.DeviceSignals, e.ComputeDeviceSignalsOnce)
@@ -74,10 +72,9 @@ func (e *Engine) StartWith(ctx context.Context, c Components) error {
 	return nil
 }
 
-// Consumer group names (Kafka groups are prefixed with "iot-platform-").
+// Consumer group names.
 const (
-	GroupParser           = model.GroupParser
-	GroupProcessor        = model.GroupProcessor
-	GroupExternalDispatch = model.GroupExternalDispatch
-	GroupState            = model.GroupState
+	GroupParser    = model.GroupParser
+	GroupProcessor = model.GroupProcessor
+	GroupState     = model.GroupState
 )

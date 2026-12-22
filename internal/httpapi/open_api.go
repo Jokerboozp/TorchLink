@@ -77,7 +77,6 @@ func (s *Server) openAPIRoutes() {
 	open("GET", "/ai/workflows", model.APICapabilityAIChat, "GET", "/api/v1/ai/workflows", s.aiWorkflows)
 	open("POST", "/ai/chat", model.APICapabilityAIChat, "POST", "/api/v1/ai/chat", s.aiChat)
 	open("POST", "/ai/chat/stream", model.APICapabilityAIChat, "POST", "/api/v1/ai/chat/stream", s.aiChatStream)
-	open("POST", "/message-topics/credentials", model.APICapabilityTopicsSubscribe, "GET", "/api/v1/message-topics", s.exchangeMessageTopicCredentials)
 }
 
 // formatAPIKey embeds the tenant so a key alone identifies where it is stored.
@@ -176,7 +175,6 @@ func (s *Server) authorizeAPIKey(capability, consoleMethod, consolePath string) 
 		}
 		user := state.Users[userIndex]
 		permissions := effectivePermissions(state, user)
-		s.stripOpsPermissions(tenantID, permissions)
 		user = resolveUserDeviceScope(state, user)
 		scope := s.scopeFor(user, permissions, tenantID)
 		ctx := devicescope.With(c.Request.Context(), scope)
@@ -418,24 +416,9 @@ func (s *Server) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 	for _, id := range model.APICapabilities {
 		capabilities = append(capabilities, map[string]string{"id": id, "name": apiCapabilityNames[id]})
 	}
-	// Each key lists the topics it may subscribe to; grants are edited on topics.
-	topics := map[string][]map[string]string{}
-	if s.engine.MessageTopics != nil {
-		if cfg, err := s.engine.MessageTopics.Load(r.Context(), claims(r).TenantID); err == nil {
-			for _, route := range cfg.Topics {
-				for _, id := range route.KeyIDs {
-					topics[id] = append(topics[id], map[string]string{"id": route.ID, "name": route.Name, "protocol": route.Protocol})
-				}
-			}
-		}
-	}
 	items := []map[string]any{}
 	for _, key := range publicAPIKeys(state.APIKeys) {
-		granted := topics[key.ID]
-		if granted == nil {
-			granted = []map[string]string{}
-		}
-		items = append(items, map[string]any{"id": key.ID, "name": key.Name, "username": key.Username, "capabilities": key.Capabilities, "enabled": key.Enabled, "createdBy": key.CreatedBy, "createdAt": key.CreatedAt, "expiresAt": key.ExpiresAt, "topics": granted})
+		items = append(items, map[string]any{"id": key.ID, "name": key.Name, "username": key.Username, "capabilities": key.Capabilities, "enabled": key.Enabled, "createdBy": key.CreatedBy, "createdAt": key.CreatedAt, "expiresAt": key.ExpiresAt})
 	}
 	write(w, 200, map[string]any{"items": items, "capabilities": capabilities, "tenantId": claims(r).TenantID})
 }
@@ -525,7 +508,6 @@ func (s *Server) updateAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, "openapi.key.update", "api-key", updated.ID, map[string]any{"enabled": updated.Enabled, "capabilities": updated.Capabilities})
-	s.reconcileTopicKeys(r.Context(), claims(r).TenantID)
 	updated.SecretHash = ""
 	write(w, 200, map[string]any{"item": updated})
 }
@@ -546,12 +528,9 @@ func (s *Server) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, "openapi.key.delete", "api-key", id, nil)
-	s.forgetTopicKey(r.Context(), claims(r).TenantID, id)
 	write(w, 200, map[string]bool{"success": true})
 }
 
-// rotateAPIKey keeps the key's ID, capabilities and topic grants and replaces
-// only its secret. Credentials issued with the old secret are revoked.
 func (s *Server) rotateAPIKey(w http.ResponseWriter, r *http.Request) {
 	_, state, ok := s.accessState(w, r)
 	if !ok {
@@ -569,50 +548,7 @@ func (s *Server) rotateAPIKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, "openapi.key.rotate", "api-key", key.ID, nil)
-	s.reconcileTopicKeys(r.Context(), claims(r).TenantID)
 	key.SecretHash = ""
 	w.Header().Set("Cache-Control", "no-store")
 	write(w, 200, map[string]any{"item": key, "apiKey": formatAPIKey(claims(r).TenantID, key.ID, secret)})
-}
-
-// forgetTopicKey drops a deleted key's topic grants. Its broker credentials
-// are revoked by reconciliation even if this best-effort cleanup fails.
-func (s *Server) forgetTopicKey(ctx context.Context, tenant, id string) {
-	if s.engine.MessageTopics == nil {
-		return
-	}
-	for attempt := 0; attempt < 3; attempt++ {
-		cfg, err := s.engine.MessageTopics.Load(ctx, tenant)
-		if err != nil {
-			break
-		}
-		changed := false
-		for i := range cfg.Topics {
-			if slices.Contains(cfg.Topics[i].KeyIDs, id) {
-				cfg.Topics[i].KeyIDs = slices.DeleteFunc(cfg.Topics[i].KeyIDs, func(v string) bool { return v == id })
-				changed = true
-			}
-		}
-		if !changed {
-			break
-		}
-		for i := range cfg.Credentials {
-			if cfg.Credentials[i].KeyID == id && cfg.Credentials[i].Status != "revoked" {
-				cfg.Credentials[i].Status = "revoking"
-			}
-		}
-		if saved, err := s.engine.MessageTopics.Save(ctx, tenant, cfg); err != nil || saved {
-			break
-		}
-	}
-	s.reconcileTopicKeys(ctx, tenant)
-}
-
-func (s *Server) reconcileTopicKeys(ctx context.Context, tenant string) {
-	if s.engine.MessageTopics == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	defer cancel()
-	_ = s.reconcileMessageTopicTenant(ctx, tenant)
 }
