@@ -4,30 +4,6 @@ import net from 'node:net'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 
-// 摄像头直播 HLS：与生产 nginx 的 auth_request 一致，每个请求先由 API 校验路径中的播放凭证，
-// 通过后才转发到媒体服务；API 不搬运视频数据。
-const hlsPath = /^\/media\/hls\/([A-Za-z0-9]{32,128})\/(src|tc)\/([A-Za-z0-9_]{1,64})\/([A-Za-z0-9_./-]+\.(?:m3u8|ts))(?:\?.*)?$/
-function mediaAuth(apiTarget) {
-  return {
-    name: 'torchlink-media-auth',
-    configureServer(server) {
-      server.middlewares.use(async (req, res, next) => {
-        if (!req.url?.startsWith('/media/')) return next()
-        try {
-          if (hlsPath.test(req.url) && !req.url.includes('..')) {
-            const response = await fetch(`${apiTarget}/api/v1/video/media-auth`, { headers: { 'X-Original-URI': req.url } })
-            if (response.status === 204) return next()
-          }
-        } catch {
-          /* API 不可用时拒绝 */
-        }
-        res.statusCode = 403
-        res.end()
-      })
-    }
-  }
-}
-
 // 本地调试时 API（尤其是 Go 调试构建）通常比 Vite 晚就绪：接口请求先等待 API 端口可连接，
 // 避免启动阶段页面报错、终端刷出代理错误；等待超时后照常转发，由代理报告真实故障。
 function apiStartupGate(apiTarget, timeoutMs = 90000) {
@@ -103,19 +79,17 @@ const vendorGroups = [
 ]
 // 日期、时间、上传控件及其日期库只随异步 heavy-controls 块加载，深色主题与日期语言包仅在启用时按需加载。
 const lazyVendor =
-  /[\\/]node_modules[\\/](mqtt|hls\.js|uplot|date-fns|date-fns-tz)[\\/]|[\\/]naive-ui[\\/](es|lib)[\\/](date-picker|time-picker|upload|locales[\\/]date|data-table[\\/]styles)[\\/]|[\\/]naive-ui[\\/](es|lib)[\\/](?:(?:themes|_styles[\\/]common)[\\/]dark|(?:_internal[\\/])?[^\\/]+[\\/]styles[\\/]dark)\.m?js$/
+  /[\\/]node_modules[\\/](mqtt|date-fns|date-fns-tz)[\\/]|[\\/]naive-ui[\\/](es|lib)[\\/](date-picker|time-picker|upload|locales[\\/]date|data-table[\\/]styles)[\\/]|[\\/]naive-ui[\\/](es|lib)[\\/](?:(?:themes|_styles[\\/]common)[\\/]dark|(?:_internal[\\/])?[^\\/]+[\\/]styles[\\/]dark)\.m?js$/
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const apiTarget = env.VITE_API_PROXY_TARGET || 'http://localhost:8081'
-  const mediaTarget = env.VITE_MEDIA_PROXY_TARGET || 'http://127.0.0.1:18580'
   const apiGate = apiStartupGate(apiTarget)
   const apiProxy = { target: apiTarget, changeOrigin: true, configure: apiGate.configure }
   return {
     plugins: [
       vue() /* 编译 Vue 页面。 */,
       tailwindcss() /* 保留业务页面已有的原子样式。 */,
-      mediaAuth(apiTarget) /* 本地开发时校验直播 HLS 播放凭证。 */,
       apiGate.plugin /* 本地开发时等待 API 启动完成再转发接口请求。 */
     ],
     resolve: {
@@ -127,11 +101,7 @@ export default defineConfig(({ mode }) => {
       proxy: {
         '/api': apiProxy,
         '/health': apiProxy,
-        '/mcp': apiProxy,
-        '/media/hls': {
-          target: mediaTarget,
-          rewrite: path => path.replace(hlsPath, '/$2/$3/$4?vt=$1')
-        }
+        '/mcp': apiProxy
       }
     },
     build: {
@@ -141,7 +111,7 @@ export default defineConfig(({ mode }) => {
         output: {
           entryFileNames: 'app.js',
           // 框架、组件库、图标与其他依赖分别成块：业务代码更新后浏览器仍可复用缓存，单块也不过大。
-          // mqtt、hls.js、uplot 只在需要时按需加载，不并入这些块。
+          // mqtt 只在需要时按需加载，不并入这些块。
           codeSplitting: {
             groups: vendorGroups
               .map(([name, test], index) => ({

@@ -161,9 +161,25 @@ func (s *Server) installProtocolPackageV2(w http.ResponseWriter, r *http.Request
 		return
 	}
 	workerDigest := sha256.Sum256(worker)
-	if expectedSum := strings.TrimSpace(manifest.Checksums[targetPlatform]); expectedSum != "" && !strings.EqualFold(expectedSum, hex.EncodeToString(workerDigest[:])) {
+	expectedSum := strings.TrimSpace(manifest.Checksums[targetPlatform])
+	if len(manifest.Checksums) > 0 && expectedSum == "" {
+		problem(w, 422, "missing binary sha256 checksum for "+targetPlatform)
+		return
+	}
+	if expectedSum != "" && !strings.EqualFold(expectedSum, hex.EncodeToString(workerDigest[:])) {
 		problem(w, 422, "binary sha256 checksum mismatch for "+targetPlatform)
 		return
+	}
+	for plat, ep := range manifest.Entrypoints {
+		if want := strings.TrimSpace(manifest.Checksums[plat]); want != "" {
+			if bin, exists := entries[filepath.ToSlash(strings.TrimSpace(ep))]; exists {
+				sum := sha256.Sum256(bin)
+				if !strings.EqualFold(want, hex.EncodeToString(sum[:])) {
+					problem(w, 422, "binary sha256 checksum mismatch for "+plat)
+					return
+				}
+			}
+		}
 	}
 	tenant, now := claims(r).TenantID, time.Now().UnixMilli()
 	if _, getErr := s.engine.Repo.GetProtocolRelease(r.Context(), tenant, protocolID, manifest.Version); getErr == nil {
@@ -309,6 +325,7 @@ func validateSDKSamples(ctx context.Context, root string, artifact map[string]an
 		Artifact:      artifact,
 	}
 	count := 0
+	var probeRaw *model.RawMessage
 	for i, sample := range manifest.Samples {
 		payloadBytes, err := json.Marshal(sample.Payload)
 		if err != nil {
@@ -325,6 +342,10 @@ func validateSDKSamples(ctx context.Context, root string, artifact map[string]an
 			PayloadFormat: format,
 			ReceivedAt:    time.Now().UnixMilli(),
 			Payload:       payloadBytes,
+		}
+		if probeRaw == nil {
+			copyRaw := raw
+			probeRaw = &copyRaw
 		}
 		resp, err := protocolworker.Call(ctx, root, release, protocolworker.Request{
 			Operation: "decode",
@@ -368,6 +389,12 @@ func validateSDKSamples(ctx context.Context, root string, artifact map[string]an
 	}
 	if count == 0 {
 		return 0, errors.New("protocol package must declare at least one passing sample")
+	}
+	if probeRaw != nil {
+		runner := parser.ExternalParser{Root: root}
+		if runner.ProbeServe(ctx, release.Config, parser.DecodeRequest(*probeRaw)) == nil {
+			artifact["workerMode"] = parser.WorkerModeServe
+		}
 	}
 	return count, nil
 }
@@ -433,9 +460,6 @@ func validateProtocolManifestV2(protocolID string, manifest protocolPackageManif
 	}
 	if !seen["decode"] {
 		return errors.New("go-protocol-v2 requires decode capability")
-	}
-	if seen["ingress"] && strings.ToLower(manifest.PayloadFormat) != "hex" {
-		return errors.New("ingress requires hex payloadFormat")
 	}
 	if len(manifest.Entrypoints) == 0 {
 		return errors.New("manifest entrypoints are required")

@@ -1,57 +1,43 @@
-# 炬联 TorchLink
+# TorchLink — 轻底座、可插拔物联网消防 AI 平台
 
-TorchLink 是面向消防值守与设备运维的 IoT 平台，使用 Go API 和 Vue 3 管理端，支持单机、离线和多机集群部署。
+TorchLink 是一套面向消防与园区场景的**独立、轻底座、可插拔物联网消防 AI 平台**，一套系统完成**类 JetLinks 预编译协议包接入 → 监控规则告警 → 云端 AI 告警原因归因与两段式智能巡检**。
 
-## 平台能力
+## 核心能力
 
-| 场景 | 主要功能 |
-| --- | --- |
-| 设备接入 | HTTP、MQTT、TCP/UDP、Modbus，Go 协议源码校验与发布，模板验收和批量登记 |
-| 设备运维 | 设备测点历史、原始报文归档与回放、规则告警与通知、摄像头关联与直播 |
-| 消防值守 | 人员排班、换班审批、交班与接班、灭火器巡检整改、消防站出勤 |
-| AI 辅助 | 告警研判、智能巡检与中断恢复、运维报告、知识检索、协议与规则草稿 |
-| 集成与管理 | 按租户和设备授权的开放接口、消息主题、外部数据接入、运维监控、容量测试与备份恢复 |
+| 能力域 | 说明 |
+|---|---|
+| **类 JetLinks Go 协议包接入（方案 A）** | 基于零依赖 [`pkg/protocolsdk`](pkg/protocolsdk) 编写协议、[`cmd/proto-pack`](cmd/proto-pack) 本地打包预编译 `.zip` 上传，自动校验 SHA256 与内置样例，支持常驻 Worker 池、自描述物模型/消防品类/故障码词典自动继承与版本一键回滚，内置标准 JSON 协议包与产品级 TCP/UDP 监听 |
+| **云端 AI 告警原因归因** | 基于 CloudWeGo Eino 进程内运行；可插拔 `DiagnosisProvider` 并发采集协议故障码、历史人工核实真实根因记忆、烟感误报特征、消防水系统跨设备联动与电气火灾基线漂移证据，结合消防知识库 RAG 输出带证据的归因与处置建议，并将人工核实的真实根因沉淀复用 |
+| **两段式智能巡检** | 第一段由可插拔 `InspectionChecker` 对全量设备执行确定性扫描（离线静默、传感器死值/越界、电池/水压/漏电 7 天劣化趋势、高频误报与滞留告警）；第二段将全量分组聚合结果交由云端 AI 归纳共性根因与整改清单，支持定时自动巡检（`IOT_INSPECTION_SCHEDULE_INTERVAL`） |
+| **双重可插拔与最小运行栈** | 默认只需 `PostgreSQL (pgvector + pg_bigm + PG Bus) + 单二进制 (+ 可选 EMQX / Embedding / protocol-runner)`；通过 `IOT_ENABLED_PLUGINS` 裁剪可选模块（前后端路由、后台任务与菜单按 `/api/v1/capabilities` 同步裁剪） |
+| **安全与运维排障** | 租户与用户级设备范围（`devicescope`）隔离、只读受控 AI 工具与 `/mcp` 端点、保留独立**原始报文**（含回放与批量导出）与**模拟测试**菜单 |
 
-## 快速运行
-
-安装 Docker、Go 和 Node.js，版本要求见 [go.mod](go.mod) 与 [前端配置](iot_front/package.json)。在仓库根目录首次准备本地环境：
+## 快速开始（本地开发）
 
 ```bash
-# Linux / macOS
-bash scripts/setup-local.sh
-```
+# 1. 启动最小依赖（PostgreSQL + pgvector + pg_bigm）
+docker compose -f compose.local.yaml up -d
 
-```powershell
-# Windows PowerShell
-.\scripts\setup-local.ps1
-```
-
-准备完成后，在独立终端中从仓库根目录启动所需进程：
-
-```bash
+# 2. 启动后端 API（需先复制 .env.example 为 .env.local 并按需修改）
 go run ./cmd/iot-platform --env-file .env.local
-npm --prefix iot_front run dev
-# 使用备份管理时启动
-go run ./cmd/backup-service --env-file .env.local
+
+# 3. 启动前端开发服务（默认 http://localhost:5173，代理 API 至 8081）
+cd iot_front && npm ci && npm run dev
 ```
 
-访问管理端 `http://localhost:5173`。连接虚拟机依赖、IDE 调试及端口设置见 [本地运行](docs/DEPLOY_LOCAL.md)。目标机安装见 [在线部署](docs/DEPLOYMENT.md#在线部署)、[离线部署](docs/DEPLOY_OFFLINE.md) 或 [集群部署](docs/DEPLOY_CLUSTER.md)。
-
-## 开发检查
+常用本地检查命令：
 
 ```bash
-go test ./cmd/... ./internal/... ./deploy/toolaccounts
-npm --prefix iot_front test
-npm --prefix iot_front run build
+go build ./cmd/iot-platform ./cmd/proto-pack ./pkg/... ./internal/...
+go test -count=1 ./pkg/... ./internal/plugin ./internal/core ./internal/httpapi
 ```
 
 ## 文档入口
 
-| 主题 | 文档 |
-| --- | --- |
-| 使用平台 | [平台功能与权限](docs/PLATFORM.md) · [消防业务](docs/FIRE_SAFETY.md) |
-| 接入与对接 | [设备、协议与开放接口](docs/INTEGRATION.md) · [第三方数据](docs/EXTERNAL_DATA.md) · [API 路由清单](docs/API.md) |
-| 部署与值守 | [部署配置](docs/DEPLOYMENT.md) · [日常运维、恢复与回滚](docs/OPERATIONS.md) · [版本发布](https://github.com/Jokerboozp/TorchLink/releases) |
-| 参与开发 | [精简架构蓝图](docs/ARCHITECTURE_BLUEPRINT.md) · [源码目录与协作规范](AGENTS.md) · [开发与测试](docs/DEVELOPMENT.md) · [安全问题报告](SECURITY.md) |
-
-项目与提交的贡献均按 [MIT 许可证](LICENSE) 发布。
+- [精简架构蓝图](docs/ARCHITECTURE_BLUEPRINT.md) — 产品定位、微内核 + 4 类插槽与反过度工程化红线
+- [协议包 SDK 开发指南](docs/PROTOCOL_SDK.md) — `pkg/protocolsdk` 接口、`cmd/proto-pack` 打包、3 步接入闭环与样例
+- [插件扩展与能力裁剪指南](docs/PLUGINS.md) — `IOT_ENABLED_PLUGINS`、`ModulePlugin`、`DiagnosisProvider`、`InspectionChecker`
+- [平台业务说明](docs/PLATFORM.md) — 告警状态机、根因沉淀、智能巡检、通知与权限边界
+- [接口契约清单](docs/API.md) — 已注册 HTTP 路由快照
+- [部署总览](docs/DEPLOYMENT.md) / [本地运行](docs/DEPLOY_LOCAL.md) / [离线部署](docs/DEPLOY_OFFLINE.md) / [运维手册](docs/OPERATIONS.md)
+- [开发与测试指南](docs/DEVELOPMENT.md) / [设备接入说明](docs/INTEGRATION.md) / [安全说明](SECURITY.md)

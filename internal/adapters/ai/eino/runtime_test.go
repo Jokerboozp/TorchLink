@@ -107,8 +107,8 @@ func TestBuiltinCatalogAndDynamicAgentCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListWorkflows: %v", err)
 	}
-	if len(plugins) != 6 {
-		t.Fatalf("got %d builtin workflows, want 6", len(plugins))
+	if len(plugins) != 5 {
+		t.Fatalf("got %d builtin workflows, want 5", len(plugins))
 	}
 
 	custom := ports.AIWorkflowManifest{
@@ -128,15 +128,15 @@ func TestBuiltinCatalogAndDynamicAgentCRUD(t *testing.T) {
 		t.Fatalf("SaveWorkflow: %v", err)
 	}
 	all, err := rt.ListWorkflowManifests(ctx)
-	if err != nil || len(all) != 7 {
+	if err != nil || len(all) != 6 {
 		t.Fatalf("ListWorkflowManifests = %d, err = %v", len(all), err)
 	}
 	if err := rt.DeleteWorkflow(ctx, custom.ID); err != nil {
 		t.Fatalf("DeleteWorkflow: %v", err)
 	}
 	all, _ = rt.ListWorkflowManifests(ctx)
-	if len(all) != 6 {
-		t.Fatalf("after delete got %d manifests, want 6", len(all))
+	if len(all) != 5 {
+		t.Fatalf("after delete got %d manifests, want 5", len(all))
 	}
 	if err := rt.DeleteWorkflow(ctx, "ops-assistant"); err == nil {
 		t.Fatal("expected error deleting builtin workflow")

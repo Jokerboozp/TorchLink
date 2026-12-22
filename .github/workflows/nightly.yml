@@ -1,51 +1,33 @@
-name: 夜间集成测试
+name: 夜间集成回归
 
 on:
   schedule:
-    # 每天北京时间 02:17。
-    - cron: "17 18 * * *"
+    - cron: "0 19 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: nightly
-  cancel-in-progress: false
-
 jobs:
-  # 耗时较长、未放进每次提交的竞态检测：HTTP 接口、容量测试和 PostgreSQL 仓储。
-  race:
+  postgres-integration:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 30
     services:
       postgres:
         image: pgvector/pgvector:0.8.1-pg17
         env:
+          POSTGRES_DB: iot_nightly
           POSTGRES_USER: iot
-          POSTGRES_PASSWORD: ci-postgres-password
-          POSTGRES_DB: iot
-        ports: ["5432:5432"]
+          POSTGRES_PASSWORD: iot_nightly_password
+        ports:
+          - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U iot -d iot" --health-interval 5s --health-timeout 5s --health-retries 20
-      clickhouse:
-        image: clickhouse/clickhouse-server:25.7-alpine
-        env:
-          CLICKHOUSE_USER: iot
-          CLICKHOUSE_PASSWORD: ci-clickhouse-password
-          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
-        ports: ["8123:8123"]
-        options: >-
-          --health-cmd "wget -q -O - http://127.0.0.1:8123/ping" --health-interval 5s --health-timeout 5s --health-retries 30
-      redis:
-        image: redis:7.4-alpine
-        ports: ["6379:6379"]
-        options: >-
-          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 20
+          --health-cmd="pg_isready -U iot -d iot_nightly"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     env:
-      IOT_TEST_POSTGRES_DSN: postgres://iot:ci-postgres-password@127.0.0.1:5432/iot?sslmode=disable
-      IOT_TEST_CLICKHOUSE_URL: http://iot:ci-clickhouse-password@127.0.0.1:8123/
-      IOT_TEST_REDIS_ADDR: 127.0.0.1:6379
+      IOT_TEST_POSTGRES_DSN: postgres://iot:iot_nightly_password@127.0.0.1:5432/iot_nightly?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,32 +36,5 @@ jobs:
         with:
           go-version: "1.26"
           check-latest: true
-      - name: 竞态检测（真实 PostgreSQL / ClickHouse / Redis）
-        run: go test -race -count=1 -timeout 60m ./internal/httpapi/... ./internal/capacity/... ./internal/adapters/postgres/...
-
-  # 真实 EMQX、Redpanda、Mosquitto 与协议运行器，见 scripts/ci/nightly-integration.sh。
-  integration:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    services:
-      postgres:
-        image: pgvector/pgvector:0.8.1-pg17
-        env:
-          POSTGRES_USER: iot
-          POSTGRES_PASSWORD: ci-postgres-password
-          POSTGRES_DB: iot
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U iot -d iot" --health-interval 5s --health-timeout 5s --health-retries 20
-    env:
-      IOT_TEST_POSTGRES_DSN: postgres://iot:ci-postgres-password@127.0.0.1:5432/iot?sslmode=disable
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: "1.26"
-          check-latest: true
-      - name: 中间件与协议运行器集成测试
-        run: bash scripts/ci/nightly-integration.sh
+      - name: 全量后端与真实 PostgreSQL 竞态测试
+        run: go test -race -count=1 ./pkg/... ./cmd/... ./internal/...

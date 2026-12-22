@@ -276,3 +276,39 @@ func (s *Server) metricsAuthorized(r *http.Request) bool {
 	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	return ok && subtle.ConstantTimeCompare([]byte(strings.TrimSpace(got)), []byte(s.cfg.MetricsToken)) == 1
 }
+
+// pluginGate enforces IOT_ENABLED_PLUGINS on optional module routes so disabled
+// plugins do not expose HTTP endpoints even when called directly.
+func (s *Server) pluginGate() routerHandler {
+	return func(c *routerContext) {
+		if s.plugins != nil {
+			if mod := moduleForPath(c.Request.URL.Path); mod != "" && !s.plugins.Enabled(mod) {
+				ginProblem(c, http.StatusNotFound, "module "+mod+" is disabled")
+				c.Abort()
+				return
+			}
+		}
+		c.Next()
+	}
+}
+
+func moduleForPath(path string) string {
+	switch {
+	case strings.HasPrefix(path, "/api/v1/sites"):
+		return "sites"
+	case strings.HasPrefix(path, "/api/v1/notifications"):
+		return "notifications"
+	case strings.HasPrefix(path, "/api/v1/knowledge"):
+		return "knowledge"
+	case strings.HasPrefix(path, "/api/v1/raw-messages"),
+		strings.HasPrefix(path, "/api/v1/replays"),
+		strings.HasPrefix(path, "/api/v1/test-devices"):
+		return "raw-ingest"
+	case strings.HasPrefix(path, "/api/v1/ai/health-inspection"):
+		return "ai-inspection"
+	case strings.HasPrefix(path, "/api/v1/ai/"):
+		return "ai-diagnosis"
+	default:
+		return ""
+	}
+}

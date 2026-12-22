@@ -13,6 +13,7 @@ import (
 
 // workerRequest matches internal/protocolworker.Request (go-protocol-v2 wire format).
 type workerRequest struct {
+	RequestID string          `json:"requestId,omitempty"`
 	DeviceID  string          `json:"deviceId,omitempty"`
 	Version   int             `json:"version"`
 	Operation string          `json:"operation"`
@@ -60,6 +61,7 @@ type standardMessageWire struct {
 }
 
 type workerResponse struct {
+	RequestID       string               `json:"requestId,omitempty"`
 	Children        []childWire          `json:"children,omitempty"`
 	Error           string               `json:"error,omitempty"`
 	Consumed        int                  `json:"consumed,omitempty"`
@@ -191,16 +193,19 @@ func handleLine(p Protocol, line []byte) workerResponse {
 	if op == "" && req.Raw != nil {
 		op = "decode"
 	}
+	var resp workerResponse
 	switch op {
 	case "decode":
-		return handleDecode(p, req)
+		resp = handleDecode(p, req)
 	case "ingress":
-		return handleIngress(p, req)
+		resp = handleIngress(p, req)
 	case "encode":
-		return handleEncode(p, req)
+		resp = handleEncode(p, req)
 	default:
-		return workerResponse{Error: "unsupported operation: " + op}
+		resp = workerResponse{Error: "unsupported operation: " + op}
 	}
+	resp.RequestID = req.RequestID
+	return resp
 }
 
 func handleDecode(p Protocol, req workerRequest) workerResponse {

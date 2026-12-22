@@ -256,9 +256,23 @@ func inspectionRetrievalQuery(items []model.DeviceHealthItem) string {
 func inspectionPromptSnapshot(now int64, counts map[string]int, items []model.DeviceHealthItem) map[string]any {
 	selected := []model.DeviceHealthItem{}
 	omitted := 0
+	byProduct := map[string]int{}
+	bySeverity := map[string]int{}
+	byChecker := map[string]int{}
 	for _, item := range items {
+		bySeverity[item.Severity]++
 		if item.Severity == "INFO" {
 			continue
+		}
+		if item.ProductID != "" {
+			byProduct[item.ProductID]++
+		}
+		for _, f := range item.Findings {
+			if strings.HasPrefix(f, "[") {
+				if end := strings.Index(f, "]"); end > 1 {
+					byChecker[f[1:end]]++
+				}
+			}
 		}
 		if len(selected) >= inspectionPromptLimit {
 			omitted++
@@ -266,10 +280,17 @@ func inspectionPromptSnapshot(now int64, counts map[string]int, items []model.De
 		}
 		selected = append(selected, item)
 	}
-	snapshot := map[string]any{"generatedAt": now, "counts": counts, "devicesNeedingAttention": selected}
+	snapshot := map[string]any{
+		"generatedAt":             now,
+		"counts":                  counts,
+		"fullFleetBySeverity":     bySeverity,
+		"attentionByProduct":      byProduct,
+		"attentionByChecker":      byChecker,
+		"devicesNeedingAttention": selected,
+	}
 	if omitted > 0 {
 		snapshot["omittedAttentionDevices"] = omitted
-		snapshot["note"] = fmt.Sprintf("另有 %d 台需关注的设备未列出，按严重程度只列出前 %d 台；健康设备只计入 counts。", omitted, inspectionPromptLimit)
+		snapshot["note"] = fmt.Sprintf("全量统计（fullFleetBySeverity/attentionByProduct/attentionByChecker）已覆盖全部设备；devicesNeedingAttention 按严重度列出前 %d 台代表性设备，另有 %d 台需关注设备已纳入全量分组统计。", inspectionPromptLimit, omitted)
 	}
 	return snapshot
 }

@@ -164,19 +164,6 @@ test('device registration offers product 101', async () => {
   await c.load()
   assert.ok(c.products.value.some(x => x.id === 'item-101'))
 })
-test('product editor offers published protocol 101', async () => {
-  const c = component(
-    'ProductsView.vue',
-    async path =>
-      path.includes('/protocol-packages')
-        ? { ...paginated(path), items: paginated(path).items.map(item => ({ ...item, status: 'PUBLISHED' })) }
-        : { items: [], total: 0 },
-    'load,protocols'
-  )
-  await c.load()
-  assert.ok(c.protocols.value.some(x => x.id === 'item-101'))
-})
-
 test('product pagination reuses the loaded protocol catalog', async () => {
   const requests = []
   const c = component(
@@ -188,34 +175,14 @@ test('product pagination reuses the loaded protocol catalog', async () => {
     'load,changePage,changePageSize'
   )
   await c.load()
-  const catalogRequests = () => requests.filter(path => path.includes('/protocol-packages') || path === '/api/v2/protocols').length
-  assert.equal(catalogRequests(), 2)
+  const catalogRequests = () => requests.filter(path => path === '/api/v2/protocols').length
+  assert.equal(catalogRequests(), 1)
   c.changePage(2)
   await new Promise(resolve => setImmediate(resolve))
   c.changePageSize(50)
   await new Promise(resolve => setImmediate(resolve))
-  assert.equal(catalogRequests(), 2)
+  assert.equal(catalogRequests(), 1)
   assert.ok(requests.some(path => path.includes('page=2')))
-})
-test('product pagination does not discard an in-flight protocol catalog', async () => {
-  let finishCatalog
-  const c = component(
-    'ProductsView.vue',
-    async path => {
-      if (path.includes('/protocol-packages'))
-        return new Promise(resolve => {
-          finishCatalog = resolve
-        })
-      return { items: [], total: 60 }
-    },
-    'load,changePage,protocols'
-  )
-  const first = c.load()
-  await new Promise(resolve => setImmediate(resolve))
-  c.changePage(2)
-  finishCatalog({ items: [{ id: 'late-protocol', name: '最新协议', status: 'PUBLISHED' }], total: 1 })
-  await first
-  assert.ok(c.protocols.value.some(item => item.id === 'late-protocol'))
 })
 test('child device searches gateways remotely beyond the 5,000-item catalog cap and preserves selected gateway name', async () => {
   const totalGateways = 5001
@@ -628,7 +595,7 @@ test('device edit clears stale gateway links when the role changes', async () =>
   assert.equal(saved.deviceRole, 'DIRECT')
 })
 
-test('product creation offers a published Go version before a legacy package exists', async () => {
+test('product creation offers published Go protocol package releases', async () => {
   const c = component(
     'ProductsView.vue',
     async path =>
@@ -645,58 +612,11 @@ test('product creation offers a published Go version before a legacy package exi
             ]
           }
         : { items: [], total: 0 },
-    'load,protocols'
+    'load,protocolReleases'
   )
   await c.load()
-  assert.ok(c.protocols.value.some(p => p.id === 'iot-standard@1.0.0'))
-  assert.ok(c.protocols.value.some(p => p.id === 'fire@1'))
-  assert.ok(!c.protocols.value.some(p => p.id === 'fire@2'))
-})
-
-test('instance editor clears previous instance data when creating a new connection', () => {
-  const c = component(
-    'AccessPointsPanel.vue',
-    async () => ({}),
-    'editProfile,createProfile,listener',
-    undefined,
-    new URL('../src/components/', import.meta.url)
-  )
-  c.editProfile({
-    id: 'old',
-    mode: 'poll',
-    network: 'tcp',
-    wireFormat: 'rtu_over_tcp',
-    deviceId: 'old-device',
-    collectorId: 'old-collector',
-    connectionMode: ''
-  })
-  assert.equal(c.listener.mode, 'poll')
-  c.createProfile()
-  assert.equal(c.listener.mode, 'listener')
-  assert.equal(c.listener.id, '')
-  assert.equal(c.listener.deviceId, '')
-  assert.equal(c.listener.wireFormat, '')
-  assert.equal(c.listener.collectorId, undefined)
-})
-
-test('late product binding response cannot change a different instance being edited', async () => {
-  let finish
-  const c = component(
-    'AccessPointsPanel.vue',
-    () =>
-      new Promise(resolve => {
-        finish = resolve
-      }),
-    'selectProduct,editProfile,listener',
-    undefined,
-    new URL('../src/components/', import.meta.url)
-  )
-  const pending = c.selectProduct('old-product')
-  c.editProfile({ id: 'current', mode: 'listener', productId: 'new-product', protocolId: 'new-protocol', protocolVersion: '2' })
-  finish({ protocolId: 'stale-protocol', version: '1' })
-  await pending
-  assert.equal(c.listener.protocolId, 'new-protocol')
-  assert.equal(c.listener.protocolVersion, '2')
+  assert.ok(c.protocolReleases.value.some(p => p.key === 'fire@1'))
+  assert.ok(!c.protocolReleases.value.some(p => p.key === 'fire@2'))
 })
 
 async function devicesView(globals) {
@@ -1214,37 +1134,6 @@ test('range switching rejects late responses and retains last good snapshot on f
   requests[3].resolve({ days: 7 })
   await pending
   assert.equal(c.data.value.days, 30)
-})
-test('消防站概况按菜单权限读取，读取失败不影响运行总览其他数据', async () => {
-  const paths = []
-  const hidden = dashboardSetup(path => {
-    paths.push(path)
-    return Promise.resolve(path.includes('/alarms?') ? { items: [] } : { days: 7 })
-  })
-  await hidden.load()
-  assert.equal(hidden.fireAllowed.value, false)
-  assert.ok(!paths.some(path => path.includes('fire-stations')))
-  let fail = false
-  const c = dashboardSetup(
-    path =>
-      path.includes('fire-stations')
-        ? fail
-          ? Promise.reject(new Error('offline'))
-          : Promise.resolve({ stations: 2, activeDispatches: 1 })
-        : Promise.resolve(path.includes('/alarms?') ? { items: [] } : { days: 7 }),
-    permission => permission === 'menu:fireStations'
-  )
-  await c.load()
-  await new Promise(resolve => setTimeout(resolve))
-  assert.equal(c.fire.value.stations, 2)
-  assert.equal(c.fireError.value, '')
-  fail = true
-  await c.load()
-  await new Promise(resolve => setTimeout(resolve))
-  assert.equal(c.data.value.days, 7)
-  assert.equal(c.loadError.value, '')
-  assert.equal(c.fire.value.stations, 2)
-  assert.match(c.fireError.value, /刷新失败/)
 })
 
 test('new distributions preserve totals, unknown codes and type ranking overflow', () => {

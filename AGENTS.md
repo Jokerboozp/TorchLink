@@ -140,6 +140,6 @@
 
 ## 11. 仓库内参考文档
 
-完整目录统一维护在 [README 文档入口](README.md#文档入口)。日常使用 [部署总览](docs/DEPLOYMENT.md)、[开发与测试](docs/DEVELOPMENT.md)；业务契约按该目录进入设备、协议、权限、AI、运维或视频专题。
+完整目录统一维护在 [README 文档入口](README.md#文档入口)。日常使用 [部署总览](docs/DEPLOYMENT.md)、[开发与测试](docs/DEVELOPMENT.md)、[协议包 SDK 开发指南](docs/PROTOCOL_SDK.md) 与 [插件扩展指南](docs/PLUGINS.md)。
 
 文档缺失或不一致时，按当前需求与源码推进并修正文档；不得退回要求个人知识库存在才能继续的工作方式。

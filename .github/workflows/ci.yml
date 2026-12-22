@@ -39,10 +39,10 @@ jobs:
           check-latest: true
       - name: 格式检查
         run: |
-          unformatted="$(gofmt -l cmd internal pkg examples deploy/toolaccounts)"
+          unformatted="$(gofmt -l cmd internal pkg examples)"
           if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
       - name: go vet
-        run: go vet ./cmd/... ./internal/... ./pkg/... ./deploy/toolaccounts
+        run: go vet ./cmd/... ./internal/... ./pkg/...
       - name: 依赖清单整洁
         run: |
           go mod tidy
@@ -52,7 +52,7 @@ jobs:
       - name: 后端测试（含真实 PostgreSQL）
         run: |
           status=0
-          go test -count=1 -json ./pkg/... ./cmd/... ./internal/... ./deploy/toolaccounts > "$RUNNER_TEMP/go-test.json" || status=$?
+          go test -count=1 -json ./pkg/... ./cmd/... ./internal/... > "$RUNNER_TEMP/go-test.json" || status=$?
           python3 scripts/ci/annotate-go-test.py "$RUNNER_TEMP/go-test.json"
           exit $status
       - name: 并发路径竞态检测

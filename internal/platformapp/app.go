@@ -123,10 +123,16 @@ func Run(forcedRole string) {
 	a.openStorage()
 	a.openMessaging()
 	a.buildEngine()
+	a.plugins = plugin.NewRegistry(cfg.EnabledPlugins)
+	aiworkflow.RegisterDefaultPlugins(a.plugins, a.engine)
 	embedding.SetLocalHosts(cfg.LocalAIHosts)
 	aiadapter.SetLocalHosts(cfg.LocalAIHosts)
 	a.startAI()
-	a.startKnowledge()
+	if a.plugins.Enabled("knowledge") {
+		a.startKnowledge()
+	} else {
+		log.Info("knowledge module disabled by IOT_ENABLED_PLUGINS")
+	}
 	a.startAPI()
 	a.startAccess()
 	a.startJobs()
@@ -531,12 +537,10 @@ func (a *app) startAPI() {
 		DeviceSignals: cfg.DeviceSignalInterval,
 	}
 	fatal(log, "install engine dependencies", a.engine.Install(a.deps))
-	a.plugins = plugin.NewRegistry(cfg.EnabledPlugins)
-	aiworkflow.RegisterDefaultPlugins(a.plugins, a.engine)
 	a.api = httpapi.New(cfg, a.engine, a.registry, log)
 	a.api.SetPlugins(a.plugins)
 	a.api.SetRateLimiter(a.limits)
-	if cfg.Notify.Enabled && (cfg.Runs(config.ComponentManagement) || cfg.Runs(config.ComponentJobs)) {
+	if cfg.Notify.Enabled && a.plugins.Enabled("notifications") && (cfg.Runs(config.ComponentManagement) || cfg.Runs(config.ComponentJobs)) {
 		var store notify.Store = notify.NewMemoryStore()
 		if a.postgresRepo != nil {
 			store = a.postgresRepo.NotificationStore()
@@ -644,6 +648,16 @@ func (a *app) startJobs() {
 	}
 	engine.RunSingleton(ctx, "credential-revocation", 30*time.Second, api.RetryCredentialRevocationsOnce)
 	engine.RunSingleton(ctx, "object-cleanup", 10*time.Minute, engine.CleanupObjectsOnce)
+	if cfg.InspectionScheduleInterval > 0 && a.plugins.Enabled("ai-inspection") {
+		interval := cfg.InspectionScheduleInterval
+		if interval < 5*time.Minute {
+			interval = 5 * time.Minute
+		}
+		a.log.Info("scheduled smart inspection enabled", "interval", interval.String())
+		engine.RunSingleton(ctx, "smart-inspection-schedule", interval, func(jobCtx context.Context) error {
+			return api.RunScheduledInspectionOnce(jobCtx)
+		})
+	}
 	go api.RunOnboardingTasks(ctx)
 }
 

@@ -26,10 +26,22 @@ type Product struct {
 	// ReportIntervalSec is how often devices of this template report and
 	// OfflineToleranceSec how much later they may be before being marked
 	// offline; zero uses DefaultReportIntervalSec / DefaultOfflineToleranceSec.
-	ReportIntervalSec   int64 `json:"reportIntervalSec,omitempty"`
-	OfflineToleranceSec int64 `json:"offlineToleranceSec,omitempty"`
-	CreatedAt           int64 `json:"createdAt"`
-	UpdatedAt           int64 `json:"updatedAt"`
+	ReportIntervalSec   int64                  `json:"reportIntervalSec,omitempty"`
+	OfflineToleranceSec int64                  `json:"offlineToleranceSec,omitempty"`
+	Listener            *ProductListenerConfig `json:"listener,omitempty"`
+	CreatedAt           int64                  `json:"createdAt"`
+	UpdatedAt           int64                  `json:"updatedAt"`
+}
+
+// ProductListenerConfig configures a product-scoped TCP/UDP listener directly
+// on the product without creating a separate DeviceAccessProfile.
+type ProductListenerConfig struct {
+	Enabled        bool   `json:"enabled"`
+	Network        string `json:"network,omitempty"` // "tcp" or "udp"
+	Host           string `json:"host,omitempty"`
+	Port           int    `json:"port,omitempty"`
+	IdleTimeoutSec int    `json:"idleTimeoutSec,omitempty"`
+	FrameMaxBytes  int    `json:"frameMaxBytes,omitempty"`
 }
 
 // Default reporting timing of devices whose template and registration set none.

@@ -369,16 +369,40 @@ onMounted(() => {
             </div></template
           >
           <div class="quick-send-grid">
-            <button type="button" class="quick-send normal" :disabled="Boolean(sending)" @click="sendTemplate('data')">
+            <button
+              v-permission="'POST /api/v1/device-registry/:id/debug'"
+              type="button"
+              class="quick-send normal"
+              :disabled="Boolean(sending)"
+              @click="sendTemplate('data')"
+            >
               <strong>发送正常数据</strong><small>属性上报 · 在线状态</small>
             </button>
-            <button type="button" class="quick-send danger" :disabled="Boolean(sending)" @click="sendTemplate('alarm')">
+            <button
+              v-permission="'POST /api/v1/device-registry/:id/debug'"
+              type="button"
+              class="quick-send danger"
+              :disabled="Boolean(sending)"
+              @click="sendTemplate('alarm')"
+            >
               <strong>发送报警数据</strong><small>高温 + 烟雾 · 直接入告警中心</small>
             </button>
-            <button type="button" class="quick-send warning" :disabled="Boolean(sending)" @click="sendTemplate('recovery')">
+            <button
+              v-permission="'POST /api/v1/device-registry/:id/debug'"
+              type="button"
+              class="quick-send warning"
+              :disabled="Boolean(sending)"
+              @click="sendTemplate('recovery')"
+            >
               <strong>发送恢复数据</strong><small>安全值 · 自动恢复</small>
             </button>
-            <button type="button" class="quick-send event" :disabled="Boolean(sending)" @click="sendTemplate('event')">
+            <button
+              v-permission="'POST /api/v1/device-registry/:id/debug'"
+              type="button"
+              class="quick-send event"
+              :disabled="Boolean(sending)"
+              @click="sendTemplate('event')"
+            >
               <strong>发送事件数据</strong><small>心跳事件 · 事件解析</small>
             </button>
           </div>

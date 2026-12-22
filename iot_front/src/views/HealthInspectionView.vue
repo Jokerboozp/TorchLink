@@ -9,8 +9,16 @@ import DataTableCard from '../components/layout/DataTableCard.vue'
 import { businessStatuses, inspectionSeverities, label, tagType } from '../labels'
 import MarkdownContent from '../components/MarkdownContent.vue'
 import { permissionState } from '../permissions'
+import { useSessionStore } from '../stores/session'
 import { loadHealthInspection, saveHealthInspection } from '../healthInspectionState'
 
+const sessionStore = useSessionStore()
+const activeCheckers = computed(() => {
+  const list = sessionStore.capabilities?.inspectionCheckers
+  if (!Array.isArray(list)) return ['离线与通信静默巡检', '传感器死值与越界巡检', '电池/水压/漏电劣化趋势巡检', '高频误报与滞留告警巡检']
+  const names = list.filter(item => item?.enabled !== false).map(item => item.name || item.id)
+  return names.length ? names : ['基础设备健康巡检']
+})
 const inspectionStorage = typeof window !== 'undefined' ? window.sessionStorage : null
 const inspectionIdentity = () => ({ tenant: session.tenant, user: session.user, accessVersion: permissionState.accessVersion })
 const report = ref(loadHealthInspection(inspectionStorage, inspectionIdentity()))
@@ -174,7 +182,9 @@ onBeforeUnmount(() => {
   <div class="inspection-page">
     <header class="inspection-hero">
       <div class="inspection-hero-copy">
-        <div class="inspection-scope"><span>在线状态</span><span>数据新鲜度</span><span>活动告警</span></div>
+        <div class="inspection-scope">
+          <span v-for="name in activeCheckers" :key="name">{{ name }}</span>
+        </div>
       </div>
       <div class="inspection-hero-side">
         <small>手动启动检查，不会执行设备控制</small>

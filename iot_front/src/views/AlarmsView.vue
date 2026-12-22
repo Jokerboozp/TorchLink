@@ -557,16 +557,16 @@ function rowActions(row) {
       ><ui-descriptions-item label="最后发生">{{ formatTime(detail.lastTriggeredAt) }}</ui-descriptions-item
       ><ui-descriptions-item label="触发次数">{{ detail.triggerCount }}</ui-descriptions-item>
     </ui-descriptions>
-    <AlarmLocation v-if="detailVisible && detail" :alarm="detail" />
+    <AlarmLocation v-if="detailVisible && detail && can('menu:sites')" :alarm="detail" />
     <AlarmDisposition v-if="detailVisible && detail" ref="dispositionPanel" :alarm="detail" @updated="dispositionUpdated" />
     <AlarmAttachments v-if="detailVisible && detail" :alarm="detail" @updated="dispositionUpdated" />
-    <AlarmNotifications v-if="detailVisible && detail" :alarm-id="detail.alarmId" />
-    <ui-card shadow="never" class="top-gap">
+    <AlarmNotifications v-if="detailVisible && detail && can('menu:notifications')" :alarm-id="detail.alarmId" />
+    <ui-card v-if="can('menu:ai')" shadow="never" class="top-gap">
       <template #header
         ><div class="card-header">
           <strong>智能研判</strong
           ><ui-button
-            v-permission="'POST /api/v1/ai/alarm-analysis'"
+            v-permission="'POST /api/v1/ai/alarm-analysis/:alarmId/run'"
             size="small"
             type="primary"
             :loading="analysisLoading"
@@ -603,6 +603,13 @@ function rowActions(row) {
           <ul>
             <li v-for="item in analysis.suggestions" :key="item">{{ item }}</li>
           </ul>
+        </div>
+        <div v-if="analysis.evidence?.length" class="evidence-section">
+          <strong>归因核实证据（{{ analysis.evidence.length }} 项插件）</strong>
+          <details v-for="ev in analysis.evidence" :key="ev.key" class="evidence-item">
+            <summary>{{ ev.title || ev.key }}</summary>
+            <pre>{{ pretty(ev.data) }}</pre>
+          </details>
         </div>
         <small class="subline">{{ analysisKnowledgeText(analysis) }}</small
         ><small class="subline">模型：{{ analysis.model || '—' }} · 生成时间：{{ formatTime(analysis.createdAt) }}</small>

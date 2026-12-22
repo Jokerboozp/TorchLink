@@ -1,123 +1,63 @@
 <script setup>
+import { computed, onMounted, reactive, ref } from 'vue'
 import { takeNavigation } from '../router/paths'
-// 页面统一接收父级导航事件，避免多根节点透传监听器警告。
-const emit = defineEmits(['navigate'])
-const ProductPreparation = defineAsyncComponent(() => import('../components/ProductPreparation.vue'))
 import { errorMessage, transportLabel, formatLabel } from '../presentation'
 import { usePageState } from '../composables/usePageState.js'
-import { defineAsyncComponent, onMounted, ref } from 'vue'
-import { api, apiAll, isAbort } from '../api'
-import { useListLoader } from '../composables/useListLoader'
+import { api, apiAll, notifyError } from '../api'
+import { createClientId } from '../clientId'
 import { confirmDelete } from '../deleteAction'
 import { categories, label } from '../labels'
 import { can } from '../permissions'
-import { Plus, RefreshCw } from '@lucide/vue'
+import { UiMessage } from '../ui/feedback'
+import { Plus, RefreshCw, RotateCcw } from '@lucide/vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
 import StatusDot from '../components/layout/StatusDot.vue'
+import ThingModelEditor from '../components/ThingModelEditor.vue'
 
-// 所有新建、详情和编辑都进入同一个模板准备页面。
-const preparationOpen = ref(false),
-  preparationProduct = ref(null),
-  preparationStep = ref(0),
-  preparationDraftId = ref(''),
-  preparationDrafts = ref([]),
-  draftsPage = ref(1),
-  draftsTotal = ref(0),
-  draftsError = ref(''),
-  draftsLoading = ref(false)
-const draftsLoader = useListLoader(draftsLoading)
-async function loadDrafts(page = 1) {
-  if (!can('PUT /api/v1/products/:id')) return
-  draftsPage.value = page
-  draftsError.value = ''
-  try {
-    const result = await draftsLoader.run(signal =>
-      api(`/api/v1/onboarding/drafts?purpose=preparation&limit=20&offset=${(page - 1) * 20}`, { signal })
-    )
-    preparationDrafts.value = (result.items || []).filter(
-      row =>
-        String((typeof row.body === 'string' ? JSON.parse(row.body) : row.body)?.step || '').startsWith('preparation:') &&
-        (typeof row.body === 'string' ? JSON.parse(row.body) : row.body)?.step !== 'preparation:linked'
-    )
-    draftsTotal.value = result.total || 0
-  } catch (cause) {
-    if (!isAbort(cause)) draftsError.value = cause.message
-  }
-}
-function resumePreparation(row) {
-  preparationProduct.value = null
-  preparationDraftId.value = row.id
-  preparationStep.value = 0
-  preparationOpen.value = true
-}
-function preparationDraftName(row) {
-  const body = typeof row.body === 'string' ? JSON.parse(row.body) : row.body
-  return body?.request?.newProduct?.name || '未命名设备模板'
-}
-async function closePreparation() {
-  preparationOpen.value = false
-  await load()
-  await loadDrafts()
-}
+const emit = defineEmits(['navigate'])
+
 const products = ref([])
-const protocols = ref([])
+const protocolReleases = ref([])
 const loading = ref(false)
 const productPage = ref(1)
 const productPageSize = ref(20)
 const productTotal = ref(0)
-// 页码与每页条数在刷新或切换菜单后恢复。
+const loadError = ref('')
+
 usePageState('products', { page: productPage, pageSize: productPageSize })
 
 let loadVersion = 0
-const loadError = ref('')
-let catalogVersion = 0
-const unbound = ref([])
-// Templates without a usable protocol only accept the platform's standard
-// messages; other payloads are recorded as parse failures.
-async function loadUnbound() {
-  try {
-    unbound.value = (await api('/api/v1/products/protocol-binding-check')).items || []
-  } catch {
-    unbound.value = []
-  }
-}
 async function load({ catalog = true } = {}) {
   const version = ++loadVersion
-  const currentCatalog = catalog ? ++catalogVersion : 0
   loading.value = true
   try {
-    const [p, pk] = await Promise.all([
+    const [p, v2] = await Promise.all([
       api(`/api/v1/products?page=${productPage.value}&pageSize=${productPageSize.value}`),
-      catalog ? Promise.all([apiAll('/api/v1/protocol-packages'), api('/api/v2/protocols')]) : null
+      catalog ? api('/api/v2/protocols') : null
     ])
-    if (pk && currentCatalog === catalogVersion)
-      protocols.value = [
-        ...new Map(
-          [
-            { id: 'iot-standard@1.0.0', name: '标准设备上报', transport: 'MQTT_HTTP', payloadFormat: 'json' },
-            ...(pk[0].items || []).filter(p => p.status === 'PUBLISHED'),
-            ...(pk[1].items || []).flatMap(p =>
-              (p.releases || [])
-                .filter(r => r.status === 'PUBLISHED')
-                .map(r => ({
-                  id: `${p.definition.id}@${r.version}`,
-                  name: `${p.definition.name} · ${r.version}`,
-                  transport: r.transport,
-                  payloadFormat: r.payloadFormat
-                }))
-            )
-          ].map(p => [p.id, p])
-        ).values()
-      ]
+    if (v2) {
+      protocolReleases.value = (v2.items || []).flatMap(item =>
+        (item.releases || [])
+          .filter(r => r.status === 'PUBLISHED')
+          .map(r => ({
+            key: `${item.definition.id}@${r.version}`,
+            protocolId: item.definition.id,
+            version: r.version,
+            name: `${item.definition.name} · ${r.version}`,
+            transport: r.transport,
+            payloadFormat: r.payloadFormat,
+            artifact: r.artifact || {}
+          }))
+      )
+    }
     if (version !== loadVersion) return
     products.value = p.items || []
     productTotal.value = Number(p.total ?? products.value.length)
     loadError.value = ''
-    loadUnbound()
   } catch (error) {
-    if (version === loadVersion) loadError.value = error?.status === 401 ? '' : errorMessage(error) || '设备模板读取失败'
+    if (version === loadVersion) loadError.value = error?.status === 401 ? '' : errorMessage(error) || '产品列表读取失败'
   } finally {
     if (version === loadVersion) loading.value = false
   }
@@ -127,190 +67,376 @@ function changePage(value) {
   productPage.value = value
   load({ catalog: false })
 }
-
 function changePageSize(value) {
   productPageSize.value = value
   productPage.value = 1
   load({ catalog: false })
 }
 
-function openCreate() {
-  preparationProduct.value = null
-  preparationDraftId.value = ''
-  preparationStep.value = 0
-  preparationOpen.value = true
+// 方案 A 精简产品编辑弹窗：基本信息 + 绑定协议包（自动继承物模型/品类/故障码）+ TCP/UDP 监听端口
+const editorOpen = ref(false)
+const saving = ref(false)
+const rollingBack = ref(false)
+const isEditing = ref(false)
+const currentBinding = ref(null)
+const selectedReleaseKey = ref('iot-standard@1.0.0')
+
+const form = reactive({
+  id: '',
+  name: '',
+  category: 'smoke_detector',
+  transport: 'MQTT',
+  payloadFormat: 'json',
+  status: 'ENABLED',
+  description: '',
+  reportIntervalSec: null,
+  offlineToleranceSec: null,
+  thingModel: { properties: [], events: [], services: [] },
+  metadata: {},
+  listener: {
+    enabled: false,
+    network: 'tcp',
+    host: '0.0.0.0',
+    port: 26875,
+    idleTimeoutSec: 30
+  }
+})
+
+const selectedRelease = computed(() => protocolReleases.value.find(r => r.key === selectedReleaseKey.value) || null)
+const needsListener = computed(() => ['TCP', 'UDP', 'TCP_UDP'].includes(String(selectedRelease.value?.transport || form.transport).toUpperCase()))
+
+function onReleaseChange(key) {
+  const rel = protocolReleases.value.find(r => r.key === key)
+  if (!rel) return
+  form.transport = rel.transport === 'MQTT_HTTP' ? 'MQTT' : rel.transport === 'TCP_UDP' ? 'TCP' : rel.transport
+  form.payloadFormat = rel.payloadFormat || 'json'
+  if (rel.artifact?.deviceCategory) {
+    form.category = rel.artifact.deviceCategory
+  }
+  if (Array.isArray(rel.artifact?.properties) && rel.artifact.properties.length) {
+    form.thingModel = {
+      ...(form.thingModel || {}),
+      properties: rel.artifact.properties.map(p => ({
+        identifier: p.code,
+        name: p.name || p.code,
+        dataType: p.type || 'number',
+        unit: p.unit || '',
+        min: p.min,
+        max: p.max
+      }))
+    }
+  }
+  if (rel.artifact?.faultCodes) {
+    form.metadata = { ...(form.metadata || {}), faultCodes: rel.artifact.faultCodes }
+  }
+  if (['TCP', 'UDP', 'TCP_UDP'].includes(String(rel.transport).toUpperCase())) {
+    form.listener.network = rel.transport === 'UDP' ? 'udp' : 'tcp'
+  }
 }
-function openDetail(item, tab = 'basic') {
-  preparationProduct.value = item
-  preparationDraftId.value = ''
-  preparationStep.value = tab === 'protocol' ? 1 : tab === 'access' ? 2 : 0
-  preparationOpen.value = true
+
+function resetForm(product = null) {
+  const base = product ? JSON.parse(JSON.stringify(product)) : {}
+  form.id = base.id || `product_${createClientId().replaceAll('-', '').slice(0, 12)}`
+  form.name = base.name || ''
+  form.category = base.category || 'smoke_detector'
+  form.transport = base.transport || 'MQTT'
+  form.payloadFormat = base.payloadFormat || 'json'
+  form.status = base.status || 'ENABLED'
+  form.description = base.description || ''
+  form.reportIntervalSec = base.reportIntervalSec || null
+  form.offlineToleranceSec = base.offlineToleranceSec || null
+  form.thingModel = base.thingModel || { properties: [], events: [], services: [] }
+  form.metadata = base.metadata || {}
+  form.listener = {
+    enabled: Boolean(base.listener?.enabled),
+    network: base.listener?.network || (String(form.transport).toUpperCase() === 'UDP' ? 'udp' : 'tcp'),
+    host: base.listener?.host || '0.0.0.0',
+    port: base.listener?.port || 26875,
+    idleTimeoutSec: base.listener?.idleTimeoutSec || 30
+  }
+}
+
+function openCreate() {
+  isEditing.value = false
+  currentBinding.value = null
+  resetForm(null)
+  selectedReleaseKey.value = 'iot-standard@1.0.0'
+  editorOpen.value = true
+}
+
+async function openEdit(product) {
+  isEditing.value = true
+  currentBinding.value = null
+  resetForm(product)
+  selectedReleaseKey.value = 'iot-standard@1.0.0'
+  editorOpen.value = true
+  try {
+    const binding = await api(`/api/v2/products/${encodeURIComponent(product.id)}/protocol-binding`)
+    if (binding?.protocolId && binding?.version) {
+      currentBinding.value = binding
+      selectedReleaseKey.value = `${binding.protocolId}@${binding.version}`
+    }
+  } catch {
+    /* 未绑定过 v2 协议时默认选中内置标准协议 */
+  }
+}
+
+async function saveProduct() {
+  if (!form.name.trim()) {
+    UiMessage.warning('请填写产品名称')
+    return
+  }
+  saving.value = true
+  try {
+    const payload = {
+      id: form.id,
+      name: form.name.trim(),
+      category: form.category,
+      transport: form.transport,
+      payloadFormat: form.payloadFormat,
+      status: form.status,
+      description: form.description,
+      reportIntervalSec: Number(form.reportIntervalSec) || 0,
+      offlineToleranceSec: Number(form.offlineToleranceSec) || 0,
+      thingModel: form.thingModel,
+      metadata: form.metadata,
+      listener: needsListener.value ? { ...form.listener } : undefined
+    }
+    if (isEditing.value) {
+      await api(`/api/v1/products/${encodeURIComponent(form.id)}`, { method: 'PUT', body: JSON.stringify(payload) })
+    } else {
+      await api('/api/v1/products', { method: 'POST', body: JSON.stringify(payload) })
+    }
+    const rel = selectedRelease.value
+    if (rel && can('POST /api/v2/products/:id/protocol-binding')) {
+      const needBind =
+        !currentBinding.value ||
+        currentBinding.value.protocolId !== rel.protocolId ||
+        currentBinding.value.version !== rel.version
+      if (needBind) {
+        await api(`/api/v2/products/${encodeURIComponent(form.id)}/protocol-binding`, {
+          method: 'POST',
+          body: JSON.stringify({ protocolId: rel.protocolId, version: rel.version })
+        })
+      }
+    }
+    UiMessage.success(isEditing.value ? '产品配置已保存' : '产品已创建并绑定协议包')
+    editorOpen.value = false
+    await load()
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function rollbackBinding() {
+  if (!isEditing.value || !currentBinding.value?.previousVersion) return
+  rollingBack.value = true
+  try {
+    const next = await api(`/api/v2/products/${encodeURIComponent(form.id)}/protocol-binding/rollback`, {
+      method: 'POST',
+      body: '{}'
+    })
+    currentBinding.value = next
+    selectedReleaseKey.value = `${next.protocolId}@${next.version}`
+    UiMessage.success(`已回滚至 ${next.protocolId} @ ${next.version}`)
+    await load()
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    rollingBack.value = false
+  }
+}
+
+async function removeProduct(row) {
+  const ok = await confirmDelete('产品模型', `${row.name}（${row.id}）`)
+  if (!ok) return
+  try {
+    await api(`/api/v1/products/${encodeURIComponent(row.id)}`, { method: 'DELETE' })
+    UiMessage.success('产品已删除')
+    await load()
+  } catch (error) {
+    notifyError(error)
+  }
+}
+
+function productActions(row) {
+  return [
+    { key: 'edit', label: '编辑与协议', permission: 'PUT /api/v1/products/:id', onClick: () => openEdit(row) },
+    {
+      key: 'devices',
+      label: '设备台账',
+      permission: 'menu:devices',
+      onClick: () => emit('navigate', 'devices', { productId: row.id })
+    },
+    {
+      key: 'delete',
+      label: '删除',
+      type: 'danger',
+      permission: 'DELETE /api/v1/products/:id',
+      onClick: () => removeProduct(row)
+    }
+  ]
 }
 
 onMounted(async () => {
   const navigation = takeNavigation()
   await load()
-  loadDrafts()
-  if (navigation.create) openCreate()
-  if (navigation.productId) {
+  if (navigation?.create) openCreate()
+  if (navigation?.productId) {
     const item =
       products.value.find(p => p.id === navigation.productId) ||
       (await apiAll('/api/v1/products').catch(() => ({ items: [] }))).items?.find(p => p.id === navigation.productId)
-    if (item) openDetail(item, navigation.tab || 'basic')
+    if (item) openEdit(item)
   }
 })
-function remove(row) {
-  return confirmDelete({ label: row.name || row.id, path: `/api/v1/products/${encodeURIComponent(row.id)}`, onDeleted: load })
-}
-function protocolName(id) {
-  return protocols.value.find(item => item.id === id)?.name || id || '未绑定'
-}
-function rowActions(row) {
-  return [
-    { key: 'view', label: '详情', onClick: () => openDetail(row) },
-    { key: 'access', label: '连接与验收', onClick: () => openDetail(row, 'access') },
-    { key: 'binding', label: '通信协议', onClick: () => openDetail(row, 'protocol') },
-    { key: 'edit', label: '编辑', permission: 'PUT /api/v1/products/:id', onClick: () => openDetail(row) },
-    { key: 'delete', label: '删除', type: 'danger', permission: 'DELETE /api/v1/products/:id', onClick: () => remove(row) }
-  ]
-}
 </script>
 
 <template>
-  <ProductPreparation
-    v-if="preparationOpen"
-    :key="preparationDraftId || preparationProduct?.id || 'new'"
-    :product="preparationProduct"
-    :initial-step="preparationStep"
-    :draft-id="preparationDraftId"
-    @close="closePreparation"
-    @saved="load"
-    @navigate="(page, detail) => emit('navigate', page, detail)"
-  />
-  <template v-else>
+  <div>
     <FilterBar>
       <template #actions>
         <ui-button :loading="loading" @click="load"><RefreshCw />刷新</ui-button>
-        <ui-button v-if="can('PUT /api/v1/products/:id')" v-permission="'POST /api/v1/products'" type="primary" @click="openCreate"
-          ><Plus />新建设备模板</ui-button
-        >
+        <ui-button v-permission="'POST /api/v1/products'" type="primary" @click="openCreate"><Plus />新建产品</ui-button>
       </template>
     </FilterBar>
 
-    <ui-alert
-      v-if="unbound.length"
-      type="warning"
-      :closable="false"
-      show-icon
-      :title="`${unbound.length} 个设备模板未绑定可用协议`"
-      :description="`${unbound
-        .slice(0, 5)
-        .map(item => `${item.name || item.id}（${item.reason}）`)
-        .join(
-          '、'
-        )}${unbound.length > 5 ? ' 等' : ''}。这些模板只能接收平台标准格式报文，其他报文会记为解析失败；请在模板准备中绑定已发布的协议版本。`"
-    />
-    <ui-alert v-if="draftsError" :title="draftsError" type="warning" :closable="false" /><ui-button
-      v-if="draftsError"
-      size="small"
-      @click="loadDrafts(draftsPage)"
-      >重试读取模板草稿</ui-button
-    >
-    <section v-if="preparationDrafts.length || draftsTotal > 20" class="template-drafts">
-      <strong>继续准备设备模板</strong
-      ><ui-button
-        v-for="draft in preparationDrafts"
-        :key="draft.id"
-        size="small"
-        :disabled="draftsLoading"
-        @click="resumePreparation(draft)"
-        >{{ preparationDraftName(draft) }}</ui-button
-      ><ui-pagination
-        v-if="draftsTotal > 20"
-        :current-page="draftsPage"
-        :page-size="20"
-        :total="draftsTotal"
-        layout="prev,pager,next"
-        @update:current-page="loadDrafts"
-      />
-    </section>
     <DataTableCard
-      :title="`设备模板 · ${productTotal} 个`"
+      :title="`产品模型 · ${productTotal} 个`"
       :error="loadError"
       @retry="load()"
       :page="productPage"
       :page-size="productPageSize"
+      :page-sizes="[10, 20, 50, 100]"
       :total="productTotal"
       @update:page="changePage"
       @update:page-size="changePageSize"
     >
-      <ui-table :data="products" :loading="loading" empty-text="暂无设备模板，点击“新建设备模板”创建">
-        <ui-table-column label="设备模板" min-width="220"
+      <ui-table :data="products" :loading="loading" empty-text="暂无产品，新建产品并绑定协议包后即可登记设备">
+        <ui-table-column label="产品名称" min-width="220"
           ><template #default="{ row }"
-            ><button type="button" class="product-name" @click="openDetail(row)">{{ row.name || row.id }}</button
+            ><b>{{ row.name }}</b
             ><small class="subline">{{ row.id }}</small></template
           ></ui-table-column
         >
-        <ui-table-column label="分类" min-width="120"
-          ><template #default="{ row }">{{ label(categories, row.category, '其他设备') }}</template></ui-table-column
+        <ui-table-column label="消防品类" width="130"
+          ><template #default="{ row }">{{ label(categories, row.category, row.category || '通用') }}</template></ui-table-column
         >
-        <ui-table-column label="通信协议" min-width="220"
+        <ui-table-column label="接入传输" width="150"
           ><template #default="{ row }"
-            >{{ protocolName(row.protocolPackageId)
-            }}<small class="subline">{{ transportLabel(row.transport) }} · {{ formatLabel(row.payloadFormat) }}</small></template
+            >{{ transportLabel(row.transport) }} · {{ formatLabel(row.payloadFormat) }}</template
           ></ui-table-column
         >
-        <ui-table-column label="厂商 / 型号" min-width="160"
+        <ui-table-column label="TCP/UDP 监听" width="130"
           ><template #default="{ row }">{{
-            [row.metadata?.manufacturer, row.metadata?.model].filter(Boolean).join(' · ') || '—'
+            row.listener?.enabled ? `${(row.listener.network || 'tcp').toUpperCase()}:${row.listener.port}` : '—'
           }}</template></ui-table-column
         >
-        <ui-table-column label="准备状态" min-width="160"
+        <ui-table-column label="状态" width="100"
           ><template #default="{ row }"
-            ><StatusDot
-              :tone="row.reusable ? 'success' : 'warning'"
-              :label="
-                row.reusable
-                  ? '可以复用'
-                  : {
-                      DRAFT: '配置草稿',
-                      AWAITING_VALIDATION: '待真实设备验证',
-                      CONFIGURATION_CHANGED: '配置变化待验证',
-                      UNVERIFIED: '尚未验证'
-                    }[row.preparationStatus] || '待准备与验证'
-              " /></template
+            ><StatusDot :tone="row.status === 'DISABLED' ? 'neutral' : 'success'" :label="row.status === 'DISABLED' ? '停用' : '启用'" /></template
         ></ui-table-column>
-        <ui-table-column label="说明" min-width="200" show-overflow-tooltip
-          ><template #default="{ row }">{{ row.description || '—' }}</template></ui-table-column
-        >
-        <ui-table-column label="操作" width="176" fixed="right" align="right"
-          ><template #default="{ row }"><RowActions :actions="rowActions(row)" /></template
+        <ui-table-column label="操作" fixed="right" width="200" align="right"
+          ><template #default="{ row }"><RowActions :actions="productActions(row)" /></template
         ></ui-table-column>
       </ui-table>
     </DataTableCard>
-  </template>
+
+    <ui-dialog v-model="editorOpen" :title="isEditing ? '编辑产品与协议包绑定' : '新建产品并绑定协议包'" width="min(780px, 95vw)" destroy-on-close>
+      <ui-form label-position="top">
+        <div class="form-grid">
+          <ui-form-item label="产品名称" required>
+            <ui-input v-model="form.name" maxlength="256" placeholder="例如 某品牌光电烟感探测器" />
+          </ui-form-item>
+          <ui-form-item label="绑定协议包（已发布）" required>
+            <ui-select v-model="selectedReleaseKey" filterable @change="onReleaseChange">
+              <ui-option v-for="item in protocolReleases" :key="item.key" :value="item.key" :label="item.name" />
+            </ui-select>
+          </ui-form-item>
+          <ui-form-item label="消防设备品类">
+            <ui-select v-model="form.category">
+              <ui-option v-for="(name, id) in categories" :key="id" :value="id" :label="name" />
+            </ui-select>
+          </ui-form-item>
+          <ui-form-item label="上报周期（秒）">
+            <ui-input-number v-model="form.reportIntervalSec" :min="10" :max="604800" clearable placeholder="默认 300" />
+          </ui-form-item>
+          <ui-form-item label="离线容差（秒）">
+            <ui-input-number v-model="form.offlineToleranceSec" :min="0" :max="86400" clearable placeholder="默认 60" />
+          </ui-form-item>
+        </div>
+
+        <div v-if="isEditing && currentBinding?.previousVersion" class="rollback-bar">
+          <span>当前绑定：{{ currentBinding.protocolId }} @ {{ currentBinding.version }}（上一版本：{{ currentBinding.previousVersion }}）</span>
+          <ui-button size="small" :loading="rollingBack" @click="rollbackBinding"><RotateCcw />一键回滚</ui-button>
+        </div>
+
+        <div v-if="needsListener" class="listener-box">
+          <h4>TCP / UDP 端口监听配置</h4>
+          <ui-checkbox v-model="form.listener.enabled">启用该产品的内置端口监听</ui-checkbox>
+          <div v-if="form.listener.enabled" class="form-grid top-gap">
+            <ui-form-item label="网络协议">
+              <ui-select v-model="form.listener.network">
+                <ui-option value="tcp" label="TCP" />
+                <ui-option value="udp" label="UDP" />
+              </ui-select>
+            </ui-form-item>
+            <ui-form-item label="监听端口" required>
+              <ui-input-number v-model="form.listener.port" :min="1" :max="65535" />
+            </ui-form-item>
+            <ui-form-item label="空闲超时（秒）">
+              <ui-input-number v-model="form.listener.idleTimeoutSec" :min="5" :max="3600" />
+            </ui-form-item>
+          </div>
+        </div>
+
+        <ui-form-item label="说明">
+          <ui-input v-model="form.description" type="textarea" :rows="2" />
+        </ui-form-item>
+
+        <ThingModelEditor v-model="form.thingModel" />
+      </ui-form>
+
+      <template #footer>
+        <ui-button @click="editorOpen = false">取消</ui-button>
+        <ui-button type="primary" :loading="saving" @click="saveProduct">保存</ui-button>
+      </template>
+    </ui-dialog>
+  </div>
 </template>
 
 <style scoped>
-.template-drafts {
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
+}
+.listener-box {
+  margin: var(--space-3) 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted, var(--surface));
+}
+.listener-box h4 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-sm);
+}
+.rollback-bar {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
   align-items: center;
-  margin-bottom: var(--space-4);
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted, var(--surface));
+  font-size: var(--font-size-sm);
 }
-.product-name {
-  padding: 0;
-  color: var(--text-strong);
-  background: none;
-  border: 0;
-  font: inherit;
-  font-weight: var(--font-weight-semibold);
-  text-align: left;
-  cursor: pointer;
-}
-.product-name:hover {
-  color: var(--primary-text);
-  text-decoration: underline;
+.subline {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
 }
 </style>

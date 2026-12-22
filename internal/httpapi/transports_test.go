@@ -621,7 +621,7 @@ func TestModbusOnboardingRuntimeChain(t *testing.T) {
 func TestTCPParentChildSourceChain(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	root := protocolDataDir(t)
+	root := t.TempDir()
 	repo := memory.NewRepository()
 	archive, err := local.NewArchive(root)
 	if err != nil {

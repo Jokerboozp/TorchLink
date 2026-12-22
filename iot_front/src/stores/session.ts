@@ -48,6 +48,13 @@ export const useSessionStore = defineStore('session', () => {
     return enabledMenus.value.includes(page)
   }
 
+  function moduleEnabled(moduleId: string): boolean {
+    const mods = capabilities.value?.modules
+    if (!Array.isArray(mods)) return true
+    const found = mods.find((m: { id?: string }) => m?.id === moduleId)
+    return found ? Boolean((found as { enabled?: boolean }).enabled) : true
+  }
+
   function can(permission: string | string[]): boolean {
     if (Array.isArray(permission)) return permission.some(can)
     if (permission.startsWith('menu:') && !menuEnabled(permission.slice(5))) {
@@ -125,6 +132,7 @@ export const useSessionStore = defineStore('session', () => {
     capabilities,
     isAdmin,
     menuEnabled,
+    moduleEnabled,
     can,
     applyAccessVersion,
     setPermissions,

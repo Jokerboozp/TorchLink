@@ -345,7 +345,7 @@ func TestPresentRuleKeepsJSONExecutableAndGengineCommentedByDefault(t *testing.T
 	if !strings.HasPrefix(presentation.GenginePlaceholder, "//") || !strings.Contains(presentation.GenginePlaceholder, presentation.Gengine) {
 		t.Fatalf("Gengine is not commented in placeholder: %q", presentation.GenginePlaceholder)
 	}
-	for _, required := range []string{"conditions", "recovery[].field", "recovery[].operator", "recovery[].value", "actions[].type", "actions[].cameraId", "actions[].page"} {
+	for _, required := range []string{"conditions", "recovery[].field", "recovery[].operator", "recovery[].value", "actions[].type", "actions[].page"} {
 		found := false
 		for _, description := range presentation.FieldDescriptions {
 			if description.Field == required && strings.TrimSpace(description.Meaning) != "" {

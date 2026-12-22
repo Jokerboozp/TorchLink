@@ -193,7 +193,6 @@ func TestBusinessFirstHarnessRequestContainsScopedKnowledgeEvidence(t *testing.T
 	}{
 		{WorkflowHealthInspection, []string{"query_system_overview", "query_knowledge_base"}},
 		{WorkflowOpsReport, []string{"query_alarm_list", "query_knowledge_base"}},
-		{WorkflowProtocolAssist, []string{"query_knowledge_base"}},
 		{WorkflowRuleDraft, []string{"query_system_overview"}},
 	} {
 		t.Run(feature.workflow, func(t *testing.T) {
@@ -304,10 +303,10 @@ func TestBusinessKnowledgePermissionAndRequiredEvidenceBeforeHarness(t *testing.
 
 func TestBusinessKnowledgeEvidenceStaysInsideHarnessInputBudget(t *testing.T) {
 	engine, _, _ := newBusinessEngine(t, nil)
-	index := &businessKnowledgeIndex{Local: knowledge.NewLocal(), hits: []ports.KnowledgeHit{{DocumentID: "manual", ChunkID: "manual-1", WorkflowID: WorkflowProtocolAssist, Content: strings.Repeat("知识", 6000)}}}
+	index := &businessKnowledgeIndex{Local: knowledge.NewLocal(), hits: []ports.KnowledgeHit{{DocumentID: "manual", ChunkID: "manual-1", WorkflowID: WorkflowHealthInspection, Content: strings.Repeat("知识", 6000)}}}
 	engine.KB = index
 	received := installBusinessHarnessHTTP(t, engine, nil)
-	if _, err := engine.runBusinessWorkflow(localAIContext(context.Background()), "t1", WorkflowProtocolAssist, "", strings.Repeat("上", 7000), "上", []string{"query_knowledge_base"}, 2048); err != nil {
+	if _, err := engine.runBusinessWorkflow(localAIContext(context.Background()), "t1", WorkflowHealthInspection, "", strings.Repeat("上", 7000), "上", []string{"query_knowledge_base"}, 2048); err != nil {
 		t.Fatal(err)
 	}
 	request := <-received
@@ -324,7 +323,7 @@ func TestBusinessKnowledgeFailuresNeverReachHarness(t *testing.T) {
 			engine.KB = index
 			ctx := localAIContext(context.Background())
 			question := "高温 核实"
-			if err := repo.SaveWorkflowKnowledgeBinding(ctx, model.WorkflowKnowledgeBinding{TenantID: "t1", WorkflowID: WorkflowProtocolAssist, RetrievalMode: "always", TopK: 5, NoMatchPolicy: "require-evidence"}); err != nil {
+			if err := repo.SaveWorkflowKnowledgeBinding(ctx, model.WorkflowKnowledgeBinding{TenantID: "t1", WorkflowID: WorkflowHealthInspection, RetrievalMode: "always", TopK: 5, NoMatchPolicy: "require-evidence"}); err != nil {
 				t.Fatal(err)
 			}
 			switch failure {
@@ -342,7 +341,7 @@ func TestBusinessKnowledgeFailuresNeverReachHarness(t *testing.T) {
 				question = strings.Repeat("文", 11000)
 			}
 			received := installBusinessHarnessHTTP(t, engine, nil)
-			if _, err := engine.runBusinessWorkflow(ctx, "t1", WorkflowProtocolAssist, "", question, question, []string{"query_knowledge_base"}, 2048); err == nil || len(received) != 0 {
+			if _, err := engine.runBusinessWorkflow(ctx, "t1", WorkflowHealthInspection, "", question, question, []string{"query_knowledge_base"}, 2048); err == nil || len(received) != 0 {
 				t.Fatalf("%s must fail before the first Harness request: %v", failure, err)
 			}
 			if strings.Contains(failure, "mismatched") || failure == "managed-missing-tenant" {

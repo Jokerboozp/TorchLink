@@ -91,6 +91,8 @@ type AIRunIdentity struct {
 	AccessVersion string
 	// Scopes are the MCP tool scopes the caller may use.
 	Scopes []string
+	// Permissions preserves the caller's menu/API permissions for in-process tool checks.
+	Permissions []string
 }
 
 type aiRunIdentityKey struct{}

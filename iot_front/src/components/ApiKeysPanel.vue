@@ -105,7 +105,7 @@ function remove(key) {
 }
 async function rotate(key) {
   try {
-    await UiMessageBox.confirm(`为“${key.name}”生成新密钥？旧密钥和已签发的主题订阅凭据立即失效，能力与主题授权保持不变。`, '轮换密钥', {
+    await UiMessageBox.confirm(`为“${key.name}”生成新密钥？旧密钥将立即失效，原有开放接口能力授权保持不变。`, '轮换密钥', {
       type: 'warning'
     })
     const data = await api(`/api/v1/access/api-keys/${encodeURIComponent(key.id)}/rotate`, { method: 'POST' })

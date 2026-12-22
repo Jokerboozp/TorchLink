@@ -12,6 +12,7 @@ import (
 	"iot-platform/internal/aioutput"
 	"iot-platform/internal/auth"
 	"iot-platform/internal/model"
+	"iot-platform/internal/plugin"
 	"iot-platform/internal/ports"
 )
 
@@ -21,7 +22,6 @@ const (
 	WorkflowAlarmAnalysis    = model.AlarmAnalysisWorkflowID
 	WorkflowHealthInspection = "device-health-inspector"
 	WorkflowOpsReport        = "ops-assistant"
-	WorkflowProtocolAssist   = "protocol-assistant"
 	WorkflowRuleDraft        = "rule-drafter"
 
 	// defaultBusinessRunTimeout applies when the engine sets none; business
@@ -34,7 +34,7 @@ var ErrAIWorkflowsUnavailable = errors.New("AI 工作流引擎未配置，无法
 
 // BusinessWorkflowIDs lists the non-chat Agents used by platform features.
 func BusinessWorkflowIDs() []string {
-	return []string{WorkflowAlarmAnalysis, WorkflowHealthInspection, WorkflowProtocolAssist, WorkflowRuleDraft}
+	return []string{WorkflowAlarmAnalysis, WorkflowHealthInspection, WorkflowRuleDraft}
 }
 
 // AIWorkflowsReady reports whether business AI features can run.
@@ -262,6 +262,13 @@ func (e *Service) runAlarmAnalysisWorkflow(ctx context.Context, alarm model.Alar
 		return analysis, fmt.Errorf("AI 告警研判结果格式无效：%w", err)
 	}
 	analysis.PromptVersion = aiprompt.AlarmAnalysisVersion
+	if rawBlocks, ok := analysisContext.blocks["domainEvidence"].([]plugin.EvidenceBlock); ok && len(rawBlocks) > 0 {
+		ev := make([]map[string]any, 0, len(rawBlocks))
+		for _, b := range rawBlocks {
+			ev = append(ev, map[string]any{"key": b.Key, "title": b.Title, "data": b.Data})
+		}
+		analysis.Evidence = ev
+	}
 	return analysis, nil
 }
 

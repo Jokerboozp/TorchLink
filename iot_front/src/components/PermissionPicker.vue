@@ -1,16 +1,20 @@
 <script setup>
 import { computed } from 'vue'
 import { permissionSections, featureLevel, applyFeatureLevel } from '../permissionPresets'
+import { useSessionStore } from '../stores/session'
 const props = defineProps({ modelValue: { type: Array, default: () => [] }, catalog: { type: Array, default: () => [] } })
 const emit = defineEmits(['update:modelValue'])
+const sessionStore = useSessionStore()
 const sections = computed(() =>
   permissionSections
     .map(section => ({
       ...section,
-      groups: section.menus.flatMap(id => {
-        const menu = props.catalog.find(item => item.kind === 'menu' && item.menu === id)
-        return menu ? [{ ...menu, actions: props.catalog.filter(item => item.kind === 'action' && item.menu === id) }] : []
-      })
+      groups: section.menus
+        .filter(id => sessionStore.menuEnabled(id))
+        .flatMap(id => {
+          const menu = props.catalog.find(item => item.kind === 'menu' && item.menu === id)
+          return menu ? [{ ...menu, actions: props.catalog.filter(item => item.kind === 'action' && item.menu === id) }] : []
+        })
     }))
     .filter(section => section.groups.length)
 )

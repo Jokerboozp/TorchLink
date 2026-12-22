@@ -108,9 +108,6 @@ func TestOutputContractsMatchDecoders(t *testing.T) {
 	if err != nil || rule.Name == "" || len(rule.Conditions) != 1 || len(rule.Actions) != 1 {
 		t.Fatalf("the rule draft example must decode: %+v %v", rule, err)
 	}
-	if !strings.Contains(aiprompt.ProtocolAssistantSystem, `"warnings"`) || !strings.Contains(aiprompt.ProtocolAssistant("资料"), "资料") {
-		t.Fatal("protocol assistant contract changed")
-	}
 }
 
 func TestPromptVersionsAreDistinct(t *testing.T) {

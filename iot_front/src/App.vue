@@ -89,17 +89,7 @@ const current = computed(() => pages[active.value] || { title: '暂无可用功�
 const currentGroup = computed(() => menuGroups.find(group => group.items.includes(active.value))?.label || '')
 const hasActivePage = computed(() => Boolean(active.value && pages[active.value] && can('menu:' + active.value)))
 const showHeader = computed(() => current.value.layout !== 'full' && current.value.header !== false && hasActivePage.value)
-// 容量测试是可选部署模块：未部署时菜单不出现（直接打开页面会显示启用方法）。
-const capacityModuleOn = ref(true)
-async function refreshModules() {
-  if (!authenticated.value || !can('menu:opsCapacity')) return
-  try {
-    capacityModuleOn.value = (await api('/api/v1/ops/capacity/status')).enabled !== false
-  } catch {
-    capacityModuleOn.value = true
-  }
-}
-const navigable = name => can('menu:' + name) && !(name === 'opsCapacity' && !capacityModuleOn.value)
+const navigable = name => can('menu:' + name)
 const visibleGroups = computed(() =>
   menuGroups.map(group => ({ ...group, items: group.items.filter(navigable) })).filter(group => group.items.length)
 )
@@ -134,7 +124,12 @@ watch(realtimeAllowed, (allowed, before) => {
 })
 
 watch(
-  () => permissionState.accessVersion + '\n' + permissionState.items.join('\n'),
+  () =>
+    permissionState.accessVersion +
+    '\n' +
+    permissionState.items.join('\n') +
+    '\n' +
+    (sessionStore.enabledMenus ? sessionStore.enabledMenus.join(',') : '*'),
   (value, old) => {
     if (!authenticated.value || value === old) return
     // 智能助手的回答可在其他页面后台生成；授权变化后停止旧授权下的运行。
@@ -169,7 +164,6 @@ async function syncIdentity() {
   } catch (error) {
     notifyError(error)
   }
-  refreshModules()
 }
 
 // 地址栏与当前页面由 vue-router 同步：打开页面写入历史记录，前进后退和深链接按地址切换页面。
@@ -279,7 +273,6 @@ function startSession(data, username) {
   sessionStore.start(data, username)
   // 登录前打开的深链接（例如通知中的告警详情）在登录后继续打开。
   applyRoute()
-  refreshModules()
   loginForm.value.password = ''
   if (can(['menu:devices', 'menu:alarms', 'menu:dashboard', 'menu:raw'])) connect()
 }

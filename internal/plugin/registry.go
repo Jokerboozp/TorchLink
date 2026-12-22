@@ -34,6 +34,9 @@ type DiagnosisRequest struct {
 	DeviceID       string
 	ProductID      string
 	DeviceCategory string
+	SiteID         string
+	BuildingID     string
+	FloorID        string
 	AlarmType      string
 	AlarmLevel     string
 	TriggeredAt    int64
@@ -134,9 +137,9 @@ func NewRegistry(enabledConfig []string) *Registry {
 	return r
 }
 
-// Enabled reports whether a plugin ID is active under the current config.
+// Enabled reports whether a module plugin ID is active under the current config.
 func (r *Registry) Enabled(id string) bool {
-	if r == nil {
+	if r == nil || id == "core" {
 		return true
 	}
 	if r.disabled[id] {
@@ -146,6 +149,31 @@ func (r *Registry) Enabled(id string) bool {
 		return r.allowOnly[id]
 	}
 	return true
+}
+
+func (r *Registry) subPluginEnabled(parentModuleID, subID string, siblingIDs []string) bool {
+	if r == nil {
+		return true
+	}
+	if r.disabled[parentModuleID] || r.disabled[subID] {
+		return false
+	}
+	if len(r.allowOnly) == 0 {
+		return true
+	}
+	if r.allowOnly[subID] {
+		return true
+	}
+	// If the user explicitly whitelisted one or more sibling sub-plugins,
+	// only those whitelisted siblings are active; otherwise inherit the parent
+	// module's enabled state so `IOT_ENABLED_PLUGINS=sites,ai-diagnosis` keeps
+	// all diagnosis providers active.
+	for _, sibling := range siblingIDs {
+		if r.allowOnly[sibling] {
+			return false
+		}
+	}
+	return r.Enabled(parentModuleID)
 }
 
 func (r *Registry) RegisterModule(m ModulePlugin) {
@@ -166,13 +194,30 @@ func (r *Registry) RegisterInspection(c InspectionChecker) {
 	}
 }
 
+func (r *Registry) diagnosisIDs() []string {
+	ids := make([]string, 0, len(r.diagnosis))
+	for _, p := range r.diagnosis {
+		ids = append(ids, p.ID())
+	}
+	return ids
+}
+
+func (r *Registry) inspectionIDs() []string {
+	ids := make([]string, 0, len(r.checkers))
+	for _, c := range r.checkers {
+		ids = append(ids, c.ID())
+	}
+	return ids
+}
+
 func (r *Registry) ActiveDiagnosisProviders() []DiagnosisProvider {
 	if r == nil {
 		return nil
 	}
+	siblings := r.diagnosisIDs()
 	out := make([]DiagnosisProvider, 0, len(r.diagnosis))
 	for _, p := range r.diagnosis {
-		if r.Enabled(p.ID()) {
+		if r.subPluginEnabled("ai-diagnosis", p.ID(), siblings) {
 			out = append(out, p)
 		}
 	}
@@ -183,9 +228,10 @@ func (r *Registry) ActiveInspectionCheckers() []InspectionChecker {
 	if r == nil {
 		return nil
 	}
+	siblings := r.inspectionIDs()
 	out := make([]InspectionChecker, 0, len(r.checkers))
 	for _, c := range r.checkers {
-		if r.Enabled(c.ID()) {
+		if r.subPluginEnabled("ai-inspection", c.ID(), siblings) {
 			out = append(out, c)
 		}
 	}
@@ -242,18 +288,20 @@ func (r *Registry) Capabilities() Capabilities {
 			}
 		}
 	}
+	diagIDs := r.diagnosisIDs()
 	for _, p := range r.diagnosis {
 		caps.DiagnosisProviders = append(caps.DiagnosisProviders, PluginMeta{
 			ID:      p.ID(),
 			Name:    p.Name(),
-			Enabled: r.Enabled(p.ID()),
+			Enabled: r.subPluginEnabled("ai-diagnosis", p.ID(), diagIDs),
 		})
 	}
+	checkIDs := r.inspectionIDs()
 	for _, c := range r.checkers {
 		caps.InspectionCheckers = append(caps.InspectionCheckers, PluginMeta{
 			ID:      c.ID(),
 			Name:    c.Name(),
-			Enabled: r.Enabled(c.ID()),
+			Enabled: r.subPluginEnabled("ai-inspection", c.ID(), checkIDs),
 		})
 	}
 	return caps

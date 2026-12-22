@@ -250,6 +250,23 @@ async function downloadBatch() {
   }
 }
 
+const replaying = ref(false)
+async function replaySelected() {
+  if (!selectedIds.value.length || replaying.value) return
+  replaying.value = true
+  try {
+    const task = await api('/api/v1/raw-messages/replay', {
+      method: 'POST',
+      body: JSON.stringify({ messageIds: selectedIds.value })
+    })
+    UiMessage.success(`已提交 ${selectedIds.value.length} 条原始报文回放任务（${task.id || '已排队'}）`)
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    replaying.value = false
+  }
+}
+
 onMounted(async () => {
   const navigation = takeNavigation()
   // 从设备、告警等页面跳转来时以跳转条件为准，不沿用上次保存的筛选与页码。
@@ -317,7 +334,7 @@ function rowActions(row) {
           placeholder="输入完整产品标识"
           aria-label="产品标识"
       /></label>
-      <label>协议<ui-input v-model="filters.protocol" clearable placeholder="如 json、modbus" aria-label="协议" /></label>
+      <label>协议<ui-input v-model="filters.protocol" clearable placeholder="如 iot-standard、fire-smoke-mqtt" aria-label="协议" /></label>
       <label
         >报文格式<ui-select
           v-model="filters.payloadFormat"
@@ -345,6 +362,13 @@ function rowActions(row) {
         ><SlidersHorizontal />{{ expanded ? '收起更多筛选' : '更多筛选' }}{{ advancedCount ? `（${advancedCount}）` : '' }}</ui-button
       >
       <template #actions>
+        <ui-button
+          v-permission="'POST /api/v1/raw-messages/replay'"
+          :disabled="loading || !selectedIds.length || replaying"
+          :loading="replaying"
+          @click="replaySelected"
+          >回放（{{ selectedIds.length }}）</ui-button
+        >
         <ui-button
           v-permission="'POST /api/v1/raw-messages/download'"
           :disabled="loading || !selectedIds.length || Boolean(downloading)"

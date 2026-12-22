@@ -404,17 +404,6 @@ onMounted(load)
               ><ui-select v-model="stage.roles" multiple clearable
                 ><ui-option v-for="item in options.roles" :key="item.id" :value="item.id" :label="item.name" /></ui-select
             ></ui-form-item>
-            <ui-form-item label="当班人员（来自排班）"
-              ><div class="notify-duty">
-                <ui-switch v-model="stage.onDuty" /><ui-select
-                  v-if="stage.onDuty"
-                  v-model="stage.stationIds"
-                  multiple
-                  clearable
-                  placeholder="全部消防站"
-                  ><ui-option v-for="item in options.stations" :key="item.id" :value="item.id" :label="item.name"
-                /></ui-select></div
-            ></ui-form-item>
             <ui-form-item label="其他邮箱（逗号分隔）"
               ><ui-input
                 :model-value="Array.isArray(stage.emails) ? stage.emails.join(', ') : stage.emails"

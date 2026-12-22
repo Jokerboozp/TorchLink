@@ -26,11 +26,7 @@ const tokens = computed(() => {
     : null
 })
 function actionSummary(action) {
-  return action?.type === 'OPEN_CAMERA'
-    ? `打开摄像头 ${action.cameraId}`
-    : action?.type === 'OPEN_PAGE'
-      ? `打开页面 ${action.page}`
-      : action?.type || '未知动作'
+  return action?.type === 'OPEN_PAGE' ? `打开页面 ${action.page}` : action?.type || '未知动作'
 }
 </script>
 
@@ -51,7 +47,7 @@ function actionSummary(action) {
           <small
             >{{ message.ruleDraft.conditions?.length || 0 }} 个条件 ·
             {{ message.ruleDraft.actions?.map(actionSummary).join('、') || '仅告警' }}</small
-          ><ui-button type="primary" size="small" :disabled="draft.disabled" @click="emit('edit-rule-draft', message)">{{
+          ><ui-button v-permission="'menu:rules'" type="primary" size="small" :disabled="draft.disabled" @click="emit('edit-rule-draft', message)">{{
             draft.action
           }}</ui-button>
         </div>

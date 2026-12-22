@@ -12,9 +12,7 @@ import (
 	"time"
 
 	"iot-platform/internal/model"
-	"iot-platform/internal/onboarding"
 	"iot-platform/internal/parser"
-	"iot-platform/internal/ports"
 	"iot-platform/internal/protocolworker"
 )
 
@@ -36,9 +34,38 @@ func (s *Server) protocolDefinitionsV2(w http.ResponseWriter, r *http.Request) {
 	for _, release := range releases {
 		byProtocol[release.ProtocolID] = append(byProtocol[release.ProtocolID], release)
 	}
-	items := make([]map[string]any, 0, len(definitions))
+	items := make([]map[string]any, 0, len(definitions)+1)
+	hasStandard := false
 	for _, definition := range definitions {
+		if definition.ID == "iot-standard" {
+			hasStandard = true
+		}
 		items = append(items, map[string]any{"definition": definition, "releases": byProtocol[definition.ID]})
+	}
+	if !hasStandard {
+		stdRel := byProtocol["iot-standard"]
+		if len(stdRel) == 0 {
+			stdRel = []model.ProtocolRelease{{
+				ProtocolID:    "iot-standard",
+				TenantID:      tenant,
+				Version:       "1.0.0",
+				Transport:     "MQTT_HTTP",
+				PayloadFormat: "json",
+				ParserType:    parser.StandardParserName,
+				Capabilities:  []string{"decode"},
+				Status:        "PUBLISHED",
+			}}
+		}
+		items = append([]map[string]any{{
+			"definition": model.ProtocolDefinition{
+				ID:          "iot-standard",
+				TenantID:    tenant,
+				Name:        "平台内置标准 JSON 协议",
+				Vendor:      "内置",
+				Description: "支持通过 MQTT / HTTP 直接上报标准 JSON 物模型、事件与告警报文。",
+			},
+			"releases": stdRel,
+		}}, items...)
 	}
 	write(w, 200, map[string]any{"items": items, "total": len(items)})
 }
@@ -176,9 +203,6 @@ func (s *Server) bindProductProtocolV2(w http.ResponseWriter, r *http.Request) {
 	if decode(w, r, &in) != nil {
 		return
 	}
-	if !s.allowDirectTemplateProtocolChange(w, r) {
-		return
-	}
 	binding, err := s.bindProtocolRelease(r, in.ProtocolID, in.Version, r.PathValue("id"))
 	if err != nil {
 		s.fail(w, r, err, "绑定协议版本失败")
@@ -188,9 +212,6 @@ func (s *Server) bindProductProtocolV2(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) rollbackProductProtocolV2(w http.ResponseWriter, r *http.Request) {
-	if !s.allowDirectTemplateProtocolChange(w, r) {
-		return
-	}
 	tenant, productID := claims(r).TenantID, r.PathValue("id")
 	current, err := s.engine.Repo.GetProductProtocolBinding(r.Context(), tenant, productID)
 	if err != nil || current.PreviousVersion == "" {
@@ -207,6 +228,33 @@ func (s *Server) rollbackProductProtocolV2(w http.ResponseWriter, r *http.Reques
 
 func (s *Server) bindProtocolRelease(r *http.Request, protocolID, version, productID string) (model.ProductProtocolBinding, error) {
 	tenant := claims(r).TenantID
+	if protocolID == "iot-standard" && (version == "" || version == "1.0.0") {
+		version = "1.0.0"
+		if _, err := s.engine.Repo.GetProtocolRelease(r.Context(), tenant, protocolID, version); errors.Is(err, model.ErrNotFound) {
+			now := time.Now().UnixMilli()
+			_ = s.engine.Repo.SaveProtocolDefinition(r.Context(), model.ProtocolDefinition{
+				ID:          "iot-standard",
+				TenantID:    tenant,
+				Name:        "平台内置标准 JSON 协议",
+				Vendor:      "内置",
+				Description: "支持通过 MQTT / HTTP 直接上报标准 JSON 物模型、事件与告警报文。",
+				CreatedAt:   now,
+				UpdatedAt:   now,
+			})
+			_ = s.engine.Repo.CreateProtocolRelease(r.Context(), model.ProtocolRelease{
+				ProtocolID:    "iot-standard",
+				TenantID:      tenant,
+				Version:       "1.0.0",
+				Transport:     "MQTT_HTTP",
+				PayloadFormat: "json",
+				ParserType:    parser.StandardParserName,
+				Capabilities:  []string{"decode"},
+				Status:        "PUBLISHED",
+				CreatedAt:     now,
+				PublishedAt:   now,
+			})
+		}
+	}
 	release, err := s.engine.Repo.GetProtocolRelease(r.Context(), tenant, protocolID, version)
 	if err != nil {
 		return model.ProductProtocolBinding{}, model.Invalid("protocol release not found")
@@ -221,13 +269,6 @@ func (s *Server) bindProtocolRelease(r *http.Request, protocolID, version, produ
 	if current, e := s.engine.Repo.GetProductProtocolBinding(r.Context(), tenant, productID); e == nil && current.ProtocolID == protocolID && current.Version == version {
 		return current, nil
 	}
-	_, usingDevices, err := s.engine.Repo.ListManagedDevicesFiltered(r.Context(), ports.DeviceFilter{TenantID: tenant, RestrictProducts: true, ProductIDs: []string{productID}}, 1, 0)
-	if err != nil {
-		return model.ProductProtocolBinding{}, err
-	}
-	if usingDevices > 0 {
-		return model.ProductProtocolBinding{}, &onboarding.EnrollError{Status: 409, Message: "模板已有设备，请通过候选配置联调和明确应用来切换协议"}
-	}
 	profiles, err := s.engine.Repo.ListDeviceAccessProfiles(r.Context(), tenant)
 	if err != nil {
 		return model.ProductProtocolBinding{}, err
@@ -235,11 +276,6 @@ func (s *Server) bindProtocolRelease(r *http.Request, protocolID, version, produ
 	for _, profile := range profiles {
 		if profile.Enabled && profile.ProductID == productID && len(profile.Queries) > 0 && !protocolworker.HasCapability(release, "encode") {
 			return model.ProductProtocolBinding{}, model.Invalid("该产品已有定时查询，新版本必须保留 encode 能力")
-		}
-		for _, mapping := range profile.ChildProducts {
-			if profile.Enabled && mapping.ProductID == productID && release.PayloadFormat != "hex" {
-				return model.ProductProtocolBinding{}, model.Invalid("子设备接入映射要求 HEX 解析协议")
-			}
 		}
 		if profile.Enabled && profile.Mode == "listener" && profile.ProductID == productID && !listenerSupports(release, profile.Network) {
 			return model.ProductProtocolBinding{}, model.Invalid("新版本不支持该产品已启用的 TCP/UDP 接入实例")
@@ -265,7 +301,7 @@ func (s *Server) bindProtocolRelease(r *http.Request, protocolID, version, produ
 	product.PayloadFormat = release.PayloadFormat
 	applyProtocolMetadataToProduct(&product, release)
 	product.UpdatedAt = binding.UpdatedAt
-	if err = s.engine.Repo.SwitchProductProtocol(r.Context(), model.ProtocolSwitch{Product: product, Package: shim, Binding: binding, Expected: expected, RequireUnused: true}); err != nil {
+	if err = s.engine.Repo.SwitchProductProtocol(r.Context(), model.ProtocolSwitch{Product: product, Package: shim, Binding: binding, Expected: expected, RequireUnused: false}); err != nil {
 		return binding, err
 	}
 	s.engine.ProtocolsChanged(tenant)
@@ -279,47 +315,43 @@ func applyProtocolMetadataToProduct(product *model.Product, release model.Protoc
 	if product == nil || len(release.Artifact) == 0 {
 		return
 	}
-	if product.Category == "" {
-		if cat, ok := release.Artifact["deviceCategory"].(string); ok && strings.TrimSpace(cat) != "" {
-			product.Category = strings.TrimSpace(cat)
-		}
+	if cat, ok := release.Artifact["deviceCategory"].(string); ok && strings.TrimSpace(cat) != "" {
+		product.Category = strings.TrimSpace(cat)
 	}
 	if rawProps, ok := release.Artifact["properties"]; ok && rawProps != nil {
-		if product.ThingModel == nil || len(product.ThingModel.Properties) == 0 {
-			if data, err := json.Marshal(rawProps); err == nil {
-				var defs []struct {
-					Code string   `json:"code"`
-					Name string   `json:"name"`
-					Type string   `json:"type"`
-					Unit string   `json:"unit"`
-					Min  *float64 `json:"min"`
-					Max  *float64 `json:"max"`
+		if data, err := json.Marshal(rawProps); err == nil {
+			var defs []struct {
+				Code string   `json:"code"`
+				Name string   `json:"name"`
+				Type string   `json:"type"`
+				Unit string   `json:"unit"`
+				Min  *float64 `json:"min"`
+				Max  *float64 `json:"max"`
+			}
+			if json.Unmarshal(data, &defs) == nil && len(defs) > 0 {
+				fields := make([]model.ThingField, 0, len(defs))
+				for _, d := range defs {
+					if strings.TrimSpace(d.Code) == "" {
+						continue
+					}
+					dt := strings.TrimSpace(d.Type)
+					if dt == "" {
+						dt = "number"
+					}
+					fields = append(fields, model.ThingField{
+						Identifier: d.Code,
+						Name:       firstNonBlank(d.Name, d.Code),
+						DataType:   dt,
+						Unit:       d.Unit,
+						Min:        d.Min,
+						Max:        d.Max,
+					})
 				}
-				if json.Unmarshal(data, &defs) == nil && len(defs) > 0 {
-					fields := make([]model.ThingField, 0, len(defs))
-					for _, d := range defs {
-						if strings.TrimSpace(d.Code) == "" {
-							continue
-						}
-						dt := strings.TrimSpace(d.Type)
-						if dt == "" {
-							dt = "number"
-						}
-						fields = append(fields, model.ThingField{
-							Identifier: d.Code,
-							Name:       firstNonBlank(d.Name, d.Code),
-							DataType:   dt,
-							Unit:       d.Unit,
-							Min:        d.Min,
-							Max:        d.Max,
-						})
+				if len(fields) > 0 {
+					if product.ThingModel == nil {
+						product.ThingModel = &model.ThingModel{}
 					}
-					if len(fields) > 0 {
-						if product.ThingModel == nil {
-							product.ThingModel = &model.ThingModel{}
-						}
-						product.ThingModel.Properties = fields
-					}
+					product.ThingModel.Properties = fields
 				}
 			}
 		}

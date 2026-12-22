@@ -99,7 +99,7 @@ func New(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.
 	}
 	s.ai = aiworkflow.New(engine, s)
 	s.ai.Quota = &aiQuota{server: s, now: time.Now}
-	router.Use(requestID(), s.cors(), s.security(), s.accessLog(), s.recovery())
+	router.Use(requestID(), s.cors(), s.security(), s.accessLog(), s.recovery(), s.pluginGate())
 	s.routes()
 	return s
 }
@@ -107,7 +107,7 @@ func New(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.
 func newOnboardingService(cfg config.Config, engine *core.Engine) *onboarding.Service {
 	svc := onboarding.New(engine.Repo, engine.Parsers, cfg.DataDir, cfg.ModbusAllowedCIDRs)
 	svc.LoadRaw = engine.GetRaw
-	svc.RequirePrepared = true
+	svc.RequirePrepared = false
 	svc.PublicHTTP = publicEndpoint(cfg.DeviceHTTPPublicURL)
 	svc.PublicMQTT = publicEndpoint(cfg.MQTTPublicURL)
 	return svc

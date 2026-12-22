@@ -42,12 +42,22 @@ func (s *Server) verifyAlarm(w http.ResponseWriter, r *http.Request) {
 	}
 	in.Result = strings.ToUpper(strings.TrimSpace(in.Result))
 	in.Notes = strings.TrimSpace(in.Notes)
+	in.RootCauseCategory = strings.TrimSpace(in.RootCauseCategory)
+	in.RootCauseDetail = strings.TrimSpace(in.RootCauseDetail)
 	if !model.ValidDispositionResult(in.Result) {
 		problem(w, 422, "请选择核实结论：真实火警、误报、测试、检修或设备故障")
 		return
 	}
 	if len([]rune(in.Notes)) > 2000 {
 		problem(w, 422, "处置说明不超过 2000 字")
+		return
+	}
+	if len([]rune(in.RootCauseCategory)) > 64 {
+		problem(w, 422, "真实根因分类不超过 64 字")
+		return
+	}
+	if len([]rune(in.RootCauseDetail)) > 1000 {
+		problem(w, 422, "真实根因详情不超过 1000 字")
 		return
 	}
 	a, err := s.engine.VerifyAlarm(r.Context(), claims(r).TenantID, r.PathValue("id"), in.AlarmDisposition, in.DispatchID, claims(r).Username)
@@ -123,19 +133,19 @@ func (s *Server) exportAlarms(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="alarms-%s.csv"`, time.Now().Format("20060102-150405")))
 		_, _ = w.Write([]byte("\ufeff"))
 		out = csv.NewWriter(w)
-		_ = out.Write([]string{"告警编号", "设备编号", "设备名称", "告警类型", "等级", "状态", "内容", "部件位置", "首次发生", "最后发生", "触发次数", "确认时间", "恢复时间", "关闭时间", "核实结论", "核实人", "核实时间", "到场时间", "处置说明"})
+		_ = out.Write([]string{"告警编号", "设备编号", "设备名称", "告警类型", "等级", "状态", "内容", "部件位置", "首次发生", "最后发生", "触发次数", "确认时间", "恢复时间", "关闭时间", "核实结论", "真实根因分类", "真实根因详情", "核实人", "核实时间", "到场时间", "处置说明"})
 	}
 	err := s.engine.Repo.EachAlarm(r.Context(), filter, func(a model.Alarm) error {
 		if out == nil {
 			start()
 		}
-		result, handler, verifiedAt, arrived, notes := "", "", "", "", ""
+		result, rcCat, rcDetail, handler, verifiedAt, arrived, notes := "", "", "", "", "", "", ""
 		if d := a.Disposition; d != nil {
-			result, handler, verifiedAt, arrived, notes = model.DispositionName(d.Result), d.Handler, at(d.VerifiedAt), at(d.ArrivedAt), d.Notes
+			result, rcCat, rcDetail, handler, verifiedAt, arrived, notes = model.DispositionName(d.Result), d.RootCauseCategory, d.RootCauseDetail, d.Handler, at(d.VerifiedAt), at(d.ArrivedAt), d.Notes
 		}
 		status := model.AlarmStatusName(a.Status)
 		rows++
-		if err := out.Write([]string{a.ID, a.DeviceID, a.DeviceName, a.AlarmType, a.AlarmLevel, status, a.Content, a.ComponentLocation, at(a.FirstTriggeredAt), at(a.LastTriggeredAt), strconv.Itoa(a.TriggerCount), at(a.AckedAt), at(a.RecoveredAt), at(a.ClosedAt), result, handler, verifiedAt, arrived, notes}); err != nil {
+		if err := out.Write([]string{a.ID, a.DeviceID, a.DeviceName, a.AlarmType, a.AlarmLevel, status, a.Content, a.ComponentLocation, at(a.FirstTriggeredAt), at(a.LastTriggeredAt), strconv.Itoa(a.TriggerCount), at(a.AckedAt), at(a.RecoveredAt), at(a.ClosedAt), result, rcCat, rcDetail, handler, verifiedAt, arrived, notes}); err != nil {
 			return err
 		}
 		if rows%alarmExportFlushRows == 0 {

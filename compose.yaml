@@ -42,7 +42,7 @@ services:
     environment:
       IOT_HTTP_ADDR: ":8081"
       IOT_POSTGRES_DSN: "postgres://iot:${POSTGRES_PASSWORD:-admin123}@postgres:5432/iot?sslmode=disable"
-      IOT_DATA_DIR: "/data"
+      IOT_DATA_DIR: "/app/data"
       IOT_DEV_MODE: "${IOT_DEV_MODE:-false}"
       IOT_JWT_SECRET: "${IOT_JWT_SECRET}"
       IOT_ADMIN_USER: "${IOT_ADMIN_USER:-admin}"
@@ -59,10 +59,10 @@ services:
       IOT_INSPECTION_SCHEDULE_INTERVAL: "${IOT_INSPECTION_SCHEDULE_INTERVAL:-0s}"
       IOT_PROTOCOL_RUNNER_SOCKET: "${IOT_PROTOCOL_RUNNER_SOCKET:-}"
     volumes:
-      - "platform-data:/data"
-      - "runner-sock:/var/run/protocol-runner"
+      - "platform-data:/app/data"
+      - "runner-sock:/run/torchlink"
     healthcheck:
-      test: ["CMD", "/usr/local/bin/iot-platform", "healthcheck"]
+      test: ["CMD", "/app/iot-platform", "healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -76,8 +76,10 @@ services:
     depends_on:
       platform-api:
         condition: service_healthy
+    environment:
+      IOT_API_UPSTREAM: "platform-api:8081"
     ports:
-      - "${IOT_WEB_PORT:-8080}:80"
+      - "${IOT_WEB_PORT:-8080}:8080"
 
   emqx:
     <<: *service-defaults
@@ -99,12 +101,12 @@ services:
     image: ${IOT_API_IMAGE:-iot-platform-api:latest}
     environment:
       IOT_PROCESS_ROLE: "protocol-runner"
-      IOT_PROTOCOL_RUNNER_SOCKET: "/var/run/protocol-runner/runner.sock"
+      IOT_PROTOCOL_RUNNER_SOCKET: "/run/torchlink/runner.sock"
       IOT_PROTOCOL_RUNNER_DIR: "/tmp/protocol-runner"
     volumes:
-      - "runner-sock:/var/run/protocol-runner"
+      - "runner-sock:/run/torchlink"
     healthcheck:
-      test: ["CMD", "/usr/local/bin/iot-platform", "runner-healthcheck"]
+      test: ["CMD", "/app/iot-platform", "runner-healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 10

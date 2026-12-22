@@ -1,36 +1,16 @@
-name: iot-platform
-
-# 离线部署覆盖层：固定应用运行镜像标签。
-# 部署脚本仍会强制使用 --no-build --pull never。
+# 离线部署覆盖文件：强制使用预加载本地镜像，不触发在线拉取或构建。
 services:
   postgres:
-    image: iot-platform-postgres:17-pgvector-0.8.1
-
+    pull_policy: never
   platform-api:
-    image: iot-platform-api:offline
-
+    pull_policy: never
   platform-web:
-    image: iot-platform-web:offline
-
-  backup-service:
-    image: iot-platform-backup:offline
-
-  # 知识库向量计算（默认）与可选重排（profile "reranker"）。
-  embedding:
-    image: iot-local-ai:offline
-
-  reranker:
-    image: iot-local-reranker:offline
-
-  # 可选摄像头直播媒体服务；仅在离线包包含视频组件且启用 profile "video" 时使用。
-  zlmediakit:
-    image: iot-zlmediakit:offline
-
+    pull_policy: never
+  emqx:
+    pull_policy: never
   protocol-runner:
-    image: iot-platform-api:offline
-
-  ops-init:
-    image: iot-platform-backup:offline
-
-  capacity:
-    image: iot-platform-api:offline
+    pull_policy: never
+  embedding:
+    pull_policy: never
+  reranker:
+    pull_policy: never

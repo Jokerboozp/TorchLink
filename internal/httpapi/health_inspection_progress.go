@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"iot-platform/internal/auth"
 	"iot-platform/internal/model"
 	"iot-platform/internal/ports"
 )
@@ -227,4 +228,22 @@ func healthInspectionJobView(job model.HealthInspectionJob) map[string]any {
 		view["error"] = job.Error
 	}
 	return view
+}
+
+// RunScheduledInspectionOnce runs a periodic full-fleet inspection for the
+// default tenant when IOT_INSPECTION_SCHEDULE_INTERVAL is configured.
+func (s *Server) RunScheduledInspectionOnce(ctx context.Context) error {
+	const tenant = "default"
+	identity := ports.AIRunIdentity{
+		TenantID: tenant,
+		Username: "scheduled-inspection",
+		Scopes:   auth.HarnessReadScopes(),
+	}
+	runCtx := ports.WithAIRunIdentity(ctx, identity)
+	report, err := s.ai.InspectDeviceHealth(runCtx, tenant)
+	if err != nil {
+		return err
+	}
+	_, err = s.rememberHealthInspection(ctx, tenant, "scheduled-inspection", report)
+	return err
 }

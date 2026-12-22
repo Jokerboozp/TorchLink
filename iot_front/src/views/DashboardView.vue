@@ -7,7 +7,6 @@ import DashboardTrend from '../components/DashboardTrend.vue'
 import { compactCount, deviceSegments, ringSegments, productBars, dashboardDistributions } from '../dashboard.js'
 import DashboardDistribution from '../components/DashboardDistribution.vue'
 import StatusDot from '../components/layout/StatusDot.vue'
-import { can } from '../permissions'
 import { useRealtime } from '../composables/useRealtime'
 
 const emit = defineEmits(['navigate'])
@@ -18,18 +17,6 @@ const detail = ref(null)
 const detailVisible = ref(false)
 const loading = ref(false)
 const loadError = ref('')
-// 消防站概况独立读取：无权限不显示，读取失败只影响本区块。
-const fireAllowed = computed(() => can('menu:fireStations'))
-const fire = ref(null)
-const fireError = ref('')
-const fireKpis = [
-  { key: 'stations', label: '消防站' },
-  { key: 'personnel', label: '人员' },
-  { key: 'equipment', label: '在用器材' },
-  { key: 'activeDispatches', label: '未归队', tone: 'warning' },
-  { key: 'dispatches', label: '累计出勤' },
-  { key: 'returnedDispatches', label: '已归队' }
-]
 const distributions = computed(() => dashboardDistributions(data.value || {}))
 const alarmDistributions = computed(() => distributions.value.filter(chart => chart.unit === '条'))
 const deviceDistributions = computed(() => distributions.value.filter(chart => chart.unit === '台'))
@@ -76,7 +63,6 @@ async function load() {
   controller = new AbortController()
   const options = { signal: controller.signal }
   loading.value = true
-  if (fireAllowed.value) loadFire(current, options)
   try {
     const [overview, active] = await Promise.all([
       api(`/api/v1/dashboard?days=${days.value}&offset=${-new Date().getTimezoneOffset()}`, options),
@@ -92,17 +78,6 @@ async function load() {
     notifyError(error)
   } finally {
     if (!disposed && current === revision) loading.value = false
-  }
-}
-async function loadFire(current, options) {
-  try {
-    const result = await api('/api/v1/fire-stations/statistics', options)
-    if (disposed || current !== revision) return
-    fire.value = result
-    fireError.value = ''
-  } catch (error) {
-    if (disposed || current !== revision || error?.name === 'AbortError') return
-    fireError.value = fire.value ? '刷新失败，当前显示上次成功获取的数据。' : '消防站统计读取失败，请刷新重试。'
   }
 }
 const openingDetail = ref('')
@@ -338,27 +313,6 @@ onBeforeUnmount(() => {
         </div>
         <ui-empty v-else :description="data ? '暂无设备分布' : loading ? '正在读取产品' : '尚未获取产品数据'" :image-size="65" />
       </ui-card>
-    </section>
-    <section v-if="fireAllowed" class="dashboard-section" aria-labelledby="fire-section-title">
-      <div class="section-heading">
-        <div>
-          <h2 id="fire-section-title">消防站概况</h2>
-          <span>站点、人员、器材与出勤</span>
-        </div>
-        <ui-button text @click="emit('navigate', 'fireStations')">管理消防站</ui-button>
-      </div>
-      <p v-if="fireError" class="fire-error" role="alert">{{ fireError }}</p>
-      <div class="fire-grid">
-        <section
-          v-for="item in fireKpis"
-          :key="item.key"
-          class="stat-card fire-card"
-          :class="item.tone && fire?.[item.key] && `stat-${item.tone}`"
-        >
-          <span>{{ item.label }}</span
-          ><strong :title="fire ? (fire[item.key] ?? 0).toLocaleString() : ''">{{ fire ? compactCount(fire[item.key] ?? 0) : '—' }}</strong>
-        </section>
-      </div>
     </section>
     <ui-dialog v-model="detailVisible" title="告警详情" width="min(680px, 94vw)"
       ><ui-descriptions v-if="detail" :column="1" border

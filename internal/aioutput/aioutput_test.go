@@ -24,7 +24,7 @@ func TestDecodeAlarmAnalysisConfidence(t *testing.T) {
 }
 
 func TestDecodeRuleDraftNormalizesObjectShapedModelOutput(t *testing.T) {
-	rule, err := DecodeRuleDraft(`{"name":"smoke_detector_high_alarm","alarmType":"smoke","level":"high","match":{"deviceType":"smoke_detector"},"conditions":{"smoke":true},"durationSeconds":0,"recovery":{"event":"smoke_clear"},"actions":{"type":"open_camera","cameraId":"camera-001"}}`)
+	rule, err := DecodeRuleDraft(`{"name":"smoke_detector_high_alarm","alarmType":"smoke","level":"high","match":{"deviceType":"smoke_detector"},"conditions":{"smoke":true},"durationSeconds":0,"recovery":{"event":"smoke_clear"},"actions":{"type":"open_page","page":"alarms"}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestDecodeRuleDraftNormalizesObjectShapedModelOutput(t *testing.T) {
 	if len(rule.Recovery) != 1 || rule.Recovery[0].Field != "event" || rule.Recovery[0].Value != "smoke_clear" {
 		t.Fatalf("unexpected recovery: %#v", rule.Recovery)
 	}
-	if len(rule.Actions) != 1 || rule.Actions[0].Type != "OPEN_CAMERA" || rule.Actions[0].CameraID != "camera-001" {
+	if len(rule.Actions) != 1 || rule.Actions[0].Type != "OPEN_PAGE" || rule.Actions[0].Page != "alarms" {
 		t.Fatalf("unexpected actions: %#v", rule.Actions)
 	}
 }

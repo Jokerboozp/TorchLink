@@ -47,7 +47,15 @@ func aiRunContext(ctx context.Context, c auth.Claims) context.Context {
 }
 
 func aiRunIdentity(ctx context.Context, c auth.Claims) ports.AIRunIdentity {
-	return ports.AIRunIdentity{TenantID: c.TenantID, Username: c.Username, ManagedUser: c.TokenUse == "user", SessionVersion: c.SessionVersion, AccessVersion: requestAccessVersion(ctx, c), Scopes: workflowScopes(ctx)}
+	return ports.AIRunIdentity{
+		TenantID:       c.TenantID,
+		Username:       c.Username,
+		ManagedUser:    c.TokenUse == "user",
+		SessionVersion: c.SessionVersion,
+		AccessVersion:  requestAccessVersion(ctx, c),
+		Scopes:         workflowScopes(ctx),
+		Permissions:    append([]string(nil), c.Permissions...),
+	}
 }
 
 // AuthorizeRun implements aiworkflow.Authorizer for business workflows.
@@ -94,8 +102,6 @@ func businessWorkflowAllowed(p map[string]bool, workflow string) bool {
 		return allowsRoute(p, "POST", "/api/v1/ai/health-inspection/run") || allowsRoute(p, "POST", "/api/v1/ai/health-inspection") || allowsRoute(p, "POST", "/api/v1/ai/health-inspection/pdf")
 	case aiworkflow.WorkflowOpsReport:
 		return allowsRoute(p, "POST", "/api/v1/ai/reports")
-	case aiworkflow.WorkflowProtocolAssist:
-		return allowsRoute(p, "POST", "/api/v1/ai/protocol-assistant/generate")
 	case aiworkflow.WorkflowRuleDraft:
 		return allowsRoute(p, "POST", "/api/v1/ai/rule-draft")
 	}

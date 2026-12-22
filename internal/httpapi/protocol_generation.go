@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"iot-platform/internal/aiworkflow"
 	"net/http"
 	"reflect"
 	"sort"
@@ -18,96 +17,23 @@ import (
 	"iot-platform/internal/protocolworker"
 )
 
-func generatedMapping(kind string) bool {
-	return kind == "configurable_json_parser" || kind == "configurable_hex_parser" || kind == parser.ModbusTCPParserName || kind == parser.ModbusRTUParserName
-}
-
-func (s *Server) saveGeneratedProtocol(w http.ResponseWriter, r *http.Request, id, version string, draft model.ProtocolAssistantDraft, payload json.RawMessage, format string) {
-	id, version = strings.TrimSpace(id), strings.TrimSpace(version)
-	if !protocolSegmentV2.MatchString(id) || !protocolSegmentV2.MatchString(version) || strings.TrimSpace(draft.Name) == "" {
-		problem(w, 422, "请填写协议名称、标识和版本")
-		return
+func previewPayloadJSON(format, payload string) (json.RawMessage, error) {
+	payload = strings.TrimSpace(payload)
+	if payload == "" {
+		return nil, errors.New("sample payload is required")
 	}
-	if format != "" {
-		draft.PayloadFormat = format
-	}
-	now := time.Now().UnixMilli()
-	tenant := claims(r).TenantID
-	release := model.ProtocolRelease{TenantID: tenant, ProtocolID: id, Version: version, ParserType: draft.ParserType, Transport: draft.Transport, PayloadFormat: draft.PayloadFormat, Config: draft.Config, Status: "DRAFT", CreatedAt: now, Artifact: map[string]any{"generatedMapping": true}}
-	if err := validateGeneratedMapping(release); err != nil {
-		problem(w, 422, err.Error())
-		return
-	}
-	if _, err := s.engine.Repo.GetProtocolRelease(r.Context(), tenant, id, version); err == nil {
-		problem(w, 409, "该版本已存在，请使用新的版本号")
-		return
-	} else if !errors.Is(err, model.ErrNotFound) {
-		s.fail(w, r, err, "")
-		return
-	}
-	var preview *model.StandardMessage
-	if len(payload) > 0 && string(payload) != "null" {
-		text, err := assistantPayloadText(payload, draft.PayloadFormat)
-		if err != nil {
-			problem(w, 422, err.Error())
-			return
+	if strings.EqualFold(format, "hex") {
+		compact := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(payload, " ", ""), "\n", ""), "\r", "")
+		if _, err := hex.DecodeString(compact); err != nil {
+			return nil, fmt.Errorf("invalid hex payload: %w", err)
 		}
-		preview, err = aiworkflow.PreviewProtocolAssistant(draft, tenant, text)
-		if err != nil {
-			problem(w, 422, "样本解析失败："+err.Error())
-			return
-		}
-		s.engine.ProtocolsChanged(release.TenantID)
-		release.Status = "VALIDATED"
+		b, _ := json.Marshal(compact)
+		return b, nil
 	}
-	definition, err := s.engine.Repo.GetProtocolDefinition(r.Context(), tenant, id)
-	if err != nil && !errors.Is(err, model.ErrNotFound) {
-		s.fail(w, r, err, "")
-		return
+	if !json.Valid([]byte(payload)) {
+		return nil, errors.New("sample payload must be valid JSON")
 	}
-	if errors.Is(err, model.ErrNotFound) {
-		definition = model.ProtocolDefinition{TenantID: tenant, ID: id, Name: draft.Name, Description: draft.Description, CreatedAt: now, UpdatedAt: now}
-		if err = s.engine.Repo.SaveProtocolDefinition(r.Context(), definition); err != nil {
-			s.fail(w, r, err, "")
-			return
-		}
-	}
-	if err = s.engine.Repo.CreateProtocolRelease(r.Context(), release); err != nil {
-		problem(w, 409, err.Error())
-		return
-	}
-	s.audit(r, "protocol.generated.save", "protocolRelease", id+"@"+version, map[string]any{"status": release.Status})
-	write(w, 201, map[string]any{"release": release, "definition": definition, "standardMessage": preview})
-}
-
-func validateGeneratedMapping(release model.ProtocolRelease) error {
-	if !generatedMapping(release.ParserType) {
-		return errors.New("该协议需要 Go 源码")
-	}
-	if release.ParserType == parser.ModbusTCPParserName || release.ParserType == parser.ModbusRTUParserName {
-		want := "MODBUS_TCP"
-		if release.ParserType == parser.ModbusRTUParserName {
-			want = "MODBUS_RTU"
-		}
-		if release.Transport != want || release.PayloadFormat != "hex" {
-			return errors.New("点表协议的传输方式与格式不一致")
-		}
-		if err := aiworkflow.NormalizeGeneratedModbusConfig(release.Config); err != nil {
-			return err
-		}
-	} else {
-		if release.Transport != "MQTT" && release.Transport != "HTTP" {
-			return errors.New("报文映射支持 MQTT / HTTP；TCP / UDP 接入请使用含拆帧能力的 Go 源码")
-		}
-		want := "json"
-		if release.ParserType == "configurable_hex_parser" {
-			want = "hex"
-		}
-		if release.PayloadFormat != want {
-			return errors.New("报文格式与解析器不一致")
-		}
-	}
-	return validateProtocolReleaseV2(release)
+	return json.RawMessage(payload), nil
 }
 
 type protocolPreviewInput struct {
@@ -148,7 +74,7 @@ func (s *Server) previewGeneratedRelease(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	standard := release.ParserType == parser.StandardParserName
-	if !generatedMapping(release.ParserType) && release.ParserType != parser.GoProtocolParserName && !standard {
+	if release.ParserType != parser.GoProtocolParserName && !standard {
 		problem(w, 422, "此版本不支持解析预览")
 		return
 	}
@@ -288,8 +214,12 @@ func (s *Server) previewGeneratedRelease(w http.ResponseWriter, r *http.Request)
 			problem(w, 422, payloadErr.Error())
 			return
 		}
-		draft := model.ProtocolAssistantDraft{Protocol: release.ProtocolID, ParserType: release.ParserType, Transport: release.Transport, PayloadFormat: release.PayloadFormat, Config: config}
-		message, err = aiworkflow.PreviewProtocolAssistant(draft, claims(r).TenantID, payload)
+		raw, rawErr := previewRaw(release, firstNonBlank(strings.TrimSpace(input.DeviceID), "protocol_preview"), input.Now, payload, state, snapshot)
+		if rawErr != nil {
+			problem(w, 422, rawErr.Error())
+			return
+		}
+		message, err = (parser.StandardParser{}).Parse(raw)
 		actual = map[string]any{"standardMessage": message}
 	}
 	if err != nil {
@@ -329,7 +259,7 @@ func (s *Server) previewDecode(ctx context.Context, release model.ProtocolReleas
 }
 
 func previewRaw(release model.ProtocolRelease, device string, now int64, payload string, state json.RawMessage, snapshot *model.RawMessage) (model.RawMessage, error) {
-	value, err := aiworkflow.ProtocolAssistantPayload(release.PayloadFormat, payload)
+	value, err := previewPayloadJSON(release.PayloadFormat, payload)
 	if err != nil {
 		return model.RawMessage{}, err
 	}

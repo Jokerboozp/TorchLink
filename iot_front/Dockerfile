@@ -8,9 +8,8 @@ RUN npm run build
 
 # 以非 root 用户（uid 101）运行，只监听 8080 / 8443。
 FROM nginxinc/nginx-unprivileged:1.27-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0
-# Upstreams are substituted at start (nginx template envsubst); a cluster sets
-# them to the API load balancer and the media node.
-ENV IOT_API_UPSTREAM=platform-api:8080 IOT_VIDEO_UPSTREAM=zlmediakit:80
+# Upstreams are substituted at start (nginx template envsubst).
+ENV IOT_API_UPSTREAM=platform-api:8081
 COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY docker/15-torchlink-tls.sh /docker-entrypoint.d/15-torchlink-tls.sh
 COPY docker/security-headers.conf /etc/nginx/snippets/torchlink-security.conf

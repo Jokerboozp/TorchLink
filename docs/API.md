@@ -46,7 +46,7 @@
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/ai/alarm-analysis/:alarmId/progress/:jobId` | 告警中心 | — |
 | `GET` | `/api/v1/ai/alarm-analysis/:alarmId/progress` | 告警中心 | — |
-| `POST` | `/api/v1/ai/alarm-analysis/:alarmId/run` | 告警中心 | 执行巡检 |
+| `POST` | `/api/v1/ai/alarm-analysis/:alarmId/run` | 告警中心 | 执行告警研判 |
 | `GET` | `/api/v1/ai/alarm-analysis/:alarmId` | 告警中心 | — |
 | `POST` | `/api/v1/ai/chat/stream` | 智能助手 | 流式问答 |
 | `POST` | `/api/v1/ai/chat` | 智能助手 | 发送提问 |
@@ -62,9 +62,6 @@
 | `GET` | `/api/v1/ai/health-inspection/reports/:jobId` | 智能巡检 | — |
 | `POST` | `/api/v1/ai/health-inspection/run` | 智能巡检 | 执行巡检 |
 | `POST` | `/api/v1/ai/health-inspection` | 智能巡检 | 同步执行巡检 |
-| `POST` | `/api/v1/ai/protocol-assistant/generate` | 协议开发 | 生成协议 |
-| `POST` | `/api/v1/ai/protocol-assistant/preview` | 协议开发 | 解析测试 |
-| `POST` | `/api/v1/ai/protocol-assistant/publish` | 协议开发 | 保存生成的协议 |
 | `GET` | `/api/v1/ai/providers/config` | 模型管理 | — |
 | `PUT` | `/api/v1/ai/providers/config` | 模型管理 | 编辑模型管理 |
 | `POST` | `/api/v1/ai/providers/test` | 模型管理 | 连接测试 |
@@ -324,18 +321,18 @@
 
 | 方法 | 路径 | 菜单 | 单独授权的操作 |
 | --- | --- | --- | --- |
-| `POST` | `/api/v2/device-access-profiles/:id/devices/:deviceId/commands` | 平台接入点 | 设备控制 |
-| `POST` | `/api/v2/device-access-profiles/:id/test` | 平台接入点 | 连接测试 |
-| `DELETE` | `/api/v2/device-access-profiles/:id` | 平台接入点 | 删除平台接入点 |
-| `PUT` | `/api/v2/device-access-profiles/:id` | 平台接入点 | 编辑平台接入点 |
-| `GET` | `/api/v2/device-access-profiles` | 平台接入点 | — |
-| `POST` | `/api/v2/device-access-profiles` | 平台接入点 | 新增 / 执行平台接入点 |
+| `POST` | `/api/v2/device-access-profiles/:id/devices/:deviceId/commands` | 协议开发 | 设备控制 |
+| `POST` | `/api/v2/device-access-profiles/:id/test` | 协议开发 | 连接测试 |
+| `DELETE` | `/api/v2/device-access-profiles/:id` | 协议开发 | 删除协议开发 |
+| `PUT` | `/api/v2/device-access-profiles/:id` | 协议开发 | 编辑协议开发 |
+| `GET` | `/api/v2/device-access-profiles` | 协议开发 | — |
+| `POST` | `/api/v2/device-access-profiles` | 协议开发 | 新增 / 执行协议开发 |
 
 ## `/api/v2/modbus-tcp`
 
 | 方法 | 路径 | 菜单 | 单独授权的操作 |
 | --- | --- | --- | --- |
-| `POST` | `/api/v2/modbus-tcp/import` | 协议开发 | 新增 / 执行协议开发 |
+| `POST` | `/api/v2/modbus-tcp/import` | — | — |
 
 ## `/api/v2/products`
 

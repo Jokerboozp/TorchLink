@@ -226,7 +226,7 @@ func directAlarmCleared(msg model.StandardMessage) bool {
 	return found
 }
 
-var directRecoverableAlarmTypes = []string{"FIRE", "SMOKE_DETECTED", "DEVICE_FAULT", "DEVICE_OFFLINE", "MANUAL_ALARM"}
+var directRecoverableAlarmTypes = []string{"FIRE", "SMOKE_DETECTED", "FLAME_DETECTED", "WATER_PRESSURE_LOW", "ELECTRICAL_FIRE", "GAS_LEAK", "DEVICE_FAULT", "DEVICE_OFFLINE", "MANUAL_ALARM"}
 
 func clearedDirectAlarmTypes(msg model.StandardMessage) []string {
 	var types []string

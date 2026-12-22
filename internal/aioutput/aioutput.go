@@ -227,11 +227,6 @@ func normalizeRuleActions(value any) []map[string]any {
 		}
 		actionType := strings.ToUpper(strings.TrimSpace(stringValue(object["type"])))
 		switch actionType {
-		case "OPEN_CAMERA":
-			cameraID := strings.TrimSpace(stringValue(object["cameraId"]))
-			if cameraID != "" {
-				actions = append(actions, map[string]any{"type": actionType, "cameraId": cameraID})
-			}
 		case "OPEN_PAGE":
 			page := strings.ToLower(strings.TrimSpace(stringValue(object["page"])))
 			if page != "" {

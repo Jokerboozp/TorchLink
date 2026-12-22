@@ -110,10 +110,8 @@ var readDependencyMenus = map[string][]string{
 var routeMenuContains = [][2]string{
 	{"/access/", "access"},
 	{"/health-inspection", "inspection"},
-	{"/protocol-assistant", "protocols"},
 	{"/protocol", "protocols"},
-	{"/modbus-tcp", "protocols"},
-	{"/device-access-profiles", "profiles"},
+	{"/device-access-profiles", "protocols"},
 	{"/onboarding", "devices"},
 	{"/test-devices", "integration"},
 	{"/providers", "aiProviders"},
@@ -260,10 +258,7 @@ func routeAction(method, path string) string {
 			return "删除智能体"
 		}
 	}
-	if strings.HasSuffix(path, "/protocol-assistant/publish") {
-		return "保存生成的协议"
-	}
-	if strings.HasSuffix(path, "/alarm-analysis") {
+	if strings.HasSuffix(path, "/alarm-analysis/:alarmId/run") {
 		return "执行告警研判"
 	}
 	if strings.HasSuffix(path, "/health-inspection") {

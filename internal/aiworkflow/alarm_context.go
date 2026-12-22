@@ -8,6 +8,7 @@ import (
 	"iot-platform/internal/core"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"iot-platform/internal/model"
@@ -37,11 +38,11 @@ var alarmContextBudgets = map[string]int{
 	"dispositionHistory": 1 << 10,
 	"similarAlarms":      2560,
 	"deviceSignals":      1 << 10,
-	"domainEvidence":     3 << 10,
+	"domainEvidence":     4 << 10,
 }
 
 // alarmContextOrder is the order of the blocks in the prompt.
-var alarmContextOrder = []string{"alarm", "device", "propertyHistory", "location", "siteAlarms", "rule", "dispositionHistory", "similarAlarms", "deviceSignals", "domainEvidence"}
+var alarmContextOrder = []string{"alarm", "device", "propertyHistory", "location", "siteAlarms", "rule", "domainEvidence", "dispositionHistory", "similarAlarms", "deviceSignals"}
 
 // alarmContext is the verified data an alarm analysis is given.
 type alarmContext struct {
@@ -148,21 +149,46 @@ func (e *Service) collectDomainEvidence(ctx context.Context, alarm model.Alarm, 
 		TriggeredAt: alarm.LastTriggeredAt,
 		Details:     alarm.Details,
 	}
+	if alarm.Location != nil {
+		req.SiteID = alarm.Location.UnitID
+		req.BuildingID = alarm.Location.BuildingID
+		req.FloorID = alarm.Location.FloorID
+	}
 	if product != nil {
 		req.ProductID = product.ID
 		req.DeviceCategory = product.Category
 		req.Metadata = product.Metadata
 	}
-	var out []plugin.EvidenceBlock
+	matched := make([]plugin.DiagnosisProvider, 0, len(providers))
 	for _, provider := range providers {
-		if !provider.Match(req) {
-			continue
+		if provider.Match(req) {
+			matched = append(matched, provider)
 		}
-		block, err := provider.Collect(ctx, req)
-		if err != nil || block.Key == "" || block.Data == nil {
-			continue
+	}
+	if len(matched) == 0 {
+		return nil
+	}
+	results := make([]plugin.EvidenceBlock, len(matched))
+	var wg sync.WaitGroup
+	for i, provider := range matched {
+		wg.Add(1)
+		go func(idx int, p plugin.DiagnosisProvider) {
+			defer wg.Done()
+			pCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			block, err := p.Collect(pCtx, req)
+			if err != nil || block.Key == "" || block.Data == nil {
+				return
+			}
+			results[idx] = block
+		}(i, provider)
+	}
+	wg.Wait()
+	out := make([]plugin.EvidenceBlock, 0, len(matched))
+	for _, block := range results {
+		if block.Key != "" && block.Data != nil {
+			out = append(out, block)
 		}
-		out = append(out, block)
 	}
 	return out
 }
@@ -195,6 +221,15 @@ func (c *alarmContext) fitBudgets() {
 		}
 		c.omitted = append(c.omitted, name)
 		switch list := block.(type) {
+		case []plugin.EvidenceBlock:
+			for len(list) > 0 && jsonSize(list) > budget {
+				list = list[:len(list)-1]
+			}
+			if len(list) > 0 {
+				c.blocks[name] = list
+			} else {
+				delete(c.blocks, name)
+			}
 		case []map[string]any:
 			for len(list) > 0 && jsonSize(list) > budget {
 				list = list[:len(list)-1]

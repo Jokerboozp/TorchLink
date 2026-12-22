@@ -1,11 +1,6 @@
 package model
 
 import (
-	"os"
-	"path/filepath"
-	"regexp"
-	"slices"
-	"strings"
 	"testing"
 )
 
@@ -63,58 +58,6 @@ func TestConsumerGroupInventorySingleSourceOfTruth(t *testing.T) {
 		}
 		if !topicSet[DLQTopic(group)] {
 			t.Fatalf("expected DLQ topic %q in AllTopics", DLQTopic(group))
-		}
-	}
-}
-
-var composeTopicLoopPattern = regexp.MustCompile(`for topic in ([^;]+); do`)
-
-func TestComposeFilesMatchAllTopics(t *testing.T) {
-	want := slices.Clone(AllTopics())
-	slices.Sort(want)
-
-	for _, name := range []string{"compose.yaml", "compose.local.yaml"} {
-		path := filepath.Join("..", "..", name)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
-		}
-		matches := composeTopicLoopPattern.FindStringSubmatch(string(data))
-		if len(matches) != 2 {
-			path = filepath.Join("..", "..", "deploy", "compose-init.yaml")
-			data, err = os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("read shared initialization services for %s: %v", name, err)
-			}
-			matches = composeTopicLoopPattern.FindStringSubmatch(string(data))
-		}
-		if len(matches) != 2 {
-			t.Fatalf("%s: redpanda-init topic loop not found in Compose or shared initialization services", name)
-		}
-		got := strings.Fields(matches[1])
-		seen := make(map[string]bool, len(got))
-		for _, topic := range got {
-			if seen[topic] {
-				t.Fatalf("%s: duplicate topic %q", name, topic)
-			}
-			seen[topic] = true
-		}
-		slices.Sort(got)
-		if !slices.Equal(got, want) {
-			var missing, extra []string
-			wantSet := make(map[string]bool, len(want))
-			for _, topic := range want {
-				wantSet[topic] = true
-				if !seen[topic] {
-					missing = append(missing, topic)
-				}
-			}
-			for _, topic := range got {
-				if !wantSet[topic] {
-					extra = append(extra, topic)
-				}
-			}
-			t.Fatalf("%s redpanda-init topics drift from model.AllTopics(): missing=%v extra=%v", name, missing, extra)
 		}
 	}
 }

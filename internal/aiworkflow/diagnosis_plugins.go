@@ -95,37 +95,47 @@ func (p *verifiedRootCauseMemoryProvider) Collect(ctx context.Context, req plugi
 	since := now - int64(180*24*time.Hour/time.Millisecond)
 	var cases []map[string]any
 	categoryCounts := map[string]int{}
-	_ = p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, DeviceID: req.DeviceID}, func(a model.Alarm) error {
-		if a.ID == req.AlarmID || a.Disposition == nil || a.LastTriggeredAt < since {
-			return nil
-		}
-		d := a.Disposition
-		if d.RootCauseCategory == "" && d.RootCauseDetail == "" && d.Notes == "" {
-			return nil
-		}
-		if d.RootCauseCategory != "" {
-			categoryCounts[d.RootCauseCategory]++
-		}
-		if len(cases) < 8 {
-			item := map[string]any{
-				"alarmId":    a.ID,
-				"alarmType":  a.AlarmType,
-				"result":     d.Result,
-				"verifiedAt": d.VerifiedAt,
+	seen := map[string]bool{}
+	collect := func(filter ports.AlarmFilter, scope string) {
+		_ = p.engine.Repo.EachAlarm(ctx, filter, func(a model.Alarm) error {
+			if a.ID == req.AlarmID || seen[a.ID] || a.Disposition == nil || a.LastTriggeredAt < since {
+				return nil
 			}
+			d := a.Disposition
+			if d.RootCauseCategory == "" && d.RootCauseDetail == "" && d.Notes == "" {
+				return nil
+			}
+			seen[a.ID] = true
 			if d.RootCauseCategory != "" {
-				item["rootCauseCategory"] = d.RootCauseCategory
+				categoryCounts[d.RootCauseCategory]++
 			}
-			if d.RootCauseDetail != "" {
-				item["rootCauseDetail"] = d.RootCauseDetail
+			if len(cases) < 8 {
+				item := map[string]any{
+					"alarmId":    a.ID,
+					"deviceId":   a.DeviceID,
+					"alarmType":  a.AlarmType,
+					"matchScope": scope,
+					"result":     d.Result,
+					"verifiedAt": d.VerifiedAt,
+				}
+				if d.RootCauseCategory != "" {
+					item["rootCauseCategory"] = d.RootCauseCategory
+				}
+				if d.RootCauseDetail != "" {
+					item["rootCauseDetail"] = d.RootCauseDetail
+				}
+				if d.Notes != "" {
+					item["notes"] = d.Notes
+				}
+				cases = append(cases, item)
 			}
-			if d.Notes != "" {
-				item["notes"] = d.Notes
-			}
-			cases = append(cases, item)
-		}
-		return nil
-	})
+			return nil
+		})
+	}
+	collect(ports.AlarmFilter{TenantID: req.TenantID, DeviceID: req.DeviceID, Start: since}, "same_device")
+	if len(cases) < 8 && req.AlarmType != "" {
+		collect(ports.AlarmFilter{TenantID: req.TenantID, AlarmType: req.AlarmType, Start: since}, "same_alarm_type")
+	}
 	if len(cases) == 0 {
 		return plugin.EvidenceBlock{}, nil
 	}
@@ -157,7 +167,7 @@ func (p *smokeFalseAlarmProvider) Collect(ctx context.Context, req plugin.Diagno
 	}
 	since30d := now - int64(30*24*time.Hour/time.Millisecond)
 	total30d, false30d, real30d := 0, 0, 0
-	_ = p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, DeviceID: req.DeviceID}, func(a model.Alarm) error {
+	_ = p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, DeviceID: req.DeviceID, Start: since30d}, func(a model.Alarm) error {
 		if a.ID == req.AlarmID || a.LastTriggeredAt < since30d {
 			return nil
 		}
@@ -209,12 +219,17 @@ func (p *waterSystemCorrelationProvider) Collect(ctx context.Context, req plugin
 	}
 	since2h := now - 2*60*60*1000
 	var peerAlarms []map[string]any
-	_ = p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID}, func(a model.Alarm) error {
+	sameBuildingCount := 0
+	_ = p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, Start: since2h}, func(a model.Alarm) error {
 		if a.ID == req.AlarmID || a.DeviceID == req.DeviceID || a.LastTriggeredAt < since2h {
 			return nil
 		}
 		at := strings.ToUpper(a.AlarmType)
 		if strings.Contains(at, "PRESSURE") || strings.Contains(at, "WATER") || strings.Contains(at, "PUMP") {
+			sameBuilding := req.BuildingID != "" && a.Location != nil && a.Location.BuildingID == req.BuildingID
+			if sameBuilding {
+				sameBuildingCount++
+			}
 			if len(peerAlarms) < 10 {
 				peerAlarms = append(peerAlarms, map[string]any{
 					"alarmId":         a.ID,
@@ -222,6 +237,7 @@ func (p *waterSystemCorrelationProvider) Collect(ctx context.Context, req plugin
 					"deviceName":      a.DeviceName,
 					"alarmType":       a.AlarmType,
 					"status":          a.Status,
+					"sameBuilding":    sameBuilding,
 					"lastTriggeredAt": a.LastTriggeredAt,
 				})
 			}
@@ -234,6 +250,7 @@ func (p *waterSystemCorrelationProvider) Collect(ctx context.Context, req plugin
 		Data: map[string]any{
 			"windowMinutes":        120,
 			"concurrentPeerAlarms": len(peerAlarms),
+			"sameBuildingPeers":    sameBuildingCount,
 			"peers":                peerAlarms,
 			"hint":                 "若同建筑/同管网多台水压或液位设备同步失压，优先排查稳压泵、主阀门或干管爆漏；仅单台异常优先核查传感器接线与表计本身。",
 		},

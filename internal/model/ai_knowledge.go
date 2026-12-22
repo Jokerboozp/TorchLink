@@ -16,8 +16,10 @@ type AIAnalysis struct {
 	// KnowledgeScope separates the analysis variants of one alarm: "" was produced
 	// without knowledge and is visible to every alarm viewer; other values used
 	// knowledge and are visible only to roles allowed to query the knowledge base.
-	KnowledgeScope     string   `json:"knowledgeScope,omitempty"`
-	KnowledgeDocuments []string `json:"knowledgeDocuments,omitempty"`
+	KnowledgeScope      string           `json:"knowledgeScope,omitempty"`
+	KnowledgeDocuments  []string         `json:"knowledgeDocuments,omitempty"`
+	SuspectedFalseAlarm bool             `json:"suspectedFalseAlarm,omitempty"`
+	Evidence            []map[string]any `json:"evidence,omitempty"`
 }
 
 const (

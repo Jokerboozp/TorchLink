@@ -211,7 +211,13 @@ func (m *Manager) IssueChatRunToken(tenantID string, identity ports.AIRunIdentit
 }
 
 func (m *Manager) issueRunToken(tenantID string, identity ports.AIRunIdentity, runID, workflowID string, scopes []string, knowledge *ports.AIKnowledgeRunScope, ttl time.Duration) (string, error) {
-	parent := Claims{Username: identity.Username, TenantID: tenantID, SessionVersion: identity.SessionVersion, Workflow: workflowID}
+	parent := Claims{
+		Username:       identity.Username,
+		TenantID:       tenantID,
+		SessionVersion: identity.SessionVersion,
+		Workflow:       workflowID,
+		Permissions:    append([]string(nil), identity.Permissions...),
+	}
 	if identity.ManagedUser {
 		parent.TokenUse = "user"
 	}
@@ -233,6 +239,7 @@ func (m *Manager) issueHarness(parent Claims, runID string, scopes []string, kno
 		TenantID:       tenant,
 		Role:           "viewer",
 		Scopes:         append([]string(nil), scopes...),
+		Permissions:    append([]string(nil), parent.Permissions...),
 		TokenUse:       "harness",
 		RunID:          runID,
 		Knowledge:      knowledge,

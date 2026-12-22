@@ -882,7 +882,7 @@ func TestDeleteDedicatedProfilePreservesDevice(t *testing.T) {
 	a.request(t, "DELETE", profile+"?detachDeviceId=other", token, nil, 409)
 	a.request(t, "POST", "/api/v1/access/users", token, map[string]any{
 		"username": "profile-manager", "password": a.cfg.AdminPassword, "enabled": true, "deviceScope": "all",
-		"permissions": []string{"menu:devices", "menu:profiles", "DELETE /api/v2/device-access-profiles/:id"},
+		"permissions": []string{"menu:devices", "menu:protocols", "DELETE /api/v2/device-access-profiles/:id"},
 	}, 200)
 	limited := a.login(t, "profile-manager", a.cfg.AdminPassword, d.TenantID)
 	a.request(t, "DELETE", profile, limited, nil, 409)
