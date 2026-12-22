@@ -436,7 +436,6 @@ func TestIngestBacklogZeroDisablesThePause(t *testing.T) {
 	}
 }
 
-
 func TestSecretsAreReadFromFiles(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, value string) string {

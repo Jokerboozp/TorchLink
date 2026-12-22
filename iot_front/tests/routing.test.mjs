@@ -11,8 +11,8 @@ const resolve = path => {
 }
 
 test('menu pages and alarm details round-trip through the address', () => {
-  assert.equal(pathFor('opsOverview'), '/ops-overview')
-  assert.deepEqual(resolve('/ops-overview'), { page: 'opsOverview', detail: null })
+  assert.equal(pathFor('aiProviders'), '/ai-providers')
+  assert.deepEqual(resolve('/ai-providers'), { page: 'aiProviders', detail: null })
   assert.equal(pathFor('alarms', { alarmId: 'alarm/1 x' }), '/alarms/alarm%2F1%20x')
   assert.deepEqual(resolve('/alarms/alarm%2F1%20x'), { page: 'alarms', detail: { alarmId: 'alarm/1 x' } })
 })
@@ -34,16 +34,16 @@ test('unknown or malformed paths resolve to no page; the guard picks the first p
 })
 
 test('rule linkage may open only the listed pages', () => {
-  for (const page of ['dashboard', 'alarms', 'raw', 'cameras', 'ai', 'backups']) assert.ok(linkablePages.has(page), page)
-  for (const page of ['access', 'duty', 'opsOverview', 'messageTopics', 'notifications']) assert.ok(!linkablePages.has(page), page)
+  for (const page of ['dashboard', 'alarms', 'raw', 'integration', 'ai', 'inspection']) assert.ok(linkablePages.has(page), page)
+  for (const page of ['access', 'sites', 'notifications']) assert.ok(!linkablePages.has(page), page)
 })
 
 test('createRoutes binds page components and route props for RouterView rendering', () => {
   const stubs = Object.fromEntries(PAGES.map(({ name }) => [name, { name }]))
   const wired = createRouter({ history: createMemoryHistory(), routes: createRoutes(name => stubs[name]) })
-  const profiles = wired.resolve('/profiles').matched[0]
-  assert.equal(profiles.components.default, stubs.profiles)
-  assert.deepEqual(profiles.props.default, { section: 'profiles' })
+  const protocols = wired.resolve('/protocols').matched[0]
+  assert.equal(protocols.components.default, stubs.protocols)
+  assert.deepEqual(protocols.props.default, { section: 'protocols' })
   const alarmDetail = wired.resolve('/alarms/a-1').matched[0]
   assert.equal(alarmDetail.components.default, stubs.alarms)
   const ai = wired.resolve('/ai')

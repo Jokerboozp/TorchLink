@@ -41,7 +41,6 @@ const { authenticated, identity, platformVersion } = storeToRefs(sessionStore)
 // 退出登录时由会话仓库统一清理：直播状态缓存与后台运行的智能助手对话。
 const unbindAIReset = onSessionReset(resetAIConversation)
 onBeforeUnmount(() => {
-  unbindLiveReset?.()
   unbindAIReset?.()
   cancelRestoreScroll?.()
 })
@@ -391,10 +390,6 @@ function handleUIAction(payload) {
   try {
     const event = JSON.parse(payload)
     const action = event?.action || {}
-    if (action.type === 'OPEN_CAMERA' && typeof action.cameraId === 'string' && action.cameraId) {
-      void openCameraAction(action.cameraId, event.id)
-      return
-    }
     if (action.type === 'OPEN_PAGE' && linkablePages.has(action.page)) {
       // 自动跳转不能打断正在填写的表单：有未保存修改时只提示，由用户自行打开。
       if (action.page !== active.value && hasUnsaved()) {

@@ -117,7 +117,6 @@ func TestDeviceRoles(t *testing.T) {
 	}
 }
 
-
 func TestNewAuditIDIsUniqueAndPrefixed(t *testing.T) {
 	a, b := NewAuditID(), NewAuditID()
 	if a == b || len(a) != len("audit_")+20 || a[:6] != "audit_" {

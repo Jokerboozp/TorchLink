@@ -32,13 +32,13 @@ type Engine struct {
 	Repo          ports.Repository
 	Archive       ports.Archive
 	// Locator, when set, copies the device's site position into new alarms.
-	Locator       ports.AlarmLocator
-	RawStore      ports.RawMessageStore
-	Bus           ports.EventBus
-	Realtime      ports.RealtimePublisher
-	AI            ports.AIClient
-	AIPlugins     ports.AIPluginRegistry
-	AIWorkflows   ports.AIWorkflowRuntime
+	Locator     ports.AlarmLocator
+	RawStore    ports.RawMessageStore
+	Bus         ports.EventBus
+	Realtime    ports.RealtimePublisher
+	AI          ports.AIClient
+	AIPlugins   ports.AIPluginRegistry
+	AIWorkflows ports.AIWorkflowRuntime
 	// AIRuns, when set, keeps the record of every finished AI run.
 	AIRuns ports.AIRunStore
 	// AIConversations, when set, keeps assistant conversations per user.

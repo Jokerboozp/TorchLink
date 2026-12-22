@@ -136,36 +136,6 @@ function paginated(path) {
   const start = (Number(url.searchParams.get('page') || 1) - 1) * size
   return { items: items.slice(start, start + size), total: items.length }
 }
-test('camera association searches devices on the server instead of loading the whole registry', async () => {
-  const requests = []
-  const c = component(
-    'CameraMappingsView.vue',
-    async path => {
-      requests.push(path)
-      if (!path.includes('device-registry')) return { items: [], total: 0 }
-      const q = new URL(path, 'http://x').searchParams.get('q')
-      return { items: items.filter(x => !q || x.id.includes(q)).slice(0, 50), total: items.length }
-    },
-    'load,open,camera,devices,searchDevices'
-  )
-  await c.load()
-  assert.ok(!requests.some(path => path.includes('device-registry')), 'the camera list must not wait for the device registry')
-  await c.searchDevices('item-101')
-  assert.ok(
-    c.devices.value.some(x => x.id === 'item-101'),
-    'a device beyond the first pages must be reachable by search'
-  )
-  assert.ok(
-    requests.every(path => !path.includes('device-registry') || /pageSize=50/.test(path)),
-    'searches stay bounded'
-  )
-  c.open({ cameraId: 'cam', deviceId: 'far-away-device' })
-  await c.searchDevices('')
-  assert.ok(
-    c.devices.value.some(x => x.id === 'far-away-device'),
-    'the linked device stays selectable when it is not in the results'
-  )
-})
 test('rules load without reading every product; the editor searches products remotely', async () => {
   const requests = []
   const c = component(
@@ -533,47 +503,6 @@ test('device pagination does not abort in-flight products and initial product fa
   await refreshing
   assert.equal(c.productName('p-1'), '消防烟感')
   assert.equal(c.categoryOf('p-1'), 'smoke')
-})
-test('camera pagination retains latest requested page when responses arrive out of order', async () => {
-  const pending = []
-  const c = component(
-    'CameraMappingsView.vue',
-    path => (path.includes('device-registry') ? Promise.resolve({ items: [] }) : new Promise(resolve => pending.push(resolve))),
-    'load,page,cameras'
-  )
-  const first = c.load()
-  c.page.value = 2
-  const second = c.load()
-  pending[1]({ items: [{ cameraId: 'page-2' }], total: 40 })
-  await second
-  pending[0]({ items: [{ cameraId: 'page-1' }], total: 40 })
-  await first
-  assert.equal(c.cameras.value[0].cameraId, 'page-2', `pager=${c.page.value}, displayed=${c.cameras.value[0].cameraId}`)
-})
-test('stale failure does not surface or stop the current camera loading state', async () => {
-  const pending = []
-  const c = component(
-    'CameraMappingsView.vue',
-    path =>
-      path.includes('device-registry')
-        ? Promise.resolve({ items: [] })
-        : new Promise((resolve, reject) => pending.push({ resolve, reject })),
-    'load,loading,cameras,loadError'
-  )
-  const first = c.load()
-  const second = c.load()
-  pending[0].reject(new Error('old request failed'))
-  await first
-  assert.equal(c.loadError.value, '')
-  assert.equal(c.loading.value, true)
-  pending[1].resolve({ items: [{ cameraId: 'current' }], total: 1 })
-  await second
-  assert.equal(c.loading.value, false)
-  const current = c.load()
-  pending[2].reject(new Error('摄像头服务暂不可用'))
-  await current
-  assert.equal(c.loadError.value, '摄像头服务暂不可用')
-  assert.equal(c.loading.value, false)
 })
 for (const [file, endpoint, pageKey, rowsKey, totalKey] of [
   ['DevicesView.vue', '/device-registry', 'registryPage', 'registry', 'registryTotal'],

@@ -29,9 +29,9 @@ func (e *Engine) ValidateRuleDraft(ctx context.Context, rule model.AlarmRule) ([
 		return nil, nil, fmt.Errorf("rule actions cannot exceed 4")
 	}
 	allowedPages := map[string]bool{
-		"dashboard":         true,
-		"devices":           true,
-		"products":          true,
+		"dashboard":   true,
+		"devices":     true,
+		"products":    true,
 		"protocols":   true,
 		"integration": true,
 		"alarms":      true,

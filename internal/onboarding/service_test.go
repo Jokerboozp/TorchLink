@@ -293,7 +293,6 @@ func TestEnrollCreatesStandardTemplateAtomically(t *testing.T) {
 	}
 }
 
-
 func TestConcurrentEnrollRecoversWithoutCredentialRotation(t *testing.T) {
 	s, repo := enrollFixture(t)
 	q := enrollRequest("device")
