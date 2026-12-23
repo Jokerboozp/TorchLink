@@ -97,6 +97,7 @@
 | `GET` | `/api/v1/alarms/:id/notifications` | 告警中心 | — |
 | `DELETE` | `/api/v1/alarms/:id` | 告警中心 | 删除告警中心 |
 | `GET` | `/api/v1/alarms/:id` | 告警中心 | — |
+| `POST` | `/api/v1/alarms/batch-actions` | 告警中心 | 批量处置告警 |
 | `GET` | `/api/v1/alarms/export` | 告警中心 | 导出告警 |
 | `GET` | `/api/v1/alarms/notifications/failed` | 告警中心 | — |
 | `GET` | `/api/v1/alarms/reports/monthly` | 告警中心 | 下载告警月报 |
@@ -290,6 +291,7 @@
 | `DELETE` | `/api/v1/sites/buildings/:id` | 单位建筑 | 删除建筑 |
 | `PUT` | `/api/v1/sites/buildings/:id` | 单位建筑 | 编辑建筑 |
 | `POST` | `/api/v1/sites/buildings` | 单位建筑 | 新增建筑 |
+| `GET` | `/api/v1/sites/floors/:id/monitor` | 平面监控 | — |
 | `GET` | `/api/v1/sites/floors/:id/plan` | 单位建筑 | — |
 | `PUT` | `/api/v1/sites/floors/:id/plan` | 单位建筑 | 上传楼层平面图 |
 | `DELETE` | `/api/v1/sites/floors/:id` | 单位建筑 | 删除楼层 |

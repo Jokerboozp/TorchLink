@@ -3,7 +3,7 @@
 const chatActions = new Set(['POST /api/v1/ai/chat', 'POST /api/v1/ai/chat/stream'])
 export const permissionSections = [
   { name: '日常监控', menus: ['dashboard', 'devices', 'alarms', 'ai', 'raw'] },
-  { name: '设备接入', menus: ['products', 'protocols', 'integration', 'sites'] },
+  { name: '设备接入', menus: ['products', 'protocols', 'integration', 'sites', 'floorplan'] },
   { name: '智能与运维', menus: ['inspection', 'rules', 'notifications', 'knowledge'] },
   { name: '系统管理', menus: ['aiProviders', 'access'] }
 ]

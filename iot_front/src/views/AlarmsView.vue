@@ -472,6 +472,55 @@ function resetFilters() {
   filters.rootCauseCategory = ''
   load(true)
 }
+const selectedAlarmIds = ref([])
+const batchBusy = ref(false)
+const batchDialogVisible = ref(false)
+const batchForm = reactive({ result: 'FALSE_ALARM', rootCauseCategory: '', rootCauseDetail: '', notes: '' })
+const allPageSelected = computed(() => items.value.length > 0 && items.value.every(row => selectedAlarmIds.value.includes(row.alarmId)))
+function toggleSelectAll(checked) {
+  if (checked) {
+    selectedAlarmIds.value = items.value.map(row => row.alarmId)
+  } else {
+    selectedAlarmIds.value = []
+  }
+}
+function toggleSelectRow(alarmId, checked) {
+  const next = new Set(selectedAlarmIds.value)
+  if (checked) next.add(alarmId)
+  else next.delete(alarmId)
+  selectedAlarmIds.value = [...next]
+}
+async function runBatchAction(action, disposition = null) {
+  if (!selectedAlarmIds.value.length || batchBusy.value) return
+  batchBusy.value = true
+  try {
+    const body = { alarmIds: selectedAlarmIds.value, action }
+    if (disposition) body.disposition = disposition
+    const res = await api('/api/v1/alarms/batch-actions', { method: 'POST', body: JSON.stringify(body) })
+    const ok = res.succeeded?.length || 0
+    const fail = res.failed?.length || 0
+    if (fail > 0) {
+      UiMessage.warning(`批量处置完成：成功 ${ok} 条，失败 ${fail} 条（${res.failed[0]?.error || '请检查核实要求或权限'}）`)
+    } else {
+      UiMessage.success(`已批量处理 ${ok} 条告警`)
+    }
+    selectedAlarmIds.value = []
+    batchDialogVisible.value = false
+    await load()
+  } catch (e) {
+    notifyError(e)
+  } finally {
+    batchBusy.value = false
+  }
+}
+function submitBatchClose() {
+  void runBatchAction('CLOSED', {
+    result: batchForm.result,
+    rootCauseCategory: batchForm.rootCauseCategory,
+    rootCauseDetail: batchForm.rootCauseDetail,
+    notes: batchForm.notes
+  })
+}
 function rowActions(row) {
   const open = ['ACTIVE', 'ACKED'].includes(row.status)
   return [
@@ -556,6 +605,21 @@ function rowActions(row) {
     <span>近 30 天核实统计读取失败</span><ui-button size="small" plain @click="loadStatistics">重试</ui-button>
   </div>
 
+  <div
+    v-if="selectedAlarmIds.length"
+    v-permission="'POST /api/v1/alarms/batch-actions'"
+    class="alarm-batch-bar"
+    role="region"
+    aria-label="告警批量处置"
+  >
+    <span>已选 <strong>{{ selectedAlarmIds.length }}</strong> 条告警</span>
+    <div class="alarm-batch-actions">
+      <ui-button size="small" :loading="batchBusy" @click="runBatchAction('ACKED')">批量确认</ui-button>
+      <ui-button size="small" type="primary" :loading="batchBusy" @click="batchDialogVisible = true">批量核实并关闭</ui-button>
+      <ui-button size="small" text @click="selectedAlarmIds = []">清空选择</ui-button>
+    </div>
+  </div>
+
   <DataTableCard
     :title="`告警 · ${total} 条`"
     :error="loadError"
@@ -568,6 +632,18 @@ function rowActions(row) {
   >
     <div class="only-desktop">
       <ui-table v-loading="loading" :data="items" :empty-text="filtered ? '没有符合筛选条件的告警' : '暂无告警'">
+        <ui-table-column width="46" align="center">
+          <template #header>
+            <ui-checkbox :model-value="allPageSelected" aria-label="全选当前页告警" @update:model-value="toggleSelectAll" />
+          </template>
+          <template #default="{ row }">
+            <ui-checkbox
+              :model-value="selectedAlarmIds.includes(row.alarmId)"
+              :aria-label="`选择告警 ${row.deviceName || row.deviceId}`"
+              @update:model-value="checked => toggleSelectRow(row.alarmId, checked)"
+            />
+          </template>
+        </ui-table-column>
         <ui-table-column label="时间" min-width="170"
           ><template #default="{ row }">{{ formatTime(row.lastTriggeredAt) }}</template></ui-table-column
         >
@@ -772,6 +848,30 @@ function rowActions(row) {
       ><ui-button @click="setDetailVisible(false)">关闭详情</ui-button></template
     >
   </ui-dialog>
+  <ui-dialog v-model="batchDialogVisible" title="批量核实并关闭告警" width="min(520px, 94vw)">
+    <ui-form label-position="top">
+      <ui-form-item label="核实结论" required>
+        <ui-select v-model="batchForm.result">
+          <ui-option v-for="(text, code) in dispositionResults" :key="code" :value="code" :label="text" />
+        </ui-select>
+      </ui-form-item>
+      <ui-form-item label="真实根因分类（沉淀供 AI 复盘复用）">
+        <ui-select v-model="batchForm.rootCauseCategory" clearable placeholder="请选择真实根因">
+          <ui-option v-for="(text, code) in rootCauseCategories" :key="code" :value="code" :label="text" />
+        </ui-select>
+      </ui-form-item>
+      <ui-form-item label="真实根因详情（可选）">
+        <ui-input v-model="batchForm.rootCauseDetail" maxlength="500" placeholder="例如：三楼施工扬尘引发同层多点烟感误报" />
+      </ui-form-item>
+      <ui-form-item label="处置说明">
+        <ui-input v-model="batchForm.notes" type="textarea" :rows="3" maxlength="1000" placeholder="现场核实与处置结果说明" />
+      </ui-form-item>
+    </ui-form>
+    <template #footer>
+      <ui-button :disabled="batchBusy" @click="batchDialogVisible = false">取消</ui-button>
+      <ui-button type="primary" :loading="batchBusy" @click="submitBatchClose">确认关闭（{{ selectedAlarmIds.length }} 条）</ui-button>
+    </template>
+  </ui-dialog>
 </template>
 
 <style scoped>
@@ -924,5 +1024,21 @@ function rowActions(row) {
   padding: 5px 8px;
   border-bottom: 1px solid var(--line);
   font-weight: 400;
+}
+.alarm-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle, var(--surface));
+}
+.alarm-batch-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 </style>

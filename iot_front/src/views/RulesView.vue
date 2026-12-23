@@ -92,6 +92,206 @@ const blank = () => ({
   enabled: true
 })
 const form = reactive(blank())
+const editorMode = ref('visual')
+const conditionOperators = [
+  { label: '大于 (>)', value: '>' },
+  { label: '大于等于 (>=)', value: '>=' },
+  { label: '小于 (<)', value: '<' },
+  { label: '小于等于 (<=)', value: '<=' },
+  { label: '等于 (==)', value: '==' },
+  { label: '不等于 (!=)', value: '!=' },
+  { label: '包含 (contains)', value: 'contains' },
+  { label: '字段存在 (exists)', value: 'exists' }
+]
+const actionPages = [
+  { label: '告警中心', value: 'alarms' },
+  { label: '平面监控', value: 'floorplan' },
+  { label: '设备管理', value: 'devices' },
+  { label: '智能巡检', value: 'inspection' },
+  { label: '原始报文', value: 'raw' }
+]
+const fireRulePresets = [
+  {
+    key: 'smoke_fire',
+    label: '光电烟感火灾告警',
+    data: {
+      name: '光电烟感火灾告警',
+      description: '感烟探测器触发烟雾报警或浓度超限，恢复正常后自动消警',
+      alarmType: 'SMOKE_DETECTED',
+      level: 'CRITICAL',
+      match: 'any',
+      conditions: [
+        { field: 'smoke', operator: '==', value: true },
+        { field: 'smoke_density', operator: '>', value: 0.5 }
+      ],
+      recovery: [{ field: 'smoke', operator: '==', value: false }],
+      actions: [{ type: 'OPEN_PAGE', page: 'alarms' }],
+      durationSeconds: 0,
+      cooldownSeconds: 60
+    }
+  },
+  {
+    key: 'water_pressure_low',
+    label: '消防管网欠压预警',
+    data: {
+      name: '消防管网欠压预警',
+      description: '消火栓/喷淋管网压力低于 150 kPa 持续 30 秒触发，压力恢复至 200 kPa 自动恢复',
+      alarmType: 'WATER_PRESSURE_LOW',
+      level: 'HIGH',
+      match: 'all',
+      conditions: [{ field: 'pressure_kpa', operator: '<', value: 150 }],
+      recovery: [{ field: 'pressure_kpa', operator: '>=', value: 200 }],
+      actions: [{ type: 'OPEN_PAGE', page: 'alarms' }],
+      durationSeconds: 30,
+      cooldownSeconds: 300
+    }
+  },
+  {
+    key: 'water_tank_low',
+    label: '消防水箱低液位告警',
+    data: {
+      name: '消防水箱低液位告警',
+      description: '屋顶消防水箱液位低于 1.5m 持续 60 秒触发预警',
+      alarmType: 'WATER_PRESSURE_LOW',
+      level: 'MEDIUM',
+      match: 'all',
+      conditions: [{ field: 'water_level', operator: '<', value: 1.5 }],
+      recovery: [{ field: 'water_level', operator: '>=', value: 1.8 }],
+      actions: [],
+      durationSeconds: 60,
+      cooldownSeconds: 300
+    }
+  },
+  {
+    key: 'electrical_leakage',
+    label: '电气火灾剩余电流超限',
+    data: {
+      name: '电气火灾剩余电流超限',
+      description: '配电回路剩余电流达到 500mA 立即触发高危电气火灾告警',
+      alarmType: 'ELECTRICAL_FIRE',
+      level: 'CRITICAL',
+      match: 'all',
+      conditions: [{ field: 'residual_current', operator: '>=', value: 500 }],
+      recovery: [{ field: 'residual_current', operator: '<', value: 300 }],
+      actions: [{ type: 'OPEN_PAGE', page: 'alarms' }],
+      durationSeconds: 0,
+      cooldownSeconds: 120
+    }
+  },
+  {
+    key: 'cable_overtemp',
+    label: '电气火灾线缆超温告警',
+    data: {
+      name: '电气火灾线缆超温告警',
+      description: '线缆温度超过 85℃ 持续 15 秒触发高危告警，降至 60℃ 以下自动恢复',
+      alarmType: 'ELECTRICAL_FIRE',
+      level: 'HIGH',
+      match: 'all',
+      conditions: [{ field: 'temperature', operator: '>=', value: 85 }],
+      recovery: [{ field: 'temperature', operator: '<', value: 60 }],
+      actions: [],
+      durationSeconds: 15,
+      cooldownSeconds: 180
+    }
+  },
+  {
+    key: 'gas_leak',
+    label: '可燃气体泄漏告警',
+    data: {
+      name: '可燃气体泄漏告警',
+      description: '可燃气体浓度达到 25 ppm 触发严重告警，低于 10 ppm 自动恢复',
+      alarmType: 'GAS_LEAK',
+      level: 'CRITICAL',
+      match: 'all',
+      conditions: [{ field: 'gas_ppm', operator: '>=', value: 25 }],
+      recovery: [{ field: 'gas_ppm', operator: '<', value: 10 }],
+      actions: [{ type: 'OPEN_PAGE', page: 'alarms' }],
+      durationSeconds: 0,
+      cooldownSeconds: 60
+    }
+  }
+]
+const selectedPreset = ref('')
+const visualConditions = ref([])
+const visualRecovery = ref([])
+const visualActions = ref([])
+
+function parseScalar(raw) {
+  const s = String(raw ?? '').trim()
+  if (s === 'true') return true
+  if (s === 'false') return false
+  if (s !== '' && !Number.isNaN(Number(s))) return Number(s)
+  return s
+}
+
+function loadVisualFromForm() {
+  try {
+    const cond = JSON.parse(form.conditions || '[]')
+    visualConditions.value = Array.isArray(cond)
+      ? cond.map(c => ({ field: c.field || '', operator: c.operator || '>', value: c.value ?? '' }))
+      : []
+  } catch {
+    visualConditions.value = []
+  }
+  try {
+    const rec = JSON.parse(form.recovery || '[]')
+    visualRecovery.value = Array.isArray(rec)
+      ? rec.map(c => ({ field: c.field || '', operator: c.operator || '<', value: c.value ?? '' }))
+      : []
+  } catch {
+    visualRecovery.value = []
+  }
+  try {
+    const acts = JSON.parse(form.actions || '[]')
+    visualActions.value = Array.isArray(acts) ? acts.map(a => ({ type: a.type || 'OPEN_PAGE', page: a.page || 'alarms' })) : []
+  } catch {
+    visualActions.value = []
+  }
+}
+
+function syncVisualToForm() {
+  form.conditions = pretty(
+    visualConditions.value
+      .filter(c => String(c.field || '').trim())
+      .map(c => ({ field: String(c.field).trim(), operator: c.operator || '>', value: c.operator === 'exists' ? true : parseScalar(c.value) }))
+  )
+  form.recovery = pretty(
+    visualRecovery.value
+      .filter(c => String(c.field || '').trim())
+      .map(c => ({ field: String(c.field).trim(), operator: c.operator || '<', value: c.operator === 'exists' ? true : parseScalar(c.value) }))
+  )
+  form.actions = pretty(visualActions.value.filter(a => a.type === 'OPEN_PAGE' && a.page).map(a => ({ type: 'OPEN_PAGE', page: a.page })))
+}
+
+function switchEditorMode(mode) {
+  if (mode === 'json' && editorMode.value === 'visual') syncVisualToForm()
+  if (mode === 'visual' && editorMode.value === 'json') loadVisualFromForm()
+  editorMode.value = mode
+}
+
+function applyFirePreset(key) {
+  const preset = fireRulePresets.find(item => item.key === key)
+  if (!preset) return
+  const d = preset.data
+  Object.assign(form, {
+    name: d.name,
+    description: d.description,
+    alarmType: d.alarmType,
+    level: d.level,
+    match: d.match,
+    expression: '',
+    conditions: pretty(d.conditions),
+    recovery: pretty(d.recovery),
+    actions: pretty(d.actions),
+    durationSeconds: d.durationSeconds,
+    cooldownSeconds: d.cooldownSeconds,
+    enabled: false
+  })
+  loadVisualFromForm()
+  selectedPreset.value = ''
+  UiMessage.success(`已填入预设“${preset.label}”（默认草稿，可按现场阈值调整后保存）`)
+}
+
 // 编辑弹窗关闭前检查未保存的修改；只读查看不会产生修改。
 const formGuard = trackDialogForm(dialog, () => form)
 async function closeEditor() {
@@ -185,6 +385,8 @@ function open(value, presentation = null) {
         }
       : {}
   )
+  editorMode.value = form.expression ? 'json' : 'visual'
+  loadVisualFromForm()
   readonly.value = false
   dialog.value = true
 }
@@ -199,6 +401,7 @@ function startEdit() {
 }
 
 async function save() {
+  if (editorMode.value === 'visual') syncVisualToForm()
   try {
     const value = {
       ...form,
@@ -437,55 +640,112 @@ function rowActions(row) {
         </div>
       </section>
       <section class="rule-editor-section">
+        <ui-form-item v-if="!readonly" label="消防规则预设模板（可选，填入后为草稿）">
+          <ui-select v-model="selectedPreset" clearable placeholder="选择常见消防场景一键填充" @update:model-value="applyFirePreset">
+            <ui-option v-for="item in fireRulePresets" :key="item.key" :label="item.label" :value="item.key" />
+          </ui-select>
+        </ui-form-item>
         <div class="rule-editor-heading">
           <h3>触发与恢复条件</h3>
-          <p>按设备上报的数据填写条件；表达式填写后优先于结构化触发条件执行。</p>
+          <ui-radio-group :model-value="editorMode" size="small" @update:model-value="switchEditorMode">
+            <ui-radio-button value="visual">可视化表单</ui-radio-button>
+            <ui-radio-button value="json">高级 JSON / 表达式</ui-radio-button>
+          </ui-radio-group>
         </div>
-        <ui-alert
-          title="当前默认使用结构化数据条件"
-          description="智能草稿会同时生成规则引擎，但只以注释形式放在下面的占位文本中；只有人工把表达式填入后，运行时才会优先执行规则引擎。"
-          type="info"
-          :closable="false"
-          show-icon
-          class="rule-help-alert"
-        />
-        <ui-form-item label="规则引擎表达式（可选，填入后优先执行）"
-          ><ui-input
-            v-model="form.expression"
-            type="textarea"
-            :rows="4"
-            :placeholder="form.genginePlaceholder || '例如：Properties[temperature] > 80 && Properties[smoke] == true'"
-        /></ui-form-item>
-        <ui-form-item v-if="!readonly && productFields.length" label="从设备模板物模型插入字段"
-          ><ui-select v-model="fieldPick" filterable placeholder="选择属性或事件，追加一条触发条件" @update:model-value="insertField"
-            ><ui-option
-              v-for="item in productFields"
-              :key="`${item.kind}:${item.field}`"
-              :label="fieldLabel(item)"
-              :value="`${item.kind}:${item.field}`" /></ui-select
-        ></ui-form-item>
-        <ui-form-item label="触发条件结构化数据"
-          ><ui-input v-model="form.conditions" type="textarea" :rows="6" placeholder='[{"field":"temperature","operator":">","value":80}]'
-        /></ui-form-item>
-        <ui-form-item label="恢复条件结构化数据"
-          ><ui-input v-model="form.recovery" type="textarea" :rows="4" placeholder='[{"field":"temperature","operator":"<","value":70}]'
-        /></ui-form-item>
+
+        <template v-if="editorMode === 'visual'">
+          <ui-form-item label="触发条件">
+            <div class="visual-cond-list">
+              <div v-for="(row, idx) in visualConditions" :key="idx" class="visual-cond-row">
+                <ui-input v-model="row.field" placeholder="字段名，如 temperature / smoke" />
+                <ui-select v-model="row.operator" style="width: 140px">
+                  <ui-option v-for="op in conditionOperators" :key="op.value" :label="op.label" :value="op.value" />
+                </ui-select>
+                <ui-input v-if="row.operator !== 'exists'" v-model="row.value" placeholder="阈值，如 80 / true" />
+                <ui-button v-if="!readonly" text type="danger" @click="visualConditions.splice(idx, 1)">删除</ui-button>
+              </div>
+              <div v-if="!readonly" class="visual-cond-actions">
+                <ui-button size="small" @click="visualConditions.push({ field: '', operator: '>', value: '' })">添加触发条件</ui-button>
+              </div>
+            </div>
+          </ui-form-item>
+          <ui-form-item label="自动恢复条件（可选）">
+            <div class="visual-cond-list">
+              <div v-for="(row, idx) in visualRecovery" :key="idx" class="visual-cond-row">
+                <ui-input v-model="row.field" placeholder="字段名，如 temperature" />
+                <ui-select v-model="row.operator" style="width: 140px">
+                  <ui-option v-for="op in conditionOperators" :key="op.value" :label="op.label" :value="op.value" />
+                </ui-select>
+                <ui-input v-if="row.operator !== 'exists'" v-model="row.value" placeholder="恢复阈值，如 60" />
+                <ui-button v-if="!readonly" text type="danger" @click="visualRecovery.splice(idx, 1)">删除</ui-button>
+              </div>
+              <div v-if="!readonly" class="visual-cond-actions">
+                <ui-button size="small" @click="visualRecovery.push({ field: '', operator: '<', value: '' })">添加恢复条件</ui-button>
+              </div>
+            </div>
+          </ui-form-item>
+          <ui-form-item label="命中后联动页面（可选）">
+            <div class="visual-cond-list">
+              <div v-for="(act, idx) in visualActions" :key="idx" class="visual-cond-row">
+                <ui-select v-model="act.page" style="width: 200px">
+                  <ui-option v-for="p in actionPages" :key="p.value" :label="`打开${p.label}`" :value="p.value" />
+                </ui-select>
+                <ui-button v-if="!readonly" text type="danger" @click="visualActions.splice(idx, 1)">删除</ui-button>
+              </div>
+              <div v-if="!readonly" class="visual-cond-actions">
+                <ui-button size="small" @click="visualActions.push({ type: 'OPEN_PAGE', page: 'alarms' })">添加联动动作</ui-button>
+              </div>
+            </div>
+          </ui-form-item>
+        </template>
+
+        <template v-else>
+          <ui-alert
+            title="当前默认使用结构化数据条件"
+            description="智能草稿会同时生成规则引擎，但只以注释形式放在下面的占位文本中；只有人工把表达式填入后，运行时才会优先执行规则引擎。"
+            type="info"
+            :closable="false"
+            show-icon
+            class="rule-help-alert"
+          />
+          <ui-form-item label="规则引擎表达式（可选，填入后优先执行）"
+            ><ui-input
+              v-model="form.expression"
+              type="textarea"
+              :rows="4"
+              :placeholder="form.genginePlaceholder || '例如：Properties[temperature] > 80 && Properties[smoke] == true'"
+          /></ui-form-item>
+          <ui-form-item v-if="!readonly && productFields.length" label="从设备模板物模型插入字段"
+            ><ui-select v-model="fieldPick" filterable placeholder="选择属性或事件，追加一条触发条件" @update:model-value="insertField"
+              ><ui-option
+                v-for="item in productFields"
+                :key="`${item.kind}:${item.field}`"
+                :label="fieldLabel(item)"
+                :value="`${item.kind}:${item.field}`" /></ui-select
+          ></ui-form-item>
+          <ui-form-item label="触发条件结构化数据"
+            ><ui-input v-model="form.conditions" type="textarea" :rows="6" placeholder='[{"field":"temperature","operator":">","value":80}]'
+          /></ui-form-item>
+          <ui-form-item label="恢复条件结构化数据"
+            ><ui-input v-model="form.recovery" type="textarea" :rows="4" placeholder='[{"field":"temperature","operator":"<","value":70}]'
+          /></ui-form-item>
+          <ui-form-item label="联动动作结构化数据"
+            ><div class="rule-action-field">
+              <ui-input
+                v-model="form.actions"
+                type="textarea"
+                :rows="4"
+                placeholder='[{"type":"OPEN_PAGE","page":"alarms"}]'
+              /><small>支持打开指定平台页面（如 alarms、devices），保存前会校验目标是否有效。</small>
+            </div></ui-form-item
+          >
+        </template>
       </section>
       <section class="rule-editor-section">
         <div class="rule-editor-heading">
-          <h3>联动动作与生效</h3>
-          <p>设置命中后的平台动作，以及规则保存后的运行状态。</p>
+          <h3>持续防抖、冷却与生效</h3>
+          <p>设置防抖持续时间、冷却周期以及规则保存后的运行状态。</p>
         </div>
-        <ui-form-item label="联动动作结构化数据"
-          ><div class="rule-action-field">
-            <ui-input
-              v-model="form.actions"
-              type="textarea"
-              :rows="4"
-              placeholder='[{"type":"OPEN_PAGE","page":"alarms"}]'
-            /><small>支持打开指定平台页面（如 alarms、devices），保存前会校验目标是否有效。</small>
-          </div></ui-form-item
-        >
         <div class="form-grid">
           <ui-form-item label="持续秒数"><ui-input-number v-model="form.durationSeconds" :min="0" /></ui-form-item>
           <ui-form-item label="冷却秒数"><ui-input-number v-model="form.cooldownSeconds" :min="0" :max="604800" /></ui-form-item>
@@ -634,5 +894,24 @@ function rowActions(row) {
 }
 .rule-help-alert {
   margin: 2px 0 14px;
+}
+.visual-cond-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.visual-cond-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.visual-cond-row > :first-child {
+  flex: 1 1 160px;
+}
+.visual-cond-actions {
+  display: flex;
+  gap: 8px;
 }
 </style>

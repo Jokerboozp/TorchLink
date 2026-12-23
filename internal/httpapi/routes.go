@@ -191,6 +191,7 @@ func (s *Server) ruleRoutes() {
 // alarmRoutes registers alarm lists, details and actions.
 func (s *Server) alarmRoutes() {
 	s.router.GET("/api/v1/alarms", s.authorize("viewer"), s.endpoint(s.alarms))
+	s.router.POST("/api/v1/alarms/batch-actions", s.authorize("operator"), s.endpoint(s.batchAlarmActions))
 	s.router.GET("/api/v1/alarms/:id", s.authorize("viewer"), s.endpoint(s.alarm, "id"))
 	s.router.POST("/api/v1/alarms/:id/actions", s.authorize("operator"), s.endpoint(s.alarmAction, "id"))
 }

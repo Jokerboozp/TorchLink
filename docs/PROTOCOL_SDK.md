@@ -31,12 +31,20 @@ type Protocol interface {
 
 ## 2. 本地测试与打包（`cmd/proto-pack`）
 
-仓库内置 3 个完整样例：
+仓库内置 5 个完整参考协议包：
+- `examples/protocols/gb26875-tcp`：国标 GB/T 26875.3 消防用户信息传输装置 TCP 协议包（粘包分帧、0x03 自动 ACK、消防部件子设备提取与火警/故障解析）
+- `examples/protocols/fire-modbus-tcp`：消防水电通用 Modbus TCP 协议包（MBAP 分帧、水压/液位/剩余电流/线温寄存器解析与消音/复位/轮询编码）
 - `examples/protocols/smoke-mqtt`：光电烟感 MQTT JSON 协议包
 - `examples/protocols/water-pressure-tcp`：消防水压 TCP HEX + Ingress 拆帧协议包
 - `examples/protocols/electrical-fire-http`：电气火灾 HTTP JSON + 下行指令编码协议包
 
-一键打包（默认编译当前架构；生产部署可通过 `-platforms` 同时打包 `linux/amd64,linux/arm64`）：
+一键打包全部示例协议包（默认当前架构，可通过 `TARGET_PLATFORMS=linux/amd64,linux/arm64` 交叉编译）：
+
+```bash
+bash scripts/build-example-protocols.sh ./dist/protocols
+```
+
+也可单独打包指定目录：
 
 ```bash
 go run ./cmd/proto-pack \

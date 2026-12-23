@@ -33,6 +33,7 @@ func (e *Engine) ValidateRuleDraft(ctx context.Context, rule model.AlarmRule) ([
 	}
 	allowedPages := map[string]bool{
 		"dashboard":   true,
+		"floorplan":   true,
 		"devices":     true,
 		"products":    true,
 		"protocols":   true,

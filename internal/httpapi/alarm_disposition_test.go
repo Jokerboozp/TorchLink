@@ -196,3 +196,64 @@ func TestAlarmExportStreamsAndAbortsOnFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestBatchAlarmActions(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	now := time.Now().UnixMilli()
+	for _, a := range []model.Alarm{
+		{ID: "a-fire", TenantID: "t", DeviceID: "d1", RuleID: "r1", AlarmType: "SMOKE_DETECTED", AlarmLevel: "CRITICAL", Status: "ACTIVE", FirstTriggeredAt: now, LastTriggeredAt: now},
+		{ID: "a-low", TenantID: "t", DeviceID: "d1", RuleID: "r2", AlarmType: "DEVICE_FAULT", AlarmLevel: "LOW", Status: "ACTIVE", FirstTriggeredAt: now, LastTriggeredAt: now},
+		{ID: "a-other", TenantID: "t", DeviceID: "d2", RuleID: "r3", AlarmType: "DEVICE_FAULT", AlarmLevel: "LOW", Status: "ACTIVE", FirstTriggeredAt: now, LastTriggeredAt: now},
+	} {
+		if _, _, err := repo.UpsertAlarm(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := config.Load()
+	cfg.AdminUser, cfg.AdminPassword = "root", "batch-root-password"
+	cfg.AdminTenants = []string{"t"}
+	cfg.JWTSecret = "batch-alarm-test-secret-at-least-32-bytes"
+	cfg.DevMode = true
+	api := New(cfg, &core.Engine{Repo: devicescope.Wrap(repo), Clock: ports.RealClock{}, Bus: local.NewBus(), Realtime: local.NewRealtime()}, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv := httptest.NewServer(api.Handler())
+	defer srv.Close()
+	root := requestJSON(t, srv.Client(), "POST", srv.URL+"/api/v1/auth/login", "", map[string]any{"username": "root", "password": cfg.AdminPassword, "tenantId": "t"}, 200)["accessToken"].(string)
+
+	// 1. Batch ACK works for all selected alarms.
+	acked := requestJSON(t, srv.Client(), "POST", srv.URL+"/api/v1/alarms/batch-actions", root, map[string]any{
+		"alarmIds": []string{"a-fire", "a-low"},
+		"action":   "ACKED",
+	}, 200)
+	if len(acked["succeeded"].([]any)) != 2 || len(acked["failed"].([]any)) != 0 {
+		t.Fatalf("unexpected batch ack result: %+v", acked)
+	}
+
+	// 2. Closing a CRITICAL fire alarm without disposition fails that item while allowing low alarm to close.
+	partial := requestJSON(t, srv.Client(), "POST", srv.URL+"/api/v1/alarms/batch-actions", root, map[string]any{
+		"alarmIds": []string{"a-fire", "a-low"},
+		"action":   "CLOSED",
+	}, 200)
+	if len(partial["succeeded"].([]any)) != 1 || len(partial["failed"].([]any)) != 1 {
+		t.Fatalf("expected 1 succeeded and 1 failed, got %+v", partial)
+	}
+
+	// 3. Batch verify + close succeeds for fire alarm and persists rootCauseCategory.
+	closed := requestJSON(t, srv.Client(), "POST", srv.URL+"/api/v1/alarms/batch-actions", root, map[string]any{
+		"alarmIds": []string{"a-fire"},
+		"action":   "CLOSED",
+		"disposition": map[string]any{
+			"result":            "FALSE_ALARM",
+			"rootCauseCategory": "CONSTRUCTION_DUST",
+			"rootCauseDetail":   "施工扬尘批量消警",
+			"notes":             "现场确认无明火",
+		},
+	}, 200)
+	if len(closed["succeeded"].([]any)) != 1 || len(closed["failed"].([]any)) != 0 {
+		t.Fatalf("expected batch verify+close to succeed, got %+v", closed)
+	}
+	got, err := repo.GetAlarm(ctx, "t", "a-fire")
+	if err != nil || got.Status != "CLOSED" || got.Disposition == nil || got.Disposition.RootCauseCategory != "CONSTRUCTION_DUST" {
+		t.Fatalf("expected closed alarm with disposition, got %+v err=%v", got, err)
+	}
+}

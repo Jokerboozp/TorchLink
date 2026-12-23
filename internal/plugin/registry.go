@@ -281,7 +281,7 @@ func DefaultModules() []ModulePlugin {
 	return []ModulePlugin{
 		StaticModule{ModuleID: "core", ModuleName: "设备与告警核心", Menus: []string{"dashboard", "alarms", "devices", "products", "protocols", "rules", "access"}},
 		StaticModule{ModuleID: "raw-ingest", ModuleName: "原始报文与模拟测试", Menus: []string{"raw", "integration"}},
-		StaticModule{ModuleID: "sites", ModuleName: "单位建筑与楼层点位", Menus: []string{"sites"}},
+		StaticModule{ModuleID: "sites", ModuleName: "单位建筑与楼层点位", Menus: []string{"sites", "floorplan"}},
 		StaticModule{ModuleID: "notifications", ModuleName: "告警通知与升级", Menus: []string{"notifications"}},
 		StaticModule{ModuleID: "ai-diagnosis", ModuleName: "云端 AI 告警归因与助手", Menus: []string{"ai", "aiProviders"}},
 		StaticModule{ModuleID: "ai-inspection", ModuleName: "两段式智能巡检", Menus: []string{"inspection", "aiProviders"}},

@@ -64,6 +64,7 @@ func (s *Server) siteRoutes() {
 	}
 	s.router.PUT("/api/v1/sites/floors/:id/plan", s.authorize("operator"), s.endpoint(s.uploadFloorPlan, "id"))
 	s.router.GET("/api/v1/sites/floors/:id/plan", s.authorize("viewer"), s.endpoint(s.floorPlan, "id"))
+	s.router.GET("/api/v1/sites/floors/:id/monitor", s.authorize("viewer"), s.endpoint(s.floorMonitor, "id"))
 	s.router.GET("/api/v1/alarms/:id/location-plan", s.authorize("viewer"), s.endpoint(s.alarmLocationPlan, "id"))
 }
 
@@ -449,6 +450,182 @@ func (s *Server) importSites(w http.ResponseWriter, r *http.Request) {
 
 // validUnitGrants keeps unit grants only for the selected device scope and
 // requires every unit to exist.
+func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
+	tenant := claims(r).TenantID
+	floorID := strings.TrimSpace(r.PathValue("id"))
+	state, err := s.sites.Snapshot(r.Context(), tenant)
+	if err != nil {
+		s.siteError(w, r, err)
+		return
+	}
+	var floor *model.SiteFloor
+	for i := range state.Floors {
+		if state.Floors[i].ID == floorID {
+			f := state.Floors[i]
+			floor = &f
+			break
+		}
+	}
+	if floor == nil {
+		problem(w, http.StatusNotFound, "楼层不存在")
+		return
+	}
+	var buildingName, unitName string
+	for _, b := range state.Buildings {
+		if b.ID == floor.BuildingID {
+			buildingName = b.Name
+			for _, u := range state.Units {
+				if u.ID == b.UnitID {
+					unitName = u.Name
+					break
+				}
+			}
+			break
+		}
+	}
+	points := make([]model.SitePoint, 0)
+	ids, seen := []string{}, map[string]bool{}
+	for _, p := range state.Points {
+		if p.FloorID != floorID || !devicescope.Allowed(r.Context(), tenant, p.DeviceID) {
+			continue
+		}
+		points = append(points, p)
+		if !seen[p.DeviceID] {
+			seen[p.DeviceID] = true
+			ids = append(ids, p.DeviceID)
+		}
+	}
+	deviceInfo := map[string]model.ManagedDevice{}
+	deviceStates := map[string]model.DeviceState{}
+	for start := 0; start < len(ids); start += 500 {
+		end := min(start+500, len(ids))
+		batch := ids[start:end]
+		devs, _, devErr := s.unscopedRepo().ListManagedDevicesFiltered(r.Context(), ports.DeviceFilter{TenantID: tenant, RestrictDevices: true, DeviceIDs: batch}, len(batch), 0)
+		if devErr != nil {
+			s.siteError(w, r, devErr)
+			return
+		}
+		for _, d := range devs {
+			deviceInfo[d.ID] = d
+		}
+		stMap, stErr := s.unscopedRepo().GetDeviceStatesByIDs(r.Context(), tenant, batch)
+		if stErr != nil {
+			s.siteError(w, r, stErr)
+			return
+		}
+		for k, v := range stMap {
+			deviceStates[k] = v
+		}
+	}
+	type alarmSummary struct {
+		AlarmID         string `json:"alarmId"`
+		AlarmType       string `json:"alarmType"`
+		AlarmLevel      string `json:"alarmLevel"`
+		Status          string `json:"status"`
+		Content         string `json:"content"`
+		LastTriggeredAt int64  `json:"lastTriggeredAt"`
+	}
+	alarmCountByDevice := map[string]int{}
+	topAlarmByDevice := map[string]*alarmSummary{}
+	levelRank := func(lv string) int {
+		switch strings.ToUpper(lv) {
+		case "CRITICAL":
+			return 4
+		case "HIGH":
+			return 3
+		case "MEDIUM":
+			return 2
+		case "LOW":
+			return 1
+		default:
+			return 0
+		}
+	}
+	totalActiveAlarms := 0
+	if len(ids) > 0 {
+		for _, st := range []string{"ACTIVE", "ACKED"} {
+			alarms, aErr := s.unscopedRepo().ListAlarms(r.Context(), ports.AlarmFilter{
+				TenantID:  tenant,
+				DeviceIDs: ids,
+				Status:    st,
+				Summary:   true,
+				Limit:     2000,
+			})
+			if aErr != nil {
+				s.siteError(w, r, aErr)
+				return
+			}
+			for _, a := range alarms {
+				alarmCountByDevice[a.DeviceID]++
+				totalActiveAlarms++
+				cur := topAlarmByDevice[a.DeviceID]
+				if cur == nil || levelRank(a.AlarmLevel) > levelRank(cur.AlarmLevel) || (levelRank(a.AlarmLevel) == levelRank(cur.AlarmLevel) && a.LastTriggeredAt > cur.LastTriggeredAt) {
+					topAlarmByDevice[a.DeviceID] = &alarmSummary{
+						AlarmID:         a.ID,
+						AlarmType:       a.AlarmType,
+						AlarmLevel:      a.AlarmLevel,
+						Status:          a.Status,
+						Content:         a.Content,
+						LastTriggeredAt: a.LastTriggeredAt,
+					}
+				}
+			}
+		}
+	}
+	type monitorPoint struct {
+		model.SitePoint
+		DeviceName       string        `json:"deviceName,omitempty"`
+		ProductID        string        `json:"productId,omitempty"`
+		BusinessStatus   string        `json:"businessStatus"`
+		LastSeenAt       int64         `json:"lastSeenAt,omitempty"`
+		ActiveAlarmCount int           `json:"activeAlarmCount"`
+		TopAlarm         *alarmSummary `json:"topAlarm,omitempty"`
+	}
+	summary := map[string]int{"total": len(points), "online": 0, "offline": 0, "alarm": 0, "unknown": 0, "activeAlarms": totalActiveAlarms}
+	out := make([]monitorPoint, len(points))
+	for i, p := range points {
+		dev := deviceInfo[p.DeviceID]
+		st := deviceStates[p.DeviceID]
+		status := strings.ToUpper(strings.TrimSpace(st.BusinessStatus))
+		if alarmCountByDevice[p.DeviceID] > 0 {
+			status = "ALARM"
+		}
+		switch status {
+		case "ALARM":
+			summary["alarm"]++
+		case "ONLINE":
+			summary["online"]++
+		case "OFFLINE", "SUSPECTED_OFFLINE":
+			summary["offline"]++
+			status = "OFFLINE"
+		default:
+			status = "UNKNOWN"
+			summary["unknown"]++
+		}
+		out[i] = monitorPoint{
+			SitePoint:        p,
+			DeviceName:       dev.Name,
+			ProductID:        dev.ProductID,
+			BusinessStatus:   status,
+			LastSeenAt:       st.LastSeenAt,
+			ActiveAlarmCount: alarmCountByDevice[p.DeviceID],
+			TopAlarm:         topAlarmByDevice[p.DeviceID],
+		}
+	}
+	write(w, 200, map[string]any{
+		"floor": map[string]any{
+			"id":           floor.ID,
+			"name":         floor.Name,
+			"buildingId":   floor.BuildingID,
+			"buildingName": buildingName,
+			"unitName":     unitName,
+			"hasPlan":      floor.Plan != nil,
+		},
+		"summary": summary,
+		"points":  out,
+	})
+}
+
 func (s *Server) validUnitGrants(w http.ResponseWriter, r *http.Request, scope string, units []string) ([]string, bool) {
 	if scope != "selected" || len(units) == 0 {
 		return nil, true

@@ -16,6 +16,7 @@ const lazyView = (loader: () => Promise<Component>): RouteComponent => {
 export const pageViews: Record<string, RouteComponent> = {
   dashboard: lazyView(() => import('../views/DashboardView.vue')),
   sites: lazyView(() => import('../views/SitesView.vue')),
+  floorplan: lazyView(() => import('../views/FloorMonitorView.vue')),
   devices: lazyView(() => import('../views/DevicesView.vue')),
   products: lazyView(() => import('../views/ProductsView.vue')),
   protocols: lazyView(() => import('../views/ProtocolsView.vue')),

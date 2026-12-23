@@ -11,6 +11,7 @@ import {
   FlaskConical,
   LayoutDashboard,
   Library,
+  Map as MapIcon,
   Megaphone,
   Network,
   ShieldCheck,
@@ -33,6 +34,7 @@ export interface MenuGroup {
 
 const pageIcons: Record<string, Component> = {
   dashboard: LayoutDashboard,
+  floorplan: MapIcon,
   alarms: Bell,
   inspection: ClipboardCheck,
   raw: FileText,
@@ -64,7 +66,7 @@ export const pages: Record<string, PageMetaItem> = Object.fromEntries(
 )
 
 export const menuGroups: MenuGroup[] = [
-  { label: '运行监控', items: ['dashboard', 'alarms', 'notifications', 'inspection', 'raw', 'rules'] },
+  { label: '运行监控', items: ['dashboard', 'floorplan', 'alarms', 'notifications', 'inspection', 'raw', 'rules'] },
   { label: '设备与接入', items: ['devices', 'products', 'protocols', 'integration'] },
   { label: '智能助手', items: ['ai', 'knowledge', 'aiProviders'] },
   { label: '消防管理', items: ['sites'] },

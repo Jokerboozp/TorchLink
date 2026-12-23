@@ -1,0 +1,606 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { AlertTriangle, Building2, Layers, MapPin, RefreshCw } from '@lucide/vue'
+import { api, apiBlob, formatTime, isAbort, notifyError } from '../api'
+import { alarmLevels, alarmStatuses, alarmType, label, tagType } from '../labels'
+import { can } from '../permissions'
+import { useListLoader } from '../composables/useListLoader'
+import { useRealtime } from '../composables/useRealtime'
+import { UiMessage } from '../ui/feedback.js'
+import StatusDot from '../components/layout/StatusDot.vue'
+
+const emit = defineEmits(['navigate'])
+
+const treeLoading = ref(false)
+const monitorLoading = ref(false)
+const units = ref([])
+const buildings = ref([])
+const floors = ref([])
+const selectedFloorId = ref('')
+const statusFilter = ref('ALL')
+const monitor = ref(null)
+const planUrl = ref('')
+const planLoading = ref(false)
+
+const selectedPoint = ref(null)
+const drawerVisible = ref(false)
+const latestLoading = ref(false)
+const deviceLatest = ref(null)
+const aiSummary = ref(null)
+const acking = ref(false)
+
+const monitorLoader = useListLoader(monitorLoading)
+const planLoader = useListLoader(planLoading)
+
+function releasePlan() {
+  if (planUrl.value) URL.revokeObjectURL(planUrl.value)
+  planUrl.value = ''
+}
+
+const floorTree = computed(() => {
+  const bByUnit = new Map()
+  for (const b of buildings.value) {
+    const list = bByUnit.get(b.unitId) || []
+    list.push(b)
+    bByUnit.set(b.unitId, list)
+  }
+  const fByBld = new Map()
+  for (const f of floors.value) {
+    const list = fByBld.get(f.buildingId) || []
+    list.push(f)
+    fByBld.set(f.buildingId, list)
+  }
+  return units.value.map(u => ({
+    ...u,
+    buildings: (bByUnit.get(u.id) || []).map(b => ({
+      ...b,
+      floors: fByBld.get(b.id) || []
+    }))
+  }))
+})
+
+const filteredPoints = computed(() => {
+  const list = monitor.value?.points || []
+  if (statusFilter.value === 'ALL') return list
+  return list.filter(p => p.businessStatus === statusFilter.value)
+})
+
+const mappedPoints = computed(() => filteredPoints.value.filter(p => p.x != null && p.y != null))
+
+const markerClass = status => {
+  if (status === 'ALARM') return 'marker-alarm'
+  if (status === 'ONLINE') return 'marker-online'
+  return 'marker-offline'
+}
+
+const statusTone = status => {
+  if (status === 'ALARM') return 'danger'
+  if (status === 'ONLINE') return 'success'
+  return 'neutral'
+}
+
+const statusText = status => ({ ALARM: '告警中', ONLINE: '在线', OFFLINE: '离线', UNKNOWN: '未知' })[status] || status
+
+async function loadTree() {
+  treeLoading.value = true
+  try {
+    const data = await api('/api/v1/sites')
+    units.value = data.units || []
+    buildings.value = data.buildings || []
+    floors.value = data.floors || []
+    if (!selectedFloorId.value && floors.value.length) {
+      const preferred = floors.value.find(f => f.plan) || floors.value[0]
+      selectedFloorId.value = preferred.id
+    }
+  } catch (e) {
+    notifyError(e)
+  } finally {
+    treeLoading.value = false
+  }
+}
+
+async function loadFloorMonitor() {
+  const id = selectedFloorId.value
+  if (!id) {
+    monitor.value = null
+    releasePlan()
+    return
+  }
+  try {
+    const data = await monitorLoader.run(signal => api(`/api/v1/sites/floors/${encodeURIComponent(id)}/monitor`, { signal }))
+    monitor.value = data
+    if (selectedPoint.value) {
+      const updated = (data.points || []).find(p => p.id === selectedPoint.value.id)
+      if (updated) selectedPoint.value = updated
+    }
+    if (data.floor?.hasPlan) {
+      await loadFloorPlan(id)
+    } else {
+      releasePlan()
+    }
+  } catch (e) {
+    if (!isAbort(e)) notifyError(e)
+  }
+}
+
+async function loadFloorPlan(floorId) {
+  releasePlan()
+  try {
+    const blob = await planLoader.run(signal => apiBlob(`/api/v1/sites/floors/${encodeURIComponent(floorId)}/plan`, { signal }))
+    planUrl.value = URL.createObjectURL(blob)
+  } catch (e) {
+    if (!isAbort(e)) releasePlan()
+  }
+}
+
+async function openPoint(point) {
+  selectedPoint.value = point
+  deviceLatest.value = null
+  aiSummary.value = null
+  drawerVisible.value = true
+  latestLoading.value = true
+  try {
+    deviceLatest.value = await api(`/api/v1/devices/${encodeURIComponent(point.deviceId)}/latest`)
+  } catch {
+    deviceLatest.value = null
+  } finally {
+    latestLoading.value = false
+  }
+  if (point.topAlarm?.alarmId && can('menu:ai')) {
+    try {
+      aiSummary.value = await api(`/api/v1/ai/alarm-analysis/${encodeURIComponent(point.topAlarm.alarmId)}`)
+    } catch {
+      aiSummary.value = null
+    }
+  }
+}
+
+async function ackTopAlarm() {
+  const alarmId = selectedPoint.value?.topAlarm?.alarmId
+  if (!alarmId || acking.value) return
+  acking.value = true
+  try {
+    await api(`/api/v1/alarms/${encodeURIComponent(alarmId)}/actions`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'ACKED' })
+    })
+    UiMessage.success('告警已确认')
+    await loadFloorMonitor()
+  } catch (e) {
+    notifyError(e)
+  } finally {
+    acking.value = false
+  }
+}
+
+watch(selectedFloorId, () => {
+  void loadFloorMonitor()
+})
+
+useRealtime({
+  alarm: () => {
+    if (selectedFloorId.value) void loadFloorMonitor()
+  }
+})
+
+onMounted(async () => {
+  await loadTree()
+  if (selectedFloorId.value) await loadFloorMonitor()
+})
+
+onBeforeUnmount(() => {
+  monitorLoader.cancel()
+  planLoader.cancel()
+  releasePlan()
+})
+</script>
+
+<template>
+  <div class="floor-monitor-page">
+    <aside class="floor-sidebar surface-card" v-loading="treeLoading">
+      <div class="sidebar-head">
+        <strong>楼层导航</strong>
+        <ui-button v-permission="'menu:sites'" size="small" text @click="emit('navigate', 'sites')">点位维护</ui-button>
+      </div>
+      <div v-if="!floorTree.length && !treeLoading" class="sidebar-empty">
+        <p>尚未维护单位、建筑和楼层。</p>
+        <ui-button v-permission="'menu:sites'" size="small" type="primary" @click="emit('navigate', 'sites')">前往单位建筑配置</ui-button>
+      </div>
+      <div v-else class="tree-scroll">
+        <div v-for="u in floorTree" :key="u.id" class="tree-unit">
+          <div class="tree-unit-title"><Building2 class="tree-icon" />{{ u.name }}</div>
+          <div v-for="b in u.buildings" :key="b.id" class="tree-building">
+            <div class="tree-building-title"><Layers class="tree-icon" />{{ b.name }}</div>
+            <button
+              v-for="f in b.floors"
+              :key="f.id"
+              type="button"
+              class="tree-floor-btn"
+              :class="{ active: f.id === selectedFloorId }"
+              @click="selectedFloorId = f.id"
+            >
+              <span>{{ f.name }}</span>
+              <small v-if="f.plan">有图</small>
+            </button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <section class="floor-stage surface-card" v-loading="monitorLoading">
+      <div class="stage-toolbar">
+        <div class="stage-title">
+          <strong>{{
+            monitor?.floor ? [monitor.floor.unitName, monitor.floor.buildingName, monitor.floor.name].filter(Boolean).join(' · ') : '请选择楼层'
+          }}</strong>
+          <div v-if="monitor?.summary" class="summary-chips">
+            <span class="chip">共 {{ monitor.summary.total }} 点位</span>
+            <span class="chip chip-alarm">告警 {{ monitor.summary.alarm }}</span>
+            <span class="chip chip-online">在线 {{ monitor.summary.online }}</span>
+            <span class="chip chip-offline">离线 {{ monitor.summary.offline }}</span>
+          </div>
+        </div>
+        <div class="stage-controls">
+          <ui-radio-group v-model="statusFilter" size="small">
+            <ui-radio-button value="ALL">全部</ui-radio-button>
+            <ui-radio-button value="ALARM">告警</ui-radio-button>
+            <ui-radio-button value="OFFLINE">离线</ui-radio-button>
+            <ui-radio-button value="ONLINE">在线</ui-radio-button>
+          </ui-radio-group>
+          <ui-button size="small" :loading="monitorLoading" @click="loadFloorMonitor"><RefreshCw />刷新</ui-button>
+        </div>
+      </div>
+
+      <div v-if="!selectedFloorId" class="stage-empty">
+        <ui-empty description="在左侧选择一个楼层查看实时设备态势" />
+      </div>
+
+      <div v-else-if="planUrl" class="plan-canvas-wrap" v-loading="planLoading">
+        <div class="plan-canvas">
+          <img :src="planUrl" alt="楼层平面图" class="plan-image" />
+          <button
+            v-for="pt in mappedPoints"
+            :key="pt.id"
+            type="button"
+            class="plan-marker"
+            :class="[markerClass(pt.businessStatus), { selected: selectedPoint?.id === pt.id }]"
+            :style="{ left: `${pt.x * 100}%`, top: `${pt.y * 100}%` }"
+            :title="`${pt.name || pt.deviceName || pt.deviceId} (${statusText(pt.businessStatus)})`"
+            @click="openPoint(pt)"
+          >
+            <AlertTriangle v-if="pt.businessStatus === 'ALARM'" class="marker-svg" />
+            <MapPin v-else class="marker-svg" />
+            <span class="marker-label">{{ pt.name || pt.deviceName || pt.deviceId }}</span>
+          </button>
+        </div>
+      </div>
+
+      <div v-else class="point-grid-wrap">
+        <p class="muted-note">该楼层暂未上传平面图，已自动切换为实时点位状态墙（可在“单位建筑”中上传平面图并标注坐标）。</p>
+        <div v-if="!filteredPoints.length" class="stage-empty">
+          <ui-empty description="当前筛选条件下暂无设备点位" />
+        </div>
+        <div v-else class="point-grid">
+          <button
+            v-for="pt in filteredPoints"
+            :key="pt.id"
+            type="button"
+            class="point-card"
+            :class="markerClass(pt.businessStatus)"
+            @click="openPoint(pt)"
+          >
+            <div class="point-card-head">
+              <strong>{{ pt.name || pt.deviceName || pt.deviceId }}</strong>
+              <StatusDot :tone="statusTone(pt.businessStatus)" :label="statusText(pt.businessStatus)" />
+            </div>
+            <small>{{ pt.deviceId }}</small>
+            <p v-if="pt.topAlarm" class="point-card-alarm">
+              {{ alarmType(pt.topAlarm.alarmType) }} · {{ label(alarmLevels, pt.topAlarm.alarmLevel) }}
+            </p>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <ui-dialog v-model="drawerVisible" :title="selectedPoint ? selectedPoint.name || selectedPoint.deviceName || selectedPoint.deviceId : '点位详情'" width="min(560px, 94vw)">
+      <template v-if="selectedPoint">
+        <ui-descriptions :column="2" border size="small">
+          <ui-descriptions-item label="设备编号">{{ selectedPoint.deviceId }}</ui-descriptions-item>
+          <ui-descriptions-item label="设备名称">{{ selectedPoint.deviceName || '—' }}</ui-descriptions-item>
+          <ui-descriptions-item label="实时状态">
+            <StatusDot :tone="statusTone(selectedPoint.businessStatus)" :label="statusText(selectedPoint.businessStatus)" />
+          </ui-descriptions-item>
+          <ui-descriptions-item label="最后上报">{{ selectedPoint.lastSeenAt ? formatTime(selectedPoint.lastSeenAt) : '—' }}</ui-descriptions-item>
+        </ui-descriptions>
+
+        <div v-if="selectedPoint.topAlarm" class="detail-block top-gap">
+          <div class="detail-block-head">
+            <strong>当前最高等级活动告警（共 {{ selectedPoint.activeAlarmCount }} 条）</strong>
+            <ui-tag :type="tagType(selectedPoint.topAlarm.alarmLevel)" size="small" round>{{
+              label(alarmLevels, selectedPoint.topAlarm.alarmLevel)
+            }}</ui-tag>
+          </div>
+          <p class="alarm-content">{{ alarmType(selectedPoint.topAlarm.alarmType) }}：{{ selectedPoint.topAlarm.content || '—' }}</p>
+          <small class="muted-note">
+            状态：{{ label(alarmStatuses, selectedPoint.topAlarm.status) }} · 触发时间：{{ formatTime(selectedPoint.topAlarm.lastTriggeredAt) }}
+          </small>
+          <div class="detail-actions top-gap">
+            <ui-button
+              v-if="selectedPoint.topAlarm.status === 'ACTIVE'"
+              v-permission="'POST /api/v1/alarms/:id/actions'"
+              size="small"
+              type="primary"
+              :loading="acking"
+              @click="ackTopAlarm"
+              >确认告警</ui-button
+            >
+            <ui-button size="small" @click="emit('navigate', 'alarms', { alarmId: selectedPoint.topAlarm.alarmId })">进入告警详情与 AI 研判</ui-button>
+          </div>
+        </div>
+
+        <div v-if="aiSummary?.summary" class="detail-block top-gap">
+          <strong>云端 AI 归因摘要</strong>
+          <p class="alarm-content">{{ aiSummary.summary }}</p>
+        </div>
+
+        <div class="detail-block top-gap" v-loading="latestLoading">
+          <strong>最新遥测属性</strong>
+          <ui-descriptions v-if="deviceLatest?.latest?.properties && Object.keys(deviceLatest.latest.properties).length" :column="2" border size="small" class="top-gap">
+            <ui-descriptions-item v-for="(val, key) in deviceLatest.latest.properties" :key="key" :label="key">{{ val }}</ui-descriptions-item>
+          </ui-descriptions>
+          <p v-else class="muted-note">暂无最新遥测属性</p>
+        </div>
+      </template>
+      <template #footer>
+        <ui-button v-if="selectedPoint" @click="emit('navigate', 'devices', { deviceId: selectedPoint.deviceId })">查看设备详情</ui-button>
+        <ui-button type="primary" @click="drawerVisible = false">关闭</ui-button>
+      </template>
+    </ui-dialog>
+  </div>
+</template>
+
+<style scoped>
+.floor-monitor-page {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.floor-sidebar {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: calc(100vh - 140px);
+}
+.sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.tree-scroll {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tree-unit-title,
+.tree-building-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.tree-building {
+  margin-left: 10px;
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tree-building-title {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.tree-icon {
+  width: 14px;
+  height: 14px;
+}
+.tree-floor-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  margin-left: 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  font-size: 13px;
+}
+.tree-floor-btn:hover {
+  background: var(--surface-subtle, rgba(0, 0, 0, 0.04));
+}
+.tree-floor-btn.active {
+  border-color: var(--primary, #2563eb);
+  background: rgba(37, 99, 235, 0.08);
+  color: var(--primary, #2563eb);
+  font-weight: 600;
+}
+.floor-stage {
+  padding: 16px;
+  min-height: 520px;
+}
+.stage-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.stage-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.summary-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.chip {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-subtle, rgba(0, 0, 0, 0.05));
+}
+.chip-alarm {
+  background: rgba(220, 38, 38, 0.12);
+  color: #dc2626;
+  font-weight: 600;
+}
+.chip-online {
+  background: rgba(22, 163, 74, 0.12);
+  color: #15803d;
+}
+.chip-offline {
+  color: var(--text-muted);
+}
+.stage-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.plan-canvas-wrap {
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle, #f8fafc);
+}
+.plan-canvas {
+  position: relative;
+  width: 100%;
+}
+.plan-image {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.plan-marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 2px solid #fff;
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  white-space: nowrap;
+}
+.marker-online {
+  background: #16a34a;
+}
+.marker-offline {
+  background: #64748b;
+}
+.marker-alarm {
+  background: #dc2626;
+  animation: marker-pulse 1.5s infinite;
+}
+.plan-marker.selected {
+  outline: 2px solid #1d4ed8;
+  z-index: 5;
+}
+.marker-svg {
+  width: 14px;
+  height: 14px;
+}
+@keyframes marker-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.65);
+  }
+  70% {
+    box-shadow: 0 0 0 12px rgba(220, 38, 38, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0);
+  }
+}
+.point-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.point-card {
+  text-align: left;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.point-card.marker-alarm {
+  border-color: #dc2626;
+  background: rgba(220, 38, 38, 0.05);
+  animation: none;
+}
+.point-card.marker-online {
+  background: var(--surface);
+}
+.point-card.marker-offline {
+  background: var(--surface);
+}
+.point-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.point-card-alarm {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #dc2626;
+}
+.detail-block {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.detail-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.alarm-content {
+  margin: 6px 0 4px;
+  color: var(--text-strong);
+}
+.detail-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.muted-note {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+@media (max-width: 900px) {
+  .floor-monitor-page {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

@@ -133,6 +133,10 @@ func TestSitesUnitGrantsPlansAndAlarmLocation(t *testing.T) {
 	if points := listed["points"].([]any); len(points) != 2 || points[0].(map[string]any)["deviceName"] != "panel 设备" {
 		t.Fatalf("unit user points: %v", points)
 	}
+	mon := req("GET", "/api/v1/sites/floors/"+floor["id"].(string)+"/monitor", token, nil, 200)
+	if summary := mon["summary"].(map[string]any); summary["total"] != float64(1) || summary["alarm"] != float64(1) || summary["activeAlarms"] != float64(1) {
+		t.Fatalf("unexpected floor monitor summary: %+v", summary)
+	}
 	// The user cannot place a device outside their scope.
 	req("POST", "/api/v1/sites/points", token, map[string]any{"unitId": unit["id"], "deviceId": "other"}, 403)
 	req("DELETE", "/api/v1/sites/points/"+pump["id"].(string)+"?version=1", root, nil, 200)

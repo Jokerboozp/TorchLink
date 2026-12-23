@@ -43,6 +43,7 @@ var menuNames = map[string]string{
 	"access":        "用户与权限",
 	"notifications": "告警通知",
 	"sites":         "单位建筑",
+	"floorplan":     "平面监控",
 }
 
 // accessRouteRule describes paths owned by the access gateway process when
@@ -87,8 +88,13 @@ func accessRoute(path string) bool {
 
 // Read-only lookups needed by related pages without granting mutation rights.
 var readLookupMenus = map[string][]string{
-	"/api/v1/alarms":                         {"dashboard", "integration"},
-	"/api/v1/alarms/:id":                     {"dashboard"},
+	"/api/v1/alarms":                         {"dashboard", "integration", "floorplan"},
+	"/api/v1/alarms/:id":                     {"dashboard", "floorplan"},
+	"/api/v1/sites":                          {"floorplan"},
+	"/api/v1/sites/floors/:id/plan":          {"floorplan"},
+	"/api/v1/sites/floors/:id/monitor":       {"sites", "dashboard"},
+	"/api/v1/devices/:deviceId/latest":       {"floorplan"},
+	"/api/v1/ai/alarm-analysis/:alarmId":     {"floorplan"},
 	"/api/v1/device-registry/:id/connection": {"integration"},
 	"/api/v1/device-registry/:id/history":    {"integration"},
 	"/api/v1/device-registry/:id/children":   {"integration"},
@@ -134,6 +140,7 @@ var routeMenuContains = [][2]string{
 var exactRouteActions = map[string]string{
 	"POST " + notificationRetryPath:                            "补发失败通知",
 	"POST /api/v1/alarms/:id/disposition":                      "填写告警核实结论",
+	"POST /api/v1/alarms/batch-actions":                        "批量处置告警",
 	"POST /api/v1/knowledge/seeds/fire-safety":                 "导入内置消防排查知识包",
 	"GET /api/v1/ai/health-inspection/reports":                 "查询历史巡检报告",
 	"POST /api/v1/ai/health-inspection/reports/:jobId/actions": "登记隐患整改与复查",
@@ -186,6 +193,9 @@ var protectedReadExact = map[string]bool{
 func routeMenu(path string) string {
 	if strings.HasPrefix(path, "/api/v1/notifications") {
 		return "notifications"
+	}
+	if path == "/api/v1/sites/floors/:id/monitor" {
+		return "floorplan"
 	}
 	if strings.HasPrefix(path, "/api/v1/sites") {
 		return "sites"
