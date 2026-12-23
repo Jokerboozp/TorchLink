@@ -220,7 +220,7 @@ func (e *Engine) maybeRaiseOfflineAlarm(ctx context.Context, state model.DeviceS
 	if state.ProductID == "" {
 		return nil
 	}
-	product, err := e.Repo.GetProduct(ctx, state.TenantID, state.ProductID)
+	product, err := e.cachedProduct(ctx, state.TenantID, state.ProductID)
 	if err != nil && !errors.Is(err, model.ErrNotFound) {
 		return err
 	}

@@ -665,21 +665,21 @@ func TestMQTTArchiveReceiptRetryAndConflict(t *testing.T) {
 // countingRepo counts the lookups the hot path should avoid.
 type countingRepo struct {
 	*memory.Repository
-	rawIndexReads, productReads int
+	rawIndexReads, productReads atomic.Int64
 }
 
 func (r *countingRepo) GetRawIndex(ctx context.Context, tenant, id string) (model.RawArchiveIndex, error) {
-	r.rawIndexReads++
+	r.rawIndexReads.Add(1)
 	return r.Repository.GetRawIndex(ctx, tenant, id)
 }
 
 func (r *countingRepo) GetRawIndexAt(ctx context.Context, tenant, id string, receivedAt int64) (model.RawArchiveIndex, error) {
-	r.rawIndexReads++
+	r.rawIndexReads.Add(1)
 	return r.Repository.GetRawIndexAt(ctx, tenant, id, receivedAt)
 }
 
 func (r *countingRepo) GetProduct(ctx context.Context, tenant, id string) (model.Product, error) {
-	r.productReads++
+	r.productReads.Add(1)
 	return r.Repository.GetProduct(ctx, tenant, id)
 }
 
@@ -700,16 +700,16 @@ func TestHotPathSkipsRedundantLookups(t *testing.T) {
 			t.Fatalf("ingest %d: %v %v", i, created, err)
 		}
 	}
-	if repo.rawIndexReads != 0 {
-		t.Fatalf("new messages read the archive index %d times", repo.rawIndexReads)
+	if reads := repo.rawIndexReads.Load(); reads != 0 {
+		t.Fatalf("new messages read the archive index %d times", reads)
 	}
-	if repo.productReads > 1 {
-		t.Fatalf("parsing read the product %d times for one product", repo.productReads)
+	if reads := repo.productReads.Load(); reads > 1 {
+		t.Fatalf("parsing read the product %d times for one product", reads)
 	}
 	// A retransmission is still recognised through the index.
 	dup := model.RawMessage{MessageID: "hot-0", TenantID: "t", ProductID: "json_sensor", DeviceID: "d", Protocol: "json", PayloadFormat: "json", ReceivedAt: 1000, Payload: json.RawMessage(`{"properties":{"t":1}}`)}
-	if _, created, err := e.IngestRaw(ctx, dup); err != nil || created || repo.rawIndexReads != 1 {
-		t.Fatalf("duplicate created=%v err=%v reads=%d", created, err, repo.rawIndexReads)
+	if _, created, err := e.IngestRaw(ctx, dup); err != nil || created || repo.rawIndexReads.Load() != 1 {
+		t.Fatalf("duplicate created=%v err=%v reads=%d", created, err, repo.rawIndexReads.Load())
 	}
 	conflict := dup
 	conflict.Payload = json.RawMessage(`{"properties":{"t":2}}`)
