@@ -428,7 +428,7 @@ function onStorage(event) {
 watch(
   () => (authenticated.value ? current.value.title : ''),
   title => {
-    if (typeof document !== 'undefined') document.title = title ? `${title} · 炬联 TorchLink` : '炬联 TorchLink · 消防物联网管理平台'
+    if (typeof document !== 'undefined') document.title = title ? `${title} · 烽哨 FirePulse` : '烽哨 FirePulse · 消防物联网管理平台'
   },
   { immediate: true }
 )
@@ -467,7 +467,7 @@ onBeforeUnmount(() => {
     <div v-if="!authenticated" class="login-page">
       <section class="login-brand-panel" aria-hidden="true">
         <div class="login-brand-panel__top">
-          <img class="login-brand-panel__logo" :src="isDark ? '/torchlink-sidebar-dark.svg' : '/torchlink-sidebar.svg'" alt="" />
+          <img class="login-brand-panel__logo" :src="isDark ? '/firepulse-sidebar-dark.svg' : '/firepulse-sidebar.svg'" alt="" />
           <span class="login-chip">消防物联网管理平台</span>
         </div>
         <div class="login-brand-panel__copy">
@@ -492,8 +492,8 @@ onBeforeUnmount(() => {
       </section>
       <section class="login-form-panel">
         <form class="login-form" @submit.prevent="login">
-          <img class="login-form__logo" :src="isDark ? '/torchlink-sidebar-dark.svg' : '/torchlink-sidebar.svg'" alt="炬联 TorchLink" />
-          <h2>欢迎使用炬联</h2>
+          <img class="login-form__logo" :src="isDark ? '/firepulse-sidebar-dark.svg' : '/firepulse-sidebar.svg'" alt="烽哨 FirePulse" />
+          <h2>欢迎使用烽哨</h2>
           <p class="login-form__lead">登录账户，进入消防物联网工作台</p>
           <div class="login-fields">
             <div class="login-field">
@@ -529,7 +529,7 @@ onBeforeUnmount(() => {
     <div v-else class="app-shell" :class="{ 'is-collapsed': collapsed && !narrow, 'is-nav-open': navOpen }">
       <aside class="app-sidebar" :inert="narrow && !navOpen ? true : undefined">
         <div class="app-sidebar__brand">
-          <img :src="isDark ? '/torchlink-sidebar-dark.svg' : '/torchlink-sidebar.svg'" alt="炬联 TorchLink" />
+          <img :src="isDark ? '/firepulse-sidebar-dark.svg' : '/firepulse-sidebar.svg'" alt="烽哨 FirePulse" />
           <button v-if="narrow" type="button" class="app-sidebar__close" aria-label="关闭菜单" @click="navOpen = false"><X /></button>
         </div>
         <div v-if="!collapsed || narrow" class="app-sidebar__search">

@@ -1,6 +1,6 @@
 # 协议包 SDK 开发与打包指南（方案 A）
 
-TorchLink 采用类 JetLinks 的**预编译 Go 协议包**作为唯一设备接入扩展机制：开发者引用零依赖的 `pkg/protocolsdk` 实现协议解码逻辑，本地用 `cmd/proto-pack` 测试并交叉编译打包成 `.zip`，上传到平台即自动完成 SHA256 校验、内置样例测试、常驻 Worker 模式探测与物模型继承。
+FirePulse 采用类 JetLinks 的**预编译 Go 协议包**作为唯一设备接入扩展机制：开发者引用零依赖的 `pkg/protocolsdk` 实现协议解码逻辑，本地用 `cmd/proto-pack` 测试并交叉编译打包成 `.zip`，上传到平台即自动完成 SHA256 校验、内置样例测试、常驻 Worker 模式探测与物模型继承。
 
 ---
 

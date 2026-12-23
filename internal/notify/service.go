@@ -387,7 +387,7 @@ func (s *Service) Test(ctx context.Context, tenant, channelID string, emails, mo
 	if err != nil {
 		return err
 	}
-	msg := Message{Title: "【测试】炬联告警通知", Text: "这是一条测试消息，收到即表示通知渠道配置可用。", Emails: emails, Mobiles: mobiles, Event: map[string]any{"event": "test", "tenantId": tenant}}
+	msg := Message{Title: "【测试】烽哨告警通知", Text: "这是一条测试消息，收到即表示通知渠道配置可用。", Emails: emails, Mobiles: mobiles, Event: map[string]any{"event": "test", "tenantId": tenant}}
 	sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	return s.Sender.Send(sendCtx, channel, secret, msg)

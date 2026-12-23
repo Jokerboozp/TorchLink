@@ -1,6 +1,6 @@
 # 开发与测试指南
 
-本文档面向参与 TorchLink 研发的工程师。长期协作纪律与架构红线以 [AGENTS.md](../AGENTS.md) 与 [精简架构蓝图](ARCHITECTURE_BLUEPRINT.md) 为准。
+本文档面向参与 FirePulse 研发的工程师。长期协作纪律与架构红线以 [AGENTS.md](../AGENTS.md) 与 [精简架构蓝图](ARCHITECTURE_BLUEPRINT.md) 为准。
 
 ## 1. 模块分层
 - **精简内核**：`cmd/iot-platform/`、`internal/platformapp/`、`internal/plugin/`、`internal/httpapi/`、`internal/auth/`、`internal/devicescope/`、`internal/core/`、`internal/sites/`、`internal/notify/`、`internal/model/`、`internal/ports/`、`internal/config/`

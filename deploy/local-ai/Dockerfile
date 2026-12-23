@@ -11,7 +11,7 @@ FROM ${LLAMA_CPP_IMAGE}
 
 ARG HF_ENDPOINT=https://huggingface.co
 
-LABEL org.opencontainers.image.title="TorchLink local embedding model" \
+LABEL org.opencontainers.image.title="FirePulse local embedding model" \
       org.opencontainers.image.description="llama.cpp b11382 with bge-m3 (Q4_K_M)"
 
 RUN mkdir -p /models

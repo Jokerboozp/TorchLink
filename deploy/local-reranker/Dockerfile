@@ -7,7 +7,7 @@ FROM ${LLAMA_CPP_IMAGE}
 
 ARG HF_ENDPOINT=https://huggingface.co
 
-LABEL org.opencontainers.image.title="TorchLink local reranker model" \
+LABEL org.opencontainers.image.title="FirePulse local reranker model" \
       org.opencontainers.image.description="llama.cpp b11382 with bge-reranker-v2-m3 (Q8_0)"
 
 RUN mkdir -p /models

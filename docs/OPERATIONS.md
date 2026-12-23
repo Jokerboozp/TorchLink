@@ -1,6 +1,6 @@
 # 运维手册
 
-TorchLink 精简架构不依赖外部监控栈或独立备份微服务，日常运维围绕 `PostgreSQL`、`iot-platform` 单二进制与本地数据卷开展。
+FirePulse 精简架构不依赖外部监控栈或独立备份微服务，日常运维围绕 `PostgreSQL`、`iot-platform` 单二进制与本地数据卷开展。
 
 ## 1. 健康检查与状态排查
 - **存活检查**：`GET /health/live`（进程存活）

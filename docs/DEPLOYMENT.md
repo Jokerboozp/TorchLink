@@ -1,6 +1,6 @@
 # 部署总览
 
-TorchLink 默认采用**单机最小运行栈**，所有核心能力在 `PostgreSQL (pgvector + pg_bigm + PG Bus) + platform-api + platform-web` 下即可完整运行。
+FirePulse 默认采用**单机最小运行栈**，所有核心能力在 `PostgreSQL (pgvector + pg_bigm + PG Bus) + platform-api + platform-web` 下即可完整运行。
 
 ## 1. 服务拓扑与可选 Profile
 
