@@ -13,6 +13,7 @@ func (s *Server) userEvents(w http.ResponseWriter, r *http.Request) {
 	c := claims(r)
 	alarms := []model.Alarm{}
 	states := []model.DeviceState{}
+	uiActions := []model.UIActionEvent{}
 	p := map[string]bool{"*": true}
 	var e error
 	if c.TokenUse == "user" {
@@ -56,13 +57,18 @@ func (s *Server) userEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		if wantAlarms {
 			alarms = scopedEventAlarms(r.Context(), c.TenantID, changedRows(snapshot.alarms, snapshot.alarmRevs, since, delta))
+			for _, act := range s.engine.RecentUIActions(c.TenantID) {
+				if act.DeviceID == "" || devicescope.Allowed(r.Context(), c.TenantID, act.DeviceID) {
+					uiActions = append(uiActions, act)
+				}
+			}
 		}
 		if wantStates {
 			deviceTotal = snapshot.stateTotal
 			states = scopedEventStates(r.Context(), c.TenantID, changedRows(snapshot.states, snapshot.stateRevs, since, delta))
 		}
 	}
-	body, err := json.Marshal(map[string]any{"alarms": alarms, "devices": states, "deviceTotal": deviceTotal, "permissions": permissions, "accessVersion": accessVersion, "delta": delta, "truncated": truncated, "snapshotLimit": eventSnapshotLimit, "cursor": s.events.revisions.cursor(seq, access)})
+	body, err := json.Marshal(map[string]any{"alarms": alarms, "devices": states, "uiActions": uiActions, "deviceTotal": deviceTotal, "permissions": permissions, "accessVersion": accessVersion, "delta": delta, "truncated": truncated, "snapshotLimit": eventSnapshotLimit, "cursor": s.events.revisions.cursor(seq, access)})
 	if err != nil {
 		s.fail(w, r, err, "读取消息失败")
 		return

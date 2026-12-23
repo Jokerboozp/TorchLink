@@ -34,6 +34,7 @@ export interface AIWorkflowEvent {
 export interface EventSnapshot {
   alarms: Record<string, unknown>[]
   devices: Record<string, unknown>[]
+  uiActions?: Record<string, unknown>[]
   deviceTotal: number
   permissions: string[]
   accessVersion: number

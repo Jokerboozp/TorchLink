@@ -29,6 +29,8 @@ type Engine struct {
 	ingestLocks   [256]sync.Mutex
 	outboxMu      sync.Mutex
 	outboxWake    chan struct{}
+	uiActionsMu   sync.RWMutex
+	uiActions     map[string][]model.UIActionEvent
 	Repo          ports.Repository
 	Archive       ports.Archive
 	// Locator, when set, copies the device's site position into new alarms.
@@ -70,7 +72,7 @@ type Engine struct {
 }
 
 func New(repo ports.Repository, archive ports.Archive, bus ports.EventBus, realtime ports.RealtimePublisher, parsers *parser.Registry, log *slog.Logger) *Engine {
-	engine := &Engine{Repo: repo, Archive: archive, Bus: bus, Realtime: realtime, Parsers: parsers, Clock: ports.RealClock{}, Log: log, outboxWake: make(chan struct{}, 1)}
+	engine := &Engine{Repo: repo, Archive: archive, Bus: bus, Realtime: realtime, Parsers: parsers, Clock: ports.RealClock{}, Log: log, outboxWake: make(chan struct{}, 1), uiActions: map[string][]model.UIActionEvent{}}
 	if rawStore, ok := archive.(ports.RawMessageStore); ok {
 		engine.RawStore = rawStore
 	}

@@ -56,8 +56,8 @@ export async function startRealtime(onMessage?: RealtimeHandler) {
     const body = payload.toString()
     try {
       const value = JSON.parse(body)
-      const kind = topic.includes('/alarm/') ? 'alarm' : topic.includes('/device/state/') ? 'state' : ''
-      const id = kind === 'alarm' ? value.alarmId : kind === 'state' ? value.deviceId : ''
+      const kind = topic.includes('/alarm/') ? 'alarm' : topic.includes('/device/state/') ? 'state' : topic.includes('/ui-action/') ? 'uiAction' : ''
+      const id = kind === 'alarm' ? value.alarmId : kind === 'state' ? value.deviceId : kind === 'uiAction' ? value.id : ''
       if (id) {
         const key = `${kind}:${id}`
         const normalized = JSON.stringify(value)
@@ -137,6 +137,19 @@ export async function startRealtime(onMessage?: RealtimeHandler) {
               const added = kind === 'state' && !previous.has(key) && !data.truncated
               if (added || delivered?.payload !== payload || delivered!.expiresAt <= Date.now())
                 onMessage?.(`/iot/${kind === 'alarm' ? 'alarm/raised' : 'device/state'}/${session.tenant}`, payload, { added })
+            }
+          }
+        }
+        for (const action of data.uiActions || []) {
+          const actionId = String(action.id || '')
+          if (!actionId) continue
+          const key = 'uiAction:' + actionId
+          const payload = JSON.stringify(action)
+          next.set(key, payload)
+          if (previous && !previous.has(key)) {
+            const delivered = brokerDelivered.get(key)
+            if (!delivered || delivered.expiresAt <= Date.now()) {
+              onMessage?.(`/iot/ui-action/${session.tenant}`, payload)
             }
           }
         }

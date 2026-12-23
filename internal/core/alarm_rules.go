@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"iot-platform/internal/model"
 	"iot-platform/internal/ports"
@@ -88,11 +89,57 @@ func (e *Engine) raiseRuleAlarm(ctx context.Context, rule model.AlarmRule, msg m
 	if reportChanged {
 		for _, action := range rule.Actions {
 			event := model.UIActionEvent{ID: id("ui_action"), TenantID: msg.TenantID, RuleID: rule.ID, AlarmID: saved.ID, DeviceID: msg.DeviceID, Action: action, TriggeredAt: now}
+			e.recordUIAction(event)
 			actionPayload, _ := json.Marshal(event)
 			e.publishEvent(ctx, model.TopicUIAction, event.ID, fmt.Sprintf("/iot/ui-action/%s", msg.TenantID), actionPayload)
 		}
 	}
 	return saved, created, nil
+}
+
+const (
+	uiActionRetention    = 5 * time.Minute
+	uiActionMaxPerTenant = 20
+)
+
+func (e *Engine) recordUIAction(event model.UIActionEvent) {
+	cutoff := e.Clock.Now().Add(-uiActionRetention).UnixMilli()
+	e.uiActionsMu.Lock()
+	defer e.uiActionsMu.Unlock()
+	if e.uiActions == nil {
+		e.uiActions = map[string][]model.UIActionEvent{}
+	}
+	list := e.uiActions[event.TenantID]
+	kept := list[:0]
+	for _, item := range list {
+		if item.TriggeredAt >= cutoff {
+			kept = append(kept, item)
+		}
+	}
+	kept = append(kept, event)
+	if len(kept) > uiActionMaxPerTenant {
+		kept = append([]model.UIActionEvent(nil), kept[len(kept)-uiActionMaxPerTenant:]...)
+	}
+	e.uiActions[event.TenantID] = kept
+}
+
+// RecentUIActions returns recent rule UI actions for a tenant so HTTP polling
+// delivers OPEN_PAGE linkages even without an optional MQTT broker.
+func (e *Engine) RecentUIActions(tenantID string) []model.UIActionEvent {
+	cutoff := e.Clock.Now().Add(-uiActionRetention).UnixMilli()
+	e.uiActionsMu.RLock()
+	defer e.uiActionsMu.RUnlock()
+	list := e.uiActions[tenantID]
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]model.UIActionEvent, 0, len(list))
+	for _, item := range list {
+		if item.TriggeredAt >= cutoff {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 const alarmRecoveryBatchSize = 200
