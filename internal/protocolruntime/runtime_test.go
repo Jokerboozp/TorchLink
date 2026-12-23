@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"iot-platform/internal/adapters/memory"
-	"iot-platform/internal/modbusframe"
 	"iot-platform/internal/model"
 	"iot-platform/internal/parser"
 	"iot-platform/internal/protocolworker"
@@ -103,10 +102,6 @@ func TestCoordinatorLossCancelsOldExecution(t *testing.T) {
 
 func TestCentralRuntimeDoesNotExecuteEdgeProfiles(t *testing.T) {
 	ctx := context.Background()
-	p := model.DeviceAccessProfile{TenantID: "tenant", ID: "edge-poll", EdgeNodeID: "remote", Mode: "poll", Enabled: true}
-	if _, e := ReadModbusTCPWithPolicy(ctx, p, model.ProtocolRelease{}, nil, nil); e == nil {
-		t.Fatal("remote preview allowed")
-	}
 	listeners, store, _, listener := listenerFixture(t, func(context.Context, model.RawMessage) error { return nil })
 	listener.EdgeNodeID = "remote"
 	_ = store.SaveDeviceAccessProfile(ctx, listener)
@@ -115,34 +110,15 @@ func TestCentralRuntimeDoesNotExecuteEdgeProfiles(t *testing.T) {
 		t.Fatal("listener kept running after reassignment")
 	}
 }
-func TestModbusCancellationInterruptsSilentDevice(t *testing.T) {
-	listener, e := net.Listen("tcp", "127.0.0.1:0")
-	if e != nil {
-		t.Fatal(e)
+
+func TestResolveAllowedTarget(t *testing.T) {
+	addr, err := ResolveAllowedTarget(context.Background(), "127.0.0.1", []string{"127.0.0.0/8"})
+	if err != nil || addr != "127.0.0.1" {
+		t.Fatalf("expected 127.0.0.1 allowed, got addr=%q err=%v", addr, err)
 	}
-	defer listener.Close()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		c, e := listener.Accept()
-		if e != nil {
-			return
-		}
-		defer c.Close()
-		b := make([]byte, 12)
-		_, _ = io.ReadFull(c, b)
-		cancel()
-		_, _ = c.Read(b)
-	}()
-	p := model.DeviceAccessProfile{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, UnitID: 1, TimeoutMs: 10000}
-	started := time.Now()
-	_, e = ReadModbusTCPWithPolicy(ctx, p, model.ProtocolRelease{Transport: "MODBUS_TCP"}, []model.ModbusReadBlock{{ID: "r", FunctionCode: 3, Quantity: 1}}, []string{"127.0.0.0/8"})
-	if !errors.Is(e, context.Canceled) || time.Since(started) > time.Second {
-		t.Fatal("read ignored cancellation", e)
+	if _, err := ResolveAllowedTarget(context.Background(), "127.0.0.1", []string{"10.0.0.0/8"}); err == nil {
+		t.Fatal("expected outside CIDR to be rejected")
 	}
-	<-done
 }
 
 func listenerFixture(t *testing.T, ingest IngestFunc, configure ...func(*Listeners)) (*Listeners, *memory.Repository, net.Conn, model.DeviceAccessProfile) {
@@ -226,6 +202,7 @@ func TestListenerPinsPartialFrameAndStopsPendingCommand(t *testing.T) {
 		t.Fatal("partial frame was not observed")
 	}
 	_ = repo.SaveProductProtocolBinding(context.Background(), model.ProductProtocolBinding{TenantID: "tenant", ProductID: "product", ProtocolID: "package", Version: "2"})
+	r.ProtocolsChanged("tenant")
 	_, _ = conn.Write([]byte{0xbb})
 	read(0x11)
 	if raw := <-raws; raw.ProtocolVersion != "1" {
@@ -396,83 +373,101 @@ func TestListenerCountsPeersRefusedAtSessionLimit(t *testing.T) {
 	}
 }
 
-func TestRTUOverTCPFragmentationAndCRC(t *testing.T) {
-	for _, bad := range []bool{false, true} {
-		t.Run(map[bool]string{false: "valid", true: "bad-crc"}[bad], func(t *testing.T) {
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer listener.Close()
-			done := make(chan error, 1)
-			go func() {
-				c, e := listener.Accept()
-				if e != nil {
-					done <- e
-					return
-				}
-				defer c.Close()
-				c.SetDeadline(time.Now().Add(time.Second))
-				q := make([]byte, 8)
-				if _, e = io.ReadFull(c, q); e != nil {
-					done <- e
-					return
-				}
-				if e = modbusframe.Validate(q); e != nil {
-					done <- e
-					return
-				}
-				if q[0] != 7 || q[1] != 3 {
-					done <- errors.New("wrong query")
-					return
-				}
-				response := modbusframe.AppendCRC([]byte{7, 3, 2, 0, 42})
-				if bad {
-					response[6] ^= 1
-				}
-				for _, b := range response {
-					if _, e = c.Write([]byte{b}); e != nil {
-						break
-					}
-				}
-				done <- e
-			}()
-			p := model.DeviceAccessProfile{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, UnitID: 7, TimeoutMs: 1000, WireFormat: "rtu_over_tcp"}
-			raws, err := ReadModbusTCPWithPolicy(context.Background(), p, model.ProtocolRelease{Transport: "MODBUS_RTU"}, []model.ModbusReadBlock{{FunctionCode: 3, Quantity: 1}}, nil)
-			if bad {
-				if err == nil {
-					t.Fatal("accepted bad CRC")
-				}
-			} else if err != nil || len(raws) != 1 || raws[0].Metadata["wireFormat"] != "rtu_over_tcp" {
-				t.Fatal(raws, err)
-			}
-			if e := <-done; e != nil {
-				t.Fatal(e)
-			}
+func TestListenerSkipConsumesWithoutIngestOrConnect(t *testing.T) {
+	var ingested atomic.Int32
+	var connected atomic.Int32
+	r, _, conn, _ := listenerFixture(t, func(context.Context, model.RawMessage) error {
+		ingested.Add(1)
+		return nil
+	}, func(r *Listeners) {
+		r.SetConnectionReporter(func(context.Context, string, string, string, bool, int64) error {
+			connected.Add(1)
+			return nil
 		})
+	})
+	r.call = func(_ context.Context, _ string, _ model.ProtocolRelease, in protocolworker.Request) (protocolworker.Response, error) {
+		raw, _ := hex.DecodeString(in.Data)
+		if len(raw) >= 2 && raw[0] == 0xde && raw[1] == 0xad {
+			return protocolworker.Response{Consumed: 2, Reply: "06", Skip: true}, nil
+		}
+		if len(raw) >= 2 && raw[0] == 0xaa && raw[1] == 0xbb {
+			return protocolworker.Response{Consumed: 2, DeviceID: "device", Reply: "11"}, nil
+		}
+		return protocolworker.Response{NeedMore: true}, nil
+	}
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	// Send skipped bad frame first: must reply 0x06 without ingesting or connecting.
+	_, _ = conn.Write([]byte{0xde, 0xad})
+	var b [1]byte
+	if _, err := io.ReadFull(conn, b[:]); err != nil || b[0] != 0x06 {
+		t.Fatalf("expected NAK 0x06 for skipped frame, got %x err=%v", b, err)
+	}
+	if ingested.Load() != 0 || connected.Load() != 0 {
+		t.Fatalf("skipped frame must not ingest or mark connected: ingested=%d connected=%d", ingested.Load(), connected.Load())
+	}
+	// Next valid frame on the same connection must still work cleanly.
+	_, _ = conn.Write([]byte{0xaa, 0xbb})
+	if _, err := io.ReadFull(conn, b[:]); err != nil || b[0] != 0x11 {
+		t.Fatalf("expected ACK 0x11 after skip, got %x err=%v", b, err)
+	}
+	if ingested.Load() != 1 || connected.Load() != 1 {
+		t.Fatalf("valid frame after skip: ingested=%d connected=%d", ingested.Load(), connected.Load())
 	}
 }
 
-func TestModbusBusSerializesUnitsAndCancelsWaiter(t *testing.T) {
-	first, err := lockModbusBus(context.Background(), "endpoint")
-	if err != nil {
+type countingListenerRepo struct {
+	*memory.Repository
+	bindingReads atomic.Int32
+	releaseReads atomic.Int32
+	deviceReads  atomic.Int32
+}
+
+func (c *countingListenerRepo) GetProductProtocolBinding(ctx context.Context, tenant, product string) (model.ProductProtocolBinding, error) {
+	c.bindingReads.Add(1)
+	return c.Repository.GetProductProtocolBinding(ctx, tenant, product)
+}
+
+func (c *countingListenerRepo) GetProtocolRelease(ctx context.Context, tenant, protocol, version string) (model.ProtocolRelease, error) {
+	c.releaseReads.Add(1)
+	return c.Repository.GetProtocolRelease(ctx, tenant, protocol, version)
+}
+
+func (c *countingListenerRepo) GetManagedDevice(ctx context.Context, tenant, id string) (model.ManagedDevice, error) {
+	c.deviceReads.Add(1)
+	return c.Repository.GetManagedDevice(ctx, tenant, id)
+}
+
+func TestListenerHotPathCacheAndInvalidation(t *testing.T) {
+	ctx := context.Background()
+	repo := &countingListenerRepo{Repository: memory.NewRepository()}
+	_ = repo.SaveProduct(ctx, model.Product{TenantID: "tenant", ID: "product", Status: "ENABLED"})
+	_ = repo.SaveManagedDevice(ctx, model.ManagedDevice{TenantID: "tenant", ID: "dev1", ProductID: "product", Status: "ENABLED"})
+	_ = repo.CreateProtocolRelease(ctx, model.ProtocolRelease{TenantID: "tenant", ProtocolID: "pkg", Version: "1", Transport: "TCP", ParserType: parser.GoProtocolParserName, Status: "PUBLISHED", Artifact: map[string]any{"runtime": protocolworker.Runtime}, Capabilities: []string{"decode", "ingress"}})
+	_ = repo.SaveProductProtocolBinding(ctx, model.ProductProtocolBinding{TenantID: "tenant", ProductID: "product", ProtocolID: "pkg", Version: "1"})
+	p := model.DeviceAccessProfile{TenantID: "tenant", ID: "access", ProductID: "product", Mode: "listener", Network: "tcp", Host: "127.0.0.1", Port: 19001, Enabled: true}
+	_ = repo.SaveDeviceAccessProfile(ctx, p)
+
+	r := NewListeners(repo, "", func(context.Context, model.RawMessage) error { return nil }, nil)
+	for i := 0; i < 5; i++ {
+		if _, err := r.release(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.device(ctx, p, "dev1", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if repo.bindingReads.Load() != 1 || repo.releaseReads.Load() != 1 || repo.deviceReads.Load() != 1 {
+		t.Fatalf("expected 1 read each with cache, got binding=%d release=%d device=%d", repo.bindingReads.Load(), repo.releaseReads.Load(), repo.deviceReads.Load())
+	}
+	r.ProtocolsChanged("tenant")
+	if _, err := r.release(ctx, p); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	if _, err = lockModbusBus(ctx, "endpoint"); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := r.device(ctx, p, "dev1", ""); err != nil {
 		t.Fatal(err)
 	}
-	first()
-	unlock, err := lockModbusBus(context.Background(), "endpoint")
-	if err != nil {
-		t.Fatal(err)
-	}
-	unlock()
-	modbusBuses.Lock()
-	defer modbusBuses.Unlock()
-	if len(modbusBuses.entries) != 0 {
-		t.Fatal("bus locks leaked")
+	if repo.bindingReads.Load() != 2 || repo.releaseReads.Load() != 2 || repo.deviceReads.Load() != 2 {
+		t.Fatalf("expected cache invalidation after ProtocolsChanged, got binding=%d release=%d device=%d", repo.bindingReads.Load(), repo.releaseReads.Load(), repo.deviceReads.Load())
 	}
 }
 
@@ -715,11 +710,11 @@ func TestProductListenerAdmission(t *testing.T) {
 	_ = socket.Close()
 	p := model.DeviceAccessProfile{TenantID: "tenant", ID: "access", ProductID: "product", Mode: "listener", Network: "tcp", Host: "127.0.0.1", Port: port, Enabled: true, AutoRegister: true, TimeoutMs: 1000}
 
-	p.ID = "product-listener-product"
-	p.AutoRegister = false
-	if err := repo.SaveProduct(ctx, model.Product{TenantID: p.TenantID, ID: p.ProductID, Status: "ENABLED", Transport: "TCP", Listener: &model.ProductListenerConfig{Enabled: true, Host: p.Host, Network: p.Network, Port: p.Port, IdleTimeoutSec: 1}}); err != nil {
+	prod := model.Product{TenantID: p.TenantID, ID: p.ProductID, Status: "ENABLED", Transport: "TCP", Listener: &model.ProductListenerConfig{Enabled: true, Host: p.Host, Network: p.Network, Port: p.Port, IdleTimeoutSec: 1}}
+	if err := repo.SaveProduct(ctx, prod); err != nil {
 		t.Fatal(err)
 	}
+	p, _ = prod.ListenerProfile()
 	if err := repo.SaveManagedDevice(ctx, model.ManagedDevice{ID: "d1", TenantID: p.TenantID, ProductID: p.ProductID, Status: "ENABLED"}); err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"iot-platform/internal/devicescope"
 	"log/slog"
@@ -905,5 +906,120 @@ func TestTestDeviceDirectAlarmCreatesAlarmAndUpdatesDeviceState(t *testing.T) {
 	state = requestJSON(t, server.Client(), http.MethodGet, server.URL+"/api/v1/devices/"+deviceID+"/latest", token, nil, http.StatusOK)
 	if state["state"].(map[string]any)["businessStatus"] != "ONLINE" {
 		t.Fatalf("device state did not return to ONLINE: %#v", state)
+	}
+}
+
+func TestBatchDeviceOperationsAndTagFilter(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	api := newTestAPI(t, repo, func(cfg *config.Config) {
+		cfg.JWTSecret = "test-only-secret-for-batch-device-ops"
+	})
+	root := api.login(t, "root", api.cfg.AdminPassword, "tenant_a")
+
+	if err := repo.SaveProduct(ctx, model.Product{ID: "p1", TenantID: "tenant_a", Name: "烟感", Status: "ENABLED"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []model.ManagedDevice{
+		{ID: "dev-1", TenantID: "tenant_a", ProductID: "p1", Name: "一楼烟感", Status: "ENABLED", AccessKey: "k1", Tags: map[string]string{"floor": "1F", "zone": "east"}},
+		{ID: "dev-2", TenantID: "tenant_a", ProductID: "p1", Name: "二楼烟感", Status: "ENABLED", AccessKey: "k2", Tags: map[string]string{"floor": "2F"}},
+		{ID: "dev-3", TenantID: "tenant_a", ProductID: "p1", Name: "三楼烟感", Status: "DISABLED", AccessKey: "k3", Tags: map[string]string{"zone": "west"}},
+	} {
+		if err := repo.SaveManagedDevice(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Tag filtering: key=value and plain tag value/key.
+	for query, wantCount := range map[string]int{
+		"tag=floor%3D1F": 1,
+		"tag=east":       1,
+		"tag=floor":      2,
+		"tag=missing":    0,
+	} {
+		res := api.request(t, "GET", "/api/v1/device-registry?"+query, root, nil, 200)
+		if int(res["total"].(float64)) != wantCount {
+			t.Fatalf("tag query %q: got total=%v want %d", query, res["total"], wantCount)
+		}
+	}
+
+	// Batch disable & maintenance.
+	res := api.request(t, "POST", "/api/v1/device-registry/batch", root, map[string]any{
+		"action":    "disable",
+		"deviceIds": []string{"dev-1", "dev-2"},
+	}, 200)
+	if res["succeeded"].(float64) != 2 || res["failed"].(float64) != 0 {
+		t.Fatalf("batch disable: %+v", res)
+	}
+	if d, _ := repo.GetManagedDevice(ctx, "tenant_a", "dev-1"); d.Status != "DISABLED" {
+		t.Fatalf("dev-1 not disabled: %+v", d)
+	}
+
+	res = api.request(t, "POST", "/api/v1/device-registry/batch", root, map[string]any{
+		"action":             "maintenance",
+		"deviceIds":          []string{"dev-1"},
+		"maintenanceMinutes": 30,
+		"maintenanceReason":  "例行检修",
+	}, 200)
+	if res["succeeded"].(float64) != 1 {
+		t.Fatalf("batch maintenance: %+v", res)
+	}
+	if d, _ := repo.GetManagedDevice(ctx, "tenant_a", "dev-1"); d.MaintenanceUntil <= time.Now().UnixMilli() || d.MaintenanceReason != "例行检修" {
+		t.Fatalf("dev-1 maintenance not set: %+v", d)
+	}
+
+	// Cap > 100 rejected with 422.
+	tooMany := make([]string, 101)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("d-%d", i)
+	}
+	api.request(t, "POST", "/api/v1/device-registry/batch", root, map[string]any{
+		"action":    "enable",
+		"deviceIds": tooMany,
+	}, 422)
+
+	// Managed user with selected deviceScope can only operate on allowed devices.
+	api.request(t, "POST", "/api/v1/access/roles", root, map[string]any{
+		"id": "ops", "name": "运维",
+		"permissions": []string{"menu:devices", "POST /api/v1/device-registry/batch", "PUT /api/v1/device-registry/:id"},
+	}, 200)
+	api.request(t, "POST", "/api/v1/access/users", root, map[string]any{
+		"username": "op1", "displayName": "运维1", "password": "op1-password",
+		"enabled": true, "roleIds": []string{"ops"}, "permissions": []string{},
+		"deviceScope": "selected", "deviceIds": []string{"dev-1"},
+	}, 200)
+	opToken := api.login(t, "op1", "op1-password", "tenant_a")
+
+	// Attempt to delete without DELETE permission -> 403.
+	api.request(t, "POST", "/api/v1/device-registry/batch", opToken, map[string]any{
+		"action":    "delete",
+		"deviceIds": []string{"dev-1"},
+	}, 403)
+
+	// Enable dev-1 (allowed) and dev-2 (out of scope) -> 1 succeeded, 1 failed.
+	res = api.request(t, "POST", "/api/v1/device-registry/batch", opToken, map[string]any{
+		"action":    "enable",
+		"deviceIds": []string{"dev-1", "dev-2"},
+	}, 200)
+	if res["succeeded"].(float64) != 1 || res["failed"].(float64) != 1 {
+		t.Fatalf("scoped batch enable: %+v", res)
+	}
+	if d, _ := repo.GetManagedDevice(ctx, "tenant_a", "dev-1"); d.Status != "ENABLED" {
+		t.Fatalf("dev-1 not re-enabled: %+v", d)
+	}
+	if d, _ := repo.GetManagedDevice(ctx, "tenant_a", "dev-2"); d.Status != "DISABLED" {
+		t.Fatalf("out-of-scope dev-2 was mutated: %+v", d)
+	}
+
+	// Root batch delete dev-3.
+	res = api.request(t, "POST", "/api/v1/device-registry/batch", root, map[string]any{
+		"action":    "delete",
+		"deviceIds": []string{"dev-3"},
+	}, 200)
+	if res["succeeded"].(float64) != 1 {
+		t.Fatalf("batch delete: %+v", res)
+	}
+	if _, err := repo.GetManagedDevice(ctx, "tenant_a", "dev-3"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("dev-3 not deleted: err=%v", err)
 	}
 }

@@ -348,7 +348,7 @@ func (s *Server) seedFireSafetyKnowledge(w http.ResponseWriter, r *http.Request)
 	}
 	workflowID := strings.TrimSpace(in.WorkflowID)
 	if workflowID == "" {
-		workflowID = "alarm-analysis"
+		workflowID = model.AlarmAnalysisWorkflowID
 	}
 	if known, err := s.knowledgeWorkflowExists(r.Context(), workflowID); err != nil {
 		problem(w, http.StatusServiceUnavailable, "AI 工作流引擎暂不可用，无法确认文档归属的智能体")

@@ -96,14 +96,14 @@ export function createThemeOverrides(css) {
       )
     },
     Input: {
-      borderHover: `1px solid ${t('--border-hover')}`,
-      borderFocus: `1px solid ${t('--primary-border')}`,
+      borderHover: `1px solid ${t('--primary-border')}`,
+      borderFocus: `1px solid ${t('--primary')}`,
       boxShadowFocus: t('--focus-ring')
     },
     InternalSelection: {
-      borderHover: `1px solid ${t('--border-hover')}`,
-      borderFocus: `1px solid ${t('--primary-border')}`,
-      borderActive: `1px solid ${t('--primary-border')}`,
+      borderHover: `1px solid ${t('--primary-border')}`,
+      borderFocus: `1px solid ${t('--primary')}`,
+      borderActive: `1px solid ${t('--primary')}`,
       boxShadowFocus: t('--focus-ring'),
       boxShadowActive: t('--focus-ring')
     },
@@ -158,8 +158,8 @@ export function createThemeOverrides(css) {
     },
     Tabs: {
       tabTextColorLine: t('--text-secondary'),
-      tabTextColorActiveLine: t('--text-strong'),
-      tabTextColorHoverLine: t('--text-strong'),
+      tabTextColorActiveLine: t('--primary'),
+      tabTextColorHoverLine: t('--primary-hover'),
       barColor: t('--primary'),
       tabFontWeightActive: t('--font-weight-semibold')
     },

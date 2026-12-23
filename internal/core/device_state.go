@@ -95,6 +95,8 @@ func (e *Engine) syncDeviceBusinessStatus(ctx context.Context, tenant, product, 
 		nextStatus, source, reason := "ONLINE", "RAW_MESSAGE", ""
 		if open {
 			nextStatus, source, reason = "ALARM", "ACTIVE_ALARM", "存在活动告警"
+		} else if state.DataStatus == "SILENT" || (state.OfflineAt > 0 && state.LastSeenAt < state.OfflineAt) {
+			nextStatus, source, reason = state.OfflineStatus(), "RAW_MESSAGE_TIMEOUT", ""
 		}
 		if state.ProductID == "" {
 			state.ProductID = product
@@ -130,13 +132,57 @@ func (e *Engine) UpdateDeviceState(ctx context.Context, state model.DeviceState)
 	return e.updateDeviceState(ctx, state)
 }
 
-// updateDeviceState replaces the stored state with state (keeping the last
-// seen time when state has none), version-checked against concurrent writers.
+// updateDeviceState merges state into the stored state (preserving existing
+// timing and identity fields when incoming fields are zero and respecting open
+// alarms), version-checked against concurrent writers.
 func (e *Engine) updateDeviceState(ctx context.Context, state model.DeviceState) error {
-	before, after, written, err := e.mutateDeviceState(ctx, state.TenantID, state.DeviceID, func(current *model.DeviceState, _ bool) (bool, error) {
+	before, after, written, err := e.mutateDeviceState(ctx, state.TenantID, state.DeviceID, func(current *model.DeviceState, found bool) (bool, error) {
 		next := state
-		if next.LastSeenAt == 0 {
-			next.LastSeenAt = current.LastSeenAt
+		if found {
+			if next.ProductID == "" {
+				next.ProductID = current.ProductID
+			}
+			if next.LastSeenAt == 0 {
+				next.LastSeenAt = current.LastSeenAt
+			}
+			if next.LastMessageID == "" {
+				next.LastMessageID = current.LastMessageID
+			}
+			if next.ReportIntervalSec == 0 {
+				next.ReportIntervalSec = current.ReportIntervalSec
+			}
+			if next.OfflineToleranceSec == 0 {
+				next.OfflineToleranceSec = current.OfflineToleranceSec
+			}
+			if next.OfflineAt == 0 {
+				next.OfflineAt = current.OfflineAt
+			}
+			if next.OfflineDetectedAt == 0 {
+				next.OfflineDetectedAt = current.OfflineDetectedAt
+			}
+			if next.DataStatus == "" {
+				next.DataStatus = current.DataStatus
+			}
+			if next.ConnectionStatus == "" {
+				next.ConnectionStatus = current.ConnectionStatus
+			}
+			if next.LastConnectAt == 0 {
+				next.LastConnectAt = current.LastConnectAt
+			}
+			if next.LastDisconnectAt == 0 {
+				next.LastDisconnectAt = current.LastDisconnectAt
+			}
+		}
+		if !strings.EqualFold(next.BusinessStatus, "ALARM") {
+			open, err := e.hasOpenAlarm(ctx, state.TenantID, state.DeviceID)
+			if err != nil {
+				return false, err
+			}
+			if open {
+				next.BusinessStatus = "ALARM"
+				next.StatusSource = "ACTIVE_ALARM"
+				next.Reason = "存在活动告警"
+			}
 		}
 		*current = next
 		return true, nil
@@ -158,6 +204,7 @@ func (e *Engine) ScanOffline(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		writtenAny := false
 		for _, listed := range states {
 			if ctx.Err() != nil {
 				break
@@ -168,23 +215,53 @@ func (e *Engine) ScanOffline(ctx context.Context) error {
 				if !found || check == 0 || check >= now {
 					return false, nil
 				}
-				s.DataStatus, s.BusinessStatus = "SILENT", s.OfflineStatus()
-				s.OfflineAt = s.OfflineDeadline()
+				deadline := s.OfflineDeadline()
+				offlineStatus := s.OfflineStatus()
+				hasAlarm := strings.EqualFold(s.BusinessStatus, "ALARM")
+				if !hasAlarm {
+					var alarmErr error
+					hasAlarm, alarmErr = e.hasOpenAlarm(ctx, s.TenantID, s.DeviceID)
+					if alarmErr != nil {
+						return false, alarmErr
+					}
+				}
+				if hasAlarm && s.DataStatus == "SILENT" && s.OfflineAt == deadline && (s.OfflineRetryAt == 0 || s.OfflineRetryAt >= now) {
+					return false, nil
+				}
+				s.DataStatus = "SILENT"
+				s.OfflineAt = deadline
 				s.OfflineDetectedAt = now
 				s.OfflineRetryAt = 0
-				if s.BusinessStatus == "OFFLINE" {
+				if hasAlarm {
+					s.BusinessStatus = "ALARM"
+					if s.StatusSource == "" {
+						s.StatusSource = "ACTIVE_ALARM"
+					}
+				} else {
+					s.BusinessStatus = offlineStatus
+					s.StatusSource = "RAW_MESSAGE_TIMEOUT"
+				}
+				if offlineStatus == "OFFLINE" {
 					dev, err := e.Repo.GetManagedDevice(ctx, s.TenantID, s.DeviceID)
 					if err != nil && !errors.Is(err, model.ErrNotFound) {
 						return false, err
 					}
-					if dev.MaintenanceUntil > now {
-						s.OfflineRetryAt = dev.MaintenanceUntil
+					if err == nil {
+						if dev.MaintenanceUntil > now {
+							s.OfflineRetryAt = dev.MaintenanceUntil
+						}
+						gwOffline, gwErr := e.parentGatewayOffline(ctx, s.TenantID, dev)
+						if gwErr != nil {
+							return false, gwErr
+						}
+						if gwOffline && !hasAlarm {
+							s.Reason = "所属主设备离线"
+						}
 					}
 				}
-				s.StatusSource = "RAW_MESSAGE_TIMEOUT"
 				return true, nil
 			})
-			if err == nil && written && after.BusinessStatus == "OFFLINE" && after.OfflineRetryAt == 0 {
+			if err == nil && written && after.BusinessStatus == "OFFLINE" && after.OfflineRetryAt == 0 && after.Reason != "所属主设备离线" {
 				err = e.maybeRaiseOfflineAlarm(ctx, after, now)
 				if err != nil {
 					_, _, _, _ = e.mutateDeviceState(ctx, after.TenantID, after.DeviceID, func(s *model.DeviceState, found bool) (bool, error) {
@@ -201,10 +278,11 @@ func (e *Engine) ScanOffline(ctx context.Context) error {
 				return err
 			}
 			if written {
+				writtenAny = true
 				e.publishStateChange(ctx, before, after)
 			}
 		}
-		if len(states) < offlineScanBatch {
+		if len(states) < offlineScanBatch || !writtenAny {
 			return nil
 		}
 	}
@@ -213,11 +291,27 @@ func (e *Engine) ScanOffline(ctx context.Context) error {
 
 const offlineScanBatch = 1000
 
+// parentGatewayOffline reports whether a child device's parent gateway is
+// already offline or silent, so redundant child offline alarms can be suppressed.
+func (e *Engine) parentGatewayOffline(ctx context.Context, tenantID string, dev model.ManagedDevice) (bool, error) {
+	if dev.DeviceRole != "CHILD" || dev.GatewayID == "" {
+		return false, nil
+	}
+	gw, err := e.Repo.GetDeviceState(ctx, tenantID, dev.GatewayID)
+	if errors.Is(err, model.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return gw.BusinessStatus == "OFFLINE" || gw.BusinessStatus == "SUSPECTED_OFFLINE" || gw.DataStatus == "SILENT", nil
+}
+
 // OfflineTimeoutRuleID is the synthetic rule ID for product-configured offline alarms.
 const OfflineTimeoutRuleID = "system:offline-timeout"
 
 func (e *Engine) maybeRaiseOfflineAlarm(ctx context.Context, state model.DeviceState, now int64) error {
-	if state.ProductID == "" {
+	if state.ProductID == "" || state.Reason == "所属主设备离线" {
 		return nil
 	}
 	product, err := e.cachedProduct(ctx, state.TenantID, state.ProductID)

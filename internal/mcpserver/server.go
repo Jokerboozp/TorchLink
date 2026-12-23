@@ -34,7 +34,7 @@ func newServer(engine *core.Engine, strictScope bool, endpoint string) http.Hand
 		server.WithRecovery(),
 	)
 	s.AddTool(
-		mcp.NewTool(aitools.ToolQuerySystemOverview, mcp.WithDescription("统计当前租户的系统状态、产品、设备、在线状态、告警、规则、摄像头和知识库数量")),
+		mcp.NewTool(aitools.ToolQuerySystemOverview, mcp.WithDescription("统计当前租户的系统状态、产品、设备、在线状态、告警、规则和知识库数量")),
 		func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			v, err := aitools.QuerySystemOverview(ctx, engine, opts, aitools.SystemOverviewInput{})
 			return result(v, err)
@@ -44,6 +44,35 @@ func newServer(engine *core.Engine, strictScope bool, endpoint string) http.Hand
 		mcp.NewTool(aitools.ToolQueryDeviceLatest, mcp.WithDescription("查询当前租户内某设备的最新在线和业务状态"), mcp.WithString("deviceId", mcp.Required(), mcp.Description("设备 ID"))),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			v, err := aitools.QueryDeviceLatest(ctx, engine, opts, aitools.DeviceLatestInput{DeviceID: req.GetString("deviceId", "")})
+			return result(v, err)
+		},
+	)
+	s.AddTool(
+		mcp.NewTool(aitools.ToolQueryDevices, mcp.WithDescription("按关键词、状态、产品、消防品类、单位或建筑筛选当前授权设备列表（默认 20 条，最多 50 条）"), mcp.WithString("q", mcp.Description("设备名称或 ID 关键词")), mcp.WithString("status", mcp.Description("业务状态：ONLINE/OFFLINE/ALARM/SUSPECTED_OFFLINE/NEVER_SEEN")), mcp.WithString("productId"), mcp.WithString("category"), mcp.WithString("siteId"), mcp.WithString("buildingId"), mcp.WithNumber("limit", mcp.Description("默认 20，最多 50"))),
+		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			v, err := aitools.QueryDevices(ctx, engine, opts, aitools.DevicesQueryInput{
+				Q:          req.GetString("q", ""),
+				Status:     req.GetString("status", ""),
+				ProductID:  req.GetString("productId", ""),
+				Category:   req.GetString("category", ""),
+				SiteID:     req.GetString("siteId", ""),
+				BuildingID: req.GetString("buildingId", ""),
+				Limit:      req.GetInt("limit", 0),
+			})
+			return result(v, err)
+		},
+	)
+	s.AddTool(
+		mcp.NewTool(aitools.ToolQuerySiteTopology, mcp.WithDescription("查询当前授权范围内的消防单位、建筑、楼层拓扑及点位/设备分布统计")),
+		func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			v, err := aitools.QuerySiteTopology(ctx, engine, opts, aitools.SiteTopologyInput{})
+			return result(v, err)
+		},
+	)
+	s.AddTool(
+		mcp.NewTool(aitools.ToolQueryInspectionSummary, mcp.WithDescription("查询当前租户最近一次已完成的设备智能巡检报告摘要、风险统计、AI 建议与高风险设备清单（最多 15 条）")),
+		func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			v, err := aitools.QueryInspectionSummary(ctx, engine, opts, aitools.InspectionSummaryInput{})
 			return result(v, err)
 		},
 	)
@@ -63,7 +92,7 @@ func newServer(engine *core.Engine, strictScope bool, endpoint string) http.Hand
 		},
 	)
 	s.AddTool(
-		mcp.NewTool(aitools.ToolQueryAlarmDetail, mcp.WithDescription("按告警 ID 查询当前租户单条告警的完整信息，包括遥测明细、位置、摄像头与核实结论"), mcp.WithString("alarmId", mcp.Required(), mcp.Description("告警 ID"))),
+		mcp.NewTool(aitools.ToolQueryAlarmDetail, mcp.WithDescription("按告警 ID 查询当前租户单条告警的完整信息，包括遥测明细、位置与核实结论"), mcp.WithString("alarmId", mcp.Required(), mcp.Description("告警 ID"))),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			v, err := aitools.QueryAlarmDetail(ctx, engine, opts, aitools.AlarmDetailInput{AlarmID: req.GetString("alarmId", "")})
 			return result(v, err)

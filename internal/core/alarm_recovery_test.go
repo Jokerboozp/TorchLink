@@ -499,3 +499,138 @@ func TestRecoveryOutboxSurvivesBusFailureAndRedelivers(t *testing.T) {
 		assertRedelivered(t, repo, bus, "disable-a1")
 	})
 }
+
+func TestOfflineAlarmLoopAndActiveAlarmPreservation(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	clk := &ruleTestClock{now: time.Unix(1000, 0)}
+	e := newOutboxTestEngine(repo, newToggleFailBus(""), clk)
+
+	if err := repo.SaveProduct(ctx, model.Product{
+		ID: "p-off", TenantID: "t", Name: "烟感", Status: "ENABLED",
+		OfflineAlarmEnabled: true, OfflineAlarmLevel: "MEDIUM",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpsertDeviceState(ctx, model.DeviceState{
+		TenantID: "t", ProductID: "p-off", DeviceID: "d-off",
+		BusinessStatus: "ONLINE", DataStatus: "ACTIVE",
+		LastSeenAt: 1000 * 1000, ReportIntervalSec: 60, OfflineToleranceSec: 30,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Advance past offline deadline -> marks OFFLINE and raises DEVICE_OFFLINE alarm.
+	clk.now = time.Unix(1200, 0)
+	if err := e.ScanOffline(ctx); err != nil {
+		t.Fatal(err)
+	}
+	alarms, err := repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t", DeviceID: "d-off"})
+	if err != nil || len(alarms) != 1 || alarms[0].RuleID != OfflineTimeoutRuleID {
+		t.Fatalf("expected 1 offline alarm, got %+v err=%v", alarms, err)
+	}
+
+	// Closing the offline alarm must keep the silent device OFFLINE and prevent re-alarming.
+	closed, err := e.SetAlarmStatus(ctx, "t", alarms[0].ID, "CLOSED", "op")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.SetAlarmStatus(ctx, "t", alarms[0].ID, "CLOSED", "op"); err == nil {
+		t.Fatal("re-closing an already CLOSED alarm must fail")
+	}
+	gotAlarm, _ := repo.GetAlarm(ctx, "t", alarms[0].ID)
+	if gotAlarm.ClosedAt != closed.ClosedAt {
+		t.Fatalf("ClosedAt overwritten: %d vs %d", gotAlarm.ClosedAt, closed.ClosedAt)
+	}
+	state, err := repo.GetDeviceState(ctx, "t", "d-off")
+	if err != nil || state.BusinessStatus != "OFFLINE" || state.StatusSource != "RAW_MESSAGE_TIMEOUT" {
+		t.Fatalf("closing offline alarm flipped silent device state: %+v err=%v", state, err)
+	}
+	clk.now = time.Unix(1300, 0)
+	if err := e.ScanOffline(ctx); err != nil {
+		t.Fatal(err)
+	}
+	alarms, _ = repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t", DeviceID: "d-off"})
+	if len(alarms) != 1 {
+		t.Fatalf("offline alarm loop triggered duplicate alarm: %+v", alarms)
+	}
+
+	// An active fire alarm must not be masked by OFFLINE when the device goes silent.
+	if err := repo.UpsertDeviceState(ctx, model.DeviceState{
+		TenantID: "t", ProductID: "p-off", DeviceID: "d-fire",
+		BusinessStatus: "ALARM", DataStatus: "ACTIVE", StatusSource: "ACTIVE_ALARM",
+		LastSeenAt: 1000 * 1000, ReportIntervalSec: 60, OfflineToleranceSec: 30,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := repo.UpsertAlarm(ctx, model.Alarm{
+		ID: "fire-1", TenantID: "t", DeviceID: "d-fire", RuleID: "r-fire",
+		AlarmType: "FIRE", AlarmLevel: "CRITICAL", Status: "ACTIVE",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ScanOffline(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fireState, err := repo.GetDeviceState(ctx, "t", "d-fire")
+	if err != nil || fireState.BusinessStatus != "ALARM" || fireState.DataStatus != "SILENT" {
+		t.Fatalf("active fire alarm masked by offline scan: %+v err=%v", fireState, err)
+	}
+}
+
+func TestOfflineChildSuppressedWhenParentGatewayOffline(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	clk := &ruleTestClock{now: time.Unix(1000, 0)}
+	e := newOutboxTestEngine(repo, newToggleFailBus(""), clk)
+
+	if err := repo.SaveProduct(ctx, model.Product{
+		ID: "p-child", TenantID: "t", Name: "子设备", Status: "ENABLED",
+		OfflineAlarmEnabled: true, OfflineAlarmLevel: "HIGH",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, dev := range []model.ManagedDevice{
+		{ID: "gw-off", TenantID: "t", ProductID: "p-child", Name: "离线网关", Status: "ENABLED", DeviceRole: "GATEWAY", AccessKey: "k-gw-off"},
+		{ID: "child-suppressed", TenantID: "t", ProductID: "p-child", Name: "子烟感1", Status: "ENABLED", DeviceRole: "CHILD", GatewayID: "gw-off", AccessKey: "k-c1"},
+		{ID: "gw-on", TenantID: "t", ProductID: "p-child", Name: "在线网关", Status: "ENABLED", DeviceRole: "GATEWAY", AccessKey: "k-gw-on"},
+		{ID: "child-alert", TenantID: "t", ProductID: "p-child", Name: "子烟感2", Status: "ENABLED", DeviceRole: "CHILD", GatewayID: "gw-on", AccessKey: "k-c2"},
+	} {
+		if err := repo.SaveManagedDevice(ctx, dev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, st := range []model.DeviceState{
+		{TenantID: "t", ProductID: "p-child", DeviceID: "gw-off", BusinessStatus: "OFFLINE", DataStatus: "SILENT", LastSeenAt: 900 * 1000, OfflineAt: 990 * 1000, ReportIntervalSec: 60, OfflineToleranceSec: 30},
+		{TenantID: "t", ProductID: "p-child", DeviceID: "child-suppressed", BusinessStatus: "ONLINE", DataStatus: "ACTIVE", LastSeenAt: 1000 * 1000, ReportIntervalSec: 60, OfflineToleranceSec: 30},
+		{TenantID: "t", ProductID: "p-child", DeviceID: "gw-on", BusinessStatus: "ONLINE", DataStatus: "ACTIVE", LastSeenAt: 1190 * 1000, ReportIntervalSec: 60, OfflineToleranceSec: 30},
+		{TenantID: "t", ProductID: "p-child", DeviceID: "child-alert", BusinessStatus: "ONLINE", DataStatus: "ACTIVE", LastSeenAt: 1000 * 1000, ReportIntervalSec: 60, OfflineToleranceSec: 30},
+	} {
+		if err := repo.UpsertDeviceState(ctx, st); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	clk.now = time.Unix(1200, 0)
+	if err := e.ScanOffline(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Child under offline gateway is marked OFFLINE with cascade reason and NO offline alarm.
+	supState, err := repo.GetDeviceState(ctx, "t", "child-suppressed")
+	if err != nil || supState.BusinessStatus != "OFFLINE" || supState.Reason != "所属主设备离线" {
+		t.Fatalf("expected child-suppressed OFFLINE with cascade reason, got %+v err=%v", supState, err)
+	}
+	if alarms, err := repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t", DeviceID: "child-suppressed"}); err != nil || len(alarms) != 0 {
+		t.Fatalf("expected 0 offline alarms for child-suppressed, got %+v err=%v", alarms, err)
+	}
+
+	// Child under online gateway still raises DEVICE_OFFLINE alarm.
+	alertState, err := repo.GetDeviceState(ctx, "t", "child-alert")
+	if err != nil || alertState.BusinessStatus != "OFFLINE" || alertState.Reason != "" {
+		t.Fatalf("expected child-alert OFFLINE without cascade reason, got %+v err=%v", alertState, err)
+	}
+	if alarms, err := repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t", DeviceID: "child-alert", RuleID: OfflineTimeoutRuleID}); err != nil || len(alarms) != 1 {
+		t.Fatalf("expected 1 offline alarm for child-alert, got %+v err=%v", alarms, err)
+	}
+}

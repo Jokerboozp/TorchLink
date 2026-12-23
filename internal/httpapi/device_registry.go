@@ -14,10 +14,12 @@ import (
 	"strings"
 	"time"
 
+	"iot-platform/internal/devicescope"
 	"iot-platform/internal/metrics"
 	"iot-platform/internal/model"
 	"iot-platform/internal/onboarding"
 	"iot-platform/internal/parser"
+	"iot-platform/internal/ports"
 )
 
 func (s *Server) deviceRegistry(w http.ResponseWriter, r *http.Request) {
@@ -65,18 +67,35 @@ func (s *Server) deviceRegistry(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// Parents may be on another page; resolve their names within the caller's scope.
-	parents := map[string]map[string]string{}
+	// Parents may be on another page; batch-resolve their names within the caller's scope.
+	gatewaySet := make(map[string]struct{})
+	gatewayIDs := make([]string, 0)
 	for _, v := range items {
 		if v.GatewayID == "" {
 			continue
 		}
-		if _, seen := parents[v.GatewayID]; seen {
-			continue
+		if _, seen := gatewaySet[v.GatewayID]; !seen {
+			gatewaySet[v.GatewayID] = struct{}{}
+			gatewayIDs = append(gatewayIDs, v.GatewayID)
 		}
-		parents[v.GatewayID] = nil
-		if parent, getErr := s.engine.Repo.GetManagedDevice(r.Context(), tenantID, v.GatewayID); getErr == nil {
-			parents[v.GatewayID] = map[string]string{"id": parent.ID, "name": parent.Name}
+	}
+	parents := map[string]map[string]string{}
+	if len(gatewayIDs) > 0 {
+		gwItems, _, gwErr := s.engine.Repo.ListManagedDevicesFiltered(r.Context(), ports.DeviceFilter{
+			TenantID:        tenantID,
+			RestrictDevices: true,
+			DeviceIDs:       gatewayIDs,
+		}, len(gatewayIDs), 0)
+		if gwErr == nil {
+			for _, parent := range gwItems {
+				parents[parent.ID] = map[string]string{"id": parent.ID, "name": parent.Name}
+			}
+		} else {
+			for _, gwID := range gatewayIDs {
+				if parent, getErr := s.engine.Repo.GetManagedDevice(r.Context(), tenantID, gwID); getErr == nil {
+					parents[gwID] = map[string]string{"id": parent.ID, "name": parent.Name}
+				}
+			}
 		}
 	}
 	out := make([]map[string]any, 0, len(items))
@@ -92,6 +111,124 @@ func (s *Server) deviceRegistry(w http.ResponseWriter, r *http.Request) {
 		out = append(out, row)
 	}
 	writeList(w, 200, out, total, pagination, nil)
+}
+
+const maxBatchDeviceOps = 100
+
+func (s *Server) batchDeviceOperations(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Action             string   `json:"action"`
+		DeviceIDs          []string `json:"deviceIds"`
+		MaintenanceMinutes int      `json:"maintenanceMinutes,omitempty"`
+		MaintenanceReason  string   `json:"maintenanceReason,omitempty"`
+	}
+	if decode(w, r, &in) != nil {
+		return
+	}
+	action := strings.ToLower(strings.TrimSpace(in.Action))
+	switch action {
+	case "enable", "disable", "maintenance", "delete":
+	default:
+		problem(w, http.StatusUnprocessableEntity, "批量操作仅支持 enable、disable、maintenance 或 delete")
+		return
+	}
+	if action == "delete" {
+		if !requestAllows(r, "DELETE", "/api/v1/device-registry/:id") {
+			problem(w, http.StatusForbidden, "无权批量删除设备")
+			return
+		}
+	} else if !requestAllows(r, "PUT", "/api/v1/device-registry/:id") {
+		problem(w, http.StatusForbidden, "无权批量编辑设备")
+		return
+	}
+	if action == "maintenance" && (in.MaintenanceMinutes < 0 || in.MaintenanceMinutes > 365*24*60) {
+		problem(w, http.StatusUnprocessableEntity, "维护时长须在 0 至 525600 分钟之间")
+		return
+	}
+	seen := make(map[string]struct{}, len(in.DeviceIDs))
+	ids := make([]string, 0, len(in.DeviceIDs))
+	for _, raw := range in.DeviceIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		problem(w, http.StatusUnprocessableEntity, "请至少选择一台设备")
+		return
+	}
+	if len(ids) > maxBatchDeviceOps {
+		problem(w, http.StatusUnprocessableEntity, "单次批量操作最多支持 100 台设备")
+		return
+	}
+	type batchDeviceError struct {
+		DeviceID string `json:"deviceId"`
+		Error    string `json:"error"`
+	}
+	tenantID := claims(r).TenantID
+	now := time.Now().UnixMilli()
+	succeeded := 0
+	errs := make([]batchDeviceError, 0)
+	for _, devID := range ids {
+		if !devicescope.Allowed(r.Context(), tenantID, devID) {
+			errs = append(errs, batchDeviceError{DeviceID: devID, Error: "无权操作该设备"})
+			continue
+		}
+		var opErr error
+		switch action {
+		case "enable", "disable":
+			dev, err := s.engine.Repo.GetManagedDevice(r.Context(), tenantID, devID)
+			if err != nil {
+				opErr = err
+				break
+			}
+			if action == "enable" {
+				dev.Status = "ENABLED"
+			} else {
+				dev.Status = "DISABLED"
+			}
+			dev.UpdatedAt = now
+			opErr = s.engine.Repo.SaveManagedDevice(r.Context(), dev)
+		case "maintenance":
+			dev, err := s.engine.Repo.GetManagedDevice(r.Context(), tenantID, devID)
+			if err != nil {
+				opErr = err
+				break
+			}
+			if in.MaintenanceMinutes > 0 {
+				dev.MaintenanceUntil = now + int64(in.MaintenanceMinutes)*60*1000
+				dev.MaintenanceReason = strings.TrimSpace(in.MaintenanceReason)
+			} else {
+				dev.MaintenanceUntil = 0
+				dev.MaintenanceReason = ""
+			}
+			dev.UpdatedAt = now
+			opErr = s.engine.Repo.SaveManagedDevice(r.Context(), dev)
+		case "delete":
+			opErr = s.engine.Repo.DeleteResource(r.Context(), tenantID, "device", devID)
+		}
+		if opErr != nil {
+			errs = append(errs, batchDeviceError{DeviceID: devID, Error: opErr.Error()})
+			continue
+		}
+		succeeded++
+	}
+	s.audit(r, "device.batch."+action, "device", "batch", map[string]any{
+		"action":    action,
+		"total":     len(ids),
+		"succeeded": succeeded,
+		"failed":    len(errs),
+	})
+	write(w, http.StatusOK, map[string]any{
+		"succeeded": succeeded,
+		"failed":    len(errs),
+		"errors":    errs,
+	})
 }
 
 func (s *Server) saveManagedDevice(w http.ResponseWriter, r *http.Request) {
@@ -224,6 +361,11 @@ func (s *Server) deviceIngest(w http.ResponseWriter, r *http.Request) {
 		problem(w, 401, "invalid or disabled device credential")
 		return
 	}
+	if !s.onboarding.Allow(v.TenantID + "\x00" + v.ID) {
+		w.Header().Set("Retry-After", "1")
+		problem(w, http.StatusTooManyRequests, "device report rate limit exceeded")
+		return
+	}
 	body, readErr := io.ReadAll(io.LimitReader(r.Body, 1<<20+1))
 	if readErr != nil || len(body) == 0 || len(body) > 1<<20 {
 		problem(w, 400, "invalid request body")
@@ -238,8 +380,10 @@ func (s *Server) deviceIngest(w http.ResponseWriter, r *http.Request) {
 		problem(w, 422, err.Error())
 		return
 	}
-	// Credential-authenticated reports are field evidence; debug ingress keeps its own source.
-	raw.Source = "device-http"
+	// Credential-authenticated reports are field evidence; keep gateway source for child reports.
+	if raw.Source != "gateway" {
+		raw.Source = "device-http"
+	}
 	idx, created, err := s.engine.IngestRaw(r.Context(), raw)
 	if ingestBusy(w, err) {
 		return
@@ -252,8 +396,8 @@ func (s *Server) deviceIngest(w http.ResponseWriter, r *http.Request) {
 }
 
 // decodeDeviceIngestBody accepts either a RawMessage JSON envelope (with a
-// top-level "payload" field) or a raw device business payload (JSON or text/hex)
-// for Plan A HTTP protocol packages.
+// top-level "payload" field plus envelope fields) or a raw device business
+// payload (JSON or text/hex) for Plan A HTTP protocol packages.
 func decodeDeviceIngestBody(body []byte, headerMsgID string) (model.RawMessage, error) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
@@ -262,7 +406,11 @@ func decodeDeviceIngestBody(body []byte, headerMsgID string) (model.RawMessage, 
 	if trimmed[0] == '{' && json.Valid(trimmed) {
 		var probe map[string]json.RawMessage
 		if json.Unmarshal(trimmed, &probe) == nil {
-			if _, hasPayload := probe["payload"]; hasPayload {
+			_, hasPayload := probe["payload"]
+			_, hasMessageID := probe["messageId"]
+			_, hasReceivedAt := probe["receivedAt"]
+			_, hasDeviceID := probe["deviceId"]
+			if hasPayload && (hasMessageID || hasReceivedAt || hasDeviceID) {
 				var raw model.RawMessage
 				if err := json.Unmarshal(trimmed, &raw); err != nil {
 					return model.RawMessage{}, fmt.Errorf("invalid raw message json: %w", err)

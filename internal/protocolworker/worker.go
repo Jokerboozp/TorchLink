@@ -37,6 +37,7 @@ type Response struct {
 	Error           string                 `json:"error,omitempty"`
 	Consumed        int                    `json:"consumed,omitempty"`
 	NeedMore        bool                   `json:"needMore,omitempty"`
+	Skip            bool                   `json:"skip,omitempty"`
 	DeviceID        string                 `json:"deviceId,omitempty"`
 	DeviceName      string                 `json:"deviceName,omitempty"`
 	Reply           string                 `json:"reply,omitempty"`
@@ -112,10 +113,10 @@ func validateResponse(operation string, dataLength int, result Response) error {
 	switch operation {
 	case "ingress":
 		if result.NeedMore {
-			if result.Consumed != 0 || result.Reply != "" || result.DeviceID != "" {
+			if result.Consumed != 0 || result.Reply != "" || result.DeviceID != "" || result.Skip {
 				return errors.New("等待完整帧时不能消耗数据、标识设备或发送应答")
 			}
-		} else if result.Consumed <= 0 || result.Consumed > dataLength || !ValidDeviceID(result.DeviceID) {
+		} else if result.Consumed <= 0 || result.Consumed > dataLength || (result.DeviceID != "" && !ValidDeviceID(result.DeviceID)) {
 			return errors.New("协议接入结果需要有效的帧长度和设备标识")
 		}
 	case "encode":

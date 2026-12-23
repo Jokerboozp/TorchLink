@@ -195,6 +195,7 @@ type DeviceAccessProfile struct {
 	Port              int    `json:"port"`
 	UnitID            int    `json:"unitId"`
 	TimeoutMs         int    `json:"timeoutMs"`
+	IdleTimeoutSec    int    `json:"idleTimeoutSec,omitempty"`
 	Retries           int    `json:"retries"`
 	Enabled           bool   `json:"enabled"`
 	RuntimeStatus     string `json:"runtimeStatus"`
@@ -404,7 +405,21 @@ type DeviceCredential struct {
 	Secret    string `json:"secret"`
 }
 
-func ProductListenerID(product string) string { return "product-listener-" + product }
+const productListenerPrefix = "product-listener-"
+
+func ProductListenerID(product string) string { return productListenerPrefix + product }
+
+func IsProductListenerID(id string) bool {
+	return strings.HasPrefix(id, productListenerPrefix) && len(id) > len(productListenerPrefix)
+}
+
+func ProductListenerProductID(id string) (string, bool) {
+	if !IsProductListenerID(id) {
+		return "", false
+	}
+	return strings.TrimPrefix(id, productListenerPrefix), true
+}
+
 func (p Product) ListenerProfile() (DeviceAccessProfile, bool) {
 	l := p.Listener
 	if p.Status != "ENABLED" || l == nil || !l.Enabled || l.Port < 1 || l.Port > 65535 {
@@ -421,9 +436,16 @@ func (p Product) ListenerProfile() (DeviceAccessProfile, bool) {
 	if host == "" {
 		host = "0.0.0.0"
 	}
-	sec := l.IdleTimeoutSec
-	if sec <= 0 {
-		sec = 30
-	}
-	return DeviceAccessProfile{ID: ProductListenerID(p.ID), TenantID: p.TenantID, ProductID: p.ID, Mode: "listener", Network: network, Host: host, Port: l.Port, TimeoutMs: sec * 1000, Enabled: true}, true
+	return DeviceAccessProfile{
+		ID:             ProductListenerID(p.ID),
+		TenantID:       p.TenantID,
+		ProductID:      p.ID,
+		Mode:           "listener",
+		Network:        network,
+		Host:           host,
+		Port:           l.Port,
+		TimeoutMs:      5000,
+		IdleTimeoutSec: l.IdleTimeoutSec,
+		Enabled:        true,
+	}, true
 }

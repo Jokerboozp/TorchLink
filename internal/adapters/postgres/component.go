@@ -3,6 +3,10 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+
 	"iot-platform/internal/model"
 )
 
@@ -28,10 +32,11 @@ func (r *Repository) ApplyComponentAlarm(ctx context.Context, candidate model.Al
 	var old model.Alarm
 	if previous.AlarmID != "" {
 		err = tx.QueryRow(ctx, `SELECT body FROM alarm_record WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, candidate.TenantID, previous.AlarmID).Scan(&b)
-		if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			previous.AlarmID = ""
+		} else if err != nil {
 			return candidate, "", err
-		}
-		if err = json.Unmarshal(b, &old); err != nil {
+		} else if err = json.Unmarshal(b, &old); err != nil {
 			return candidate, "", err
 		}
 	}

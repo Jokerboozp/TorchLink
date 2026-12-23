@@ -210,12 +210,23 @@ func (r *Repository) GetRawIndexAt(ctx context.Context, tenant, messageID string
 	return v, err
 }
 func (r *Repository) ListRawIndexes(ctx context.Context, f ports.RawFilter) ([]model.RawArchiveIndex, error) {
+	return r.listRawIndexesOrdered(ctx, f, false)
+}
+
+func (r *Repository) ListRawIndexesAsc(ctx context.Context, f ports.RawFilter) ([]model.RawArchiveIndex, error) {
+	return r.listRawIndexesOrdered(ctx, f, true)
+}
+
+func (r *Repository) listRawIndexesOrdered(ctx context.Context, f ports.RawFilter, asc bool) ([]model.RawArchiveIndex, error) {
 	from, args := rawFilterSQL(f)
 	offset := f.Offset
 	if f.After != nil {
-		// Same order as below: newer first, then the larger message ID.
 		args = append(args, f.After.ReceivedAt, f.After.MessageID)
-		from += fmt.Sprintf(" AND (r.received_at, r.message_id) < ($%d, $%d)", len(args)-1, len(args))
+		cmp := "<"
+		if asc {
+			cmp = ">"
+		}
+		from += fmt.Sprintf(" AND (r.received_at, r.message_id) %s ($%d, $%d)", cmp, len(args)-1, len(args))
 		offset = 0
 	}
 	q := `SELECT r.message_id,r.tenant_id,r.product_id,r.device_id,r.protocol,r.payload_format,r.object_bucket,r.object_key,r.object_offset,r.payload_hash,r.payload_size,r.received_at,r.archived_at,r.published_at,r.publish_attempts,r.last_publish_error,r.parse_attempted_at,r.parse_error FROM ` + from
@@ -224,7 +235,11 @@ func (r *Repository) ListRawIndexes(ctx context.Context, f ports.RawFilter) ([]m
 		limit = 100
 	}
 	args = append(args, limit, offset)
-	q += fmt.Sprintf(" ORDER BY r.received_at DESC,r.message_id DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args))
+	dir := "DESC"
+	if asc {
+		dir = "ASC"
+	}
+	q += fmt.Sprintf(" ORDER BY r.received_at %s,r.message_id %s LIMIT $%d OFFSET $%d", dir, dir, len(args)-1, len(args))
 	rows, err := r.reader().Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -239,6 +254,14 @@ func (r *Repository) ListRawIndexes(ctx context.Context, f ports.RawFilter) ([]m
 		out = append(out, v)
 	}
 	return out, rows.Err()
+}
+
+// ResetStandardMessagesByRaw removes previously processed standard messages for
+// a raw message so a replay REINGEST can re-claim and reprocess it cleanly.
+func (r *Repository) ResetStandardMessagesByRaw(ctx context.Context, tenant, rawID string) error {
+	_, err := r.pool.Exec(ctx, `WITH d AS (DELETE FROM standard_message WHERE tenant_id=$1 AND raw_message_id=$2 RETURNING message_id)
+DELETE FROM standard_message_key WHERE tenant_id=$1 AND message_id IN (SELECT message_id FROM d)`, tenant, rawID)
+	return err
 }
 func (r *Repository) CountRawIndexes(ctx context.Context, f ports.RawFilter) (int, error) {
 	from, args := rawFilterSQL(f)
@@ -349,7 +372,7 @@ func (r *Repository) PropertyHistory(ctx context.Context, tenant, device, proper
 	if limit <= 0 {
 		limit = 1000
 	}
-	rows, err := r.reader().Query(ctx, `SELECT ts, properties -> $3, message_id FROM standard_message WHERE tenant_id=$1 AND device_id=$2 AND properties ? $3 AND ts >= $4::bigint AND ($5::bigint=0 OR ts <= $5) ORDER BY ts DESC LIMIT $6`, tenant, device, property, start, end, limit)
+	rows, err := r.reader().Query(ctx, `SELECT ts, properties -> $3, message_id FROM standard_message WHERE tenant_id=$1 AND device_id=$2 AND properties ? $3 AND ts >= $4::bigint AND ($4::bigint <= 0 OR created_at >= $4 - 86400000) AND ($5::bigint=0 OR (ts <= $5 AND created_at <= $5 + 86400000)) ORDER BY ts DESC LIMIT $6`, tenant, device, property, start, end, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -373,7 +396,7 @@ func (r *Repository) PropertyHistory(ctx context.Context, tenant, device, proper
 }
 func (r *Repository) PropertyHistoryPage(ctx context.Context, tenant, device, property string, start, end int64, limit, offset int) ([]map[string]any, int, error) {
 	limit, offset = normalizePage(limit, offset)
-	where := `WHERE tenant_id=$1 AND device_id=$2 AND properties ? $3 AND ts >= $4::bigint AND ($5::bigint=0 OR ts <= $5)`
+	where := `WHERE tenant_id=$1 AND device_id=$2 AND properties ? $3 AND ts >= $4::bigint AND ($4::bigint <= 0 OR created_at >= $4 - 86400000) AND ($5::bigint=0 OR (ts <= $5 AND created_at <= $5 + 86400000))`
 	var total int
 	if err := r.reader().QueryRow(ctx, `SELECT count(*) FROM standard_message `+where, tenant, device, property, start, end).Scan(&total); err != nil {
 		return nil, 0, err

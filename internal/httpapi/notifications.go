@@ -403,27 +403,71 @@ func (s *Server) failedNotifications(w http.ResponseWriter, r *http.Request) {
 	}
 	const pageSize = 25
 	items := make([]item, 0, pageSize)
+	type alarmBatchReader interface {
+		GetAlarmsByIDs(context.Context, string, []string) (map[string]model.Alarm, error)
+	}
+	batchReader, hasBatchReader := s.unscopedRepo().(alarmBatchReader)
+	alarmCache := make(map[string]*model.Alarm)
 	for {
 		batch, err := svc.Store.ListFailedTasks(r.Context(), tenant, before, 100)
 		if err != nil {
 			s.notificationProblem(w, r, err)
 			return
 		}
+		if hasBatchReader && len(batch) > 0 {
+			missing := make([]string, 0)
+			seenMissing := make(map[string]struct{})
+			for _, t := range batch {
+				if _, ok := alarmCache[t.AlarmID]; ok {
+					continue
+				}
+				if _, dup := seenMissing[t.AlarmID]; dup {
+					continue
+				}
+				seenMissing[t.AlarmID] = struct{}{}
+				missing = append(missing, t.AlarmID)
+			}
+			if len(missing) > 0 {
+				fetched, batchErr := batchReader.GetAlarmsByIDs(r.Context(), tenant, missing)
+				if batchErr != nil {
+					s.fail(w, r, batchErr, "读取通知对应告警失败")
+					return
+				}
+				for _, id := range missing {
+					if a, ok := fetched[id]; ok && devicescope.Allowed(r.Context(), tenant, a.DeviceID) {
+						copied := a
+						alarmCache[id] = &copied
+					} else {
+						alarmCache[id] = nil
+					}
+				}
+			}
+		}
 		for _, t := range batch {
 			before = t.ID
-			alarm, err := s.engine.Repo.GetAlarm(r.Context(), tenant, t.AlarmID)
-			if errors.Is(err, model.ErrNotFound) || errors.Is(err, devicescope.ErrDenied) {
-				continue
+			cached, ok := alarmCache[t.AlarmID]
+			if !ok {
+				alarm, err := s.engine.Repo.GetAlarm(r.Context(), tenant, t.AlarmID)
+				if errors.Is(err, model.ErrNotFound) || errors.Is(err, devicescope.ErrDenied) {
+					alarmCache[t.AlarmID] = nil
+					continue
+				}
+				if err != nil {
+					s.fail(w, r, err, "读取通知对应告警失败")
+					return
+				}
+				copied := alarm
+				cached = &copied
+				alarmCache[t.AlarmID] = cached
 			}
-			if err != nil {
-				s.fail(w, r, err, "读取通知对应告警失败")
-				return
+			if cached == nil {
+				continue
 			}
 			if len(items) == pageSize {
 				write(w, 200, map[string]any{"items": items, "nextBefore": items[len(items)-1].ID})
 				return
 			}
-			items = append(items, item{Task: t, DeviceName: alarm.DeviceName, Retryable: t.RetryRelevant(alarm)})
+			items = append(items, item{Task: t, DeviceName: cached.DeviceName, Retryable: t.RetryRelevant(*cached)})
 		}
 		if len(batch) < 100 {
 			break

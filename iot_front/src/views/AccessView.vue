@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { UiMessage, UiMessageBox } from '../ui/feedback.js'
 import { api, isAbort, notifyError, session } from '../api'
 import { useListLoader } from '../composables/useListLoader'
@@ -10,7 +10,7 @@ import { createClientId } from '../clientId'
 import PermissionPicker from '../components/PermissionPicker.vue'
 import ApiKeysPanel from '../components/ApiKeysPanel.vue'
 import AuditLogsPanel from '../components/AuditLogsPanel.vue'
-import { Plus, RefreshCw } from '@lucide/vue'
+import { Plus, RefreshCw, Search } from '@lucide/vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
@@ -50,10 +50,27 @@ const password = reactive({ username: '', value: '', mustChangePassword: true })
 const userPage = ref(1),
   userPageSize = ref(20),
   rolePage = ref(1),
-  rolePageSize = ref(20)
+  rolePageSize = ref(20),
+  keyword = ref('')
 usePageState('access', { tab, userPage, userPageSize, rolePage, rolePageSize })
-const { paged: shownUsers, total: userTotal } = clientPagination(users, userPage, userPageSize)
-const { paged: shownRoles, total: roleTotal } = clientPagination(roles, rolePage, rolePageSize)
+watch(keyword, () => {
+  userPage.value = 1
+  rolePage.value = 1
+})
+const filteredUsers = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  if (!q) return users.value
+  return users.value.filter(item =>
+    [item.username, item.displayName, item.email, item.phone].some(v => String(v || '').toLowerCase().includes(q))
+  )
+})
+const filteredRoles = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  if (!q) return roles.value
+  return roles.value.filter(item => [item.name, item.id, item.description].some(v => String(v || '').toLowerCase().includes(q)))
+})
+const { paged: shownUsers, total: userTotal } = clientPagination(filteredUsers, userPage, userPageSize)
+const { paged: shownRoles, total: roleTotal } = clientPagination(filteredRoles, rolePage, rolePageSize)
 // 用户、角色和重置密码弹窗关闭前检查未保存的修改。
 const editorGuard = trackDialogForm(
   computed(() => dialog.value === 'user' || dialog.value === 'role'),
@@ -228,6 +245,17 @@ function roleActions(row) {
       name="apiKeys" /><ui-tab-pane label="审计日志" name="audits" /><ui-tab-pane label="权限说明" name="permissions"
   /></ui-tabs>
   <FilterBar>
+    <ui-input
+      v-if="tab === 'users' || tab === 'roles'"
+      v-model="keyword"
+      class="access-search"
+      clearable
+      maxlength="64"
+      :placeholder="tab === 'users' ? '搜索用户名、姓名或联系方式' : '搜索角色名称或说明'"
+      :aria-label="tab === 'users' ? '搜索用户' : '搜索角色'"
+    >
+      <template #prefix><Search class="access-search-icon" /></template>
+    </ui-input>
     <p class="access-tenant">当前租户：{{ tenantId }}。先为角色配置功能和设备，再给用户分配角色。</p>
     <template #actions>
       <ui-button :loading="loading" @click="refresh"><RefreshCw />刷新</ui-button>
@@ -244,7 +272,7 @@ function roleActions(row) {
   </FilterBar>
   <DataTableCard
     v-if="tab === 'users'"
-    :title="`用户 · ${users.length} 个`"
+    :title="`用户 · ${userTotal} 个`"
     :page="userPage"
     :page-size="userPageSize"
     :total="userTotal"
@@ -271,7 +299,7 @@ function roleActions(row) {
   ></DataTableCard>
   <DataTableCard
     v-if="tab === 'roles'"
-    :title="`角色 · ${roles.length} 个`"
+    :title="`角色 · ${roleTotal} 个`"
     :page="rolePage"
     :page-size="rolePageSize"
     :total="roleTotal"
@@ -419,7 +447,7 @@ function roleActions(row) {
         <p v-if="editing">
           保存后立即影响继承此角色的 {{ users.filter(u => u.deviceScope === 'inherit' && u.roleIds.includes(role.id)).length }} 个用户。
         </p>
-        <p>巡检、备份、告警规则等全租户功能，以及设备新增操作，还需要“全部设备”范围。</p>
+        <p>巡检、告警规则等全租户功能，以及设备新增操作，还需要“全部设备”范围。</p>
       </section>
     </ui-form>
     <template #footer
@@ -447,6 +475,14 @@ function roleActions(row) {
   >
 </template>
 <style scoped>
+.access-search {
+  width: 240px;
+}
+.access-search-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+}
 .access-tenant {
   flex: 1 1 320px;
   margin: 0;

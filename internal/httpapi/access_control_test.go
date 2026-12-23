@@ -1302,3 +1302,46 @@ func TestAccessAuditsFilterPaginationAndTenantIsolation(t *testing.T) {
 		t.Fatalf("unexpected filtered audit items: %#v", fItems)
 	}
 }
+
+func TestManagedUserCannotEscalateViaPasswordResetOrAPIKey(t *testing.T) {
+	repo := memory.NewRepository()
+	api := newTestAPI(t, repo, nil)
+	server := httptest.NewServer(api.Handler())
+	defer server.Close()
+
+	root := requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/auth/login", "", map[string]any{
+		"username": api.cfg.AdminUser, "password": api.cfg.AdminPassword, "tenantId": "tenant_a",
+	}, 200)["accessToken"].(string)
+
+	// High-privileged user holds menu:rules + POST /api/v1/rules in addition to access management.
+	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/access/users", root, map[string]any{
+		"username": "high-user", "password": "high-password-123", "enabled": true, "deviceScope": "all",
+		"permissions": []string{"menu:devices", "menu:rules", "POST /api/v1/rules"},
+	}, 200)
+	// Lower-privileged access admin can reset passwords and create API keys, but lacks menu:rules.
+	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/access/users", root, map[string]any{
+		"username": "low-admin", "password": "low-password-123", "enabled": true, "deviceScope": "all",
+		"permissions": []string{
+			"menu:devices", "menu:access",
+			"POST /api/v1/access/users/:id/password",
+			"POST /api/v1/access/api-keys",
+		},
+	}, 200)
+	lowToken := requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/auth/login", "", map[string]any{
+		"username": "low-admin", "password": "low-password-123", "tenantId": "tenant_a",
+	}, 200)["accessToken"].(string)
+
+	// Resetting a higher-privileged user's password must be denied with 403.
+	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/access/users/high-user/password", lowToken, map[string]any{
+		"password": "hijacked-password-123",
+	}, 403)
+	// Creating an API key bound to a higher-privileged user must be denied with 403.
+	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/access/api-keys", lowToken, map[string]any{
+		"name": "esc-key", "username": "high-user", "capabilities": []string{model.APICapabilityAlarmsRead},
+	}, 403)
+	// Audit logs recorded the user creations by root.
+	audits := requestJSON(t, server.Client(), http.MethodGet, server.URL+"/api/v1/access/audits?action=access.user.create", root, nil, 200)
+	if int(audits["total"].(float64)) != 2 {
+		t.Fatalf("expected 2 access.user.create audit records, got %v", audits["total"])
+	}
+}

@@ -45,19 +45,19 @@ type childWire struct {
 }
 
 type standardMessageWire struct {
-	MessageID     string         `json:"messageId"`
-	RawMessageID  string         `json:"rawMessageId"`
-	TenantID      string         `json:"tenantId"`
-	ProductID     string         `json:"productId"`
-	DeviceID      string         `json:"deviceId"`
-	MessageType   string         `json:"messageType"`
-	Timestamp     int64          `json:"timestamp"`
-	Properties    map[string]any `json:"properties,omitempty"`
-	Event         map[string]any `json:"event,omitempty"`
-	Alarm         map[string]any `json:"alarm,omitempty"`
-	Tags          map[string]any `json:"tags,omitempty"`
-	Parser        string         `json:"parser,omitempty"`
-	ParserVersion string         `json:"parserVersion,omitempty"`
+	MessageID     string            `json:"messageId"`
+	RawMessageID  string            `json:"rawMessageId"`
+	TenantID      string            `json:"tenantId"`
+	ProductID     string            `json:"productId"`
+	DeviceID      string            `json:"deviceId"`
+	MessageType   string            `json:"messageType"`
+	Timestamp     int64             `json:"timestamp"`
+	Properties    map[string]any    `json:"properties,omitempty"`
+	Event         map[string]any    `json:"event,omitempty"`
+	Alarm         map[string]any    `json:"alarm,omitempty"`
+	Tags          map[string]string `json:"tags,omitempty"`
+	Parser        string            `json:"parser,omitempty"`
+	ParserVersion string            `json:"parserVersion,omitempty"`
 }
 
 type workerResponse struct {
@@ -66,6 +66,7 @@ type workerResponse struct {
 	Error           string               `json:"error,omitempty"`
 	Consumed        int                  `json:"consumed,omitempty"`
 	NeedMore        bool                 `json:"needMore,omitempty"`
+	Skip            bool                 `json:"skip,omitempty"`
 	DeviceID        string               `json:"deviceId,omitempty"`
 	DeviceName      string               `json:"deviceName,omitempty"`
 	Reply           string               `json:"reply,omitempty"`
@@ -86,6 +87,9 @@ type Manifest struct {
 	DeviceCategory   string            `json:"deviceCategory,omitempty"`
 	Capabilities     []string          `json:"capabilities"`
 	Properties       []PropertyDef     `json:"properties,omitempty"`
+	Events           []EventDef        `json:"events,omitempty"`
+	Commands         []CommandDef      `json:"commands,omitempty"`
+	DefaultListener  *ListenerDefaults `json:"defaultListener,omitempty"`
 	FaultCodes       map[string]string `json:"faultCodes,omitempty"`
 	Samples          []Sample          `json:"samples,omitempty"`
 	OperationSamples []OperationSample `json:"operationSamples,omitempty"`
@@ -126,6 +130,9 @@ func Describe(p Protocol) Manifest {
 		DeviceCategory:   meta.DeviceCategory,
 		Capabilities:     caps,
 		Properties:       meta.Properties,
+		Events:           meta.Events,
+		Commands:         meta.Commands,
+		DefaultListener:  meta.DefaultListener,
 		FaultCodes:       meta.FaultCodes,
 		Samples:          p.Samples(),
 		OperationSamples: opSamples,
@@ -264,7 +271,7 @@ func handleDecode(p Protocol, req workerRequest) workerResponse {
 	}
 	return workerResponse{
 		StandardMessage: &standardMessageWire{
-			MessageID:     "std_" + req.Raw.MessageID,
+			MessageID:     "msg_" + strings.TrimPrefix(req.Raw.MessageID, "raw_"),
 			RawMessageID:  req.Raw.MessageID,
 			TenantID:      req.Raw.TenantID,
 			ProductID:     req.Raw.ProductID,
@@ -274,11 +281,32 @@ func handleDecode(p Protocol, req workerRequest) workerResponse {
 			Properties:    msg.Properties,
 			Event:         event,
 			Alarm:         msg.Alarm,
-			Tags:          msg.Tags,
+			Tags:          stringifyTags(msg.Tags),
 			Parser:        meta.ID,
 			ParserVersion: meta.Version,
 		},
 	}
+}
+
+func stringifyTags(tags map[string]any) map[string]string {
+	if len(tags) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(tags))
+	for k, v := range tags {
+		if v == nil {
+			continue
+		}
+		if s, ok := v.(string); ok {
+			out[k] = s
+		} else {
+			out[k] = fmt.Sprint(v)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func handleIngress(p Protocol, req workerRequest) workerResponse {
@@ -306,6 +334,7 @@ func handleIngress(p Protocol, req workerRequest) workerResponse {
 	return workerResponse{
 		Consumed:      frame.Consumed,
 		NeedMore:      frame.NeedMore,
+		Skip:          frame.Skip,
 		DeviceID:      frame.DeviceID,
 		DeviceName:    frame.DeviceName,
 		Reply:         hex.EncodeToString(frame.Reply),

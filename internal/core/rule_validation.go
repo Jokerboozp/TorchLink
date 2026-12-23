@@ -28,6 +28,14 @@ func (e *Engine) ValidateRuleDraft(ctx context.Context, rule model.AlarmRule) ([
 	if rule.CooldownSeconds < 0 || rule.CooldownSeconds > 7*24*3600 {
 		return nil, nil, fmt.Errorf("rule schema: cooldownSeconds must be between 0 and 604800")
 	}
+	if strings.TrimSpace(rule.ActiveStart) != "" || strings.TrimSpace(rule.ActiveEnd) != "" {
+		if _, ok := parseHHMM(rule.ActiveStart); !ok {
+			return nil, nil, fmt.Errorf("rule schema: activeStart must be HH:MM")
+		}
+		if _, ok := parseHHMM(rule.ActiveEnd); !ok {
+			return nil, nil, fmt.Errorf("rule schema: activeEnd must be HH:MM")
+		}
+	}
 	if len(rule.Actions) > 4 {
 		return nil, nil, fmt.Errorf("rule actions cannot exceed 4")
 	}
@@ -106,10 +114,12 @@ func (e *Engine) ValidateRuleDraft(ctx context.Context, rule model.AlarmRule) ([
 		if other.ID == rule.ID || other.ProductID != rule.ProductID {
 			continue
 		}
-		if other.Expression == rule.Expression && rule.Expression != "" || reflect.DeepEqual(other.Conditions, rule.Conditions) {
+		sameConditions := len(rule.Conditions) > 0 && reflect.DeepEqual(other.Conditions, rule.Conditions)
+		sameExpr := rule.Expression != "" && other.Expression == rule.Expression
+		if sameExpr || sameConditions {
 			conflicts = append(conflicts, fmt.Sprintf("与规则 %s(%s) 的触发条件重复", other.Name, other.ID))
 		}
-		if other.AlarmType == rule.AlarmType && other.Level != rule.Level && reflect.DeepEqual(other.Conditions, rule.Conditions) {
+		if other.AlarmType == rule.AlarmType && other.Level != rule.Level && (sameExpr || sameConditions) {
 			conflicts = append(conflicts, fmt.Sprintf("与规则 %s(%s) 的等级配置冲突", other.Name, other.ID))
 		}
 	}

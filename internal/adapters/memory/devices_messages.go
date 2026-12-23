@@ -208,6 +208,45 @@ func (r *Repository) ListRawIndexes(_ context.Context, f ports.RawFilter) ([]mod
 	}
 	return page(out, f.Offset, f.Limit), nil
 }
+func (r *Repository) ListRawIndexesAsc(_ context.Context, f ports.RawFilter) ([]model.RawArchiveIndex, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	standards := r.rawFilterStandards(f)
+	out := []model.RawArchiveIndex{}
+	for _, v := range r.raw {
+		if !matchesRawFilter(v, standards[key(v.TenantID, v.MessageID)], f) {
+			continue
+		}
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].ReceivedAt == out[j].ReceivedAt {
+			return out[i].MessageID < out[j].MessageID
+		}
+		return out[i].ReceivedAt < out[j].ReceivedAt
+	})
+	if a := f.After; a != nil {
+		start := sort.Search(len(out), func(i int) bool {
+			return out[i].ReceivedAt > a.ReceivedAt || out[i].ReceivedAt == a.ReceivedAt && out[i].MessageID > a.MessageID
+		})
+		return page(out[start:], 0, f.Limit), nil
+	}
+	return page(out, f.Offset, f.Limit), nil
+}
+
+func (r *Repository) ResetStandardMessagesByRaw(_ context.Context, tenant, rawID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for k, v := range r.standard {
+		if v.TenantID == tenant && v.RawMessageID == rawID {
+			delete(r.standard, k)
+			delete(r.standardProcessed, k)
+			delete(r.claims, k)
+		}
+	}
+	return nil
+}
+
 func (r *Repository) CountRawIndexes(_ context.Context, f ports.RawFilter) (int, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -232,12 +271,12 @@ func newerFirst(a, b int64, idA, idB string) bool {
 }
 
 // normalizePage applies the device list page bounds of the PostgreSQL store:
-// 20 rows by default and at most 100.
+// 20 rows by default and at most 1000.
 func normalizePage(limit, offset int) (int, int) {
 	if limit <= 0 {
 		limit = 20
 	}
-	return min(limit, 100), max(offset, 0)
+	return min(limit, 1000), max(offset, 0)
 }
 
 func page[T any](v []T, offset, limit int) []T {

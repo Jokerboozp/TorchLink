@@ -4,12 +4,10 @@ package connector
 type Type string
 
 const (
-	MQTT         Type = "MQTT"
-	HTTP         Type = "HTTP"
-	TCP          Type = "TCP"
-	UDP          Type = "UDP"
-	ModbusTCP    Type = "MODBUS_TCP"
-	ModbusRTUTCP Type = "MODBUS_RTU_TCP"
+	MQTT Type = "MQTT"
+	HTTP Type = "HTTP"
+	TCP  Type = "TCP"
+	UDP  Type = "UDP"
 )
 
 type Capabilities struct {

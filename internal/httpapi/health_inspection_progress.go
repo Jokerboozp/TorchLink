@@ -238,9 +238,22 @@ func healthInspectionJobView(job model.HealthInspectionJob) map[string]any {
 	return view
 }
 
-// Scheduled runs use the explicitly configured tenant list and separate reports.
+// Scheduled runs discover active tenants dynamically and merge them with the
+// explicitly configured AdminTenants list so every active tenant gets its own report.
 func (s *Server) RunScheduledInspectionOnce(ctx context.Context) error {
-	tenants := s.cfg.AdminTenants
+	if s.ai == nil || s.plugins == nil {
+		return nil
+	}
+	tenants := append([]string(nil), s.cfg.AdminTenants...)
+	if s.engine != nil && s.engine.DeviceSignals != nil {
+		if discovered, err := s.engine.DeviceSignals.SignalTenants(ctx); err != nil {
+			if s.log != nil {
+				s.log.Warn("discover active tenants for scheduled inspection failed", "error", err)
+			}
+		} else {
+			tenants = append(tenants, discovered...)
+		}
+	}
 	if len(tenants) == 0 {
 		tenants = []string{defaultTenant(nil)}
 	}

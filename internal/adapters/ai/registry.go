@@ -24,12 +24,12 @@ func NewProviderRegistry() *ProviderRegistry {
 		build: func(ports.AIPluginConfig) (ports.AIClient, error) { return NoopAI{}, nil },
 	})
 	r.register(providerFactory{
-		info: ports.AIPluginInfo{ID: "deepseek", Name: "DeepSeek", Description: "DeepSeek 官方 OpenAI-compatible API。", DefaultBaseURL: "https://api.deepseek.com", DefaultModel: "deepseek-flash", RequiresAPIKey: true, Enabled: true, Capabilities: []string{"chat", "alarm-analysis", "rule-draft", "json-output"}},
+		info: ports.AIPluginInfo{ID: "deepseek", Name: "DeepSeek", Description: "DeepSeek 官方 OpenAI-compatible API。", DefaultBaseURL: "https://api.deepseek.com", DefaultModel: "deepseek-chat", RequiresAPIKey: true, Enabled: true, Capabilities: []string{"chat", "alarm-analysis", "rule-draft", "json-output"}},
 		build: func(cfg ports.AIPluginConfig) (ports.AIClient, error) {
 			if strings.TrimSpace(cfg.APIKey) == "" {
 				return nil, fmt.Errorf("DeepSeek API Key is required")
 			}
-			return NewOpenAICompatible("deepseek", "DeepSeek", valueOr(cfg.BaseURL, "https://api.deepseek.com"), valueOr(cfg.Model, "deepseek-flash"), cfg.APIKey)
+			return NewOpenAICompatible("deepseek", "DeepSeek", valueOr(cfg.BaseURL, "https://api.deepseek.com"), valueOr(cfg.Model, "deepseek-chat"), cfg.APIKey)
 		},
 	})
 	r.register(providerFactory{

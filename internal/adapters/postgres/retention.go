@@ -83,9 +83,10 @@ func (r *Repository) PurgeRange(ctx context.Context, table string, from, to time
 		batch := `DELETE FROM ` + name + ` WHERE ctid = ANY(ARRAY(SELECT ctid FROM ` + name + ` WHERE ` + where + ` LIMIT $2))`
 		var n int64
 		if table == model.RetentionAlarms {
-			// Attachment files of purged alarms are queued for deletion in
-			// the same statement.
+			// Attachment files and component alarm state references of purged
+			// alarms are cleaned up in the same statement.
 			err = r.pool.QueryRow(ctx, `WITH d AS (`+batch+` RETURNING tenant_id, id, body->'attachments' AS att),
+c AS (DELETE FROM component_alarm_state s USING d WHERE s.tenant_id = d.tenant_id AND s.body->>'alarmId' = d.id),
 q AS (INSERT INTO object_cleanup(bucket, object_key)
   SELECT '`+model.AlarmAttachmentBucket+`', d.tenant_id || '/alarms/' || d.id || '/' || (a->>'id')
   FROM d CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(d.att) = 'array' THEN d.att ELSE '[]'::jsonb END) a

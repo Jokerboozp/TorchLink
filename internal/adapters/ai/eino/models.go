@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cloudwego/eino-ext/components/model/openai"
@@ -53,8 +54,21 @@ func ValidateProviderConfig(cfg ports.AIPluginConfig, localAIHosts string) (port
 	return cfg, nil
 }
 
+var (
+	guardedTransportOnce sync.Once
+	guardedTransport     *http.Transport
+)
+
+func sharedGuardedTransport() *http.Transport {
+	guardedTransportOnce.Do(func() {
+		guardedTransport = netguard.PrivateNetworks.Transport()
+	})
+	return guardedTransport
+}
+
 // GuardedHTTPClient builds an HTTP client constrained by netguard and
-// same-origin redirect enforcement.
+// same-origin redirect enforcement, reusing a shared http.Transport to avoid
+// leaking connection pools across workflow runs.
 func GuardedHTTPClient(baseURL string, timeout time.Duration) (*http.Client, error) {
 	u, err := url.Parse(strings.TrimRight(strings.TrimSpace(baseURL), "/"))
 	if err != nil || u.Host == "" {
@@ -65,7 +79,7 @@ func GuardedHTTPClient(baseURL string, timeout time.Duration) (*http.Client, err
 	}
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: netguard.PrivateNetworks.Transport(),
+		Transport: sharedGuardedTransport(),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return errors.New("too many AI provider redirects")

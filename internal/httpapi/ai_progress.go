@@ -50,11 +50,28 @@ func (s *Server) startAIAnalysisJob(ctx context.Context, tenantID, alarmID, acto
 		StartedAt:            now,
 		UpdatedAt:            now,
 	}
+	key, _ := ctx.Value(autoDiagnosisKey{}).(string)
+	var release func()
+	if key != "" {
+		sem := s.autoDiagSemaphore()
+		select {
+		case sem <- struct{}{}:
+			release = func() { <-sem }
+		default:
+			return model.AlarmAnalysisJob{}, errAutoDiagnosisBusy
+		}
+	}
 	created, err := s.engine.Repo.CreateAlarmAnalysisJob(ctx, job)
 	if err != nil {
+		if release != nil {
+			release()
+		}
 		return job, err
 	}
 	if !created {
+		if release != nil {
+			release()
+		}
 		// Another request or replica started the same analysis first.
 		existing, found, loadErr := s.loadAIAnalysisJob(ctx, tenantID, alarmID, knowledgeScope)
 		if loadErr == nil && !found {
@@ -62,8 +79,7 @@ func (s *Server) startAIAnalysisJob(ctx context.Context, tenantID, alarmID, acto
 		}
 		return existing, loadErr
 	}
-	key, _ := ctx.Value(autoDiagnosisKey{}).(string)
-	go s.runAIAnalysisJob(job, identity, key)
+	go s.runAIAnalysisJob(job, identity, key, release)
 	return job, nil
 }
 
@@ -87,7 +103,10 @@ func (s *Server) loadAIAnalysisJob(ctx context.Context, tenantID, alarmID, knowl
 	)
 }
 
-func (s *Server) runAIAnalysisJob(job model.AlarmAnalysisJob, identity ports.AIRunIdentity, key string) {
+func (s *Server) runAIAnalysisJob(job model.AlarmAnalysisJob, identity ports.AIRunIdentity, key string, release func()) {
+	if release != nil {
+		defer release()
+	}
 	runTrackedAIJob(
 		s,
 		job.StartedAt,
@@ -273,12 +292,42 @@ func (s *Server) releaseDiagnosis(key string, at int64) {
 	}
 }
 
-const autoDiagnosisStormWindowMs = int64(120 * time.Second / time.Millisecond)
+const (
+	autoDiagnosisStormWindowMs = int64(120 * time.Second / time.Millisecond)
+	autoDiagnosisMaxConcurrent = 4
+	autoDiagnosisAreaStormCap  = 3
+)
+
+var errAutoDiagnosisBusy = errors.New("自动告警研判并发数已达上限，已跳过")
+
+func (s *Server) autoDiagSemaphore() chan struct{} {
+	s.autoDiagMu.Lock()
+	defer s.autoDiagMu.Unlock()
+	if s.autoDiagSem == nil {
+		s.autoDiagSem = make(chan struct{}, autoDiagnosisMaxConcurrent)
+	}
+	return s.autoDiagSem
+}
+
+func (s *Server) releaseAreaStormSlot(areaKey string, at int64) {
+	s.autoDiagMu.Lock()
+	defer s.autoDiagMu.Unlock()
+	times := s.autoDiagArea[areaKey]
+	for i := len(times) - 1; i >= 0; i-- {
+		if times[i] == at {
+			s.autoDiagArea[areaKey] = append(times[:i], times[i+1:]...)
+			break
+		}
+	}
+	if len(s.autoDiagArea[areaKey]) == 0 {
+		delete(s.autoDiagArea, areaKey)
+	}
+}
 
 // StartAutoAlarmAnalysis handles TopicAlarmRaised when IOT_AI_AUTO_DIAGNOSIS_LEVELS
-// is configured. It respects tenant AI quotas and deduplicates concurrent alarms
-// for the same device, component, rule, alarm type and severity over a 2-minute storm window so alarm storms do not
-// trigger redundant LLM calls.
+// is configured. It respects tenant AI quotas, bounds concurrent auto-diagnosis
+// jobs, caps per-building/tenant alarm storms, and deduplicates concurrent alarms
+// for the same device, component, rule, alarm type and severity over a 2-minute storm window.
 func (s *Server) StartAutoAlarmAnalysis(ctx context.Context, payload []byte) error {
 	if len(s.cfg.AIAutoDiagnosisLevels) == 0 || !s.plugins.Enabled("ai-diagnosis") || s.ai == nil {
 		return nil
@@ -299,16 +348,35 @@ func (s *Server) StartAutoAlarmAnalysis(ctx context.Context, payload []byte) err
 		return nil
 	}
 	stormKey := strings.Join([]string{alarm.TenantID, alarm.DeviceID, alarm.ComponentID, alarm.AlarmType, alarmLevel, alarm.RuleID}, "\x00")
+	areaKey := alarm.TenantID
+	if alarm.Location != nil && strings.TrimSpace(alarm.Location.BuildingID) != "" {
+		areaKey = alarm.TenantID + "\x00" + strings.TrimSpace(alarm.Location.BuildingID)
+	}
 	now := time.Now().UnixMilli()
 	s.autoDiagMu.Lock()
 	if s.autoDiagStorm == nil {
 		s.autoDiagStorm = map[string]autoDiagnosis{}
+	}
+	if s.autoDiagArea == nil {
+		s.autoDiagArea = map[string][]int64{}
 	}
 	if last, ok := s.autoDiagStorm[stormKey]; ok && now-last.at < autoDiagnosisStormWindowMs {
 		s.autoDiagMu.Unlock()
 		if last.alarmID != alarm.ID {
 			s.engine.RecordAudit(ctx, model.AuditLog{TenantID: alarm.TenantID, Actor: "auto-diagnosis", Action: "ai.alarm-analysis.group", TargetType: "alarm", TargetID: alarm.ID, Details: map[string]any{"primaryAlarmId": last.alarmID}, CreatedAt: now})
 		}
+		return nil
+	}
+	recentArea := s.autoDiagArea[areaKey][:0]
+	for _, ts := range s.autoDiagArea[areaKey] {
+		if now-ts < autoDiagnosisStormWindowMs {
+			recentArea = append(recentArea, ts)
+		}
+	}
+	if len(recentArea) >= autoDiagnosisAreaStormCap {
+		s.autoDiagArea[areaKey] = recentArea
+		s.autoDiagMu.Unlock()
+		s.engine.RecordAudit(ctx, model.AuditLog{TenantID: alarm.TenantID, Actor: "auto-diagnosis", Action: "ai.alarm-analysis.storm-capped", TargetType: "alarm", TargetID: alarm.ID, Details: map[string]any{"areaKey": areaKey, "windowMs": autoDiagnosisStormWindowMs}, CreatedAt: now})
 		return nil
 	}
 	if len(s.autoDiagStorm) > 2048 {
@@ -319,6 +387,7 @@ func (s *Server) StartAutoAlarmAnalysis(ctx context.Context, payload []byte) err
 		}
 	}
 	s.autoDiagStorm[stormKey] = autoDiagnosis{now, alarm.ID}
+	s.autoDiagArea[areaKey] = append(recentArea, now)
 	s.autoDiagMu.Unlock()
 
 	identity := ports.AIRunIdentity{
@@ -335,6 +404,7 @@ func (s *Server) StartAutoAlarmAnalysis(ctx context.Context, payload []byte) err
 	job, err := s.startAIAnalysisJob(ctx, alarm.TenantID, alarm.ID, "auto-diagnosis", scope, identity)
 	if err != nil || job.Actor != "auto-diagnosis" {
 		s.releaseDiagnosis(stormKey, now)
+		s.releaseAreaStormSlot(areaKey, now)
 	}
 	if err != nil && s.log != nil {
 		s.log.Warn("auto alarm diagnosis skipped", logkey.Tenant, alarm.TenantID, "alarmId", alarm.ID, "error", err)

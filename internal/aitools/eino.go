@@ -13,7 +13,7 @@ import (
 	"iot-platform/internal/ports"
 )
 
-// BuildEinoTools wraps the requested subset of the 8 platform tools as
+// BuildEinoTools wraps the requested subset of the platform tools as
 // in-process Eino InvokableTools using utils.InferTool. Every tool enforces
 // strict scope checks and records audit logs through the shared aitools core.
 func BuildEinoTools(engine *core.Engine, allowedTools []string) ([]tool.BaseTool, error) {
@@ -45,7 +45,7 @@ func buildOneEinoTool(engine *core.Engine, opts Options, name string) (tool.Base
 	case ToolQuerySystemOverview:
 		return utils.InferTool(
 			ToolQuerySystemOverview,
-			"统计当前租户的系统状态、产品、设备、在线状态、告警、规则、摄像头和知识库数量",
+			"统计当前租户的系统状态、产品、设备、在线状态、告警、规则和知识库数量",
 			func(ctx context.Context, in SystemOverviewInput) (map[string]any, error) {
 				return QuerySystemOverview(ctx, engine, opts, in)
 			},
@@ -56,6 +56,30 @@ func buildOneEinoTool(engine *core.Engine, opts Options, name string) (tool.Base
 			"查询当前租户内某设备的最新在线和业务状态",
 			func(ctx context.Context, in DeviceLatestInput) (model.DeviceState, error) {
 				return QueryDeviceLatest(ctx, engine, opts, in)
+			},
+		)
+	case ToolQueryDevices:
+		return utils.InferTool(
+			ToolQueryDevices,
+			"按关键词、状态、产品、消防品类、单位或建筑筛选当前授权设备列表（默认 20 条，最多 50 条）",
+			func(ctx context.Context, in DevicesQueryInput) (map[string]any, error) {
+				return QueryDevices(ctx, engine, opts, in)
+			},
+		)
+	case ToolQuerySiteTopology:
+		return utils.InferTool(
+			ToolQuerySiteTopology,
+			"查询当前授权范围内的消防单位、建筑、楼层拓扑及点位/设备分布统计",
+			func(ctx context.Context, in SiteTopologyInput) (map[string]any, error) {
+				return QuerySiteTopology(ctx, engine, opts, in)
+			},
+		)
+	case ToolQueryInspectionSummary:
+		return utils.InferTool(
+			ToolQueryInspectionSummary,
+			"查询当前租户最近一次已完成的设备智能巡检报告摘要、风险统计、AI 建议与高风险设备清单（最多 15 条）",
+			func(ctx context.Context, in InspectionSummaryInput) (map[string]any, error) {
+				return QueryInspectionSummary(ctx, engine, opts, in)
 			},
 		)
 	case ToolQueryAlarmList:
@@ -69,7 +93,7 @@ func buildOneEinoTool(engine *core.Engine, opts Options, name string) (tool.Base
 	case ToolQueryAlarmDetail:
 		return utils.InferTool(
 			ToolQueryAlarmDetail,
-			"按告警 ID 查询当前租户单条告警的完整信息，包括遥测明细、位置、摄像头与核实结论",
+			"按告警 ID 查询当前租户单条告警的完整信息，包括遥测明细、位置与核实结论",
 			func(ctx context.Context, in AlarmDetailInput) (model.Alarm, error) {
 				return QueryAlarmDetail(ctx, engine, opts, in)
 			},

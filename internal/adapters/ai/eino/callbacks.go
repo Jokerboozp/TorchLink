@@ -29,6 +29,7 @@ type runObserver struct {
 	emit       func(ports.AIWorkflowEvent) error
 
 	mu            sync.Mutex
+	wg            sync.WaitGroup
 	usage         model.AIUsage
 	usageReported bool
 	toolCalls     atomic.Int64
@@ -86,7 +87,9 @@ func (o *runObserver) handler() callbacks.Handler {
 				return ctx
 			}
 			if info.Component == "ChatModel" {
+				o.wg.Add(1)
 				go func() {
+					defer o.wg.Done()
 					defer output.Close()
 					for {
 						chunk, err := output.Recv()
@@ -185,6 +188,7 @@ func (o *runObserver) send(event ports.AIWorkflowEvent) {
 }
 
 func (o *runObserver) snapshot() (model.AIUsage, bool, int) {
+	o.wg.Wait()
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.usage, o.usageReported, int(o.toolCalls.Load())

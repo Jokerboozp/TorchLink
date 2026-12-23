@@ -40,12 +40,11 @@ const (
 )
 
 var apiCapabilityNames = map[string]string{
-	model.APICapabilityAlarmsRead:      "查询告警",
-	model.APICapabilityAlarmsHandle:    "处置告警",
-	model.APICapabilityMessagesRead:    "查询设备与数据",
-	model.APICapabilityMessagesReport:  "上报设备消息",
-	model.APICapabilityAIChat:          "智能问答",
-	model.APICapabilityTopicsSubscribe: "订阅消息主题",
+	model.APICapabilityAlarmsRead:     "查询告警",
+	model.APICapabilityAlarmsHandle:   "处置告警",
+	model.APICapabilityMessagesRead:   "查询设备与数据",
+	model.APICapabilityMessagesReport: "上报设备消息",
+	model.APICapabilityAIChat:         "智能问答",
 }
 
 // Kinds an external system may report. Command replies stay with the device
@@ -74,9 +73,11 @@ func (s *Server) openAPIRoutes() {
 	open("GET", "/devices/:deviceId/latest", model.APICapabilityMessagesRead, "GET", "/api/v1/devices/:deviceId/latest", s.deviceLatest, "deviceId")
 	open("GET", "/devices/:deviceId/properties/history", model.APICapabilityMessagesRead, "GET", "/api/v1/devices/:deviceId/properties/history", s.history, "deviceId")
 	open("POST", "/device-messages", model.APICapabilityMessagesReport, "", "", s.openReportMessages)
-	open("GET", "/ai/workflows", model.APICapabilityAIChat, "GET", "/api/v1/ai/workflows", s.aiWorkflows)
-	open("POST", "/ai/chat", model.APICapabilityAIChat, "POST", "/api/v1/ai/chat", s.aiChat)
-	open("POST", "/ai/chat/stream", model.APICapabilityAIChat, "POST", "/api/v1/ai/chat/stream", s.aiChatStream)
+	if s.plugins.Enabled("ai-diagnosis") {
+		open("GET", "/ai/workflows", model.APICapabilityAIChat, "GET", "/api/v1/ai/workflows", s.aiWorkflows)
+		open("POST", "/ai/chat", model.APICapabilityAIChat, "POST", "/api/v1/ai/chat", s.aiChat)
+		open("POST", "/ai/chat/stream", model.APICapabilityAIChat, "POST", "/api/v1/ai/chat/stream", s.aiChatStream)
+	}
 }
 
 // formatAPIKey embeds the tenant so a key alone identifies where it is stored.
@@ -455,8 +456,14 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !slices.ContainsFunc(state.Users, func(u model.PlatformUser) bool { return u.Username == in.Username }) {
+	userIndex := slices.IndexFunc(state.Users, func(u model.PlatformUser) bool { return u.Username == in.Username })
+	if userIndex < 0 {
 		problem(w, 422, "绑定用户不存在")
+		return
+	}
+	targetUser := state.Users[userIndex]
+	if !grantsWithinCaller(r, state, targetUser.Permissions, targetUser.RoleIDs) {
+		problem(w, 403, "不能为高于自身权限的账户创建开放接口密钥")
 		return
 	}
 	if len(state.APIKeys) >= maxAPIKeysPerTenant {

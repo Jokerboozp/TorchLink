@@ -60,8 +60,8 @@ export const UiTable = defineComponent({
         ? props.data.map((row, index) => {
             const extra = attrs.rowProps?.(row, index) || {}
             const className = props.rowClassName?.({ row, rowIndex: index })
-            const fields = columns.filter(column => column.title)
-            const actions = columns.filter(column => !column.title)
+            const fields = columns.filter(column => typeof column.title === 'string' && column.title)
+            const actions = columns.filter(column => typeof column.title === 'string' && !column.title)
             return h('article', { ...extra, key: rowKey(row, index), class: ['ui-table-card', className, extra.class] }, [
               h(
                 'dl',
@@ -72,7 +72,11 @@ export const UiTable = defineComponent({
               ...actions.map(column => h('div', { class: 'ui-table-card__actions' }, column.render(row, index)))
             ])
           })
-        : [h(NEmpty, { description: props.loading ? '加载中' : props.emptyText || '暂无数据', size: 'small' })]
+        : [
+            slots.empty
+              ? slots.empty()
+              : h(NEmpty, { description: props.loading ? '加载中' : props.emptyText || '暂无数据', size: 'small' })
+          ]
       return h('div', { class: ['ui-table', 'ui-table-cards', attrs.class], 'aria-busy': props.loading ? 'true' : undefined }, body)
     }
     return () => {
@@ -87,7 +91,7 @@ export const UiTable = defineComponent({
           }
         const column = {
           key: field.prop || `column-${index}`,
-          title: field.label || '',
+          title: node.children?.header ? () => node.children.header() : field.label || '',
           width: field.width
             ? Number(field.width)
             : field.minWidth
@@ -132,7 +136,7 @@ export const UiTable = defineComponent({
             ) /* 将选择键还原为业务行。 */,
           loading: props.loading
         },
-        { empty: () => h(NEmpty, { description: props.emptyText || '暂无数据', size: 'small' }) }
+        { empty: () => (slots.empty ? slots.empty() : h(NEmpty, { description: props.emptyText || '暂无数据', size: 'small' })) }
       )
     }
   }

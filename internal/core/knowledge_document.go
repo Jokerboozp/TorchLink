@@ -43,18 +43,18 @@ func ExtractKnowledgeText(filename string, data []byte) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return cleanText(string(b)), nil
+		return cleanPlainText(string(b)), nil
 	case ".xlsx":
 		return extractSpreadsheetXML(data)
 	case ".docx", ".pptx", ".odt", ".odp", ".ods":
 		return extractOfficeXML(data)
 	case ".html", ".htm", ".xml":
-		return cleanText(string(data)), nil
+		return cleanMarkupText(string(data)), nil
 	default:
 		if !utf8.Valid(data) {
 			return "", fmt.Errorf("unsupported binary document %s", ext)
 		}
-		return cleanText(string(data)), nil
+		return cleanPlainText(string(data)), nil
 	}
 }
 
@@ -234,7 +234,20 @@ func extractSpreadsheetXML(data []byte) (string, error) {
 	if text == "" {
 		return "", errors.New("document contains no extractable text")
 	}
-	return cleanText(text), nil
+	return cleanPlainText(text), nil
+}
+
+func isExtractableOfficeXML(name string) bool {
+	if !strings.HasSuffix(name, ".xml") {
+		return false
+	}
+	if strings.HasPrefix(name, "word/") {
+		return name == "word/document.xml" ||
+			name == "word/footnotes.xml" ||
+			strings.HasPrefix(name, "word/header") ||
+			strings.HasPrefix(name, "word/footer")
+	}
+	return strings.HasPrefix(name, "ppt/slides/") || name == "content.xml"
 }
 
 func extractOfficeXML(data []byte) (string, error) {
@@ -247,7 +260,7 @@ func extractOfficeXML(data []byte) (string, error) {
 	var out strings.Builder
 	for _, f := range files {
 		name := strings.ToLower(f.Name)
-		if !strings.HasSuffix(name, ".xml") || !(strings.HasPrefix(name, "word/") || strings.HasPrefix(name, "ppt/slides/") || strings.HasPrefix(name, "content.xml")) {
+		if !isExtractableOfficeXML(name) {
 			continue
 		}
 		r, openErr := f.Open()
@@ -259,7 +272,7 @@ func extractOfficeXML(data []byte) (string, error) {
 		if readErr != nil {
 			return "", readErr
 		}
-		out.WriteString(cleanText(string(b)))
+		out.WriteString(cleanMarkupText(string(b)))
 		out.WriteByte('\n')
 	}
 	text := strings.TrimSpace(out.String())
@@ -269,14 +282,20 @@ func extractOfficeXML(data []byte) (string, error) {
 	return text, nil
 }
 
-func cleanText(s string) string {
-	s = strings.NewReplacer("</p>", "\n", "</w:p>", "\n", "</a:p>", "\n", "<br>", "\n", "<br/>", "\n").Replace(s)
-	s = html.UnescapeString(markupTag.ReplaceAllString(s, " "))
+func cleanPlainText(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
 	lines := strings.Split(s, "\n")
 	for i, line := range lines {
 		lines[i] = strings.Join(strings.Fields(line), " ")
 	}
 	return strings.TrimSpace(strings.Join(lines, "\n"))
+}
+
+func cleanMarkupText(s string) string {
+	s = strings.NewReplacer("</p>", "\n", "</w:p>", "\n", "</a:p>", "\n", "<br>", "\n", "<br/>", "\n").Replace(s)
+	s = html.UnescapeString(markupTag.ReplaceAllString(s, " "))
+	return cleanPlainText(s)
 }
 
 type KnowledgeTextChunk struct {

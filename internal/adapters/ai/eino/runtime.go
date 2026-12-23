@@ -348,9 +348,11 @@ func (r *Runtime) StreamChat(ctx context.Context, req ports.AIWorkflowRequest, e
 	// Bind scoped Claims from MCPToken into the tool execution context so
 	// in-process tools obey the exact same scope and knowledge boundaries as /mcp.
 	if r.tokenVerifier != nil && strings.TrimSpace(req.MCPToken) != "" {
-		if claims, verifyErr := r.tokenVerifier.Parse(req.MCPToken); verifyErr == nil {
-			runCtx = auth.ContextWithClaims(runCtx, claims)
+		claims, verifyErr := r.tokenVerifier.Parse(req.MCPToken)
+		if verifyErr != nil {
+			return ports.AIWorkflowResult{RunID: req.RunID, WorkflowID: req.WorkflowID}, fmt.Errorf("invalid MCP token: %w", verifyErr)
 		}
+		runCtx = auth.ContextWithClaims(runCtx, claims)
 	}
 
 	runMeta := ports.AIWorkflowRun{

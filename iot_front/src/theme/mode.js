@@ -24,7 +24,7 @@ export const isDark = computed(() => themeMode.value === 'dark' || (themeMode.va
 function apply() {
   if (typeof document === 'undefined') return
   document.documentElement.dataset.theme = isDark.value ? 'dark' : 'light'
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', isDark.value ? '#1f1e1c' : '#faf9f5')
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', isDark.value ? '#0f172a' : '#f0f2f5')
 }
 
 export function setThemeMode(value) {

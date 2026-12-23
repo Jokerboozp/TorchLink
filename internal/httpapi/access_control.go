@@ -222,17 +222,18 @@ func (s *Server) accessState(w http.ResponseWriter, r *http.Request) (ports.Acce
 	}
 	return store, state, true
 }
-func (s *Server) commitAccess(w http.ResponseWriter, r *http.Request, store ports.AccessStore, state model.AccessState) {
+func (s *Server) commitAccess(w http.ResponseWriter, r *http.Request, store ports.AccessStore, state model.AccessState) bool {
 	ok, err := store.SaveAccessState(r.Context(), claims(r).TenantID, state)
 	if err != nil {
 		s.fail(w, r, err, "保存用户权限失败")
-		return
+		return false
 	}
 	if !ok {
 		problem(w, 409, "配置已被其他操作更新，请刷新重试")
-		return
+		return false
 	}
 	write(w, 200, map[string]any{"success": true})
+	return true
 }
 func (s *Server) accessList(w http.ResponseWriter, r *http.Request) {
 	_, state, ok := s.accessState(w, r)
@@ -405,7 +406,13 @@ func (s *Server) accessSaveUser(w http.ResponseWriter, r *http.Request) {
 	} else {
 		state.Users[index] = u
 	}
-	s.commitAccess(w, r, store, state)
+	if s.commitAccess(w, r, store, state) {
+		action := "access.user.update"
+		if index < 0 {
+			action = "access.user.create"
+		}
+		s.audit(r, action, "user", u.Username, map[string]any{"enabled": u.Enabled, "roleIds": u.RoleIDs, "deviceScope": u.DeviceScope})
+	}
 }
 func (s *Server) accessDeleteUser(w http.ResponseWriter, r *http.Request) {
 	store, state, ok := s.accessState(w, r)
@@ -422,7 +429,9 @@ func (s *Server) accessDeleteUser(w http.ResponseWriter, r *http.Request) {
 			state.Users = append(state.Users[:i], state.Users[i+1:]...)
 			// A user recreated with the same name must not inherit old API keys.
 			state.APIKeys = slices.DeleteFunc(state.APIKeys, func(k model.APIKey) bool { return k.Username == id })
-			s.commitAccess(w, r, store, state)
+			if s.commitAccess(w, r, store, state) {
+				s.audit(r, "access.user.delete", "user", id, nil)
+			}
 			return
 		}
 	}
@@ -447,10 +456,16 @@ func (s *Server) accessResetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	for i, u := range state.Users {
 		if u.Username == r.PathValue("id") {
+			if !grantsWithinCaller(r, state, u.Permissions, u.RoleIDs) {
+				problem(w, 403, "不能重置高于自身权限的账户密码")
+				return
+			}
 			state.Users[i].PasswordHash = hash
 			state.Users[i].SessionVersion++
 			state.Users[i].MustChangePassword = in.MustChangePassword
-			s.commitAccess(w, r, store, state)
+			if s.commitAccess(w, r, store, state) {
+				s.audit(r, "access.user.password.reset", "user", u.Username, map[string]any{"mustChangePassword": in.MustChangePassword})
+			}
 			return
 		}
 	}
@@ -519,7 +534,13 @@ func (s *Server) accessSaveRole(w http.ResponseWriter, r *http.Request) {
 	} else {
 		state.Roles[index] = role
 	}
-	s.commitAccess(w, r, store, state)
+	if s.commitAccess(w, r, store, state) {
+		action := "access.role.update"
+		if index < 0 {
+			action = "access.role.create"
+		}
+		s.audit(r, action, "role", role.ID, map[string]any{"name": role.Name, "deviceScope": role.DeviceScope})
+	}
 }
 func (s *Server) accessDeleteRole(w http.ResponseWriter, r *http.Request) {
 	store, state, ok := s.accessState(w, r)
@@ -538,7 +559,9 @@ func (s *Server) accessDeleteRole(w http.ResponseWriter, r *http.Request) {
 	for i, v := range state.Roles {
 		if v.ID == id {
 			state.Roles = append(state.Roles[:i], state.Roles[i+1:]...)
-			s.commitAccess(w, r, store, state)
+			if s.commitAccess(w, r, store, state) {
+				s.audit(r, "access.role.delete", "role", id, nil)
+			}
 			return
 		}
 	}

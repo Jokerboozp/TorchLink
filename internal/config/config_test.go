@@ -208,16 +208,20 @@ func TestProductionConfigAllowsCustomAdminPasswords(t *testing.T) {
 	t.Setenv("IOT_POSTGRES_DSN", "test-dsn")
 	t.Setenv("IOT_DEV_MODE", "false")
 	t.Setenv("IOT_JWT_SECRET", strings.Repeat("j", 48))
-	for _, password := range []string{"", "admin123", "1", "自定义密码", "a $!#'", "change-this-password"} {
+	for _, password := range []string{"", "admin123"} {
+		t.Run("reject-"+password, func(t *testing.T) {
+			t.Setenv("IOT_ADMIN_PASSWORD", password)
+			if err := Load().Validate(); err == nil {
+				t.Fatalf("default admin password %q accepted in production", password)
+			}
+		})
+	}
+	for _, password := range []string{"1", "自定义密码", "a $!#'", "change-this-password"} {
 		t.Run(password, func(t *testing.T) {
 			t.Setenv("IOT_ADMIN_PASSWORD", password)
 			cfg := Load()
-			expected := password
-			if expected == "" {
-				expected = "admin123"
-			}
-			if cfg.AdminPassword != expected {
-				t.Fatal("admin password was not preserved or defaulted correctly")
+			if cfg.AdminPassword != password {
+				t.Fatal("admin password was not preserved correctly")
 			}
 			if err := cfg.Validate(); err != nil {
 				t.Fatalf("custom admin password rejected: %v", err)
@@ -228,6 +232,13 @@ func TestProductionConfigAllowsCustomAdminPasswords(t *testing.T) {
 	cfg.AdminPassword = ""
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("explicit empty admin password accepted")
+	}
+	// Disabling the knowledge plugin skips IOT_EMBEDDING_URL validation.
+	t.Setenv("IOT_ADMIN_PASSWORD", "strong-admin-pass")
+	t.Setenv("IOT_ENABLED_PLUGINS", "-knowledge")
+	t.Setenv("IOT_EMBEDDING_URL", "http://invalid-host:9999/v1")
+	if err := Load().Validate(); err != nil {
+		t.Fatalf("disabled knowledge plugin still required embedding URL: %v", err)
 	}
 }
 

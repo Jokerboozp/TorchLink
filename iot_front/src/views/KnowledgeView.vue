@@ -1,11 +1,12 @@
 <script setup>
 import { can } from '../permissions'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { FileText, Upload } from '@lucide/vue'
+import { FileText, Search, Upload } from '@lucide/vue'
 import { UiMessage } from '../ui/feedback.js'
 
 import { api, apiAll, formatTime, notifyError } from '../api'
 import DataTableCard from '../components/layout/DataTableCard.vue'
+import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
 import KnowledgeIndexStatus from '../components/KnowledgeIndexStatus.vue'
 import KnowledgeBindingPanel from '../components/knowledge/KnowledgeBindingPanel.vue'
@@ -40,6 +41,31 @@ const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
 const activeTab = ref('documents')
+const keyword = ref('')
+const statusFilter = ref('')
+const statusOptions = [
+  { value: 'INDEXED', label: '已索引' },
+  { value: 'INDEXING', label: '索引中' },
+  { value: 'INDEX_FAILED', label: '索引失败' },
+  { value: 'UPLOADED', label: '待索引' }
+]
+const filteredDocuments = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  const st = statusFilter.value
+  if (!q && !st) return documents.value
+  return documents.value.filter(doc => {
+    if (st) {
+      if (st === 'INDEXING') {
+        if (!isIndexing(doc)) return false
+      } else if (doc.status !== st) {
+        return false
+      }
+    }
+    if (!q) return true
+    return [doc.filename, doc.title, categoryLabel(doc.category), agentLabel(doc.workflowId)]
+      .some(v => String(v || '').toLowerCase().includes(q))
+  })
+})
 // 策略状态留在页面，切换到文档页签再回来时保留未保存的修改与检索测试结果。
 const binding = useKnowledgeBinding(agents)
 
@@ -290,6 +316,21 @@ function removeDocument(row) {
 
     <ui-tabs v-model="activeTab" class="knowledge-tabs">
       <ui-tab-pane name="documents" label="文档">
+        <FilterBar class="knowledge-filter-bar">
+          <ui-input
+            v-model="keyword"
+            class="knowledge-search"
+            clearable
+            maxlength="128"
+            placeholder="搜索文档名称、标题或分类"
+            aria-label="搜索知识文档"
+          >
+            <template #prefix><Search class="knowledge-search-icon" /></template>
+          </ui-input>
+          <ui-select v-model="statusFilter" class="knowledge-status-select" clearable placeholder="全部索引状态" aria-label="按索引状态筛选">
+            <ui-option v-for="opt in statusOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
+          </ui-select>
+        </FilterBar>
         <DataTableCard
           aria-label="已上传文档"
           :error="documentsError"
@@ -313,7 +354,7 @@ function removeDocument(row) {
             </div>
           </template>
 
-          <ui-table v-loading="loading" :data="documents" class="knowledge-table">
+          <ui-table v-loading="loading" :data="filteredDocuments" class="knowledge-table">
             <ui-table-column label="文档" min-width="270"
               ><template #default="{ row }"
                 ><div class="document-name">
@@ -340,11 +381,11 @@ function removeDocument(row) {
             <ui-table-column label="操作" width="210" align="right"
               ><template #default="{ row }"><RowActions :actions="documentActions(row)" /></template
             ></ui-table-column>
-            <template #empty><ui-empty description="还没有知识文档" /></template>
+            <template #empty><ui-empty :description="keyword.trim() || statusFilter ? '没有符合筛选条件的知识文档' : '还没有知识文档'" /></template>
           </ui-table>
 
           <div v-loading="loading" class="knowledge-mobile-list">
-            <article v-for="row in documents" :key="row.id" class="knowledge-mobile-document">
+            <article v-for="row in filteredDocuments" :key="row.id" class="knowledge-mobile-document">
               <div class="knowledge-mobile-document-head">
                 <FileText class="document-icon" />
                 <div>
@@ -361,7 +402,10 @@ function removeDocument(row) {
                 ><RowActions :actions="documentActions(row)" />
               </div>
             </article>
-            <ui-empty v-if="!loading && !documentsError && !documents.length" description="还没有知识文档" />
+            <ui-empty
+              v-if="!loading && !documentsError && !filteredDocuments.length"
+              :description="keyword.trim() || statusFilter ? '没有符合筛选条件的知识文档' : '还没有知识文档'"
+            />
           </div>
         </DataTableCard>
       </ui-tab-pane>
@@ -508,8 +552,22 @@ function removeDocument(row) {
 .knowledge-mobile-list {
   display: none;
 }
-.knowledge-stat-warn {
-  color: var(--warning-text) !important;
+.knowledge-stats small.knowledge-stat-warn {
+  color: var(--warning-text);
+}
+.knowledge-filter-bar {
+  margin-bottom: var(--space-3);
+}
+.knowledge-search {
+  width: 240px;
+}
+.knowledge-status-select {
+  width: 150px;
+}
+.knowledge-search-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
 }
 :deep(.n-card-content) {
   overflow-x: hidden;

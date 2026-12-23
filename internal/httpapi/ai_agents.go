@@ -231,7 +231,9 @@ func (s *Server) recordAIWorkflowChange(ctx context.Context, change ports.Stored
 // dynamicAgentTools is the read-only tool whitelist for administrator-defined
 // chat Agents; the Agent editor offers exactly these.
 var dynamicAgentTools = []string{
-	"mcp__iot__query_system_overview", "mcp__iot__query_device_latest", "mcp__iot__query_alarm_list", "mcp__iot__query_alarm_detail",
+	"mcp__iot__query_system_overview", "mcp__iot__query_device_latest", "mcp__iot__query_devices",
+	"mcp__iot__query_site_topology", "mcp__iot__query_inspection_summary",
+	"mcp__iot__query_alarm_list", "mcp__iot__query_alarm_detail",
 	"mcp__iot__query_property_history", "mcp__iot__query_similar_alarms", "mcp__iot__query_knowledge_base", "mcp__iot__create_rule_draft",
 }
 
@@ -245,7 +247,7 @@ func validateAIWorkflowManifest(manifest ports.AIWorkflowManifest) error {
 	if !boundedText(manifest.Name, 128) || !boundedText(manifest.Description, 1024) || !boundedText(manifest.Version, 64) || !boundedText(manifest.Persona, 16384) || !validWorkflowModel(manifest.DefaultModel) {
 		return errors.New("name, description, version, persona and defaultModel are required and exceed no field limits")
 	}
-	if manifest.MaxTokens < 1 || manifest.MaxTokens > 8192 || len(manifest.Capabilities) < 1 || len(manifest.Capabilities) > 32 || len(manifest.AllowedTools) < 1 || len(manifest.AllowedTools) > 6 {
+	if manifest.MaxTokens < 1 || manifest.MaxTokens > 8192 || len(manifest.Capabilities) < 1 || len(manifest.Capabilities) > 32 || len(manifest.AllowedTools) < 1 || len(manifest.AllowedTools) > len(dynamicAgentTools) {
 		return errors.New("maxTokens must be 1..8192 and capabilities/allowedTools must be non-empty")
 	}
 	allowed := map[string]struct{}{}

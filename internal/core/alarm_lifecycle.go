@@ -63,6 +63,9 @@ func (e *Engine) ApplyAlarmAction(ctx context.Context, tenant, alarmID, status, 
 			a.RecoveredAt = now
 			return true, []model.OutboxEvent{model.AlarmRecoveredEvent(*a)}, nil
 		case "CLOSED":
+			if a.Status == "CLOSED" {
+				return false, nil, fmt.Errorf("alarm is already closed")
+			}
 			if a.RequiresVerification() && a.Disposition == nil {
 				return false, nil, model.ErrDispositionRequired
 			}

@@ -3,7 +3,7 @@ import { takeNavigation } from '../router/paths'
 // 页面统一接收父级导航事件，避免多根节点透传监听器警告。
 defineEmits(['navigate'])
 import { errorMessage, transportLabel, formatLabel } from '../presentation'
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { UiMessage } from '../ui/feedback.js'
 import { api, download, formatTime, isAbort, notifyError, pretty } from '../api'
 import { downloadWithProgress, transferText } from '../transfer'
@@ -62,9 +62,13 @@ const loader = useListLoader(loading)
 usePageState('raw', { filters: appliedFilters, page, pageSize })
 filters.value = { ...emptyFilters(), ...appliedFilters.value, range: appliedFilters.value.range ? [...appliedFilters.value.range] : null }
 
-// 报文索引只保存设备与产品编号；名称按当前账户可读的设备和产品资料补充，读取失败时仍显示编号。
+// 报文索引只保存设备与产品编号；名称按当前账户可读的设备和产品资料批量缓存补充，避免逐行 N+1 请求。
 const names = reactive({ devices: {}, products: {} })
-// 按编号检索名称：只查本页出现的编号，少量并发，不预先加载全部资料。
+let productsCatalogLoaded = false
+let productsCatalogComplete = false
+let devicesCatalogLoaded = false
+let devicesCatalogComplete = false
+
 async function resolveEach(ids, store, lookup) {
   const pending = [...new Set(ids.filter(id => id && !(id in store)))]
   for (const id of pending) store[id] = ''
@@ -80,31 +84,59 @@ async function resolveEach(ids, store, lookup) {
   await Promise.all(Array.from({ length: Math.min(4, pending.length) }, worker))
 }
 async function resolveNames(rows) {
-  if (can('GET /api/v1/products'))
-    void resolveEach(
-      rows.map(row => row.productId),
-      names.products,
-      async id => {
-        const data = await api(`/api/v1/products?page=1&pageSize=20&q=${encodeURIComponent(id)}`)
-        return (data.items || []).find(item => item.id === id)?.name || ''
-      }
-    )
-  if (!can('GET /api/v1/device-registry')) return
-  const pending = [...new Set(rows.map(row => row.deviceId).filter(id => id && !(id in names.devices)))]
-  for (const id of pending) names.devices[id] = ''
-  // 少量并发按编号检索；服务端按用户设备范围过滤，看不到的设备只显示编号。
-  const worker = async () => {
-    for (let id = pending.shift(); id; id = pending.shift()) {
+  const productIds = [...new Set(rows.map(row => row.productId).filter(Boolean))]
+  const deviceIds = [...new Set(rows.map(row => row.deviceId).filter(Boolean))]
+
+  if (productIds.length && can('GET /api/v1/products')) {
+    if (!productsCatalogLoaded) {
+      productsCatalogLoaded = true
       try {
-        const data = await api(`/api/v1/device-registry?page=1&pageSize=20&q=${encodeURIComponent(id)}`)
-        const found = (data.items || []).map(item => item.device || item).find(item => item.id === id)
-        names.devices[id] = found?.name || ''
+        const data = await api('/api/v1/products?page=1&pageSize=100')
+        const list = data.items || []
+        for (const item of list) if (item?.id) names.products[item.id] = item.name || ''
+        productsCatalogComplete = Number(data.total ?? list.length) <= list.length
       } catch {
-        delete names.devices[id]
+        productsCatalogLoaded = false
+      }
+    }
+    const missingProducts = productIds.filter(id => !(id in names.products))
+    if (missingProducts.length) {
+      if (productsCatalogComplete) {
+        for (const id of missingProducts) names.products[id] = ''
+      } else {
+        void resolveEach(missingProducts, names.products, async id => {
+          const data = await api(`/api/v1/products?page=1&pageSize=20&q=${encodeURIComponent(id)}`)
+          return (data.items || []).find(item => item.id === id)?.name || ''
+        })
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(4, pending.length) }, worker))
+
+  if (deviceIds.length && can('GET /api/v1/device-registry')) {
+    if (!devicesCatalogLoaded) {
+      devicesCatalogLoaded = true
+      try {
+        const data = await api('/api/v1/device-registry?page=1&pageSize=100')
+        const list = (data.items || []).map(item => item.device || item)
+        for (const item of list) if (item?.id) names.devices[item.id] = item.name || ''
+        devicesCatalogComplete = Number(data.total ?? list.length) <= list.length
+      } catch {
+        devicesCatalogLoaded = false
+      }
+    }
+    const missingDevices = deviceIds.filter(id => !(id in names.devices))
+    if (missingDevices.length) {
+      if (devicesCatalogComplete) {
+        for (const id of missingDevices) names.devices[id] = ''
+      } else {
+        void resolveEach(missingDevices, names.devices, async id => {
+          const data = await api(`/api/v1/device-registry?page=1&pageSize=20&q=${encodeURIComponent(id)}`)
+          const found = (data.items || []).map(item => item.device || item).find(item => item.id === id)
+          return found?.name || ''
+        })
+      }
+    }
+  }
 }
 const deviceName = (id, fallback = '') => names.devices[id] || fallback || ''
 const productName = id => names.products[id] || ''
@@ -114,6 +146,10 @@ watch(
   () => {
     names.devices = {}
     names.products = {}
+    productsCatalogLoaded = false
+    productsCatalogComplete = false
+    devicesCatalogLoaded = false
+    devicesCatalogComplete = false
     void resolveNames(items.value)
   }
 )
@@ -251,6 +287,50 @@ async function downloadBatch() {
 }
 
 const replaying = ref(false)
+const replayJob = ref(null)
+const cancelingReplay = ref(false)
+let replayPollTimer = 0
+let replayViewToken = 0
+
+function stopReplayPolling() {
+  if (replayPollTimer) clearTimeout(replayPollTimer)
+  replayPollTimer = 0
+}
+function replayTerminal(status) {
+  return ['COMPLETED', 'FAILED', 'CANCELED', 'CANCELLED'].includes(String(status || '').toUpperCase())
+}
+function replayStatusText(status) {
+  return (
+    { PENDING: '排队中', RUNNING: '回放中', COMPLETED: '已完成', FAILED: '回放失败', CANCELED: '已取消', CANCELLED: '已取消' }[
+      String(status || '').toUpperCase()
+    ] || status || '处理中'
+  )
+}
+function replayStatusTag(status) {
+  const upper = String(status || '').toUpperCase()
+  if (upper === 'COMPLETED') return 'success'
+  if (upper === 'FAILED') return 'danger'
+  if (upper === 'CANCELED' || upper === 'CANCELLED') return 'warning'
+  return 'info'
+}
+
+async function pollReplay(id, token = replayViewToken) {
+  if (!id || token !== replayViewToken) return
+  try {
+    const state = await api(`/api/v1/replays/${encodeURIComponent(id)}`)
+    if (token !== replayViewToken) return
+    replayJob.value = state
+    if (!replayTerminal(state.status)) {
+      stopReplayPolling()
+      replayPollTimer = setTimeout(() => void pollReplay(id, token), 1200)
+    } else if (String(state.status || '').toUpperCase() === 'COMPLETED') {
+      void load()
+    }
+  } catch {
+    stopReplayPolling()
+  }
+}
+
 async function replaySelected() {
   if (!selectedIds.value.length || replaying.value) return
   replaying.value = true
@@ -260,12 +340,47 @@ async function replaySelected() {
       body: JSON.stringify({ messageIds: selectedIds.value })
     })
     UiMessage.success(`已提交 ${selectedIds.value.length} 条原始报文回放任务（${task.id || '已排队'}）`)
+    if (task?.id) {
+      replayViewToken += 1
+      replayJob.value = task
+      if (!replayTerminal(task.status) && can('GET /api/v1/replays/:id')) {
+        stopReplayPolling()
+        replayPollTimer = setTimeout(() => void pollReplay(task.id, replayViewToken), 800)
+      }
+    }
   } catch (error) {
     notifyError(error)
   } finally {
     replaying.value = false
   }
 }
+
+async function cancelReplay() {
+  const id = replayJob.value?.id
+  if (!id || cancelingReplay.value || replayTerminal(replayJob.value?.status)) return
+  cancelingReplay.value = true
+  try {
+    const updated = await api(`/api/v1/replays/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: '{}' })
+    if (updated?.id) replayJob.value = updated
+    UiMessage.info('已提交取消回放请求')
+    if (can('GET /api/v1/replays/:id')) void pollReplay(id, replayViewToken)
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    cancelingReplay.value = false
+  }
+}
+
+function dismissReplay() {
+  replayViewToken += 1
+  stopReplayPolling()
+  replayJob.value = null
+}
+
+onBeforeUnmount(() => {
+  replayViewToken += 1
+  stopReplayPolling()
+})
 
 onMounted(async () => {
   const navigation = takeNavigation()
@@ -382,6 +497,29 @@ function rowActions(row) {
       </template>
     </FilterBar>
   </form>
+  <div v-if="replayJob" class="replay-status-bar" role="status" aria-live="polite">
+    <div class="replay-status-bar__info">
+      <strong>回放任务 <code>{{ replayJob.id }}</code></strong>
+      <ui-tag :type="replayStatusTag(replayJob.status)" size="small" round>{{ replayStatusText(replayJob.status) }}</ui-tag>
+      <span>已处理 <b>{{ replayJob.processed ?? 0 }}</b> 条</span>
+      <span v-if="replayJob.failed">失败 <b class="replay-failed-count">{{ replayJob.failed }}</b> 条</span>
+      <small v-if="replayJob.cancelRequested && !replayTerminal(replayJob.status)" class="muted-text">正在取消…</small>
+    </div>
+    <div class="replay-status-bar__actions">
+      <ui-button
+        v-if="!replayTerminal(replayJob.status)"
+        v-permission="'POST /api/v1/replays/:id/cancel'"
+        size="small"
+        type="danger"
+        plain
+        :loading="cancelingReplay"
+        :disabled="Boolean(replayJob.cancelRequested)"
+        @click="cancelReplay"
+        >取消回放</ui-button
+      >
+      <ui-button v-else size="small" text @click="dismissReplay">隐藏</ui-button>
+    </div>
+  </div>
   <DataTableCard
     :title="`原始报文 · ${totalLabel} 条`"
     :page="page"
@@ -559,5 +697,32 @@ function rowActions(row) {
   color: var(--text-muted);
   font-size: var(--font-size-xs);
   border-bottom: 1px solid var(--border);
+}
+.replay-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--primary-border);
+  border-radius: var(--radius-lg);
+  font-size: var(--font-size-sm);
+}
+.replay-status-bar__info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.replay-status-bar__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.replay-failed-count {
+  color: var(--danger);
 }
 </style>

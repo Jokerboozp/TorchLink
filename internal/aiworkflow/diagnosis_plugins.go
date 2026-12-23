@@ -3,6 +3,7 @@ package aiworkflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -107,6 +108,9 @@ func (p *verifiedRootCauseMemoryProvider) Name() string { return "历史人工�
 func (p *verifiedRootCauseMemoryProvider) Match(req plugin.DiagnosisRequest) bool {
 	return req.DeviceID != ""
 }
+
+var errStopAlarmScan = errors.New("stop alarm scan")
+
 func (p *verifiedRootCauseMemoryProvider) Collect(ctx context.Context, req plugin.DiagnosisRequest) (plugin.EvidenceBlock, error) {
 	now := req.TriggeredAt
 	if now == 0 {
@@ -117,19 +121,29 @@ func (p *verifiedRootCauseMemoryProvider) Collect(ctx context.Context, req plugi
 	categoryCounts := map[string]int{}
 	seen := map[string]bool{}
 	collect := func(filter ports.AlarmFilter, scope string) error {
-		return p.engine.Repo.EachAlarm(ctx, filter, func(a model.Alarm) error {
+		const maxCases = 8
+		const maxScanned = 500
+		scanned := 0
+		err := p.engine.Repo.EachAlarm(ctx, filter, func(a model.Alarm) error {
+			scanned++
 			if a.ID == req.AlarmID || seen[a.ID] || a.Disposition == nil || a.LastTriggeredAt < since || a.LastTriggeredAt > now {
+				if scanned >= maxScanned {
+					return errStopAlarmScan
+				}
 				return nil
 			}
 			d := a.Disposition
 			if d.RootCauseCategory == "" && d.RootCauseDetail == "" && d.Notes == "" {
+				if scanned >= maxScanned {
+					return errStopAlarmScan
+				}
 				return nil
 			}
 			seen[a.ID] = true
 			if d.RootCauseCategory != "" {
 				categoryCounts[d.RootCauseCategory]++
 			}
-			if len(cases) < 8 {
+			if len(cases) < maxCases {
 				item := map[string]any{
 					"alarmId":    a.ID,
 					"deviceId":   a.DeviceID,
@@ -149,14 +163,21 @@ func (p *verifiedRootCauseMemoryProvider) Collect(ctx context.Context, req plugi
 				}
 				cases = append(cases, item)
 			}
+			if len(cases) >= maxCases || scanned >= maxScanned {
+				return errStopAlarmScan
+			}
 			return nil
 		})
+		if errors.Is(err, errStopAlarmScan) {
+			return nil
+		}
+		return err
 	}
-	if err := collect(ports.AlarmFilter{TenantID: req.TenantID, DeviceID: req.DeviceID, Start: since}, "same_device"); err != nil {
+	if err := collect(ports.AlarmFilter{TenantID: req.TenantID, DeviceID: req.DeviceID, Start: since, End: now, Summary: true}, "same_device"); err != nil {
 		return plugin.EvidenceBlock{}, err
 	}
 	if len(cases) < 8 && req.AlarmType != "" {
-		if err := collect(ports.AlarmFilter{TenantID: req.TenantID, AlarmType: req.AlarmType, Start: since}, "same_alarm_type"); err != nil {
+		if err := collect(ports.AlarmFilter{TenantID: req.TenantID, AlarmType: req.AlarmType, Start: since, End: now, Summary: true}, "same_alarm_type"); err != nil {
 			return plugin.EvidenceBlock{}, err
 		}
 	}

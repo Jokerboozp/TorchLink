@@ -71,7 +71,7 @@ func TestClusterFallsBackWithoutWideningTheBudget(t *testing.T) {
 	if n, _, _ := c.Hits(ctx, "k", time.Minute); n != 20 {
 		t.Fatalf("fallback count must be scaled to the cluster: %d", n)
 	}
-	single := NewCluster(nil, 4)
+	single := NewCluster(nil, 1)
 	allowed = 0
 	for i := 0; i < 30; i++ {
 		if ok, _ := single.Allow(ctx, "k", 20, time.Minute); ok {
@@ -80,5 +80,18 @@ func TestClusterFallsBackWithoutWideningTheBudget(t *testing.T) {
 	}
 	if allowed != 20 {
 		t.Fatal("single process must keep the full budget", allowed)
+	}
+	localCluster := NewCluster(nil, 4)
+	allowed = 0
+	for i := 0; i < 30; i++ {
+		if ok, _ := localCluster.Allow(ctx, "k", 20, time.Minute); ok {
+			allowed++
+		}
+	}
+	if allowed != 5 {
+		t.Fatalf("local multi-instance cluster allowed %d, want 5", allowed)
+	}
+	if n, _, _ := localCluster.Hits(ctx, "k", time.Minute); n != 20 {
+		t.Fatalf("local multi-instance cluster hits=%d, want 20", n)
 	}
 }

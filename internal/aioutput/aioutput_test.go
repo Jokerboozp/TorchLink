@@ -46,7 +46,7 @@ func TestExtractJSONMatchesBracesOutsideStrings(t *testing.T) {
 	for _, test := range []struct{ name, content, want string }{
 		{"surrounding braces", `结论如下 {参考} {"summary":"a","riskLevel":"LOW"} 备注 {见附件}`, `{"summary":"a","riskLevel":"LOW"}`},
 		{"braces in strings", "```json\n{\"summary\":\"温度 {85} 摄氏度 \\\" }\",\"n\":{\"x\":1}}\n```", `{"summary":"温度 {85} 摄氏度 \" }","n":{"x":1}}`},
-		{"first of two", `{"summary":"one"} {"summary":"two"}`, `{"summary":"one"}`},
+		{"last of two", `推理参考 {"temp":85} 最终输出 {"summary":"two"}`, `{"summary":"two"}`},
 		{"unterminated", `{"summary":"a"`, `{"summary":"a"`},
 		{"trailing commas", "```json\n{\"summary\":\"a, }\",\"items\":[1,2,],\n}\n```", "{\"summary\":\"a, }\",\"items\":[1,2]\n}"},
 	} {
@@ -83,5 +83,9 @@ func TestCausesAndProvenance(t *testing.T) {
 	got, err := DecodeAlarmAnalysis(`{"summary":"排查","riskLevel":"medium","causes":[{"reason":"污染","confidence":-1},{"reason":"扬尘","category":"construction_dust","confidence":1.2}],"suspectedFalseAlarm":false,"evidence":[{"key":"invented"}],"tenantId":"other","knowledgeScope":"other"}`, "a", "m")
 	if err != nil || len(got.Causes) != 2 || got.Causes[0].Confidence != 1 || got.PossibleReasons[0] != "扬尘" || got.Causes[0].Category != "CONSTRUCTION_DUST" || got.SuspectedFalseAlarm == nil || *got.SuspectedFalseAlarm || len(got.Evidence) > 0 || got.TenantID != "" || got.KnowledgeScope != "" {
 		t.Fatalf("result %+v, err %v", got, err)
+	}
+	gotStr, err := DecodeAlarmAnalysis(`{"summary":"排查","riskLevel":"low","causes":[{"reason":"粉尘","confidence":"0.82"},{"reason":"施工","confidence":"较高"}],"suspectedFalseAlarm":"true"}`, "a", "m")
+	if err != nil || len(gotStr.Causes) != 2 || gotStr.Causes[0].Confidence != 0.82 || gotStr.Causes[1].Confidence != 0 || gotStr.SuspectedFalseAlarm == nil || !*gotStr.SuspectedFalseAlarm {
+		t.Fatalf("string-typed fields failed: result %+v, err %v", gotStr, err)
 	}
 }

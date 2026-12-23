@@ -5,20 +5,29 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
+	"time"
 
 	"iot-platform/pkg/protocolsdk"
 )
+
+var validPlatformSegment = regexp.MustCompile(`^[a-z0-9]+$`)
+var validFilenameSegment = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
 func main() {
 	dir := flag.String("dir", ".", "protocol package directory containing main.go")
@@ -62,9 +71,13 @@ func run(dir, outPath, platformsRaw string, skipTest bool) error {
 	if err := buildBinary(absDir, runtime.GOOS, runtime.GOARCH, hostBin); err != nil {
 		return fmt.Errorf("build host binary for describe: %w", err)
 	}
-	descOut, err := exec.Command(hostBin, "describe").CombinedOutput()
+	descOut, err := exec.Command(hostBin, "describe").Output()
 	if err != nil {
-		return fmt.Errorf("describe failed: %w\n%s", err, string(descOut))
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && len(exitErr.Stderr) > 0 {
+			return fmt.Errorf("describe failed: %w\n%s", err, strings.TrimSpace(string(exitErr.Stderr)))
+		}
+		return fmt.Errorf("describe failed: %w", err)
 	}
 	var manifest protocolsdk.Manifest
 	if err := json.Unmarshal(descOut, &manifest); err != nil {
@@ -78,7 +91,10 @@ func run(dir, outPath, platformsRaw string, skipTest bool) error {
 	}
 
 	// 2. Cross-compile each target platform.
-	targets := parsePlatforms(platformsRaw)
+	targets, err := parsePlatforms(platformsRaw)
+	if err != nil {
+		return err
+	}
 	if len(targets) == 0 {
 		return fmt.Errorf("no valid target platforms specified")
 	}
@@ -113,9 +129,32 @@ func run(dir, outPath, platformsRaw string, skipTest bool) error {
 		files = append(files, builtFile{zipPath: rel, diskPath: diskPath})
 	}
 
+	// 2.5. Verify built-in decode samples against the compiled host binary.
+	hostKey := runtime.GOOS + "/" + runtime.GOARCH
+	verifyBin := ""
+	for _, f := range files {
+		if manifest.Entrypoints[hostKey] == f.zipPath {
+			verifyBin = f.diskPath
+			break
+		}
+	}
+	if verifyBin == "" && !skipTest {
+		verifyBin = hostBin
+	}
+	if verifyBin != "" && !skipTest {
+		if err := verifySamples(verifyBin, manifest); err != nil {
+			return err
+		}
+	}
+
 	// 3. Write manifest.json + binaries to zip.
 	if outPath == "" {
-		outPath = fmt.Sprintf("%s-%s.zip", manifest.ID, manifest.Version)
+		safeID := sanitizeFilenameSegment(manifest.ID)
+		safeVersion := sanitizeFilenameSegment(manifest.Version)
+		if !validFilenameSegment.MatchString(safeID) || !validFilenameSegment.MatchString(safeVersion) {
+			return fmt.Errorf("invalid protocol id %q or version %q for output filename", manifest.ID, manifest.Version)
+		}
+		outPath = fmt.Sprintf("%s-%s.zip", safeID, safeVersion)
 	}
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil && filepath.Dir(outPath) != "." {
 		return err
@@ -167,20 +206,32 @@ func run(dir, outPath, platformsRaw string, skipTest bool) error {
 
 type platform struct{ goos, goarch string }
 
-func parsePlatforms(raw string) []platform {
+func parsePlatforms(raw string) ([]platform, error) {
 	var out []platform
+	seen := map[string]bool{}
 	for _, item := range strings.Split(raw, ",") {
 		item = strings.TrimSpace(item)
 		if item == "" {
 			continue
 		}
 		parts := strings.Split(item, "/")
-		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		if len(parts) != 2 || !validPlatformSegment.MatchString(parts[0]) || !validPlatformSegment.MatchString(parts[1]) {
+			return nil, fmt.Errorf("invalid platform %q (expected os/arch, e.g. linux/amd64)", item)
+		}
+		key := parts[0] + "/" + parts[1]
+		if seen[key] {
 			continue
 		}
+		seen[key] = true
 		out = append(out, platform{goos: parts[0], goarch: parts[1]})
 	}
-	return out
+	return out, nil
+}
+
+func sanitizeFilenameSegment(s string) string {
+	s = strings.TrimSpace(s)
+	s = filepath.Base(strings.ReplaceAll(s, "\\", "/"))
+	return s
 }
 
 func buildBinary(dir, goos, goarch, outPath string) error {
@@ -205,4 +256,94 @@ func sha256File(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func verifySamples(binPath string, manifest protocolsdk.Manifest) error {
+	for i, sample := range manifest.Samples {
+		label := strings.TrimSpace(sample.Name)
+		if label == "" {
+			label = fmt.Sprintf("#%d", i+1)
+		}
+		payloadBytes, err := json.Marshal(sample.Payload)
+		if err != nil {
+			return fmt.Errorf("sample %q: marshal payload: %w", label, err)
+		}
+		format := strings.TrimSpace(sample.PayloadFormat)
+		if format == "" {
+			format = strings.TrimSpace(manifest.PayloadFormat)
+		}
+		if format == "" {
+			format = "json"
+		}
+		deviceID := strings.TrimSpace(sample.DeviceID)
+		if deviceID == "" {
+			deviceID = "pack-verify-device"
+		}
+		reqBytes, err := json.Marshal(map[string]any{
+			"version":   2,
+			"operation": "decode",
+			"raw": map[string]any{
+				"messageId":     fmt.Sprintf("raw_sample_%d", i+1),
+				"tenantId":      "pack-verify",
+				"productId":     "pack-verify",
+				"deviceId":      deviceID,
+				"protocol":      manifest.ID,
+				"payloadFormat": format,
+				"receivedAt":    int64(1700000000000),
+				"payload":       json.RawMessage(payloadBytes),
+			},
+			"now": int64(1700000000000),
+		})
+		if err != nil {
+			return fmt.Errorf("sample %q: marshal decode request: %w", label, err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		cmd := exec.CommandContext(ctx, binPath)
+		cmd.Stdin = bytes.NewReader(append(reqBytes, '\n'))
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		runErr := cmd.Run()
+		cancel()
+
+		var resp struct {
+			Error           string `json:"error"`
+			StandardMessage *struct {
+				MessageType string         `json:"messageType"`
+				Properties  map[string]any `json:"properties"`
+			} `json:"standardMessage"`
+		}
+		if parseErr := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &resp); parseErr != nil {
+			if runErr != nil {
+				detail := strings.TrimSpace(stderr.String())
+				if detail == "" {
+					detail = strings.TrimSpace(stdout.String())
+				}
+				return fmt.Errorf("sample %q: decode failed: %w (%s)", label, runErr, detail)
+			}
+			return fmt.Errorf("sample %q: invalid decode output: %w", label, parseErr)
+		}
+		if resp.Error != "" {
+			return fmt.Errorf("sample %q: decode returned error: %s", label, resp.Error)
+		}
+		if runErr != nil {
+			return fmt.Errorf("sample %q: decode process failed: %w", label, runErr)
+		}
+		if resp.StandardMessage == nil {
+			return fmt.Errorf("sample %q: decode returned empty standardMessage", label)
+		}
+		if sample.ExpectedType != "" && resp.StandardMessage.MessageType != sample.ExpectedType {
+			return fmt.Errorf("sample %q: messageType got %q, want %q", label, resp.StandardMessage.MessageType, sample.ExpectedType)
+		}
+		for k, want := range sample.ExpectedProperties {
+			got, ok := resp.StandardMessage.Properties[k]
+			if !ok {
+				return fmt.Errorf("sample %q: missing expected property %q (want %v)", label, k, want)
+			}
+			if !reflect.DeepEqual(got, want) {
+				return fmt.Errorf("sample %q: property %q got %v (%T), want %v (%T)", label, k, got, got, want, want)
+			}
+		}
+	}
+	return nil
 }

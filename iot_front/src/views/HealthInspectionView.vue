@@ -2,6 +2,7 @@
 // 页面统一接收父级导航事件，避免多根节点透传监听器警告。
 defineEmits(['navigate'])
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { Search } from '@lucide/vue'
 import { UiMessage } from '../ui/feedback.js'
 import { api, download, formatTime, isAbort, notifyError, session } from '../api'
 import { useListLoader } from '../composables/useListLoader'
@@ -104,6 +105,29 @@ const progressStatus = computed(() =>
 )
 const inspectionRunning = computed(() => loading.value || progress.value?.status === 'running')
 const counts = computed(() => report.value?.counts || {})
+const findingSeverity = ref('')
+const findingKeyword = ref('')
+const severityFilterOptions = [
+  { value: 'CRITICAL', label: '高危' },
+  { value: 'HIGH', label: '高' },
+  { value: 'MEDIUM', label: '中' },
+  { value: 'LOW', label: '低' },
+  { value: 'INFO', label: '正常' }
+]
+const filteredReportItems = computed(() => {
+  const items = report.value?.items || []
+  const sev = findingSeverity.value
+  const q = findingKeyword.value.trim().toLowerCase()
+  if (!sev && !q) return items
+  return items.filter(row => {
+    if (sev && String(row.severity || '').toUpperCase() !== sev) return false
+    if (!q) return true
+    const haystack = [row.deviceName, row.deviceId, row.productId, ...(row.findings || []), ...(row.repeatedFindings || [])]
+      .join(' ')
+      .toLowerCase()
+    return haystack.includes(q)
+  })
+})
 let progressTimer = 0
 let viewToken = 0
 
@@ -444,7 +468,11 @@ onBeforeUnmount(() => {
     <DataTableCard
       v-if="report"
       class="top-gap"
-      title="设备巡检明细"
+      :title="
+        findingSeverity || findingKeyword.trim()
+          ? `设备巡检明细 · 筛选 ${filteredReportItems.length} / ${(report.items || []).length} 条`
+          : '设备巡检明细'
+      "
       :error="pageError"
       :page="page"
       :page-size="pageSize"
@@ -453,7 +481,26 @@ onBeforeUnmount(() => {
       @retry="loadReportPage()"
       @update:page="loadReportPage"
     >
-      <ui-table v-loading="pageLoading" :data="report.items || []" stripe
+      <div class="findings-filter-bar">
+        <ui-select v-model="findingSeverity" class="findings-severity-select" clearable placeholder="全部等级" aria-label="按等级筛选巡检明细">
+          <ui-option v-for="opt in severityFilterOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
+        </ui-select>
+        <ui-input
+          v-model="findingKeyword"
+          class="findings-keyword-input"
+          clearable
+          maxlength="128"
+          placeholder="搜索设备名称、编号或隐患结论"
+          aria-label="搜索巡检明细"
+        >
+          <template #prefix><Search class="findings-search-icon" /></template>
+        </ui-input>
+      </div>
+      <ui-table
+        v-loading="pageLoading"
+        :data="filteredReportItems"
+        stripe
+        :empty-text="findingSeverity || findingKeyword.trim() ? '当前页没有符合筛选条件的巡检明细' : '暂无巡检明细'"
         ><ui-table-column label="设备" min-width="190"
           ><template #default="{ row }"
             ><b>{{ row.deviceName || row.deviceId }}</b
@@ -743,7 +790,7 @@ onBeforeUnmount(() => {
 }
 .trend-col.active,
 .trend-col:hover {
-  border-color: var(--brand, #2563eb);
+  border-color: var(--primary);
   background: var(--surface);
 }
 .trend-bar-track {
@@ -758,21 +805,43 @@ onBeforeUnmount(() => {
 }
 .trend-bar-healthy {
   width: 100%;
-  background: var(--success, #16a34a);
+  background: var(--success);
 }
 .trend-bar-risk {
   position: absolute;
   top: 0;
   left: 0;
   width: 100%;
-  background: var(--danger, #dc2626);
+  background: var(--danger);
 }
 .trend-pct,
 .trend-date {
   font-size: 11px;
   color: var(--text-muted);
 }
+.findings-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) 0;
+}
+.findings-severity-select {
+  width: 140px;
+}
+.findings-keyword-input {
+  width: 260px;
+}
+.findings-search-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+}
 @media (max-width: 560px) {
+  .findings-severity-select,
+  .findings-keyword-input {
+    width: 100%;
+  }
   .inspection-progress-meta {
     display: grid;
     gap: 2px;

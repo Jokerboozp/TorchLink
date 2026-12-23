@@ -1,5 +1,12 @@
 /* 页面共用的卡片、分页、工具栏与技术详情样式。 */
+.surface-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+}
 .surface-card.n-card {
+  border: 0;
   box-shadow: var(--shadow-xs);
 }
 .surface-card.n-card > .n-card-header .n-card-header__main {

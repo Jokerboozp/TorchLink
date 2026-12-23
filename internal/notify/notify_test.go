@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -500,5 +501,45 @@ func TestDuplicateRecoveryEventEnqueuesSingleTaskPerChannel(t *testing.T) {
 	}
 	if hook1.count() != 2 || hook2.count() != 1 {
 		t.Fatalf("unexpected delivery counts: c1=%d c2=%d, want 2 and 1", hook1.count(), hook2.count())
+	}
+}
+
+func TestNotifyQuietHoursAndConcurrentDeliverDue(t *testing.T) {
+	f := newFixture(t)
+	f.now = time.Date(2026, 6, 1, 23, 30, 0, 0, time.Local)
+	hook := &received{}
+	srv := httptest.NewServer(hook.handler(`ok`))
+	defer srv.Close()
+
+	f.channel(t, "c1", ChannelWebhook, ChannelConfig{}, ChannelSecret{URL: srv.URL, SignSecret: "sec"})
+	ctx := context.Background()
+	_, err := f.store.SavePolicy(ctx, Policy{
+		ID: "p-quiet", TenantID: "t", Name: "夜间免打扰", Enabled: true,
+		QuietStart: "22:00", QuietEnd: "07:00",
+		Stages: []Stage{{ChannelIDs: []string{"c1"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-CRITICAL alarm during quiet hours is skipped.
+	medium := fireAlarm("a-med")
+	medium.AlarmLevel = "MEDIUM"
+	f.report(t, medium)
+	if tasks, _ := f.store.ListAlarmTasks(ctx, "t", "a-med"); len(tasks) != 0 {
+		t.Fatalf("non-CRITICAL alarm should be skipped during quiet hours, got %+v", tasks)
+	}
+
+	// CRITICAL fire alarms are NEVER suppressed by quiet hours; enqueue 6 and deliver concurrently.
+	for i := range 6 {
+		a := fireAlarm(fmt.Sprintf("a-crit-%d", i))
+		a.AlarmLevel = "CRITICAL"
+		f.report(t, a)
+	}
+	if err := f.svc.DeliverDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if hook.count() != 6 {
+		t.Fatalf("expected 6 CRITICAL notifications delivered during quiet hours, got %d", hook.count())
 	}
 }

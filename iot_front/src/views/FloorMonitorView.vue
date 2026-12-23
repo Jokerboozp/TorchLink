@@ -500,12 +500,12 @@ onBeforeUnmount(() => {
   font-size: 13px;
 }
 .tree-floor-btn:hover {
-  background: var(--surface-subtle, rgba(0, 0, 0, 0.04));
+  background: var(--surface-hover);
 }
 .tree-floor-btn.active {
-  border-color: var(--primary, #2563eb);
-  background: rgba(37, 99, 235, 0.08);
-  color: var(--primary, #2563eb);
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+  color: var(--primary-text);
   font-weight: 600;
 }
 .floor-stage {
@@ -535,16 +535,17 @@ onBeforeUnmount(() => {
   font-size: 12px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: var(--surface-subtle, rgba(0, 0, 0, 0.05));
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
 }
 .chip-alarm {
-  background: rgba(220, 38, 38, 0.12);
-  color: #dc2626;
+  background: var(--danger-soft);
+  color: var(--danger-text);
   font-weight: 600;
 }
 .chip-online {
-  background: rgba(22, 163, 74, 0.12);
-  color: #15803d;
+  background: var(--success-soft);
+  color: var(--success-text);
 }
 .chip-offline {
   color: var(--text-muted);
@@ -561,7 +562,7 @@ onBeforeUnmount(() => {
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--surface-subtle, #f8fafc);
+  background: var(--surface-sunken);
 }
 .plan-canvas {
   position: relative;
@@ -580,25 +581,25 @@ onBeforeUnmount(() => {
   gap: 4px;
   padding: 3px 8px;
   border-radius: 999px;
-  border: 2px solid #fff;
-  color: #fff;
+  border: 2px solid var(--text-inverse);
+  color: var(--text-inverse);
   font-size: 12px;
   cursor: pointer;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  box-shadow: var(--shadow-sm);
   white-space: nowrap;
 }
 .marker-online {
-  background: #16a34a;
+  background: var(--success);
 }
 .marker-offline {
-  background: #64748b;
+  background: var(--text-muted);
 }
 .marker-alarm {
-  background: #dc2626;
+  background: var(--danger);
   animation: marker-pulse 1.5s infinite;
 }
 .plan-marker.selected {
-  outline: 2px solid #1d4ed8;
+  outline: 2px solid var(--primary);
   z-index: 5;
 }
 .marker-svg {
@@ -607,13 +608,13 @@ onBeforeUnmount(() => {
 }
 @keyframes marker-pulse {
   0% {
-    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.65);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 65%, transparent);
   }
   70% {
-    box-shadow: 0 0 0 12px rgba(220, 38, 38, 0);
+    box-shadow: 0 0 0 12px color-mix(in srgb, var(--danger) 0%, transparent);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 0%, transparent);
   }
 }
 .point-grid {
@@ -632,8 +633,8 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .point-card.marker-alarm {
-  border-color: #dc2626;
-  background: rgba(220, 38, 38, 0.05);
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
   animation: none;
 }
 .point-card.marker-online {
@@ -651,7 +652,7 @@ onBeforeUnmount(() => {
 .point-card-alarm {
   margin: 6px 0 0;
   font-size: 12px;
-  color: #dc2626;
+  color: var(--danger-text);
 }
 .detail-block {
   padding: 12px;

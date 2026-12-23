@@ -768,6 +768,7 @@ function fixture(api, { allowed = () => false, notified = [] } = {}) {
     permissionState: reactive({ accessVersion: 'v1' }),
     defineEmits() {},
     onMounted() {},
+    onBeforeUnmount() {},
     api,
     apiAll: (path, options) => loadAllPages(api, path, options),
     can: allowed,
@@ -900,7 +901,9 @@ test('原始报文按当前账户可见的设备和产品资料显示名称，�
         }
       if (path.pathname === '/api/v1/device-registry') {
         const q = path.searchParams.get('q')
-        return { items: q === 'd1' ? [{ device: { id: 'd1-backup', name: '备用' } }, { device: { id: 'd1', name: '一层烟感' } }] : [] }
+        if (!q || q === 'd1')
+          return { items: [{ device: { id: 'd1-backup', name: '备用' } }, { device: { id: 'd1', name: '一层烟感' } }], total: 2 }
+        return { items: [], total: 0 }
       }
       if (path.pathname === '/api/v1/products') return { items: [{ id: 'p1', name: '烟感模板' }], total: 1 }
       if (path.pathname.startsWith('/api/v1/raw-messages/')) return new Promise(resolve => (finishDetail = resolve))
@@ -913,13 +916,11 @@ test('原始报文按当前账户可见的设备和产品资料显示名称，�
   assert.equal(f.deviceName('d1'), '一层烟感')
   assert.equal(f.deviceName('hidden'), '', '看不到的设备只显示编号')
   assert.equal(f.productName('p1'), '烟感模板')
-  assert.equal(requests.filter(url => url.includes('device-registry') && url.includes('q=d1')).length, 1, '同一设备只查询一次')
+  assert.equal(requests.filter(url => url.includes('device-registry')).length, 1, '设备资料批量查询一次')
   await f.load()
   await new Promise(resolve => setTimeout(resolve, 0))
-  assert.equal(requests.filter(url => url.includes('device-registry')).length, 2, '已解析的名称直接复用')
-  // Products are looked up by ID like devices: once per ID, reused on the next load.
-  assert.equal(requests.filter(url => url.startsWith('/api/v1/products') && url.includes('q=p1')).length, 1)
-  assert.equal(requests.filter(url => url.startsWith('/api/v1/products')).length, 2)
+  assert.equal(requests.filter(url => url.includes('device-registry')).length, 1, '已解析的名称直接复用，不再重复请求')
+  assert.equal(requests.filter(url => url.startsWith('/api/v1/products')).length, 1, '产品资料批量查询一次并复用')
 
   const first = f.show('raw-1')
   f.show('raw-1')

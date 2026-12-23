@@ -40,6 +40,15 @@ func (s *Server) standardDeviceTokenTTL() time.Duration {
 
 func (s *Server) deviceMQTTToken(w http.ResponseWriter, r *http.Request) {
 	accessKey, secret := r.Header.Get("X-Device-Key"), r.Header.Get("X-Device-Secret")
+	rateKey := "mqtt-token\x00" + strings.TrimSpace(accessKey)
+	if strings.TrimSpace(accessKey) == "" {
+		rateKey = "mqtt-token\x00" + r.RemoteAddr
+	}
+	if !s.onboarding.Allow(rateKey) {
+		w.Header().Set("Retry-After", "1")
+		problem(w, 429, "too many device token requests")
+		return
+	}
 	v, err := s.onboarding.Authenticate(r.Context(), accessKey, secret)
 	if deviceAuthUnavailable(w, err) {
 		return

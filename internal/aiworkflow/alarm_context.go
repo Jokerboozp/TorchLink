@@ -141,6 +141,7 @@ func (e *Service) collectDomainEvidence(ctx context.Context, alarm model.Alarm, 
 			&smokeFalseAlarmProvider{engine: e.engine},
 			&waterSystemCorrelationProvider{engine: e.engine},
 			&electricalFireTrendProvider{engine: e.engine},
+			&spatialStormCorrelationProvider{engine: e.engine},
 		}
 	}
 	req := plugin.DiagnosisRequest{

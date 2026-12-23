@@ -44,7 +44,7 @@ func (s *Server) verifyAlarm(w http.ResponseWriter, r *http.Request) {
 	}
 	in.Result = strings.ToUpper(strings.TrimSpace(in.Result))
 	in.Notes = strings.TrimSpace(in.Notes)
-	in.RootCauseCategory = strings.TrimSpace(in.RootCauseCategory)
+	in.RootCauseCategory = model.NormalizeRootCauseCategory(in.RootCauseCategory)
 	in.RootCauseDetail = strings.TrimSpace(in.RootCauseDetail)
 	if !model.ValidDispositionResult(in.Result) {
 		problem(w, 422, "请选择核实结论：真实火警、误报、测试、检修或设备故障")

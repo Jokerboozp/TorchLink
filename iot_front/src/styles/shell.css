@@ -1,4 +1,4 @@
-/* 整体框架：米色侧栏、与内容同底的顶栏、衬线页面标题与登录页（参考 Claude 的暖色编辑风格）。 */
+/* 整体框架：JetLinks 2.0 蓝白极简侧栏、纯白顶栏、无衬线干练标题与科技感登录页。 */
 
 /* ---------- 登录页 ---------- */
 .login-page {
@@ -20,17 +20,32 @@
   padding: clamp(32px, 3.6vw, 56px);
   overflow: hidden;
   color: var(--text-strong);
-  background: var(--login-panel-bg);
+  background:
+    radial-gradient(circle at 12% 14%, var(--primary-soft) 0%, transparent 45%),
+    linear-gradient(155deg, var(--surface) 0%, var(--login-panel-bg) 100%);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-xs);
 }
 .login-brand-panel::before {
   content: '';
   position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, var(--login-panel-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--login-panel-line) 1px, transparent 1px);
+  background-size: 36px 36px;
+  opacity: 0.38;
+  mask-image: linear-gradient(160deg, rgba(0, 0, 0, 0.75) 0%, transparent 78%);
+}
+.login-brand-panel::after {
+  content: '';
+  position: absolute;
   right: -120px;
-  bottom: -160px;
-  width: 460px;
-  height: 460px;
+  bottom: -140px;
+  width: 440px;
+  height: 440px;
   pointer-events: none;
   background: radial-gradient(circle, var(--primary-soft-hover) 0%, transparent 68%);
   border-radius: 50%;
@@ -71,11 +86,11 @@
 }
 .login-brand-panel h1 {
   margin: var(--space-4) 0 var(--space-5);
-  font-family: var(--font-serif);
-  font-size: clamp(34px, 3.4vw, 52px);
-  font-weight: var(--font-weight-medium);
-  line-height: 1.22;
-  letter-spacing: -0.01em;
+  font-family: var(--font-sans);
+  font-size: clamp(32px, 3.2vw, 46px);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.24;
+  letter-spacing: -0.02em;
 }
 .login-brand-panel h1 em {
   color: var(--login-highlight);
@@ -140,9 +155,9 @@
 .login-form h2 {
   margin: 0;
   color: var(--text-strong);
-  font-family: var(--font-serif);
-  font-size: 28px;
-  font-weight: var(--font-weight-medium);
+  font-family: var(--font-sans);
+  font-size: 24px;
+  font-weight: var(--font-weight-semibold);
   letter-spacing: -0.01em;
 }
 .login-form__lead {
@@ -344,10 +359,20 @@
 .nav-item.is-active {
   color: var(--sidebar-text-active);
   background: var(--sidebar-active);
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-semibold);
+}
+.nav-item.is-active::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 0;
+  width: 3px;
+  background: var(--primary);
+  border-radius: 0 3px 3px 0;
 }
 .nav-item.is-active svg {
-  color: var(--primary-text);
+  color: var(--primary);
 }
 .app-shell.is-collapsed .app-sidebar__nav {
   padding-right: var(--space-2);
@@ -382,8 +407,9 @@
   gap: var(--space-4);
   height: var(--topbar-height);
   padding: 0 var(--page-padding);
-  background: var(--bg);
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow-xs);
 }
 .app-topbar__left {
   display: flex;
@@ -552,9 +578,9 @@
 .page-header h1 {
   margin: 0;
   color: var(--text-strong);
-  font-family: var(--font-serif);
-  font-size: 26px;
-  font-weight: var(--font-weight-medium);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-semibold);
   line-height: var(--line-height-tight);
   letter-spacing: -0.01em;
 }

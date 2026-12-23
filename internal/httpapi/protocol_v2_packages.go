@@ -146,7 +146,7 @@ func (s *Server) installProtocolPackageV2(w http.ResponseWriter, r *http.Request
 		}
 	}
 	targetPlatform := runtime.GOOS + "-" + runtime.GOARCH
-	entrypoint := filepath.ToSlash(strings.TrimSpace(manifest.Entrypoints[targetPlatform]))
+	entrypoint := filepath.ToSlash(filepath.Clean(strings.TrimSpace(manifest.Entrypoints[targetPlatform])))
 	worker, ok := entries[entrypoint]
 	if !ok || len(worker) == 0 {
 		problem(w, 422, "package does not contain an entrypoint for "+targetPlatform)
@@ -154,7 +154,8 @@ func (s *Server) installProtocolPackageV2(w http.ResponseWriter, r *http.Request
 	}
 	workerDigest := sha256.Sum256(worker)
 	for platform, entry := range manifest.Entrypoints {
-		bin := entries[entry]
+		cleanEntry := filepath.ToSlash(filepath.Clean(strings.TrimSpace(entry)))
+		bin := entries[cleanEntry]
 		info, readErr := buildinfo.Read(bytes.NewReader(bin))
 		if readErr != nil {
 			problem(w, 422, "入口不是可识别的 Go 可执行文件")
@@ -372,7 +373,7 @@ func validateSDKSamples(ctx context.Context, root string, artifact map[string]an
 	if count == 0 {
 		return 0, errors.New("protocol package must declare at least one passing sample")
 	}
-	if probeRaw != nil {
+	if probeRaw != nil && !parser.HasRemoteExecutor() {
 		runner := parser.ExternalParser{Root: root}
 		if runner.ProbeServe(ctx, release.Config, parser.DecodeRequest(*probeRaw)) == nil {
 			artifact["workerMode"] = parser.WorkerModeServe
@@ -402,18 +403,26 @@ func inspectProtocolPackageV2(reader *zip.Reader) (map[string][]byte, error) {
 		if entry.UncompressedSize64 > uint64(maxProtocolPackageV2) {
 			return nil, fmt.Errorf("ZIP entry %q is too large", name)
 		}
-		expanded += int64(entry.UncompressedSize64)
-		if expanded > maxProtocolPackageExpandedV2 {
+		remaining := maxProtocolPackageExpandedV2 - expanded
+		if remaining <= 0 {
 			return nil, errors.New("expanded protocol package exceeds 128 MiB")
 		}
+		limit := min(maxProtocolPackageV2, remaining)
 		stream, err := entry.Open()
 		if err != nil {
 			return nil, err
 		}
-		content, readErr := io.ReadAll(io.LimitReader(stream, maxProtocolPackageV2+1))
+		content, readErr := io.ReadAll(io.LimitReader(stream, limit+1))
 		closeErr := stream.Close()
-		if readErr != nil || closeErr != nil || int64(len(content)) > maxProtocolPackageV2 {
+		if readErr != nil || closeErr != nil {
 			return nil, fmt.Errorf("read ZIP entry %q", name)
+		}
+		if int64(len(content)) > maxProtocolPackageV2 {
+			return nil, fmt.Errorf("ZIP entry %q is too large", name)
+		}
+		expanded += int64(len(content))
+		if expanded > maxProtocolPackageExpandedV2 {
+			return nil, errors.New("expanded protocol package exceeds 128 MiB")
 		}
 		entries[clean] = content
 	}

@@ -21,6 +21,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"sync"
 	"time"
 
 	"iot-platform/internal/parser"
@@ -30,6 +32,9 @@ const (
 	maxWorker = 64 << 20
 
 	maxInvokeInput = 4 << 20
+
+	defaultMaxCachedWorkers = 32
+	defaultMaxCacheBytes    = 256 << 20
 )
 
 var hashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -52,9 +57,96 @@ type Server struct {
 	// Dir holds the worker cache.
 	Dir string
 	Log *slog.Logger
+	// MaxCachedWorkers and MaxCacheBytes bound the worker cache on disk;
+	// zero uses defaultMaxCachedWorkers / defaultMaxCacheBytes.
+	MaxCachedWorkers int
+	MaxCacheBytes    int64
+
+	cacheMu sync.Mutex
+	used    map[string]time.Time
 }
 
 func (s *Server) workerPath(sha string) string { return filepath.Join(s.Dir, "workers", sha) }
+
+func (s *Server) touch(sha string) {
+	s.cacheMu.Lock()
+	if s.used == nil {
+		s.used = map[string]time.Time{}
+	}
+	s.used[sha] = time.Now()
+	s.cacheMu.Unlock()
+}
+
+func (s *Server) evict(keepSHA string) {
+	maxWorkers := s.MaxCachedWorkers
+	if maxWorkers <= 0 {
+		maxWorkers = defaultMaxCachedWorkers
+	}
+	maxBytes := s.MaxCacheBytes
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxCacheBytes
+	}
+	dir := filepath.Join(s.Dir, "workers")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type cachedWorker struct {
+		sha      string
+		path     string
+		size     int64
+		lastUsed time.Time
+	}
+	s.cacheMu.Lock()
+	var workers []cachedWorker
+	var totalBytes int64
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !hashPattern.MatchString(name) {
+			continue
+		}
+		info, statErr := entry.Info()
+		if statErr != nil {
+			continue
+		}
+		lastUsed := info.ModTime()
+		if ts, ok := s.used[name]; ok {
+			lastUsed = ts
+		}
+		workers = append(workers, cachedWorker{
+			sha:      name,
+			path:     filepath.Join(dir, name),
+			size:     info.Size(),
+			lastUsed: lastUsed,
+		})
+		totalBytes += info.Size()
+	}
+	s.cacheMu.Unlock()
+
+	if len(workers) <= maxWorkers && totalBytes <= maxBytes {
+		return
+	}
+	sort.Slice(workers, func(i, j int) bool {
+		return workers[i].lastUsed.Before(workers[j].lastUsed)
+	})
+	remaining := len(workers)
+	for _, w := range workers {
+		if remaining <= maxWorkers && totalBytes <= maxBytes {
+			break
+		}
+		if w.sha == keepSHA {
+			continue
+		}
+		parser.StopResidentWorkers(w.path)
+		if rmErr := os.Remove(w.path); rmErr == nil || os.IsNotExist(rmErr) {
+			remaining--
+			totalBytes -= w.size
+			s.cacheMu.Lock()
+			delete(s.used, w.sha)
+			s.cacheMu.Unlock()
+		}
+	}
+}
 
 // Handler serves /health, /artifacts/{sha256} and /invoke.
 func (s *Server) Handler() http.Handler {
@@ -108,6 +200,8 @@ func (s *Server) putArtifact(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, errorResponse{Error: err.Error()})
 		return
 	}
+	s.touch(sha)
+	s.evict(sha)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -121,6 +215,7 @@ func (s *Server) invoke(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, errorResponse{Error: "unknown artifact", Unknown: true})
 		return
 	}
+	s.touch(in.SHA256)
 	artifact := map[string]any{"path": filepath.Join("workers", in.SHA256), "sha256": in.SHA256, "runtime": "go-protocol-v2"}
 	if in.WorkerMode != "" {
 		artifact["workerMode"] = in.WorkerMode

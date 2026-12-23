@@ -42,7 +42,7 @@ SELECT count(*), count(result), count(*) FILTER (WHERE requires), count(*) FILTE
 FROM a`, where, types, falseAlarm, top)
 	var out model.AlarmDispositionStats
 	var byResult, devices []byte
-	err := r.pool.QueryRow(ctx, query, args...).Scan(&out.Total, &out.Verified, &out.RequiringVerification, &out.Unverified,
+	err := r.reader().QueryRow(ctx, query, args...).Scan(&out.Total, &out.Verified, &out.RequiringVerification, &out.Unverified,
 		&out.Acknowledge.Count, &out.Acknowledge.AvgMs, &out.Acknowledge.P90Ms, &out.Verify.Count, &out.Verify.AvgMs, &out.Verify.P90Ms, &byResult, &devices)
 	if err != nil {
 		return out, err
@@ -78,7 +78,7 @@ func (r *Repository) EachAlarm(ctx context.Context, f ports.AlarmFilter, fn func
 			}
 		}
 		args = append(args, alarmReportBatch)
-		rows, err := r.pool.Query(ctx, fmt.Sprintf(`SELECT last_triggered_at, id, %s FROM alarm_record%s ORDER BY last_triggered_at DESC, id DESC LIMIT $%d`, projection, where, len(args)), args...)
+		rows, err := r.reader().Query(ctx, fmt.Sprintf(`SELECT last_triggered_at, id, %s FROM alarm_record%s ORDER BY last_triggered_at DESC, id DESC LIMIT $%d`, projection, where, len(args)), args...)
 		if err != nil {
 			return err
 		}
@@ -133,7 +133,7 @@ SELECT
       FROM a GROUP BY device_id ORDER BY n DESC, device_id LIMIT $%[3]d) x), '[]')`, where, shift, top)
 	var out model.AlarmBreakdown
 	var levels, types, statuses, days, devices []byte
-	if err := r.pool.QueryRow(ctx, query, args...).Scan(&levels, &types, &statuses, &days, &devices); err != nil {
+	if err := r.reader().QueryRow(ctx, query, args...).Scan(&levels, &types, &statuses, &days, &devices); err != nil {
 		return out, err
 	}
 	for target, raw := range map[any][]byte{&out.ByLevel: levels, &out.ByType: types, &out.ByStatus: statuses, &out.ByDay: days, &out.TopDevices: devices} {
@@ -149,7 +149,7 @@ func (r *Repository) OpenPointAlarms(ctx context.Context, tenant string, ids []s
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	rows, err := r.pool.Query(ctx, `SELECT n,body-'details'-'cameras' FROM (
+	rows, err := r.reader().Query(ctx, `SELECT n,body-'details'-'cameras' FROM (
  SELECT DISTINCT ON (device_id,coalesce(body->>'componentId',''))
  count(*) over(partition by device_id,coalesce(body->>'componentId','')) AS n,body
  FROM alarm_record WHERE tenant_id=$1 AND device_id=ANY($2) AND status IN ('ACTIVE','ACKED')
@@ -167,6 +167,32 @@ func (r *Repository) OpenPointAlarms(ctx context.Context, tenant string, ids []s
 			return nil, err
 		}
 		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// GetAlarmsByIDs batch-fetches alarm summaries by ID within a tenant.
+func (r *Repository) GetAlarmsByIDs(ctx context.Context, tenant string, ids []string) (map[string]model.Alarm, error) {
+	out := make(map[string]model.Alarm, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := r.reader().Query(ctx, `SELECT id, body - 'details' - 'cameras' FROM alarm_record WHERE tenant_id=$1 AND id = ANY($2::text[])`, tenant, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var body []byte
+		if err := rows.Scan(&id, &body); err != nil {
+			return nil, err
+		}
+		var a model.Alarm
+		if err := json.Unmarshal(body, &a); err != nil {
+			return nil, err
+		}
+		out[id] = a
 	}
 	return out, rows.Err()
 }

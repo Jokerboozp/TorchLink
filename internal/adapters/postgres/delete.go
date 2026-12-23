@@ -147,10 +147,13 @@ func (r *Repository) deleteResource(ctx context.Context, tenant, kind, id, detac
 		}
 	}
 	if kind == "device" {
-		for _, table := range []string{"device_state", "component_alarm_state", "alarm_rule_pending"} {
+		for _, table := range []string{"device_state", "component_alarm_state", "alarm_rule_pending", "device_signal"} {
 			if _, err = tx.Exec(ctx, "DELETE FROM "+table+" WHERE tenant_id=$1 AND device_id=$2", tenant, id); err != nil {
 				return err
 			}
+		}
+		if _, err = tx.Exec(ctx, "DELETE FROM site_record WHERE tenant_id=$1 AND kind='point' AND device_id=$2", tenant, id); err != nil {
+			return err
 		}
 	}
 	if kind == "protocol" {
@@ -167,6 +170,14 @@ func (r *Repository) deleteResource(ctx context.Context, tenant, kind, id, detac
 		if _, err = tx.Exec(ctx, "DELETE FROM component_alarm_state WHERE tenant_id=$1 AND body->>'alarmId'=$2", tenant, id); err != nil {
 			return err
 		}
+		if _, err = tx.Exec(ctx, `WITH d AS (DELETE FROM alarm_record WHERE tenant_id=$1 AND id=$2 RETURNING tenant_id, id, body->'attachments' AS att)
+INSERT INTO object_cleanup(bucket, object_key)
+SELECT '`+model.AlarmAttachmentBucket+`', d.tenant_id || '/alarms/' || d.id || '/' || (a->>'id')
+FROM d CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(d.att) = 'array' THEN d.att ELSE '[]'::jsonb END) a
+ON CONFLICT DO NOTHING`, tenant, id); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
 	}
 	_, err = tx.Exec(ctx, fmt.Sprintf("DELETE FROM %s WHERE tenant_id=$1 AND %s=$2", target.table, target.column), tenant, id)
 	if err != nil {

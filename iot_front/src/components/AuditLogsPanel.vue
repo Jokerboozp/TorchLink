@@ -182,8 +182,10 @@ defineExpose({ load })
 .audit-json {
   margin: 0;
   padding: 12px;
-  border-radius: 8px;
-  background: var(--bg-subtle, rgba(0, 0, 0, 0.04));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  color: var(--text);
   font-size: 12px;
   line-height: 1.5;
   overflow: auto;

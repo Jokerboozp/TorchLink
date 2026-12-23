@@ -22,7 +22,11 @@ func (e *Engine) clearDuration(ctx context.Context, rule model.AlarmRule, msg mo
 }
 
 func (e *Engine) durationSatisfied(ctx context.Context, rule model.AlarmRule, msg model.StandardMessage) (bool, error) {
-	now := e.Clock.Now().Unix()
+	tsMs := msg.Timestamp
+	if tsMs <= 0 {
+		tsMs = e.Clock.Now().UnixMilli()
+	}
+	now := tsMs / 1000
 	since, found, err := e.Repo.GetRulePending(ctx, rule.TenantID, rule.ID, msg.DeviceID)
 	if err != nil {
 		return false, err

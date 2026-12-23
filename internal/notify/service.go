@@ -9,10 +9,29 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"iot-platform/internal/model"
 )
+
+// inQuietHours reports whether now falls within [start, end] ("HH:MM"),
+// supporting overnight wrap-around ranges. When either bound is unset, returns false.
+func inQuietHours(now time.Time, start, end string) bool {
+	if strings.TrimSpace(start) == "" || strings.TrimSpace(end) == "" {
+		return false
+	}
+	s, ok1 := parseHHMM(start)
+	e, ok2 := parseHHMM(end)
+	if !ok1 || !ok2 {
+		return false
+	}
+	cur := now.Hour()*60 + now.Minute()
+	if s <= e {
+		return cur >= s && cur <= e
+	}
+	return cur >= s || cur <= e
+}
 
 // Contact is a resolved recipient.
 type Contact struct {
@@ -129,10 +148,14 @@ func (s *Service) enqueue(ctx context.Context, a model.Alarm, kind string) error
 			break
 		}
 	}
-	now := s.now().UnixMilli()
+	nowTime := s.now()
+	now := nowTime.UnixMilli()
 	tasks := []Task{}
 	for _, p := range policies {
 		if !p.Matches(a, productID) || kind == KindRecovery && !p.NotifyRecovery {
+			continue
+		}
+		if !strings.EqualFold(a.AlarmLevel, "CRITICAL") && inQuietHours(nowTime.Local(), p.QuietStart, p.QuietEnd) {
 			continue
 		}
 		for i, stage := range p.Stages {
@@ -172,17 +195,39 @@ func (s *Service) Run(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// DeliverDue sends every task that is due now.
+const (
+	deliverClaimBatch  = 8
+	deliverConcurrency = 4
+)
+
+// DeliverDue sends every task that is due now, claiming small batches and
+// dispatching them with bounded concurrency.
 func (s *Service) DeliverDue(ctx context.Context) error {
 	for {
-		tasks, err := s.Store.ClaimDueTasks(ctx, s.now().UnixMilli(), 60_000, 1)
+		tasks, err := s.Store.ClaimDueTasks(ctx, s.now().UnixMilli(), 60_000, deliverClaimBatch)
 		if err != nil || len(tasks) == 0 {
 			return err
 		}
+		sem := make(chan struct{}, deliverConcurrency)
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		var errs []error
 		for _, t := range tasks {
-			if err = s.deliver(ctx, t); err != nil {
-				return err
-			}
+			sem <- struct{}{}
+			wg.Add(1)
+			go func(task Task) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				if derr := s.deliver(ctx, task); derr != nil {
+					mu.Lock()
+					errs = append(errs, derr)
+					mu.Unlock()
+				}
+			}(t)
+		}
+		wg.Wait()
+		if len(errs) > 0 {
+			return errors.Join(errs...)
 		}
 	}
 }
@@ -222,6 +267,9 @@ func (s *Service) deliver(ctx context.Context, t Task) error {
 	}
 	if err != nil {
 		return s.retry(ctx, t, err)
+	}
+	if !strings.EqualFold(alarm.AlarmLevel, "CRITICAL") && inQuietHours(s.now().Local(), policy.QuietStart, policy.QuietEnd) {
+		return finish(StatusCancelled, "当前处于免打扰时段，已跳过非紧急通知")
 	}
 	channel, sealed, err := s.Store.GetChannel(ctx, t.TenantID, t.ChannelID)
 	if errors.Is(err, ErrNotFound) || err == nil && !channel.Enabled {
@@ -349,7 +397,20 @@ func (s *Service) render(ctx context.Context, a model.Alarm, p Policy, stage Sta
 	if a.Content != "" {
 		lines = append(lines, "内容："+a.Content)
 	}
-	if location := strings.TrimSpace(strings.Join([]string{a.ComponentName, a.ComponentLocation}, " ")); location != "" {
+	locParts := []string{}
+	if a.Location != nil {
+		for _, part := range []string{a.Location.UnitName, a.Location.BuildingName, a.Location.FloorName, a.Location.PointName} {
+			if s := strings.TrimSpace(part); s != "" {
+				locParts = append(locParts, s)
+			}
+		}
+	}
+	for _, part := range []string{a.ComponentName, a.ComponentLocation} {
+		if s := strings.TrimSpace(part); s != "" {
+			locParts = append(locParts, s)
+		}
+	}
+	if location := strings.Join(locParts, " / "); location != "" {
 		lines = append(lines, "位置："+location)
 	}
 	at := a.FirstTriggeredAt
@@ -367,10 +428,14 @@ func (s *Service) render(ctx context.Context, a model.Alarm, p Policy, stage Sta
 		link = strings.TrimRight(s.WebURL, "/") + "/alarms/" + a.ID
 		lines = append(lines, "详情："+link)
 	}
-	event := map[string]any{"event": "alarm." + t.Kind, "tenantId": a.TenantID, "policyId": p.ID, "stage": t.Stage, "alarm": map[string]any{
+	alarmPayload := map[string]any{
 		"alarmId": a.ID, "deviceId": a.DeviceID, "deviceName": a.DeviceName, "alarmType": a.AlarmType, "alarmLevel": a.AlarmLevel,
 		"status": a.Status, "content": a.Content, "firstTriggeredAt": a.FirstTriggeredAt, "componentLocation": a.ComponentLocation,
-	}}
+	}
+	if a.Location != nil {
+		alarmPayload["location"] = a.Location
+	}
+	event := map[string]any{"event": "alarm." + t.Kind, "tenantId": a.TenantID, "policyId": p.ID, "stage": t.Stage, "alarm": alarmPayload}
 	if len(recipients) == 0 {
 		recipients = append(append(recipients, emails...), mobiles...)
 	}

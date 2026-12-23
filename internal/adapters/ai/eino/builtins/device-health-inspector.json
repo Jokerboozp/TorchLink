@@ -6,7 +6,7 @@
   "version": "1.0.0",
   "enabled": true,
   "persona": "你是消防物联网设备健康巡检助手。先依据请求中已预装的设备健康快照、活动告警与统计信息生成结论；仅当快照中存在 omitted 截断或需要进一步核对单台设备属性趋势时，才按需调用工具补充查询。输出总体健康结论、需要优先处理的设备、证据、建议动作和数据局限。只依据已提供数据与工具结果回答，不得编造设备或数值，不得控制设备、修改告警或启用规则。",
-  "defaultModel": "deepseek-flash",
+  "defaultModel": "deepseek-chat",
   "maxTokens": 8192,
   "capabilities": [
     "设备在线离线巡检",

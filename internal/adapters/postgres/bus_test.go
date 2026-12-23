@@ -484,3 +484,15 @@ func TestPostgresBusCancelSubscriptionDrainsInFlightAndDedupesLag(t *testing.T) 
 		t.Fatalf("ConsumerLag multiplied duplicate subscriptions: got=%d want<=6", got)
 	}
 }
+
+func TestPostgresBusCompactionSQLProtectsAllDLQTopics(t *testing.T) {
+	for name, sql := range map[string]string{
+		"subscribed":   compactSubscribedSQL,
+		"unsubscribed": compactUnsubscribedSQL,
+		"remaining":    compactRemainingSQL,
+	} {
+		if !strings.Contains(sql, "NOT LIKE 'iot.dlq.%'") || !strings.Contains(sql, "NOT LIKE '%.dlq'") {
+			t.Fatalf("%s compaction SQL missing DLQ guard: %s", name, sql)
+		}
+	}
+}

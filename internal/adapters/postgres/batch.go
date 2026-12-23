@@ -152,11 +152,11 @@ func (r *Repository) InspectionSamples(ctx context.Context, tenant string, ids [
  SELECT d.id,m.ts,m.properties,0 AS switches FROM devices d
  CROSS JOIN LATERAL (
    (SELECT ts,message_id,properties FROM standard_message WHERE tenant_id=$1 AND device_id=d.id
-     AND ts BETWEEN $3::bigint-604800000 AND $3 AND properties <> '{}'::jsonb ORDER BY ts DESC,message_id DESC LIMIT 20)
+     AND created_at >= $3::bigint-604800000 AND ts BETWEEN $3::bigint-604800000 AND $3 AND properties <> '{}'::jsonb ORDER BY ts DESC,message_id DESC LIMIT 20)
    UNION
    SELECT obs.* FROM generate_series(1,7) AS days(n)
    CROSS JOIN LATERAL (SELECT ts,message_id,properties FROM standard_message WHERE tenant_id=$1 AND device_id=d.id
-     AND ts >= $3::bigint-n*86400000 AND ts < $3::bigint-(n-1)*86400000 AND properties <> '{}'::jsonb ORDER BY ts,message_id LIMIT 1) obs
+     AND created_at >= $3::bigint-n*86400000 AND ts >= $3::bigint-n*86400000 AND ts < $3::bigint-(n-1)*86400000 AND properties <> '{}'::jsonb ORDER BY ts,message_id LIMIT 1) obs
  ) m WHERE $4
  UNION ALL
  SELECT device_id,0::bigint,NULL::jsonb,count(*)::int FROM (

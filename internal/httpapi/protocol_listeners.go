@@ -42,10 +42,27 @@ func (s *Server) protocolDeviceCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	delete(command, "confirmed")
-	p, err := s.engine.Repo.GetDeviceAccessProfile(r.Context(), claims(r).TenantID, r.PathValue("id"))
-	if err != nil {
-		problem(w, 404, "接入实例不存在")
-		return
+	profileID := r.PathValue("id")
+	var p model.DeviceAccessProfile
+	var err error
+	if productID, ok := model.ProductListenerProductID(profileID); ok {
+		prod, prodErr := s.engine.Repo.GetProduct(r.Context(), claims(r).TenantID, productID)
+		if prodErr != nil {
+			problem(w, 404, "接入实例不存在")
+			return
+		}
+		var enabled bool
+		p, enabled = prod.ListenerProfile()
+		if !enabled {
+			problem(w, 422, "接入实例已停用")
+			return
+		}
+	} else {
+		p, err = s.engine.Repo.GetDeviceAccessProfile(r.Context(), claims(r).TenantID, profileID)
+		if err != nil {
+			problem(w, 404, "接入实例不存在")
+			return
+		}
 	}
 	if !p.Enabled {
 		problem(w, 422, "接入实例已停用")

@@ -147,10 +147,7 @@ func (c *inspectionPDFCanvas) footer(page, total int) {
 }
 
 func inspectionPDFPages(report model.DeviceHealthReport) []*inspectionPDFCanvas {
-	pages := make([]*inspectionPDFCanvas, 0, 2)
-	overview := &inspectionPDFCanvas{}
-	drawInspectionOverview(overview, report)
-	pages = append(pages, overview)
+	pages := drawInspectionOverviewPages(report)
 	if len(report.Items) == 0 {
 		return pages
 	}
@@ -191,21 +188,24 @@ func inspectionPDFPages(report model.DeviceHealthReport) []*inspectionPDFCanvas 
 // hundreds of megabytes rendered in memory.
 const InspectionPDFMaxDevices = 2000
 
-func drawInspectionOverview(c *inspectionPDFCanvas, report model.DeviceHealthReport) {
-	drawInspectionHeader(c, report, false)
-	y := drawInspectionSectionTitle(c, "巡检概览", 731)
+func drawInspectionOverviewPages(report model.DeviceHealthReport) []*inspectionPDFCanvas {
+	overview := &inspectionPDFCanvas{}
+	pages := []*inspectionPDFCanvas{overview}
+	drawInspectionHeader(overview, report, false)
+	y := drawInspectionSectionTitle(overview, "巡检概览", 731)
 	y -= 5
-	y = drawInspectionSummary(c, report, y)
+	y = drawInspectionSummary(overview, report, y)
 	y -= 16
-	y = drawInspectionMetrics(c, report, y)
+	y = drawInspectionMetrics(overview, report, y)
 	y -= 19
-	y = drawInspectionStatusOverview(c, report, y)
+	y = drawInspectionStatusOverview(overview, report, y)
 	y -= 17
-	y = drawInspectionAdvice(c, report, y)
+	pages, y = drawInspectionAdvicePages(pages, report, y)
 	if len(report.Warnings) > 0 {
 		y -= 17
-		drawInspectionWarnings(c, report.Warnings, y)
+		pages = drawInspectionWarningsPages(pages, report, report.Warnings, y)
 	}
+	return pages
 }
 
 func drawInspectionHeader(c *inspectionPDFCanvas, report model.DeviceHealthReport, compact bool) {
@@ -321,27 +321,76 @@ func drawInspectionStatusOverview(c *inspectionPDFCanvas, report model.DeviceHea
 	return legendY - 29
 }
 
-func drawInspectionAdvice(c *inspectionPDFCanvas, report model.DeviceHealthReport, top float64) float64 {
-	y := drawInspectionSectionTitle(c, "智能分析建议", top)
+func drawInspectionAdvicePages(pages []*inspectionPDFCanvas, report model.DeviceHealthReport, top float64) ([]*inspectionPDFCanvas, float64) {
+	const (
+		minBottom     = 52.0
+		lineHeight    = 12.0
+		firstPadding  = 29.0
+		contPadding   = 20.0
+		sectionHeight = 20.0
+		contTop       = 775.0
+	)
 	text := strings.TrimSpace(report.AIAdvice)
 	if text == "" {
 		text = "本次未生成 AI 建议，请依据设备状态和告警信息完成现场复核。"
 	}
 	lines := inspectionPDFWrapText(text, 8.9, inspectionPDFRight-inspectionPDFLeft-32)
-	height := 29 + float64(len(lines))*12
-	if height < 52 {
-		height = 52
+	remaining := lines
+	firstChunk := true
+	cur := pages[len(pages)-1]
+	y := top
+
+	for len(remaining) > 0 {
+		padding := contPadding
+		title := "智能分析建议（续）"
+		if firstChunk {
+			padding = firstPadding
+			title = "智能分析建议"
+		}
+		avail := y - sectionHeight - padding - minBottom
+		maxLines := int(avail / lineHeight)
+		if maxLines < 2 {
+			cur = &inspectionPDFCanvas{}
+			drawInspectionHeader(cur, report, true)
+			pages = append(pages, cur)
+			y = contTop
+			avail = y - sectionHeight - padding - minBottom
+			maxLines = int(avail / lineHeight)
+			if maxLines < 1 {
+				maxLines = 1
+			}
+		}
+		y = drawInspectionSectionTitle(cur, title, y)
+		take := min(len(remaining), maxLines)
+		chunk := remaining[:take]
+		remaining = remaining[take:]
+
+		height := padding + float64(len(chunk))*lineHeight
+		if firstChunk && height < 52 {
+			height = 52
+		}
+		bottom := y - height
+		cur.fillRect(inspectionPDFLeft, bottom, inspectionPDFRight-inspectionPDFLeft, height, inspectionPDFTealTint)
+		cur.fillRect(inspectionPDFLeft, bottom, 4, height, inspectionPDFTeal)
+		if firstChunk {
+			drawInspectionWrapped(cur, inspectionPDFLeft+15, y-17, []string{"辅助判断，不替代现场处置"}, 8.6, lineHeight, inspectionPDFTeal, "F3")
+			drawInspectionWrapped(cur, inspectionPDFLeft+15, y-32, chunk, 8.9, lineHeight, inspectionPDFText, "F2")
+		} else {
+			drawInspectionWrapped(cur, inspectionPDFLeft+15, y-16, chunk, 8.9, lineHeight, inspectionPDFText, "F2")
+		}
+		y = bottom
+		firstChunk = false
+		if len(remaining) > 0 {
+			cur = &inspectionPDFCanvas{}
+			drawInspectionHeader(cur, report, true)
+			pages = append(pages, cur)
+			y = contTop
+		}
 	}
-	bottom := y - height
-	c.fillRect(inspectionPDFLeft, bottom, inspectionPDFRight-inspectionPDFLeft, height, inspectionPDFTealTint)
-	c.fillRect(inspectionPDFLeft, bottom, 4, height, inspectionPDFTeal)
-	drawInspectionWrapped(c, inspectionPDFLeft+15, y-17, []string{"辅助判断，不替代现场处置"}, 8.6, 12, inspectionPDFTeal, "F3")
-	drawInspectionWrapped(c, inspectionPDFLeft+15, y-32, lines, 8.9, 12, inspectionPDFText, "F2")
-	return bottom
+	return pages, y
 }
 
-func drawInspectionWarnings(c *inspectionPDFCanvas, warnings []string, top float64) float64 {
-	y := drawInspectionSectionTitle(c, "注意事项", top)
+func drawInspectionWarningsPages(pages []*inspectionPDFCanvas, report model.DeviceHealthReport, warnings []string, top float64) []*inspectionPDFCanvas {
 	lines := make([]string, 0, len(warnings))
 	for _, warning := range warnings {
 		warning = strings.TrimSpace(warning)
@@ -351,18 +400,27 @@ func drawInspectionWarnings(c *inspectionPDFCanvas, warnings []string, top float
 		lines = append(lines, "- "+warning)
 	}
 	if len(lines) == 0 {
-		return y
+		return pages
 	}
 	wrapped := make([]string, 0, len(lines))
 	for _, line := range lines {
 		wrapped = append(wrapped, inspectionPDFWrapText(line, 8.7, inspectionPDFRight-inspectionPDFLeft-32)...)
 	}
 	height := 20 + float64(len(wrapped))*11.5
+	cur := pages[len(pages)-1]
+	y := top
+	if y-20-height < 52 {
+		cur = &inspectionPDFCanvas{}
+		drawInspectionHeader(cur, report, true)
+		pages = append(pages, cur)
+		y = 775
+	}
+	y = drawInspectionSectionTitle(cur, "注意事项", y)
 	bottom := y - height
-	c.fillRect(inspectionPDFLeft, bottom, inspectionPDFRight-inspectionPDFLeft, height, inspectionPDFAmberTint)
-	c.fillRect(inspectionPDFLeft, bottom, 4, height, inspectionPDFAmber)
-	drawInspectionWrapped(c, inspectionPDFLeft+15, y-16, wrapped, 8.7, 11.5, inspectionPDFText, "F2")
-	return bottom
+	cur.fillRect(inspectionPDFLeft, bottom, inspectionPDFRight-inspectionPDFLeft, height, inspectionPDFAmberTint)
+	cur.fillRect(inspectionPDFLeft, bottom, 4, height, inspectionPDFAmber)
+	drawInspectionWrapped(cur, inspectionPDFLeft+15, y-16, wrapped, 8.7, 11.5, inspectionPDFText, "F2")
+	return pages
 }
 
 const inspectionPDFDetailTableTop = 746.0
@@ -430,8 +488,8 @@ func drawInspectionDeviceRow(c *inspectionPDFCanvas, item model.DeviceHealthItem
 	drawInspectionBadge(c, 293, top-11, inspectionDataStatus(item.DataStatus), inspectionDataColor(item.DataStatus), 69)
 	c.mixedText(370, top-18, inspectionTime(item.LastSeenAt), 8, inspectionPDFText, "F2")
 
-	severity, severityFill := inspectionSeverityStyle(item.Severity)
-	drawInspectionBadge(c, 470, top-11, inspectionSeverity(item.Severity), severityFill, 75)
+	severity, _ := inspectionSeverityStyle(item.Severity)
+	drawInspectionBadge(c, 470, top-11, inspectionSeverity(item.Severity), severity, 75)
 	c.mixedText(470, top-32, fmt.Sprintf("活动告警 %d", item.ActiveAlarmCount), 7.8, severity, "F2")
 
 	y := top - 51
@@ -506,6 +564,8 @@ func inspectionSeverity(value string) string {
 	switch strings.ToUpper(strings.TrimSpace(value)) {
 	case "INFO":
 		return "正常"
+	case "LOW":
+		return "低风险"
 	case "MEDIUM":
 		return "关注"
 	case "HIGH":

@@ -2,12 +2,72 @@ package protocolruntime
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"strconv"
+	"strings"
 	"time"
+
+	"iot-platform/internal/model"
+	"iot-platform/internal/ports"
 )
 
-// SetAllowedCIDRs uses the same outbound network policy as central Modbus.
+type IngestFunc func(context.Context, model.RawMessage) error
+
+// Store is the part of the platform store the protocol runtime uses: device
+// registration, templates, protocol releases, access profiles and execution
+// leases.
+type Store interface {
+	ports.DeviceStore
+	ports.ProductStore
+	ports.ProtocolStore
+	ports.OperationsStore
+}
+
+// ResolveAllowedTarget pins a resolved address before protocol libraries connect.
+func ResolveAllowedTarget(ctx context.Context, host string, allowedCIDRs []string) (string, error) {
+	host = strings.TrimSpace(host)
+	if len(allowedCIDRs) == 0 {
+		return host, nil
+	}
+	networks := make([]*net.IPNet, 0, len(allowedCIDRs))
+	for _, value := range allowedCIDRs {
+		_, network, err := net.ParseCIDR(strings.TrimSpace(value))
+		if err != nil {
+			return "", fmt.Errorf("invalid configured allowed CIDR %q", value)
+		}
+		networks = append(networks, network)
+	}
+	addresses := []net.IP{}
+	if literal := net.ParseIP(host); literal != nil {
+		addresses = append(addresses, literal)
+	} else {
+		resolved, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return "", fmt.Errorf("resolve target host: %w", err)
+		}
+		for _, address := range resolved {
+			addresses = append(addresses, address.IP)
+		}
+	}
+	for _, address := range addresses {
+		for _, network := range networks {
+			if network.Contains(address) {
+				return address.String(), nil
+			}
+		}
+	}
+	return "", fmt.Errorf("target host %q is outside allowed CIDRs", host)
+}
+
+func limitError(value string, max int) string {
+	if len(value) <= max {
+		return value
+	}
+	return value[:max]
+}
+
+// SetAllowedCIDRs configures the outbound network policy for dial-mode listeners.
 func (r *Listeners) SetAllowedCIDRs(cidrs []string) { r.allowedCIDRs = append([]string(nil), cidrs...) }
 
 func (h *protocolListener) dial() {

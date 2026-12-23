@@ -279,6 +279,8 @@ func (a *app) connectMQTT() {
 		manager := auth.New(cfg.JWTSecret)
 		acl := []auth.ACLRule{
 			{Permission: "allow", Action: "subscribe", Topic: "/iot/up/#"},
+			{Permission: "allow", Action: "subscribe", Topic: "/external/raw/#"},
+			{Permission: "allow", Action: "subscribe", Topic: "/iot/raw/#"},
 			{Permission: "allow", Action: "subscribe", Topic: "/iot/device/state/#"},
 			{Permission: "allow", Action: "publish", Topic: "/iot/#"},
 		}
@@ -575,6 +577,7 @@ func (a *app) startAccess() {
 		}
 		listeners := protocolruntime.NewListeners(repo, cfg.DataDir, ingest, log)
 		a.protocolListeners = listeners
+		listeners.SetAllowedCIDRs(cfg.ModbusAllowedCIDRs)
 		listeners.SetMaxSessions(int(cfg.ProtocolListenerMaxSessions))
 		a.every(5*time.Second, func() {
 			a.registry.Set("protocol_listener_rejected_total", float64(listeners.RejectedSessions()))
@@ -650,7 +653,7 @@ func (a *app) startJobs() {
 	}
 	engine.RunSingleton(ctx, "credential-revocation", 30*time.Second, api.RetryCredentialRevocationsOnce)
 	engine.RunSingleton(ctx, "object-cleanup", 10*time.Minute, engine.CleanupObjectsOnce)
-	if cfg.InspectionScheduleInterval > 0 && a.plugins.Enabled("ai-inspection") {
+	if cfg.InspectionScheduleInterval > 0 && a.plugins.Enabled("ai-inspection") && cfg.Runs(config.ComponentManagement) && cfg.Runs(config.ComponentAIRuntime) {
 		interval := cfg.InspectionScheduleInterval
 		if interval < 5*time.Minute {
 			interval = 5 * time.Minute

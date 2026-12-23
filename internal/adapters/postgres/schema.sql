@@ -140,6 +140,7 @@ CREATE TABLE IF NOT EXISTS alarm_record (
 CREATE UNIQUE INDEX IF NOT EXISTS alarm_active_dedup_idx ON alarm_record(tenant_id, device_id, rule_id) WHERE status IN ('ACTIVE','ACKED');
 CREATE INDEX IF NOT EXISTS alarm_query_idx ON alarm_record(tenant_id, status, last_triggered_at DESC);
 CREATE INDEX IF NOT EXISTS alarm_device_time_idx ON alarm_record(tenant_id, device_id, last_triggered_at DESC);
+CREATE INDEX IF NOT EXISTS idx_alarm_record_first_triggered ON alarm_record(tenant_id, ((body->>'firstTriggeredAt')::bigint));
 -- Transactional outbox: bus events committed with the alarm change that produced them.
 CREATE TABLE IF NOT EXISTS event_outbox (
   seq bigserial PRIMARY KEY,
@@ -148,20 +149,21 @@ CREATE TABLE IF NOT EXISTS event_outbox (
   payload bytea NOT NULL
 );
 
--- Retained minimally because numbered migrations 0001 and 0026 index it.
-CREATE TABLE IF NOT EXISTS video_alarm_event (
-  tenant_id text NOT NULL, event_id text NOT NULL, camera_id text NOT NULL,
-  alarm_type text NOT NULL, event_time bigint NOT NULL, body jsonb NOT NULL,
-  PRIMARY KEY (tenant_id, event_id)
-);
+-- Only created during initial bootstrap before migration 0032 drops it (0001 and 0026 index it).
+DO $$
+BEGIN
+  IF to_regclass('schema_migration') IS NULL OR NOT EXISTS (SELECT 1 FROM schema_migration WHERE version = 32) THEN
+    CREATE TABLE IF NOT EXISTS video_alarm_event (
+      tenant_id text NOT NULL, event_id text NOT NULL, camera_id text NOT NULL,
+      alarm_type text NOT NULL, event_time bigint NOT NULL, body jsonb NOT NULL,
+      PRIMARY KEY (tenant_id, event_id)
+    );
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS ai_model_config (
   id text PRIMARY KEY, tenant_id text NOT NULL, provider text NOT NULL, model text NOT NULL,
   config jsonb NOT NULL DEFAULT '{}', enabled boolean NOT NULL DEFAULT true, updated_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE TABLE IF NOT EXISTS ai_prompt_template (
-  id text NOT NULL, version text NOT NULL, tenant_id text NOT NULL, content text NOT NULL,
-  enabled boolean NOT NULL DEFAULT true, created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(id, version, tenant_id)
 );
 CREATE TABLE IF NOT EXISTS alarm_ai_analysis (
   tenant_id text NOT NULL, alarm_id text NOT NULL, body jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
@@ -403,6 +405,7 @@ CREATE TABLE IF NOT EXISTS event_bus_message (
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS event_bus_message_topic_id_idx ON event_bus_message(topic, id);
+CREATE INDEX IF NOT EXISTS idx_event_bus_message_topic_created ON event_bus_message(topic, created_at);
 
 CREATE TABLE IF NOT EXISTS event_bus_offset (
  consumer_group text NOT NULL,

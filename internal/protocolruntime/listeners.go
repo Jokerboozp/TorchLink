@@ -67,20 +67,39 @@ type Listeners struct {
 // DroppedFrames is the number of frames dropped for transient ingest failures.
 func (r *Listeners) DroppedFrames() int64 { return r.dropped.Load() }
 
-// admissionTTL bounds how long a disabled or changed profile or product keeps
-// admitting frames; reconciliation stops listeners of changed profiles too.
+// admissionTTL bounds how long a disabled or changed profile, product, binding,
+// release or device stays cached on the hot path; ProtocolsChanged invalidates
+// immediately for local changes.
 const admissionTTL = 2 * time.Second
 
 type admissionCache struct {
 	mu       sync.RWMutex
 	profiles map[string]cachedAdmission
 	products map[string]cachedAdmission
+	bindings map[string]cachedBinding
+	releases map[string]cachedRelease
+	devices  map[string]cachedDevice
 }
 
 type cachedAdmission struct {
 	ok     bool
 	config string
 	at     time.Time
+}
+
+type cachedBinding struct {
+	value model.ProductProtocolBinding
+	at    time.Time
+}
+
+type cachedRelease struct {
+	value model.ProtocolRelease
+	at    time.Time
+}
+
+type cachedDevice struct {
+	value model.ManagedDevice
+	at    time.Time
 }
 
 func (c *admissionCache) get(entries map[string]cachedAdmission, key string) (cachedAdmission, bool) {
@@ -98,6 +117,99 @@ func (c *admissionCache) put(entries *map[string]cachedAdmission, key string, v 
 	}
 	v.at = time.Now()
 	(*entries)[key] = v
+}
+
+func (c *admissionCache) getBinding(key string) (model.ProductProtocolBinding, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	v, found := c.bindings[key]
+	return v.value, found && time.Since(v.at) < admissionTTL
+}
+
+func (c *admissionCache) putBinding(key string, value model.ProductProtocolBinding) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.bindings == nil || len(c.bindings) > 4096 {
+		c.bindings = map[string]cachedBinding{}
+	}
+	c.bindings[key] = cachedBinding{value: value, at: time.Now()}
+}
+
+func (c *admissionCache) getRelease(key string) (model.ProtocolRelease, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	v, found := c.releases[key]
+	return v.value, found && time.Since(v.at) < admissionTTL
+}
+
+func (c *admissionCache) putRelease(key string, value model.ProtocolRelease) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.releases == nil || len(c.releases) > 4096 {
+		c.releases = map[string]cachedRelease{}
+	}
+	c.releases[key] = cachedRelease{value: value, at: time.Now()}
+}
+
+func (c *admissionCache) getDevice(key string) (model.ManagedDevice, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	v, found := c.devices[key]
+	return v.value, found && time.Since(v.at) < admissionTTL
+}
+
+func (c *admissionCache) putDevice(key string, value model.ManagedDevice) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.devices == nil || len(c.devices) > 4096 {
+		c.devices = map[string]cachedDevice{}
+	}
+	c.devices[key] = cachedDevice{value: value, at: time.Now()}
+}
+
+func (c *admissionCache) invalidate(tenantID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if tenantID == "" {
+		c.profiles = nil
+		c.products = nil
+		c.bindings = nil
+		c.releases = nil
+		c.devices = nil
+		return
+	}
+	prefix := tenantID + "\x00"
+	for k := range c.profiles {
+		if strings.HasPrefix(k, prefix) {
+			delete(c.profiles, k)
+		}
+	}
+	for k := range c.products {
+		if strings.HasPrefix(k, prefix) {
+			delete(c.products, k)
+		}
+	}
+	for k := range c.bindings {
+		if strings.HasPrefix(k, prefix) {
+			delete(c.bindings, k)
+		}
+	}
+	for k := range c.releases {
+		if strings.HasPrefix(k, prefix) {
+			delete(c.releases, k)
+		}
+	}
+	for k := range c.devices {
+		if strings.HasPrefix(k, prefix) {
+			delete(c.devices, k)
+		}
+	}
+}
+
+// ProtocolsChanged invalidates cached protocol bindings, releases, profiles,
+// products and devices for tenantID (or all tenants when tenantID is empty).
+func (r *Listeners) ProtocolsChanged(tenantID string) {
+	r.checks.invalidate(tenantID)
 }
 
 // transientFrameError marks a frame that was dropped because ingest failed
@@ -350,13 +462,25 @@ func (r *Listeners) warn(message string, err error) {
 }
 
 func (r *Listeners) release(ctx context.Context, p model.DeviceAccessProfile) (model.ProtocolRelease, error) {
-	binding, err := r.repo.GetProductProtocolBinding(ctx, p.TenantID, p.ProductID)
-	if err != nil {
-		return model.ProtocolRelease{}, fmt.Errorf("product binding: %w", err)
+	bindingKey := p.TenantID + "\x00" + p.ProductID
+	binding, ok := r.checks.getBinding(bindingKey)
+	if !ok {
+		var err error
+		binding, err = r.repo.GetProductProtocolBinding(ctx, p.TenantID, p.ProductID)
+		if err != nil {
+			return model.ProtocolRelease{}, fmt.Errorf("product binding: %w", err)
+		}
+		r.checks.putBinding(bindingKey, binding)
 	}
-	release, err := r.repo.GetProtocolRelease(ctx, p.TenantID, binding.ProtocolID, binding.Version)
-	if err != nil {
-		return release, err
+	releaseKey := p.TenantID + "\x00" + binding.ProtocolID + "\x00" + binding.Version
+	release, ok := r.checks.getRelease(releaseKey)
+	if !ok {
+		var err error
+		release, err = r.repo.GetProtocolRelease(ctx, p.TenantID, binding.ProtocolID, binding.Version)
+		if err != nil {
+			return release, err
+		}
+		r.checks.putRelease(releaseKey, release)
 	}
 	if release.Status != "PUBLISHED" {
 		return release, errors.New("listener protocol release is not published")
@@ -380,6 +504,13 @@ func (h *protocolListener) snapshot() model.DeviceAccessProfile {
 		return *p
 	}
 	return model.DeviceAccessProfile{}
+}
+
+func (h *protocolListener) idleTimeout() time.Duration {
+	if sec := h.snapshot().IdleTimeoutSec; sec > 0 {
+		return time.Duration(sec) * time.Second
+	}
+	return listenerIdle
 }
 
 func (h *protocolListener) startPolling() {
@@ -484,9 +615,9 @@ func (s *listenerSession) receiveTCP() {
 	chunk := make([]byte, 16384)
 	for {
 		s.mu.Lock()
-		idle := listenerIdle
+		idle := s.host.idleTimeout()
 		for _, q := range s.host.snapshot().Queries {
-			idle = max(idle, time.Duration(q.IntervalSec)*time.Second+listenerIdle)
+			idle = max(idle, time.Duration(q.IntervalSec)*time.Second+idle)
 		}
 		deadline := time.Now().Add(idle)
 		if s.partial {
@@ -542,25 +673,19 @@ func consumeFrameBuffer(buf []byte, consumed int) []byte {
 }
 
 func (h *protocolListener) receiveUDP() {
+	go h.expireUDPLoop()
 	buffer := make([]byte, 65536)
-	lastExpire := time.Now()
-	const udpExpireInterval = 5 * time.Second
 	for {
-		_ = h.udp.SetReadDeadline(time.Now().Add(time.Second))
 		n, addr, err := h.udp.ReadFrom(buffer)
 		if err != nil {
 			if h.ctx.Err() != nil {
 				return
 			}
-			if timeout, ok := err.(net.Error); !ok || !timeout.Timeout() {
-				h.owner.warn("receive protocol datagram", err)
-				return
+			if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+				continue
 			}
-			if time.Since(lastExpire) >= udpExpireInterval {
-				h.expireUDP()
-				lastExpire = time.Now()
-			}
-			continue
+			h.owner.warn("receive protocol datagram", err)
+			return
 		}
 		if n == 0 {
 			continue
@@ -586,14 +711,24 @@ func (h *protocolListener) receiveUDP() {
 			default:
 			}
 		}
-		if time.Since(lastExpire) >= udpExpireInterval {
+	}
+}
+
+func (h *protocolListener) expireUDPLoop() {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-h.ctx.Done():
+			return
+		case <-ticker.C:
 			h.expireUDP()
-			lastExpire = time.Now()
 		}
 	}
 }
 
 func (h *protocolListener) expireUDP() {
+	idle := h.idleTimeout()
 	h.mu.Lock()
 	sessions := make([]*listenerSession, 0, len(h.sessions))
 	for _, s := range h.sessions {
@@ -602,7 +737,7 @@ func (h *protocolListener) expireUDP() {
 	h.mu.Unlock()
 	for _, s := range sessions {
 		s.mu.Lock()
-		expired := time.Since(s.lastSeen) > listenerIdle && len(s.pending) == 0
+		expired := time.Since(s.lastSeen) > idle && len(s.pending) == 0
 		s.mu.Unlock()
 		if expired {
 			s.close()
@@ -755,12 +890,33 @@ func (s *listenerSession) frame(data []byte, datagram bool) (int, bool, error) {
 	if err != nil {
 		return 0, false, errors.New("invalid protocol reply hex")
 	}
+	if response.Skip {
+		s.mu.Lock()
+		s.partial = false
+		if len(response.State) > 0 {
+			s.state = append(json.RawMessage(nil), response.State...)
+		}
+		s.mu.Unlock()
+		if len(reply) > 0 {
+			if err := s.write(reply); err != nil {
+				return 0, false, err
+			}
+		}
+		return response.Consumed, false, nil
+	}
 	deviceID := strings.TrimSpace(response.DeviceID)
 	if deviceID == "" {
 		deviceID = sessionDeviceID
 	}
 	if deviceID == "" {
 		deviceID = p.DeviceID
+	}
+	if deviceID == "" && !datagram && len(reply) == 0 && len(response.Children) == 0 && response.CorrelationID == "" {
+		s.mu.Lock()
+		s.partial = false
+		s.state = append(json.RawMessage(nil), response.State...)
+		s.mu.Unlock()
+		return response.Consumed, false, nil
 	}
 	if sessionDeviceID != "" && deviceID != sessionDeviceID {
 		return 0, false, errors.New("protocol session device identity changed")
@@ -897,8 +1053,13 @@ func (r *Listeners) device(ctx context.Context, p model.DeviceAccessProfile, id,
 	if !product.ok {
 		return model.ManagedDevice{}, errors.New("protocol product is disabled or unavailable")
 	}
+	deviceKey := p.TenantID + "\x00" + id
+	if device, cached := r.checks.getDevice(deviceKey); cached {
+		return checkedProtocolDevice(device, p)
+	}
 	device, err := r.repo.GetManagedDevice(ctx, p.TenantID, id)
 	if err == nil {
+		r.checks.putDevice(deviceKey, device)
 		return checkedProtocolDevice(device, p)
 	}
 	if !p.AutoRegister {
@@ -909,9 +1070,13 @@ func (r *Listeners) device(ctx context.Context, p model.DeviceAccessProfile, id,
 	r.registerMu.Lock()
 	defer r.registerMu.Unlock()
 	if device, err = r.repo.GetManagedDevice(ctx, p.TenantID, id); err == nil {
+		r.checks.putDevice(deviceKey, device)
 		return checkedProtocolDevice(device, p)
 	}
 	device, _, err = r.repo.RegisterProtocolDevice(ctx, p, id, name)
+	if err == nil {
+		r.checks.putDevice(deviceKey, device)
+	}
 	return device, err
 }
 
@@ -938,6 +1103,7 @@ func (s *listenerSession) write(data []byte) error {
 		}
 		return nil
 	}
+	_ = s.host.udp.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	n, err := s.host.udp.WriteTo(data, s.addr)
 	if err == nil && n != len(data) {
 		return io.ErrShortWrite

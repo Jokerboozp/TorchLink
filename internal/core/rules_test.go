@@ -652,3 +652,70 @@ func TestOfflineAutoAlarmMaintenanceAndCooldown(t *testing.T) {
 		t.Fatalf("expected maintenance window to silence alarm at t=920, got %+v", ruleAlarms)
 	}
 }
+
+func TestRuleActiveWindowAndDurationPendingReset(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	// Local time 03:00 is outside [08:00, 18:00], 10:00 is inside.
+	outside := time.Date(2026, 6, 1, 3, 0, 0, 0, time.Local)
+	inside := time.Date(2026, 6, 1, 10, 0, 0, 0, time.Local)
+	clk := &ruleTestClock{now: outside}
+	eng := newRuleTestEngine(t, repo, clk)
+
+	rule := model.AlarmRule{
+		ID: "r-window", TenantID: "t", ProductID: "sensor", Name: "白天高温",
+		AlarmType: "HIGH_TEMPERATURE", Level: "HIGH", Enabled: true,
+		ActiveStart: "08:00", ActiveEnd: "18:00", DurationSeconds: 10,
+		Conditions: []model.RuleCondition{{Field: "temperature", Operator: ">", Value: 80}},
+	}
+	if err := repo.SaveRule(ctx, rule); err != nil {
+		t.Fatal(err)
+	}
+	send := func(id string, tsMs int64) {
+		t.Helper()
+		b, _ := json.Marshal(model.StandardMessage{
+			MessageID: id, RawMessageID: "raw-" + id, TenantID: "t", ProductID: "sensor", DeviceID: "d1",
+			MessageType: model.PropertyReport, Timestamp: tsMs, Properties: map[string]any{"temperature": 95},
+		})
+		if err := eng.handleStandard(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Outside active window: skipped.
+	send("out-1", outside.UnixMilli())
+	send("out-2", outside.Add(20*time.Second).UnixMilli())
+	if alarms, _ := repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t", DeviceID: "d1"}); len(alarms) != 0 {
+		t.Fatalf("rule fired outside active window: %+v", alarms)
+	}
+
+	// Inside active window: duration uses msg.Timestamp (even while clock is fixed) and clears pending on fire.
+	clk.now = inside
+	send("in-1", inside.UnixMilli())
+	if _, found, err := repo.GetRulePending(ctx, "t", "r-window", "d1"); err != nil || !found {
+		t.Fatalf("expected pending duration row, found=%v err=%v", found, err)
+	}
+	send("in-2", inside.Add(12*time.Second).UnixMilli())
+	if alarms, _ := repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t", DeviceID: "d1"}); len(alarms) != 1 {
+		t.Fatalf("expected 1 alarm after msg.Timestamp duration elapsed, got %+v", alarms)
+	}
+	if _, found, err := repo.GetRulePending(ctx, "t", "r-window", "d1"); err != nil || found {
+		t.Fatalf("expected pending duration cleared after firing, found=%v err=%v", found, err)
+	}
+
+	// Maintenance clears pending duration state.
+	send("in-3", inside.Add(20*time.Second).UnixMilli())
+	if _, found, _ := repo.GetRulePending(ctx, "t", "r-window", "d1"); !found {
+		t.Fatal("expected pending duration before maintenance")
+	}
+	if err := repo.SaveManagedDevice(ctx, model.ManagedDevice{
+		ID: "d1", TenantID: "t", ProductID: "sensor", Status: "ENABLED",
+		AccessKey: "k-d1", MaintenanceUntil: inside.Add(time.Hour).UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	send("in-4", inside.Add(25*time.Second).UnixMilli())
+	if _, found, err := repo.GetRulePending(ctx, "t", "r-window", "d1"); err != nil || found {
+		t.Fatalf("expected pending duration cleared during maintenance, found=%v err=%v", found, err)
+	}
+}

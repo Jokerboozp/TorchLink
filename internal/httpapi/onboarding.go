@@ -197,11 +197,21 @@ func (s *Server) deviceAccessInfo(d model.ManagedDevice, product model.Product) 
 	endpoint := publicEndpoint(s.cfg.DeviceHTTPPublicURL)
 	if d.Connector != "HTTP" && d.Connector != "MQTT" {
 		// Managed devices post raw payloads that the template protocol parses.
+		identity := d.TenantID + "/" + d.ProductID + "/" + d.ID
 		httpURL := ""
 		if endpoint != "" {
 			httpURL = endpoint + "/api/v1/device-ingest/" + url.PathEscape(d.ID)
 		}
-		return map[string]any{"kind": "managed", "httpUrl": httpURL, "username": d.AccessKey, "sample": map[string]any{"payload": map[string]any{"temperature": 26.5}}}
+		info := map[string]any{"kind": "managed", "httpUrl": httpURL, "username": d.AccessKey, "sample": map[string]any{"payload": map[string]any{"temperature": 26.5}}}
+		transport := strings.ToUpper(strings.TrimSpace(product.Transport))
+		if transport == "MQTT" || transport == "MQTT_HTTP" {
+			info["mqttBroker"] = publicEndpoint(s.cfg.MQTTPublicURL)
+			info["mqttWebSocket"] = publicEndpoint(s.cfg.MQTTWebSocketURL)
+			info["clientId"] = "device-" + d.AccessKey
+			info["tokenEndpoint"] = "/api/v1/device-mqtt/token"
+			info["upTopic"] = "/external/raw/" + identity
+		}
+		return info
 	}
 	identity := d.TenantID + "/" + d.ProductID + "/" + d.ID
 	httpURL := ""

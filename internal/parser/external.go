@@ -70,6 +70,12 @@ func currentExecutor() Executor {
 	return executor.current
 }
 
+// HasRemoteExecutor reports whether protocol execution is routed to an
+// out-of-process protocol runner.
+func HasRemoteExecutor() bool {
+	return currentExecutor() != nil
+}
+
 func (ExternalParser) Name() string    { return GoProtocolParserName }
 func (ExternalParser) Version() string { return GoProtocolParserVersion }
 func (ExternalParser) Match(Meta) bool { return false }
@@ -100,6 +106,9 @@ func (p ExternalParser) ParseWithContext(parent context.Context, raw model.RawMe
 	if err != nil {
 		return nil, err
 	}
+	if message.MessageType == "HEARTBEAT" {
+		message.MessageType = model.StateChange
+	}
 	switch message.MessageType {
 	case model.PropertyReport, model.EventReport, model.StateChange, model.AlarmReport, model.CommandReply, model.LogReport:
 	default:
@@ -109,13 +118,14 @@ func (p ExternalParser) ParseWithContext(parent context.Context, raw model.RawMe
 	// processing, so it is always derived from the raw message. A worker that
 	// returned a constant or a device serial would otherwise make every later
 	// message look already processed. A worker-supplied ID is kept as a tag.
-	if workerID := strings.TrimSpace(message.MessageID); workerID != "" && workerID != "msg_"+strings.TrimPrefix(raw.MessageID, "raw_") {
+	expectedID := "msg_" + strings.TrimPrefix(raw.MessageID, "raw_")
+	if workerID := strings.TrimSpace(message.MessageID); workerID != "" && workerID != expectedID && workerID != "std_"+raw.MessageID {
 		if message.Tags == nil {
 			message.Tags = map[string]string{}
 		}
 		message.Tags["workerMessageId"] = workerID
 	}
-	message.MessageID = "msg_" + strings.TrimPrefix(raw.MessageID, "raw_")
+	message.MessageID = expectedID
 	message.RawMessageID = raw.MessageID
 	message.TenantID, message.ProductID, message.DeviceID = raw.TenantID, raw.ProductID, raw.DeviceID
 	if message.Timestamp == 0 {

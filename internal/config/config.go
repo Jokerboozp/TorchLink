@@ -249,7 +249,7 @@ func (c Config) Validate() error {
 	if c.Runs(ComponentManagement) && !c.DevMode && c.PostgresDSN == "" {
 		return fmt.Errorf("IOT_POSTGRES_DSN is required for the persistent PostgreSQL knowledge index")
 	}
-	if c.Runs(ComponentManagement) && (!c.DevMode || c.PostgresDSN != "" || c.EmbeddingURL != "") {
+	if c.Runs(ComponentManagement) && c.pluginEnabled("knowledge") && (!c.DevMode || c.PostgresDSN != "" || c.EmbeddingURL != "") {
 		if c.EmbeddingURL == "" {
 			return fmt.Errorf("IOT_EMBEDDING_URL is required for the PostgreSQL knowledge index")
 		}
@@ -287,8 +287,8 @@ func (c Config) Validate() error {
 	if c.JWTSecret == defaultJWTSecret || len(c.JWTSecret) < 32 || insecurePlaceholder(c.JWTSecret) {
 		invalid = append(invalid, "IOT_JWT_SECRET must be explicitly set to at least 32 characters and must not be a placeholder")
 	}
-	if c.AdminPassword == "" {
-		invalid = append(invalid, "IOT_ADMIN_PASSWORD must not be empty")
+	if c.AdminPassword == "" || c.AdminPassword == defaultAdminPassword {
+		invalid = append(invalid, "IOT_ADMIN_PASSWORD must be explicitly set and must not use the default password")
 	}
 	if c.MCPJWTSecret != "" && (len(c.MCPJWTSecret) < 32 || c.MCPJWTSecret == c.JWTSecret || insecurePlaceholder(c.MCPJWTSecret)) {
 		invalid = append(invalid, "IOT_MCP_JWT_SECRET must be at least 32 characters, differ from IOT_JWT_SECRET and not be a placeholder")
@@ -300,6 +300,34 @@ func (c Config) Validate() error {
 		return fmt.Errorf("invalid production security configuration: %s", strings.Join(invalid, "; "))
 	}
 	return nil
+}
+
+func (c Config) pluginEnabled(id string) bool {
+	if len(c.EnabledPlugins) == 0 {
+		return true
+	}
+	hasPositive := false
+	explicitlyAllowed := false
+	for _, raw := range c.EnabledPlugins {
+		item := strings.ToLower(strings.TrimSpace(raw))
+		if item == "" {
+			continue
+		}
+		if strings.HasPrefix(item, "-") {
+			if strings.TrimPrefix(item, "-") == id {
+				return false
+			}
+			continue
+		}
+		hasPositive = true
+		if item == id {
+			explicitlyAllowed = true
+		}
+	}
+	if hasPositive {
+		return explicitlyAllowed
+	}
+	return true
 }
 
 func strictBoolValue(name string, fallback bool) (bool, error) {

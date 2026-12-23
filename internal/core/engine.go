@@ -439,11 +439,17 @@ func (e *Engine) handleStandard(ctx context.Context, b []byte) error {
 			continue
 		}
 		if MatchRule(rule, msg) {
+			if !inActiveWindow(e.Clock.Now().Local(), rule.ActiveStart, rule.ActiveEnd) {
+				continue
+			}
 			if !checkedMaintenance {
 				inMaintenance = e.deviceInMaintenance(ctx, msg.TenantID, msg.DeviceID, nowMs)
 				checkedMaintenance = true
 			}
 			if inMaintenance {
+				if err := e.clearDuration(ctx, rule, msg); err != nil {
+					return err
+				}
 				continue
 			}
 			if rule.DurationSeconds > 0 {
@@ -460,6 +466,9 @@ func (e *Engine) handleStandard(ctx context.Context, b []byte) error {
 			}
 			ruleAlarmHandled = true
 			if _, _, err := e.raiseRuleAlarm(ctx, rule, msg); err != nil {
+				return err
+			}
+			if err := e.clearDuration(ctx, rule, msg); err != nil {
 				return err
 			}
 			checkedOpenAlarm = true

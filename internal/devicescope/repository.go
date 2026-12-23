@@ -67,13 +67,17 @@ func (r *Repository) ListManagedDevices(ctx context.Context, t string) ([]model.
 	}
 	// Limited users read only their grant, page by page, from the store.
 	out := []model.ManagedDevice{}
-	for offset := 0; ; offset += listPage {
-		rows, _, err := r.ListManagedDevicesFiltered(ctx, ports.DeviceFilter{TenantID: t}, listPage, offset)
+	for offset := 0; ; {
+		rows, total, err := r.ListManagedDevicesFiltered(ctx, ports.DeviceFilter{TenantID: t}, listPage, offset)
 		if err != nil {
 			return nil, err
 		}
+		if len(rows) == 0 {
+			return out, nil
+		}
 		out = append(out, rows...)
-		if len(rows) < listPage {
+		offset += len(rows)
+		if offset >= total {
 			return out, nil
 		}
 	}
@@ -310,11 +314,38 @@ func (r *Repository) CountRawIndexes(ctx context.Context, f ports.RawFilter) (in
 	return r.Repository.CountRawIndexes(ctx, f)
 }
 
+func (r *Repository) ListRawIndexesAsc(ctx context.Context, f ports.RawFilter) ([]model.RawArchiveIndex, error) {
+	if Limited(ctx) {
+		var ok bool
+		if f.DeviceIDs, ok = r.scopedDevices(ctx, f.TenantID, f.DeviceID, f.DeviceIDs); !ok {
+			return []model.RawArchiveIndex{}, nil
+		}
+	}
+	if lister, ok := r.Repository.(interface {
+		ListRawIndexesAsc(context.Context, ports.RawFilter) ([]model.RawArchiveIndex, error)
+	}); ok {
+		return lister.ListRawIndexesAsc(ctx, f)
+	}
+	return r.Repository.ListRawIndexes(ctx, f)
+}
+
+func (r *Repository) ResetStandardMessagesByRaw(ctx context.Context, tenant, rawID string) error {
+	if resetter, ok := r.Repository.(interface {
+		ResetStandardMessagesByRaw(context.Context, string, string) error
+	}); ok {
+		return resetter.ResetStandardMessagesByRaw(ctx, tenant, rawID)
+	}
+	return nil
+}
+
 func (r *Repository) DashboardCounts(ctx context.Context, t string, start, end int64) ([]model.DashboardCount, error) {
 	if !Limited(ctx) {
 		return r.Repository.DashboardCounts(ctx, t, start, end)
 	}
 	scope, _ := FromContext(ctx)
+	if scope.Tenant != t {
+		return []model.DashboardCount{}, nil
+	}
 	return r.Repository.DashboardCountsForDevices(ctx, t, start, end, scope.DeviceIDs())
 }
 
@@ -325,6 +356,9 @@ func (r *Repository) GetManagedDevice(ctx context.Context, t, id string) (model.
 	}
 	if !Allowed(ctx, t, v.ID) {
 		return model.ManagedDevice{}, ErrDenied
+	}
+	if Limited(ctx) && v.GatewayID != "" && !Allowed(ctx, t, v.GatewayID) {
+		v.GatewayID = ""
 	}
 	return v, nil
 }

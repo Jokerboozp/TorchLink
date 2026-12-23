@@ -2,7 +2,7 @@
 // 单位建筑：维护单位、建筑、楼层与平面图，在平面图上标注设备或部件位置。
 // 告警生成时记录位置快照；按单位授权的用户可见该单位下已标注的设备。
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRef, watch } from 'vue'
-import { Plus, RefreshCw, Upload, Download, MapPin } from '@lucide/vue'
+import { Plus, RefreshCw, Upload, Download, MapPin, Monitor } from '@lucide/vue'
 import { api, apiBlob, download, isAbort, notifyError } from '../api'
 import { useListLoader } from '../composables/useListLoader'
 import { useDeviceSearch } from '../composables/useDeviceSearch'
@@ -19,7 +19,7 @@ import RowActions from '../components/layout/RowActions.vue'
 import SiteEditorDialog from '../components/sites/SiteEditorDialog.vue'
 import SiteImportDialog from '../components/sites/SiteImportDialog.vue'
 import { floorLabel, pointFraction, sitePayload, siteTree } from '../sites'
-defineEmits(['navigate'])
+const emit = defineEmits(['navigate'])
 
 const data = reactive({ units: [], buildings: [], floors: [], points: [] })
 const loading = ref(false),
@@ -421,6 +421,12 @@ onBeforeUnmount(() => {
               >新增楼层</ui-button
             >
             <template v-if="selected.kind === 'floor'">
+              <ui-button
+                v-permission="'menu:floorplan'"
+                size="small"
+                @click="emit('navigate', 'floorplan', { floorId: floor?.id })"
+                ><Monitor />打开平面监控</ui-button
+              >
               <input ref="planInput" type="file" accept="image/png,image/jpeg" hidden @change="uploadPlan" />
               <ui-button v-permission="'PUT /api/v1/sites/floors/:id/plan'" size="small" :loading="uploading" @click="planInput?.click()"
                 ><Upload />{{ floor?.plan ? '更换平面图' : '上传平面图' }}</ui-button
@@ -611,8 +617,8 @@ onBeforeUnmount(() => {
 .site-tree-building {
   padding-left: var(--space-3);
 }
-.site-tree-floor {
-  padding-left: var(--space-5) !important;
+.site-tree button.site-tree-floor {
+  padding-left: var(--space-5);
   font-size: 13px;
 }
 .site-empty {

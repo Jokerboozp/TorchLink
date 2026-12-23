@@ -3,6 +3,7 @@ package devicescope
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"iot-platform/internal/adapters/memory"
@@ -54,5 +55,39 @@ func TestWrapIsIdempotentAndHidesOtherDevices(t *testing.T) {
 	rows, total, err := repo.ListManagedDevicesPage(limited, "t", 20, 0)
 	if err != nil || total != 1 || rows[0].ID != "mine" {
 		t.Fatalf("ListManagedDevicesPage = %v %d %v", rows, total, err)
+	}
+}
+
+func TestListManagedDevicesBeyond100AndGatewayAndDashboardIsolation(t *testing.T) {
+	base := memory.NewRepository()
+	ctx := context.Background()
+	ids := map[string]bool{}
+	if err := base.SaveManagedDevice(ctx, model.ManagedDevice{ID: "gw-hidden", TenantID: "t", Name: "gw", AccessKey: "ak-gw", DeviceRole: "GATEWAY"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 150; i++ {
+		id := fmt.Sprintf("dev-%03d", i)
+		ids[id] = true
+		dev := model.ManagedDevice{ID: id, TenantID: "t", Name: id, AccessKey: "ak-" + id}
+		if i == 0 {
+			dev.GatewayID = "gw-hidden"
+		}
+		if err := base.SaveManagedDevice(ctx, dev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := Wrap(base)
+	limited := With(ctx, Scope{Tenant: "t", IDs: ids})
+	all, err := repo.ListManagedDevices(limited, "t")
+	if err != nil || len(all) != 150 {
+		t.Fatalf("ListManagedDevices returned %d devices (err=%v), want 150", len(all), err)
+	}
+	dev, err := repo.GetManagedDevice(limited, "t", "dev-000")
+	if err != nil || dev.GatewayID != "" {
+		t.Fatalf("GetManagedDevice leaked out-of-scope gatewayId: %+v err=%v", dev, err)
+	}
+	counts, err := repo.DashboardCounts(limited, "other-tenant", 0, 1000)
+	if err != nil || len(counts) != 0 {
+		t.Fatalf("DashboardCounts leaked cross-tenant data: %+v err=%v", counts, err)
 	}
 }

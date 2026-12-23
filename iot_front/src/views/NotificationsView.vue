@@ -1,8 +1,9 @@
 <script setup>
 // 告警通知：配置通知渠道（机器人、Webhook、邮件）和按等级逐级升级的通知策略。
-import { computed, onMounted, reactive, ref } from 'vue'
-import { Plus, RefreshCw, Send, Trash2 } from '@lucide/vue'
-import { api } from '../api'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { Plus, RefreshCw, Search, Send, Trash2 } from '@lucide/vue'
+import { api, notifyError } from '../api'
+import { can } from '../permissions'
 import { errorMessage } from '../presentation'
 import { confirmDelete } from '../deleteAction'
 import { UiMessage } from '../ui/feedback.js'
@@ -36,10 +37,38 @@ const typeLabel = type => channelTypes.find(item => item.value === type)?.label 
 const policyPage = ref(1),
   policyPageSize = ref(20),
   channelPage = ref(1),
-  channelPageSize = ref(20)
+  channelPageSize = ref(20),
+  keyword = ref('')
+const togglingPolicies = reactive(new Set())
 usePageState('notifications', { tab, policyPage, policyPageSize, channelPage, channelPageSize })
-const { paged: shownPolicies, total: policyTotal } = clientPagination(policies, policyPage, policyPageSize)
-const { paged: shownChannels, total: channelTotal } = clientPagination(channels, channelPage, channelPageSize)
+watch(keyword, () => {
+  policyPage.value = 1
+  channelPage.value = 1
+})
+const filteredPolicies = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  if (!q) return policies.value
+  return policies.value.filter(item =>
+    [
+      item.name,
+      ...(item.levels || []).map(l => alarmLevels[l] || l),
+      ...(item.stages || []).flatMap(s => (s.channelIds || []).map(channelName))
+    ].some(v => String(v || '').toLowerCase().includes(q))
+  )
+})
+const filteredChannels = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  if (!q) return channels.value
+  return channels.value.filter(item =>
+    [item.name, typeLabel(item.type), item.config?.host, item.config?.from, item.config?.urlHint].some(v =>
+      String(v || '')
+        .toLowerCase()
+        .includes(q)
+    )
+  )
+})
+const { paged: shownPolicies, total: policyTotal } = clientPagination(filteredPolicies, policyPage, policyPageSize)
+const { paged: shownChannels, total: channelTotal } = clientPagination(filteredChannels, channelPage, channelPageSize)
 // 渠道与策略弹窗关闭前检查未保存的修改。
 const channelGuard = trackDialogForm(
   computed(() => dialog.value === 'channel'),
@@ -111,6 +140,27 @@ function remove(kind, row) {
   return confirmDelete({ label: row.name, path: `/api/v1/notifications/${kind}/${encodeURIComponent(row.id)}`, onDeleted: load })
 }
 
+async function togglePolicyEnabled(row, nextEnabled) {
+  if (!can('PUT /api/v1/notifications/policies/:id') || togglingPolicies.has(row.id)) return
+  const previous = row.enabled
+  togglingPolicies.add(row.id)
+  row.enabled = nextEnabled
+  try {
+    const payload = policyPayload({ ...policyForm(row), enabled: nextEnabled })
+    const updated = await api(`/api/v1/notifications/policies/${encodeURIComponent(row.id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    })
+    if (updated?.version != null) row.version = updated.version
+    UiMessage.success(nextEnabled ? '通知策略已启用' : '通知策略已停用')
+  } catch (e) {
+    row.enabled = previous
+    notifyError(e)
+  } finally {
+    togglingPolicies.delete(row.id)
+  }
+}
+
 function openTest(row) {
   testing.value = row.id
   testTarget.emails = ''
@@ -175,11 +225,23 @@ onMounted(load)
       <ui-tab-pane name="channels" label="通知渠道" />
     </ui-tabs>
     <div class="notify-toolbar">
-      <span class="notify-hint">{{
-        tab === 'policies'
-          ? '告警首次上报时按策略立即通知；超过等待时间仍未确认则逐级升级，确认、恢复或关闭后停止。'
-          : '凭据加密保存且不会回显；短信、语音可由外部系统通过 Webhook 转发。'
-      }}</span>
+      <div class="notify-toolbar-left">
+        <ui-input
+          v-model="keyword"
+          class="notify-search"
+          clearable
+          maxlength="64"
+          :placeholder="tab === 'policies' ? '搜索策略名称或关联渠道' : '搜索渠道名称、类型或地址'"
+          :aria-label="tab === 'policies' ? '搜索通知策略' : '搜索通知渠道'"
+        >
+          <template #prefix><Search class="notify-search-icon" /></template>
+        </ui-input>
+        <span class="notify-hint">{{
+          tab === 'policies'
+            ? '告警首次上报时按策略立即通知；超过等待时间仍未确认则逐级升级，确认、恢复或关闭后停止。'
+            : '凭据加密保存且不会回显；短信、语音可由外部系统通过 Webhook 转发。'
+        }}</span>
+      </div>
       <div class="notify-actions">
         <ui-button :loading="loading" @click="load"><RefreshCw />刷新</ui-button>
         <ui-button
@@ -204,7 +266,7 @@ onMounted(load)
 
     <DataTableCard
       v-if="tab === 'policies'"
-      :title="`通知策略 · ${policies.length} 条`"
+      :title="`通知策略 · ${policyTotal} 条`"
       :error="loadError"
       :page="policyPage"
       :page-size="policyPageSize"
@@ -235,9 +297,17 @@ onMounted(load)
             </ol></template
           ></ui-table-column
         >
-        <ui-table-column label="状态" width="100"
+        <ui-table-column label="状态" width="130"
           ><template #default="{ row }"
-            ><StatusDot :tone="row.enabled ? 'success' : 'neutral'" :label="row.enabled ? '启用' : '停用'" /></template
+            ><ui-switch
+              v-if="can('PUT /api/v1/notifications/policies/:id')"
+              :model-value="Boolean(row.enabled)"
+              :disabled="togglingPolicies.has(row.id)"
+              :active-text="row.enabled ? '启用' : ''"
+              :inactive-text="row.enabled ? '' : '停用'"
+              @update:model-value="val => togglePolicyEnabled(row, val)"
+            />
+            <StatusDot v-else :tone="row.enabled ? 'success' : 'neutral'" :label="row.enabled ? '启用' : '停用'" /></template
         ></ui-table-column>
         <ui-table-column label="操作" width="140" fixed="right" align="right"
           ><template #default="{ row }"><RowActions :actions="policyActions(row)" /></template
@@ -246,7 +316,7 @@ onMounted(load)
     </DataTableCard>
     <DataTableCard
       v-else
-      :title="`通知渠道 · ${channels.length} 个`"
+      :title="`通知渠道 · ${channelTotal} 个`"
       :error="loadError"
       :page="channelPage"
       :page-size="channelPageSize"
@@ -272,9 +342,17 @@ onMounted(load)
             row.type === 'smtp' ? `${row.config.host}:${row.config.port} · ${row.config.from}` : row.config.urlHint || '—'
           }}</template></ui-table-column
         >
-        <ui-table-column label="状态" width="100"
+        <ui-table-column label="状态" width="130"
           ><template #default="{ row }"
-            ><StatusDot :tone="row.enabled ? 'success' : 'neutral'" :label="row.enabled ? '启用' : '停用'" /></template
+            ><ui-switch
+              v-if="can('PUT /api/v1/notifications/policies/:id')"
+              :model-value="Boolean(row.enabled)"
+              :disabled="togglingPolicies.has(row.id)"
+              :active-text="row.enabled ? '启用' : ''"
+              :inactive-text="row.enabled ? '' : '停用'"
+              @update:model-value="val => togglePolicyEnabled(row, val)"
+            />
+            <StatusDot v-else :tone="row.enabled ? 'success' : 'neutral'" :label="row.enabled ? '启用' : '停用'" /></template
         ></ui-table-column>
         <ui-table-column label="操作" width="180" fixed="right" align="right"
           ><template #default="{ row }"><RowActions :actions="channelActions(row)" /></template
@@ -460,6 +538,22 @@ onMounted(load)
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-3);
+}
+.notify-toolbar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.notify-search {
+  width: 240px;
+}
+.notify-search-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
 }
 .notify-actions {
   display: flex;

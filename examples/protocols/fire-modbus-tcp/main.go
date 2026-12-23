@@ -72,10 +72,13 @@ func (fireModbusTCP) Ingress(buf []byte, _ protocolsdk.Context) (protocolsdk.Fra
 	if len(buf) < totalLen {
 		return protocolsdk.Frame{NeedMore: true}, nil
 	}
+	tx := binary.BigEndian.Uint16(buf[0:2])
 	unitID := buf[6]
+	fn := buf[7]
 	return protocolsdk.Frame{
-		Consumed: totalLen,
-		DeviceID: fmt.Sprintf("modbus-unit-%d", unitID),
+		Consumed:      totalLen,
+		DeviceID:      fmt.Sprintf("modbus-unit-%d", unitID),
+		CorrelationID: fmt.Sprintf("%d:%d:%02x", tx, unitID, fn),
 	}, nil
 }
 
@@ -85,6 +88,24 @@ func (fireModbusTCP) Decode(raw []byte, ctx protocolsdk.Context) (protocolsdk.Me
 	}
 	unitID := raw[6]
 	fn := raw[7]
+	if fn == 0x06 {
+		if len(raw) < 12 {
+			return protocolsdk.Message{}, errors.New("modbus-tcp: truncated 0x06 write reply")
+		}
+		devID := ctx.DeviceID
+		if devID == "" {
+			devID = fmt.Sprintf("modbus-unit-%d", unitID)
+		}
+		return protocolsdk.Message{
+			DeviceID:    devID,
+			MessageType: "COMMAND_REPLY",
+			Properties: map[string]any{
+				"unit_id":          int(unitID),
+				"register_address": int(binary.BigEndian.Uint16(raw[8:10])),
+				"register_value":   int(binary.BigEndian.Uint16(raw[10:12])),
+			},
+		}, nil
+	}
 	if fn != 0x03 && fn != 0x04 {
 		return protocolsdk.Message{}, fmt.Errorf("modbus-tcp: unsupported function code 0x%02x", fn)
 	}
@@ -200,7 +221,7 @@ func (fireModbusTCP) Encode(cmd protocolsdk.Command, _ protocolsdk.Context) (pro
 	default:
 		return protocolsdk.Frame{}, fmt.Errorf("modbus-tcp: unsupported command %q (use poll/mute/reset)", action)
 	}
-	return protocolsdk.Frame{Reply: frame, CorrelationID: fmt.Sprintf("%d:%s", unit, action)}, nil
+	return protocolsdk.Frame{Reply: frame, CorrelationID: fmt.Sprintf("%d:%d:%02x", 1, unit, frame[7])}, nil
 }
 
 func makeSampleModbusFrame(tx uint16, unit byte, pressureDeciKPa, levelCm, residualMA uint16, tempDeciC int16, mask uint16) string {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	mqtt "github.com/eclipse/paho.mqtt.golang"
+	"iot-platform/internal/durablequeue"
 	"iot-platform/internal/model"
 	"strings"
 	"time"
@@ -33,7 +34,7 @@ func route(topic string) string {
 	switch {
 	case strings.HasPrefix(topic, "/iot/up/"):
 		return "standard"
-	case strings.HasPrefix(topic, "/external/raw/"), strings.HasPrefix(topic, "/jetlinks/raw/"):
+	case strings.HasPrefix(topic, "/external/raw/"), strings.HasPrefix(topic, "/iot/raw/"), strings.HasPrefix(topic, "/jetlinks/raw/"):
 		return "raw"
 	case strings.HasPrefix(topic, "/iot/device/state/"):
 		return "state"
@@ -138,6 +139,11 @@ func (c *Client) receive(m mqtt.Message) {
 // persist acknowledges a delivery only after it is durably in the inbox.
 func (c *Client) persist(m mqtt.Message) {
 	if err := c.inbox.put(m.Topic(), m.Payload()); err != nil {
+		if errors.Is(err, durablequeue.ErrQuarantined) {
+			c.logger().Warn("MQTT message is quarantined; acknowledging to avoid reconnect loop", "topic", m.Topic(), "error", err)
+			m.Ack()
+			return
+		}
 		c.logger().Error("MQTT durable receive failed; no acknowledgement", "topic", m.Topic(), "error", err)
 		c.retryConnection()
 		return

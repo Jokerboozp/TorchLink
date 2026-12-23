@@ -42,13 +42,14 @@ func (r *Runtime) runReAct(
 	messages := r.buildMessages(ctx, req, manifest)
 
 	// When no tools are bound, stream directly from ChatModel to avoid ReAct
-	// graph overhead.
+	// graph overhead. Since observer callbacks are not attached here, consumeStream
+	// records token usage directly.
 	if len(tools) == 0 {
 		stream, err := cm.Stream(ctx, messages)
 		if err != nil {
 			return "", err
 		}
-		return r.consumeStream(ctx, req, manifest, stream, observer)
+		return r.consumeStream(ctx, req, manifest, stream, observer, true)
 	}
 
 	ag, err := react.NewAgent(ctx, &react.AgentConfig{
@@ -79,7 +80,8 @@ func (r *Runtime) runReAct(
 	if err != nil {
 		return "", err
 	}
-	return r.consumeStream(ctx, req, manifest, stream, observer)
+	// Usage for every ChatModel turn is already recorded by observer.handler().
+	return r.consumeStream(ctx, req, manifest, stream, observer, false)
 }
 
 // filterAllowedTools hides manifest tools that are not granted by the current
@@ -107,6 +109,7 @@ func (r *Runtime) consumeStream(
 	manifest ports.AIWorkflowManifest,
 	stream *schema.StreamReader[*schema.Message],
 	observer *runObserver,
+	recordUsage bool,
 ) (string, error) {
 	defer stream.Close()
 	var answer strings.Builder
@@ -124,7 +127,7 @@ func (r *Runtime) consumeStream(
 		if chunk == nil {
 			continue
 		}
-		if chunk.ResponseMeta != nil && chunk.ResponseMeta.Usage != nil {
+		if recordUsage && chunk.ResponseMeta != nil && chunk.ResponseMeta.Usage != nil {
 			observer.recordModelUsage(nil, chunk)
 		}
 		if chunk.Role == schema.Tool {

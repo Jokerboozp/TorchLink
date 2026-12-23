@@ -42,7 +42,7 @@ func TestWorkflowToolSurfaceIsReadOnlyAndScopeChecked(t *testing.T) {
 		t.Fatalf("tools/list status=%d body=%s", listResponse.Code, listResponse.Body.String())
 	}
 	body := listResponse.Body.String()
-	for _, tool := range []string{"query_system_overview", "query_device_latest", "query_alarm_list", "query_alarm_detail", "query_property_history", "query_similar_alarms", "query_knowledge_base", "create_rule_draft"} {
+	for _, tool := range []string{"query_system_overview", "query_device_latest", "query_devices", "query_site_topology", "query_inspection_summary", "query_alarm_list", "query_alarm_detail", "query_property_history", "query_similar_alarms", "query_knowledge_base", "create_rule_draft"} {
 		if !strings.Contains(body, `"name":"`+tool+`"`) {
 			t.Fatalf("missing read tool %q: %s", tool, body)
 		}

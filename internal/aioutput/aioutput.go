@@ -15,34 +15,47 @@ import (
 	"iot-platform/internal/model"
 )
 
-// ExtractJSON returns the first complete JSON object inside a model answer.
-// Braces are matched outside strings, so text before or after the object
-// (even text with braces of its own, such as a Markdown code fence) does not
-// shift its bounds. When no object is valid, trailing commas before a closing
-// bracket are removed once, a common model slip. Without a complete object the
-// answer is returned unchanged and fails to decode.
+// ExtractJSON returns the most complete top-level JSON object inside a model
+// answer (preferring the largest valid object, breaking ties toward the last,
+// so brief inline JSON snippets in reasoning prose or field notes do not shadow
+// the actual structured output). Braces are matched outside strings, so text
+// before or after the object does not shift its bounds. When no object is valid,
+// trailing commas before a closing bracket are removed once, a common model
+// slip. Without a complete object the answer is returned unchanged and fails to
+// decode.
 func ExtractJSON(s string) string {
-	if object, ok := firstJSONObject(s); ok {
+	if object, ok := bestJSONObject(s); ok {
 		return object
 	}
-	if object, ok := firstJSONObject(withoutTrailingCommas(s)); ok {
+	if object, ok := bestJSONObject(withoutTrailingCommas(s)); ok {
 		return object
 	}
 	return s
 }
 
-func firstJSONObject(s string) (string, bool) {
-	for start := strings.IndexByte(s, '{'); start >= 0; {
-		if end := matchingBrace(s, start); end > start && json.Valid([]byte(s[start:end+1])) {
-			return s[start : end+1], true
-		}
-		next := strings.IndexByte(s[start+1:], '{')
-		if next < 0 {
+func bestJSONObject(s string) (string, bool) {
+	var best string
+	found := false
+	for i := 0; i < len(s); {
+		rel := strings.IndexByte(s[i:], '{')
+		if rel < 0 {
 			break
 		}
-		start += next + 1
+		start := i + rel
+		if end := matchingBrace(s, start); end > start {
+			cand := s[start : end+1]
+			if json.Valid([]byte(cand)) {
+				if !found || len(cand) >= len(best) {
+					best = cand
+					found = true
+				}
+				i = end + 1
+				continue
+			}
+		}
+		i = start + 1
 	}
-	return "", false
+	return best, found
 }
 
 // withoutTrailingCommas drops commas, outside strings, that are followed only
@@ -120,6 +133,16 @@ func DecodeAlarmAnalysis(content, alarmID, modelName string) (model.AIAnalysis, 
 	}
 	if confidence, ok := raw["confidence"]; ok {
 		raw["confidence"] = normalizeAIConfidence(confidence)
+	}
+	if causesRaw, ok := raw["causes"]; ok {
+		raw["causes"] = normalizeAICauses(causesRaw)
+	}
+	if sfa, ok := raw["suspectedFalseAlarm"]; ok {
+		if normalizedBool, valid := normalizeAIBool(sfa); valid {
+			raw["suspectedFalseAlarm"] = normalizedBool
+		} else {
+			delete(raw, "suspectedFalseAlarm")
+		}
 	}
 	// Only the platform may supply identity, provenance and evidence.
 	for key := range raw {
@@ -218,6 +241,40 @@ func normalizeAIConfidence(raw json.RawMessage) json.RawMessage {
 	// as “较高” instead of a number, keep the useful analysis and expose zero
 	// confidence rather than discarding the complete result.
 	return json.RawMessage("0")
+}
+
+func normalizeAICauses(raw json.RawMessage) json.RawMessage {
+	var items []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return raw
+	}
+	for i := range items {
+		if conf, ok := items[i]["confidence"]; ok {
+			items[i]["confidence"] = normalizeAIConfidence(conf)
+		}
+	}
+	normalized, err := json.Marshal(items)
+	if err != nil {
+		return raw
+	}
+	return normalized
+}
+
+func normalizeAIBool(raw json.RawMessage) (json.RawMessage, bool) {
+	var b bool
+	if err := json.Unmarshal(raw, &b); err == nil {
+		return raw, true
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		switch strings.ToLower(strings.TrimSpace(text)) {
+		case "true", "1", "yes", "是":
+			return json.RawMessage("true"), true
+		case "false", "0", "no", "否":
+			return json.RawMessage("false"), true
+		}
+	}
+	return nil, false
 }
 
 // DecodeRuleDraft parses and normalises a model-written rule draft.

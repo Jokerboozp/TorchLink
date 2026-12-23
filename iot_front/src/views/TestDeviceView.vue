@@ -559,7 +559,7 @@ onMounted(() => {
 
     <ui-card v-if="protocolReleases.length" shadow="never" class="surface-card top-gap">
       <template #header>
-        <div class="card-head">
+        <div class="card-header">
           <span>已上传协议包在线解码测试（方案 A）</span>
           <ui-select
             v-model="selectedProtocolKey"

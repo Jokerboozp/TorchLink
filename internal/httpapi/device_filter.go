@@ -24,6 +24,7 @@ func (s *Server) deviceFilter(ctx context.Context, tenant string, query url.Valu
 		Query:    strings.TrimSpace(query.Get("q")),
 		Status:   strings.ToUpper(strings.TrimSpace(query.Get("status"))),
 		Runtime:  strings.ToUpper(strings.TrimSpace(query.Get("runtime"))),
+		Tag:      strings.TrimSpace(query.Get("tag")),
 	}
 	if f.Role != "" && !deviceRoles[f.Role] {
 		return f, errors.New("设备角色须为 DIRECT、GATEWAY 或 CHILD")
@@ -36,6 +37,9 @@ func (s *Server) deviceFilter(ctx context.Context, tenant string, query url.Valu
 	}
 	if len([]rune(f.Query)) > 128 {
 		return f, errors.New("关键字不能超过 128 个字符")
+	}
+	if len([]rune(f.Tag)) > 128 {
+		return f, errors.New("标签筛选不能超过 128 个字符")
 	}
 	productID := strings.TrimSpace(query.Get("productId"))
 	category := strings.TrimSpace(query.Get("category"))

@@ -201,7 +201,11 @@ func (s *Sender) Send(ctx context.Context, c Channel, secret ChannelSecret, m Me
 			ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
 			mac := hmac.New(sha256.New, []byte(secret.SignSecret))
 			mac.Write([]byte(ts + "\n" + secret.SignSecret))
-			target += "&timestamp=" + ts + "&sign=" + url.QueryEscape(base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+			sep := "&"
+			if !strings.Contains(target, "?") {
+				sep = "?"
+			}
+			target += sep + "timestamp=" + ts + "&sign=" + url.QueryEscape(base64.StdEncoding.EncodeToString(mac.Sum(nil)))
 		}
 		text := m.Title + "\n" + m.Text
 		for _, mobile := range m.Mobiles {
@@ -300,6 +304,9 @@ func (s *Sender) sendSMTP(ctx context.Context, cfg ChannelConfig, secret Channel
 	address := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
 	dialer := &net.Dialer{Timeout: 5 * time.Second, Control: s.control}
 	deadline := time.Now().Add(s.Timeout)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
 	var conn net.Conn
 	var err error
 	if cfg.Security == "tls" {
@@ -340,7 +347,7 @@ func (s *Sender) sendSMTP(ctx context.Context, cfg ChannelConfig, secret Channel
 		return err
 	}
 	body := m.Text
-	if m.Link != "" {
+	if m.Link != "" && !strings.Contains(body, m.Link) {
 		body += "\n\n" + m.Link
 	}
 	msg := "From: " + cfg.From + "\r\nTo: " + strings.Join(m.Emails, ", ") + "\r\nSubject: " + mime.BEncoding.Encode("UTF-8", m.Title) +

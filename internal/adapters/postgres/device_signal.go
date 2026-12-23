@@ -23,7 +23,10 @@ func (r *Repository) DevicePropertyStats(ctx context.Context, tenant string, sta
  v AS (
   SELECT m.device_id, m.product_id, p.key AS property, (p.value #>> '{}')::float8 AS v
   FROM standard_message m CROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(m.properties) = 'object' THEN m.properties ELSE '{}'::jsonb END) p
-  WHERE m.tenant_id=$1 AND m.ts >= $2 AND m.ts <= $3 AND jsonb_typeof(m.properties) = 'object' AND jsonb_typeof(p.value)='number'
+  WHERE m.tenant_id=$1 AND m.ts >= $2 AND m.ts <= $3
+    AND ($2::bigint <= 0 OR m.created_at >= $2 - 86400000)
+    AND ($3::bigint <= 0 OR m.created_at <= $3 + 86400000)
+    AND jsonb_typeof(m.properties) = 'object' AND jsonb_typeof(p.value)='number'
  )
  SELECT v.device_id, max(v.product_id), v.property, count(*), min(v.v), max(v.v), avg(v.v), coalesce(stddev_pop(v.v), 0),
   count(*) FILTER (WHERE v.v < r.lo OR v.v > r.hi)
@@ -48,7 +51,7 @@ func (r *Repository) DevicePropertyStats(ctx context.Context, tenant string, sta
 
 func (r *Repository) DeviceReportStats(ctx context.Context, tenant string, start, end int64) ([]model.DeviceReportStat, error) {
 	rows, err := r.reader().Query(ctx, `SELECT device_id, max(product_id), count(*), min(ts), max(ts) FROM standard_message
- WHERE tenant_id=$1 AND ts >= $2 AND ts <= $3 GROUP BY device_id ORDER BY device_id`, tenant, start, end)
+ WHERE tenant_id=$1 AND ts >= $2 AND ts <= $3 AND ($2::bigint <= 0 OR created_at >= $2 - 86400000) AND ($3::bigint <= 0 OR created_at <= $3 + 86400000) GROUP BY device_id ORDER BY device_id`, tenant, start, end)
 	if err != nil {
 		return nil, err
 	}

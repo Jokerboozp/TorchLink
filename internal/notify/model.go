@@ -74,6 +74,8 @@ type Policy struct {
 	AlarmTypes     []string `json:"alarmTypes"`
 	ProductIDs     []string `json:"productIds"`
 	NotifyRecovery bool     `json:"notifyRecovery"`
+	QuietStart     string   `json:"quietStart,omitempty"`
+	QuietEnd       string   `json:"quietEnd,omitempty"`
 	Stages         []Stage  `json:"stages"`
 	Version        int64    `json:"version"`
 	UpdatedAt      int64    `json:"updatedAt"`

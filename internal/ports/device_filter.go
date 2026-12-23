@@ -25,6 +25,8 @@ type DeviceFilter struct {
 	// treats a device without state as NEVER_SEEN.
 	Status  string
 	Runtime string
+	// Tag matches either "key=value" or a tag key/value equal to Tag.
+	Tag string
 }
 
 func (f DeviceFilter) EffectiveRole(d model.ManagedDevice) string {
@@ -79,6 +81,28 @@ func (f DeviceFilter) Matches(d model.ManagedDevice, state *model.DeviceState) b
 		}
 		if business != f.Runtime {
 			return false
+		}
+	}
+	if tag := strings.TrimSpace(f.Tag); tag != "" {
+		if k, v, hasEq := strings.Cut(tag, "="); hasEq {
+			if d.Tags[k] != v {
+				return false
+			}
+		} else {
+			matched := false
+			if _, ok := d.Tags[tag]; ok {
+				matched = true
+			} else {
+				for _, tv := range d.Tags {
+					if tv == tag {
+						matched = true
+						break
+					}
+				}
+			}
+			if !matched {
+				return false
+			}
 		}
 	}
 	return true

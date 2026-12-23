@@ -5,12 +5,12 @@ import ProtocolPackageUpload from '../components/ProtocolPackageUpload.vue'
 import ProtocolPreviewPanel from '../components/ProtocolPreviewPanel.vue'
 import { transportLabel, statusLabel } from '../presentation'
 import { computed, onMounted, ref, watch } from 'vue'
-import { categories, label, parsers } from '../labels'
+import { categories, label, parsers, runtimeStatusTones, tone } from '../labels'
 import { UiMessage } from '../ui/feedback.js'
 import { api, download, formatTime, isAbort, notifyError, pretty } from '../api'
 import { useListLoader } from '../composables/useListLoader'
 import { confirmDelete } from '../deleteAction'
-import { RefreshCw, Upload } from '@lucide/vue'
+import { RefreshCw, Search, Upload } from '@lucide/vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
@@ -18,17 +18,58 @@ import StatusDot from '../components/layout/StatusDot.vue'
 import { can } from '../permissions'
 
 const protocols = ref([])
+const activeTab = ref('packages')
+const keyword = ref('')
 const protocolPage = ref(1)
 const protocolPageSize = ref(20)
+const filteredProtocols = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  if (!q) return protocols.value
+  return protocols.value.filter(row => {
+    const newest = newestRelease(row)
+    const cat = newest.artifact?.deviceCategory
+    return [row.definition.name, row.definition.id, row.definition.vendor, cat, label(categories, cat, '')].some(v =>
+      String(v || '')
+        .toLowerCase()
+        .includes(q)
+    )
+  })
+})
 const pagedProtocols = computed(() =>
-  protocols.value.slice((protocolPage.value - 1) * protocolPageSize.value, protocolPage.value * protocolPageSize.value)
+  filteredProtocols.value.slice((protocolPage.value - 1) * protocolPageSize.value, protocolPage.value * protocolPageSize.value)
 )
+watch(keyword, () => {
+  protocolPage.value = 1
+})
 watch(
-  () => protocols.value.length,
+  () => filteredProtocols.value.length,
   total => {
     protocolPage.value = Math.min(protocolPage.value, Math.max(1, Math.ceil(total / protocolPageSize.value)))
   }
 )
+const connectors = ref([])
+const connectorsLoading = ref(false)
+const connectorsError = ref('')
+const connectorsLoaded = ref(false)
+const connectorsLoader = useListLoader(connectorsLoading)
+const listenerConnectors = computed(() => connectors.value.filter(item => Boolean(item?.profile)))
+async function loadConnectors() {
+  try {
+    const res = await connectorsLoader.run(signal => api('/api/v1/connectors', { signal }))
+    connectors.value = Array.isArray(res?.items) ? res.items : []
+    connectorsError.value = ''
+    connectorsLoaded.value = true
+  } catch (error) {
+    if (!isAbort(error)) connectorsError.value = error?.message || '协议监听运行态加载失败'
+  }
+}
+watch(activeTab, value => {
+  if (value === 'connectors' && !connectorsLoaded.value) void loadConnectors()
+})
+function refreshActiveTab() {
+  if (activeTab.value === 'connectors') return loadConnectors()
+  return load()
+}
 const loading = ref(false)
 const result = ref(null)
 const uploading = ref(false)
@@ -167,32 +208,21 @@ async function downloadPackageRelease(protocolId, release) {
   }
 }
 
-async function removeProtocol(row) {
+function removeProtocol(row) {
   if (row.definition.id === 'iot-standard') return
-  const ok = await confirmDelete('协议包', `${row.definition.name}（${row.definition.id}）`)
-  if (!ok) return
-  try {
-    await api(`/api/v2/protocols/${encodeURIComponent(row.definition.id)}`, { method: 'DELETE' })
-    UiMessage.success('协议包已删除')
-    await load()
-  } catch (error) {
-    notifyError(error)
-  }
+  return confirmDelete({
+    label: `${row.definition.name}（${row.definition.id}）`,
+    path: `/api/v2/protocols/${encodeURIComponent(row.definition.id)}`,
+    onDeleted: load
+  })
 }
 
-async function removeRelease(protocol, release) {
-  const ok = await confirmDelete('协议版本', `${protocol.definition.id} @ ${release.version}`)
-  if (!ok) return
-  try {
-    await api(
-      `/api/v2/protocols/${encodeURIComponent(protocol.definition.id)}/releases/${encodeURIComponent(release.version)}`,
-      { method: 'DELETE' }
-    )
-    UiMessage.success('协议版本已删除')
-    await load()
-  } catch (error) {
-    notifyError(error)
-  }
+function removeRelease(protocol, release) {
+  return confirmDelete({
+    label: `${protocol.definition.id} @ ${release.version}`,
+    path: `/api/v2/protocols/${encodeURIComponent(protocol.definition.id)}/releases/${encodeURIComponent(release.version)}`,
+    onDeleted: load
+  })
 }
 
 function newestRelease(row) {
@@ -239,22 +269,48 @@ onMounted(async () => {
 
 <template>
   <div>
+    <ui-tabs v-model="activeTab" class="protocols-tabs">
+      <ui-tab-pane name="packages" label="协议包列表" />
+      <ui-tab-pane
+        name="connectors"
+        :label="connectorsLoaded ? `协议监听运行态 · ${listenerConnectors.length}` : '协议监听运行态'"
+      />
+    </ui-tabs>
     <FilterBar>
+      <ui-input
+        v-if="activeTab === 'packages'"
+        v-model="keyword"
+        class="protocols-search"
+        clearable
+        maxlength="128"
+        placeholder="搜索协议包名称、编号或消防品类"
+        aria-label="搜索协议包"
+      >
+        <template #prefix><Search class="protocols-search-icon" /></template>
+      </ui-input>
+      <span v-else class="protocols-runtime-hint">展示已启用的产品与通道 TCP/UDP 端口监听运行状态与活跃连接数。</span>
       <template #actions>
-        <ui-button :loading="loading" @click="load"><RefreshCw />刷新</ui-button>
-        <ui-button v-permission="'POST /api/v2/protocols/packages'" type="primary" @click="uploadOpen = true"
+        <ui-button :loading="activeTab === 'connectors' ? connectorsLoading : loading" @click="refreshActiveTab"
+          ><RefreshCw />刷新</ui-button
+        >
+        <ui-button
+          v-if="activeTab === 'packages'"
+          v-permission="'POST /api/v2/protocols/packages'"
+          type="primary"
+          @click="uploadOpen = true"
           ><Upload />上传协议包 (.zip)</ui-button
         >
       </template>
     </FilterBar>
     <DataTableCard
-      :title="`协议包管理 · ${protocols.length} 个协议 · ${releaseCount} 个版本`"
+      v-if="activeTab === 'packages'"
+      :title="`协议包管理 · ${filteredProtocols.length} 个协议 · ${releaseCount} 个版本`"
       :error="loadError"
       @retry="load()"
       :page="protocolPage"
       :page-size="protocolPageSize"
       :page-sizes="[10, 20, 50, 100]"
-      :total="protocols.length"
+      :total="filteredProtocols.length"
       @update:page="value => (protocolPage = value)"
       @update:page-size="
         value => {
@@ -263,7 +319,11 @@ onMounted(async () => {
         }
       "
     >
-      <ui-table :data="pagedProtocols" :loading="loading" empty-text="暂无协议包，请上传使用 proto-pack 打包的 Go 协议包 (.zip)">
+      <ui-table
+        :data="pagedProtocols"
+        :loading="loading"
+        :empty-text="keyword.trim() ? '没有符合搜索条件的协议包' : '暂无协议包，请上传使用 proto-pack 打包的 Go 协议包 (.zip)'"
+      >
         <ui-table-column label="协议包" min-width="230"
           ><template #default="{ row }"
             ><b>{{ row.definition.name }}</b
@@ -302,6 +362,46 @@ onMounted(async () => {
         <ui-table-column label="操作" fixed="right" width="176" align="right"
           ><template #default="{ row }"><RowActions :actions="protocolActions(row)" /></template
         ></ui-table-column>
+      </ui-table>
+    </DataTableCard>
+
+    <DataTableCard
+      v-else
+      :title="`协议监听运行态 · ${listenerConnectors.length} 个监听实例`"
+      :error="connectorsError"
+      @retry="loadConnectors()"
+    >
+      <ui-table
+        :data="listenerConnectors"
+        :loading="connectorsLoading"
+        empty-text="当前没有已配置的 TCP/UDP 协议监听，可在产品配置中开启端口监听"
+      >
+        <ui-table-column label="监听实例" min-width="220">
+          <template #default="{ row }">
+            <b>{{ row.profile?.name || row.profile?.id || '未命名监听' }}</b>
+            <small class="subline">{{ row.profile?.productId || row.profile?.id }}</small>
+          </template>
+        </ui-table-column>
+        <ui-table-column label="网络与端口" width="190">
+          <template #default="{ row }">
+            <code>{{ String(row.profile?.network || row.type || 'TCP').toUpperCase() }}://{{ row.profile?.host || '0.0.0.0' }}:{{ row.profile?.port || '—' }}</code>
+          </template>
+        </ui-table-column>
+        <ui-table-column label="运行状态" min-width="180">
+          <template #default="{ row }">
+            <StatusDot
+              :tone="tone(runtimeStatusTones, row.profile?.runtimeStatus || 'STOPPED')"
+              :label="statusText(row.profile?.runtimeStatus || 'STOPPED')"
+            />
+            <small v-if="row.profile?.runtimeError" class="subline connector-error-text">{{ row.profile.runtimeError }}</small>
+          </template>
+        </ui-table-column>
+        <ui-table-column label="活跃会话" width="100" align="right">
+          <template #default="{ row }">{{ row.sessions?.length || 0 }}</template>
+        </ui-table-column>
+        <ui-table-column label="关联设备" width="100" align="right">
+          <template #default="{ row }">{{ row.recentDevices?.length || 0 }}</template>
+        </ui-table-column>
       </ui-table>
     </DataTableCard>
 
@@ -542,6 +642,24 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.protocols-tabs {
+  margin-bottom: var(--space-3);
+}
+.protocols-search {
+  width: 260px;
+}
+.protocols-search-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+}
+.protocols-runtime-hint {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+.connector-error-text {
+  color: var(--danger-text);
+}
 .versions-summary {
   margin: 0 0 var(--space-3);
   color: var(--text-muted);

@@ -23,6 +23,10 @@ func (s *Server) deletionRoutes() {
 }
 
 func (s *Server) deleteProtocolRelease(w http.ResponseWriter, r *http.Request) {
+	if !s.protocolCodeAllowed(r) {
+		problem(w, http.StatusForbidden, "预编译 Go 协议包仅限平台管理员删除")
+		return
+	}
 	id, version := strings.TrimSpace(r.PathValue("id")), strings.TrimSpace(r.PathValue("version"))
 	if !protocolSegmentV2.MatchString(id) || !protocolSegmentV2.MatchString(version) {
 		problem(w, http.StatusBadRequest, "invalid protocol id or version")
@@ -55,9 +59,15 @@ func (s *Server) deleteResource(kind string) endpointHandler {
 			problem(w, http.StatusBadRequest, "resource id is required")
 			return
 		}
-		if kind == "protocol" && (!protocolSegmentV2.MatchString(id) || id == "." || id == "..") {
-			problem(w, http.StatusBadRequest, "invalid protocol id")
-			return
+		if kind == "protocol" {
+			if !s.protocolCodeAllowed(r) {
+				problem(w, http.StatusForbidden, "预编译 Go 协议包仅限平台管理员删除")
+				return
+			}
+			if !protocolSegmentV2.MatchString(id) || id == "." || id == ".." {
+				problem(w, http.StatusBadRequest, "invalid protocol id")
+				return
+			}
 		}
 		tenant := claims(r).TenantID
 		var err error

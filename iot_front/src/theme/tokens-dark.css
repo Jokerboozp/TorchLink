@@ -1,86 +1,115 @@
 /*
- * 深色主题：只覆盖颜色类变量，字号、间距、圆角沿用 tokens.css。
- * 暖灰阶整体反转，表面、边框和文字等语义变量随之切换；
- * 品牌色与状态色提亮，浅底提示改为低亮度的同色系底。
+ * 深色主题（Deep Slate-Navy）：只覆盖颜色类变量，字号、间距、圆角沿用 tokens.css。
  * src/theme/naive.js 读取本文件生成深色 Naive UI 主题，因此只写变量声明。
  */
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  --gray-0: #2b2a27;
-  --gray-25: #302f2c;
-  --gray-50: #1f1e1c;
-  --gray-75: #252422;
-  --gray-100: #383733;
-  --gray-150: #3d3c38;
-  --gray-200: #4a4945;
-  --gray-300: #5e5d58;
-  --gray-400: #8e8c84;
-  --gray-500: #a3a197;
-  --gray-600: #bdbbb1;
-  --gray-700: #d6d4ca;
-  --gray-800: #e8e6dc;
-  --gray-900: #f5f4ee;
+  --gray-0: #1e293b;
+  --gray-25: #172033;
+  --gray-50: #0f172a;
+  --gray-75: #151e2e;
+  --gray-100: #243247;
+  --gray-150: #2c3a4f;
+  --gray-200: #364761;
+  --gray-300: #4b5f7d;
+  --gray-400: #7c8ea8;
+  --gray-500: #94a3b8;
+  --gray-600: #cbd5e1;
+  --gray-700: #e2e8f0;
+  --gray-800: #f1f5f9;
+  --gray-900: #f8fafc;
   --text-inverse: #ffffff;
 
-  --primary: #c4613f;
-  --primary-hover: #d0704d;
-  --primary-pressed: #ad5536;
-  --primary-soft: #3a2a23;
-  --primary-soft-hover: #47322a;
-  --primary-border: #7a4634;
-  --primary-text: #eb9474;
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --surface-muted: #172033;
+  --surface-sunken: #151e2e;
+  --surface-hover: #243247;
+  --border: #2c3a4f;
+  --border-strong: #364761;
+  --border-hover: #4b5f7d;
 
-  --flame-soft: #3d2b1f;
-  --flame-text: #f0a06a;
+  --text: #e2e8f0;
+  --text-strong: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --text-disabled: #64748b;
 
-  --success: #3f9963;
-  --success-hover: #4aa86f;
-  --success-pressed: #358456;
-  --success-text: #7cc796;
-  --success-soft: #1f3326;
-  --success-border: #2f5a3d;
-  --warning: #c98a2e;
-  --warning-hover: #d69a3e;
-  --warning-pressed: #b07724;
-  --warning-text: #e6b366;
-  --warning-soft: #3a2e1b;
-  --warning-border: #6b5226;
-  --danger: #d0564f;
-  --danger-hover: #dc6a63;
-  --danger-pressed: #b84740;
-  --danger-text: #f08a84;
-  --danger-soft: #3d2221;
-  --danger-border: #74393a;
-  --info: #5b8fc4;
-  --info-hover: #6c9dd0;
-  --info-pressed: #4c7fb3;
-  --info-text: #8fb8e3;
-  --info-soft: #1f2c3a;
-  --info-border: #344d69;
+  --primary: #5b82ff;
+  --primary-hover: #7395ff;
+  --primary-pressed: #436bf5;
+  --primary-soft: rgba(91, 130, 255, 0.16);
+  --primary-soft-hover: rgba(91, 130, 255, 0.24);
+  --primary-border: #3b5bd6;
+  --primary-text: #8eaaff;
 
-  --chart-1: #d9734f;
-  --chart-2: #6d9bd0;
-  --chart-3: #55ad78;
-  --chart-4: #d19a3c;
-  --chart-5: #a389cf;
-  --chart-6: #4fb3b0;
-  --chart-7: #d06f93;
-  --chart-8: #a3a097;
-  --chart-9: #b3ae4a;
-  --chart-10: #e09a6a;
+  --flame-soft: rgba(243, 129, 40, 0.16);
+  --flame-text: #fb9e55;
 
-  --code-bg: #161514;
-  --code-border: #3a3935;
+  --success: #22c55e;
+  --success-hover: #4ade80;
+  --success-pressed: #16a34a;
+  --success-text: #4ade80;
+  --success-soft: rgba(34, 197, 94, 0.14);
+  --success-border: rgba(34, 197, 94, 0.34);
+  --warning: #f59e0b;
+  --warning-hover: #fbbf24;
+  --warning-pressed: #d97706;
+  --warning-text: #fbbf24;
+  --warning-soft: rgba(245, 158, 11, 0.14);
+  --warning-border: rgba(245, 158, 11, 0.34);
+  --danger: #ef4444;
+  --danger-hover: #f87171;
+  --danger-pressed: #dc2626;
+  --danger-text: #f87171;
+  --danger-soft: rgba(239, 68, 68, 0.15);
+  --danger-border: rgba(239, 68, 68, 0.36);
+  --info: #5b82ff;
+  --info-hover: #7395ff;
+  --info-pressed: #436bf5;
+  --info-text: #8eaaff;
+  --info-soft: rgba(91, 130, 255, 0.16);
+  --info-border: rgba(91, 130, 255, 0.36);
 
-  --sidebar-label: #a3a197;
-  --login-panel-muted: #a3a197;
-  --login-highlight: #d9734f;
+  --chart-1: #5b82ff;
+  --chart-2: #22c55e;
+  --chart-3: #fbbf24;
+  --chart-4: #f87171;
+  --chart-5: #38bdf8;
+  --chart-6: #a78bfa;
+  --chart-7: #2dd4bf;
+  --chart-8: #94a3b8;
+  --chart-9: #f472b6;
+  --chart-10: #fb923c;
+  --chart-grid: #2c3a4f;
+  --chart-axis: #94a3b8;
 
-  --mask: rgba(0, 0, 0, 0.55);
-  --loading-veil: rgba(31, 30, 28, 0.7);
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.2);
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.25), 0 4px 12px rgba(0, 0, 0, 0.15);
-  --shadow-lg: 0 12px 36px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.25);
-  --focus-ring: 0 0 0 3px rgba(217, 115, 79, 0.32);
+  --code-bg: #0b1120;
+  --code-text: #e2e8f0;
+  --code-border: #1e293b;
+  --code-inline-bg: #243247;
+  --code-inline-text: #8eaaff;
+
+  --sidebar-bg: #162032;
+  --sidebar-border: #2c3a4f;
+  --sidebar-text: #cbd5e1;
+  --sidebar-text-active: #8eaaff;
+  --sidebar-label: #7c8ea8;
+  --sidebar-hover: rgba(148, 163, 184, 0.1);
+  --sidebar-active: rgba(91, 130, 255, 0.16);
+  --sidebar-divider: #2c3a4f;
+
+  --login-panel-bg: #162032;
+  --login-panel-text: #cbd5e1;
+  --login-panel-muted: #94a3b8;
+  --login-panel-line: #2c3a4f;
+  --login-highlight: #5b82ff;
+
+  --mask: rgba(2, 6, 23, 0.65);
+  --loading-veil: rgba(15, 23, 42, 0.72);
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3), 0 4px 12px rgba(0, 0, 0, 0.2);
+  --shadow-lg: 0 12px 36px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --focus-ring: 0 0 0 3px rgba(91, 130, 255, 0.32);
 }

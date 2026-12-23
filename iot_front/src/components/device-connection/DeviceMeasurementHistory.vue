@@ -126,6 +126,6 @@ figure {
 figure svg {
   width: 100%;
   height: 90px;
-  color: var(--primary-color, currentColor);
+  color: var(--primary);
 }
 </style>

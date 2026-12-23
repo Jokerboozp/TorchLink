@@ -44,6 +44,14 @@ func deviceFilterSQL(f ports.DeviceFilter) (string, []any) {
 	if f.Runtime != "" {
 		where = append(where, "COALESCE(NULLIF(s.business_status,''),'NEVER_SEEN') = "+arg(f.Runtime))
 	}
+	if tag := strings.TrimSpace(f.Tag); tag != "" {
+		if k, v, hasEq := strings.Cut(tag, "="); hasEq {
+			where = append(where, fmt.Sprintf("jsonb_typeof(d.body->'tags')='object' AND d.body->'tags'->>%s = %s", arg(k), arg(v)))
+		} else {
+			p := arg(tag)
+			where = append(where, fmt.Sprintf("(jsonb_typeof(d.body->'tags')='object' AND (d.body->'tags' ? %s OR EXISTS (SELECT 1 FROM jsonb_each_text(d.body->'tags') t WHERE t.value = %s)))", p, p))
+		}
+	}
 	return strings.Join(where, " AND "), args
 }
 

@@ -49,6 +49,10 @@ func aiRunContext(ctx context.Context, c auth.Claims) context.Context {
 }
 
 func aiRunIdentity(ctx context.Context, c auth.Claims) ports.AIRunIdentity {
+	perms := append([]string(nil), c.Permissions...)
+	if p, ok := ctx.Value(permissionsKey{}).(map[string]bool); ok && len(p) > 0 {
+		perms = permissionList(p)
+	}
 	return ports.AIRunIdentity{
 		TenantID:       c.TenantID,
 		Username:       c.Username,
@@ -56,7 +60,7 @@ func aiRunIdentity(ctx context.Context, c auth.Claims) ports.AIRunIdentity {
 		SessionVersion: c.SessionVersion,
 		AccessVersion:  requestAccessVersion(ctx, c),
 		Scopes:         workflowScopes(ctx),
-		Permissions:    append([]string(nil), c.Permissions...),
+		Permissions:    perms,
 	}
 }
 
@@ -91,6 +95,7 @@ func (s *Server) authorizeAIRun(ctx context.Context, tenantID, workflowID string
 	ctx = devicescope.With(ctx, s.scopeFor(user, permissions, tenantID))
 	ctx = context.WithValue(ctx, permissionsKey{}, permissions)
 	identity.Scopes = intersectScopes(identity.Scopes, workflowScopes(ctx))
+	identity.Permissions = permissionList(permissions)
 	return ports.WithAIRunIdentity(ctx, identity), nil
 }
 

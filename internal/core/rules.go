@@ -13,9 +13,42 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"iot-platform/internal/model"
 )
+
+func parseHHMM(v string) (int, bool) {
+	v = strings.TrimSpace(v)
+	if len(v) != 5 || v[2] != ':' {
+		return 0, false
+	}
+	h, err1 := strconv.Atoi(v[:2])
+	m, err2 := strconv.Atoi(v[3:])
+	if err1 != nil || err2 != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+		return 0, false
+	}
+	return h*60 + m, true
+}
+
+// inActiveWindow reports whether now falls within [start, end] ("HH:MM"),
+// supporting overnight wrap-around ranges (e.g. "22:00" to "06:00").
+// When either bound is unset, the window is unrestricted.
+func inActiveWindow(now time.Time, start, end string) bool {
+	if strings.TrimSpace(start) == "" || strings.TrimSpace(end) == "" {
+		return true
+	}
+	s, ok1 := parseHHMM(start)
+	e, ok2 := parseHHMM(end)
+	if !ok1 || !ok2 {
+		return true
+	}
+	cur := now.Hour()*60 + now.Minute()
+	if s <= e {
+		return cur >= s && cur <= e
+	}
+	return cur >= s || cur <= e
+}
 
 // ruleCovers reports whether a rule's tenant and product scope includes the
 // message. Disabled rules stay covered so their open alarms can still recover.
@@ -771,6 +804,14 @@ func compare(a any, op string, b any) bool {
 	as := strings.ToLower(fmt.Sprint(a))
 	bs := strings.ToLower(fmt.Sprint(b))
 	switch op {
+	case ">", "gt":
+		return as > bs
+	case ">=", "gte":
+		return as >= bs
+	case "<", "lt":
+		return as < bs
+	case "<=", "lte":
+		return as <= bs
 	case "!=", "ne":
 		return as != bs
 	default:

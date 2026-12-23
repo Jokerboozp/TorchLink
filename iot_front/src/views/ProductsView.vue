@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { takeNavigation } from '../router/paths'
 import { errorMessage, transportLabel, formatLabel } from '../presentation'
 import { usePageState } from '../composables/usePageState.js'
@@ -8,7 +8,7 @@ import { createClientId } from '../clientId'
 import { confirmDelete } from '../deleteAction'
 import { categories, label } from '../labels'
 import { UiMessage } from '../ui/feedback'
-import { Plus, RefreshCw, RotateCcw } from '@lucide/vue'
+import { LayoutGrid, List, Plus, RefreshCw, RotateCcw, Search } from '@lucide/vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
@@ -24,16 +24,24 @@ const productPage = ref(1)
 const productPageSize = ref(20)
 const productTotal = ref(0)
 const loadError = ref('')
+const keyword = ref('')
+const viewMode = ref('cards')
 
-usePageState('products', { page: productPage, pageSize: productPageSize })
+usePageState('products', { page: productPage, pageSize: productPageSize, q: keyword, view: viewMode })
 
+let searchTimer = 0
 let loadVersion = 0
 async function load({ catalog = true } = {}) {
   const version = ++loadVersion
   loading.value = true
   try {
+    const params = new URLSearchParams({
+      page: String(productPage.value),
+      pageSize: String(productPageSize.value)
+    })
+    if (keyword.value.trim()) params.set('q', keyword.value.trim())
     const [p, v2] = await Promise.all([
-      api(`/api/v1/products?page=${productPage.value}&pageSize=${productPageSize.value}`),
+      api(`/api/v1/products?${params.toString()}`),
       catalog ? api('/api/v2/protocols') : null
     ])
     if (v2) {
@@ -71,6 +79,16 @@ function changePageSize(value) {
   productPage.value = 1
   load({ catalog: false })
 }
+function applySearch() {
+  clearTimeout(searchTimer)
+  productPage.value = 1
+  load({ catalog: false })
+}
+function onSearchInput() {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(applySearch, 300)
+}
+onBeforeUnmount(() => clearTimeout(searchTimer))
 
 // 方案 A 精简产品编辑弹窗：基本信息 + 绑定协议包（自动继承物模型/品类/故障码）+ TCP/UDP 监听端口
 const editorOpen = ref(false)
@@ -275,16 +293,12 @@ async function rollbackBinding() {
   }
 }
 
-async function removeProduct(row) {
-  const ok = await confirmDelete('产品模型', `${row.name}（${row.id}）`)
-  if (!ok) return
-  try {
-    await api(`/api/v1/products/${encodeURIComponent(row.id)}`, { method: 'DELETE' })
-    UiMessage.success('产品已删除')
-    await load()
-  } catch (error) {
-    notifyError(error)
-  }
+function removeProduct(row) {
+  return confirmDelete({
+    label: `${row.name}（${row.id}）`,
+    path: `/api/v1/products/${encodeURIComponent(row.id)}`,
+    onDeleted: load
+  })
 }
 
 function productActions(row) {
@@ -322,6 +336,21 @@ onMounted(async () => {
 <template>
   <div>
     <FilterBar>
+      <ui-input
+        v-model="keyword"
+        class="products-search"
+        clearable
+        maxlength="128"
+        placeholder="搜索产品名称或编号"
+        aria-label="搜索产品"
+        @input="onSearchInput"
+        @keyup.enter="applySearch"
+        ><template #prefix><Search class="products-search-icon" /></template
+      ></ui-input>
+      <ui-radio-group v-model="viewMode" class="segmented-choice-group" size="small" aria-label="视图切换">
+        <ui-radio-button value="cards"><span class="view-toggle-item"><LayoutGrid />卡片</span></ui-radio-button>
+        <ui-radio-button value="table"><span class="view-toggle-item"><List />列表</span></ui-radio-button>
+      </ui-radio-group>
       <template #actions>
         <ui-button :loading="loading" @click="load"><RefreshCw />刷新</ui-button>
         <ui-button v-permission="'POST /api/v1/products'" type="primary" @click="openCreate"><Plus />新建产品</ui-button>
@@ -339,7 +368,46 @@ onMounted(async () => {
       @update:page="changePage"
       @update:page-size="changePageSize"
     >
-      <ui-table :data="products" :loading="loading" empty-text="暂无产品，新建产品并绑定协议包后即可登记设备">
+      <div v-if="viewMode === 'cards'" class="product-cards-wrap" :class="{ 'ui-loading': loading }">
+        <ui-empty
+          v-if="!products.length && !loading"
+          :description="keyword.trim() ? '没有符合搜索条件的产品' : '暂无产品，新建产品并绑定协议包后即可登记设备'"
+        />
+        <div v-else class="product-card-grid">
+          <article v-for="row in products" :key="row.id" class="product-card">
+            <header class="product-card__head">
+              <div class="product-card__title">
+                <strong :title="row.name">{{ row.name }}</strong>
+                <small :title="row.id">{{ row.id }}</small>
+              </div>
+              <StatusDot
+                :tone="row.status === 'DISABLED' ? 'neutral' : 'success'"
+                :label="row.status === 'DISABLED' ? '停用' : '启用'"
+              />
+            </header>
+            <div class="product-card__badges">
+              <ui-tag size="small" type="info" round>{{ label(categories, row.category, row.category || '通用') }}</ui-tag>
+              <ui-tag size="small" round>{{ transportLabel(row.transport) }} · {{ formatLabel(row.payloadFormat) }}</ui-tag>
+              <ui-tag v-if="row.listener?.enabled" size="small" type="warning" round>
+                {{ (row.listener.network || 'tcp').toUpperCase() }}:{{ row.listener.port }}
+              </ui-tag>
+            </div>
+            <div class="product-card__meta">
+              <span>协议包：<code>{{ row.protocolPackageId || 'iot-standard@1.0.0' }}</code></span>
+              <p class="product-card__desc">{{ row.description || '暂未填写产品说明' }}</p>
+            </div>
+            <footer class="product-card__actions">
+              <RowActions :actions="productActions(row)" />
+            </footer>
+          </article>
+        </div>
+      </div>
+      <ui-table
+        v-else
+        :data="products"
+        :loading="loading"
+        :empty-text="keyword.trim() ? '没有符合搜索条件的产品' : '暂无产品，新建产品并绑定协议包后即可登记设备'"
+      >
         <ui-table-column label="产品名称" min-width="220"
           ><template #default="{ row }"
             ><b>{{ row.name }}</b
@@ -521,16 +589,123 @@ onMounted(async () => {
   gap: 4px;
 }
 .impact-warn {
-  color: var(--danger, #dc2626);
+  color: var(--danger);
 }
 .impact-warnings {
   margin: 4px 0 0;
   padding-left: 18px;
-  color: var(--warning, #d97706);
+  color: var(--warning);
 }
 .subline {
   display: block;
   color: var(--text-muted);
   font-size: var(--font-size-xs);
+}
+.products-search {
+  width: 240px;
+}
+.products-search-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+}
+.view-toggle-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.view-toggle-item svg {
+  width: 14px;
+  height: 14px;
+}
+.product-cards-wrap {
+  padding: var(--space-4);
+  min-height: 180px;
+}
+.product-card-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+.product-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+.product-card:hover {
+  border-color: var(--primary-border);
+  box-shadow: var(--shadow-sm);
+}
+.product-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.product-card__title {
+  min-width: 0;
+}
+.product-card__title strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-strong);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+}
+.product-card__title small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+}
+.product-card__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.product-card__meta {
+  display: grid;
+  gap: 6px;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+.product-card__desc {
+  margin: 0;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 36px;
+}
+.product-card__actions {
+  margin-top: auto;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 1120px) {
+  .product-card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 680px) {
+  .products-search {
+    width: 100%;
+  }
+  .product-card-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

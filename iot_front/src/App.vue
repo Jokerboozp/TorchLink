@@ -230,11 +230,6 @@ function rememberScroll() {
 router.beforeEach(async (to, from) => {
   if (!authenticated.value || !permissionState.ready) return true
   const page = to.meta.page
-  // 已指定模板的链接仍定位到“连接与验收”，接入点列表独立管理单台设备的连接。
-  if (page === 'profiles' && to.query.productId && can('menu:products'))
-    return { path: pathOf('products'), query: { ...to.query, tab: 'access' }, replace: true }
-  if (page === 'products' && to.query.tab === 'access' && !to.query.productId && can('menu:profiles'))
-    return { path: pathOf('profiles'), replace: true }
   if (!page || !can('menu:' + page)) {
     const first = firstAllowedPage()
     return first ? { path: pathOf(first), replace: true } : true
@@ -343,10 +338,6 @@ function handleAccountCommand(command) {
 }
 
 function openPage(name, detail, { force = false, confirmed = true } = {}) {
-  if (name === 'profiles' && detail?.productId && can('menu:products')) {
-    name = 'products'
-    detail = { ...detail, tab: 'access' }
-  }
   if (!pages[name] || !can('menu:' + name)) return
   navOpen.value = false
   // 已在当前页面且没有新的定位条件时不再新增历史记录，也不重新打开页面。
@@ -478,7 +469,7 @@ onBeforeUnmount(() => {
         <ul class="login-features">
           <li>
             <Network />
-            <div><strong>多协议接入</strong><span>标准 HTTP / MQTT、TCP / UDP 与 Modbus 设备统一登记</span></div>
+            <div><strong>多协议接入</strong><span>类 JetLinks 预编译协议包 / MQTT / HTTP / TCP / UDP 设备统一登记</span></div>
           </li>
           <li>
             <Bell />

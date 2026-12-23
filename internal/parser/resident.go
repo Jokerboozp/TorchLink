@@ -455,6 +455,9 @@ func (s *stderrTail) String() string {
 // from one process exactly as it answers a fresh process. Publication records
 // the result as the artifact's workerMode; it is never guessed at runtime.
 func (p ExternalParser) ProbeServe(ctx context.Context, config map[string]any, request any) error {
+	if currentExecutor() != nil && !p.Local {
+		return errors.New("probe serve is disabled when remote protocol runner is configured")
+	}
 	artifact, err := externalArtifact(config)
 	if err != nil {
 		return err

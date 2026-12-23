@@ -31,7 +31,7 @@ const testResult = ref(null)
 const providerForm = reactive({
   provider: 'deepseek',
   baseUrl: 'https://api.deepseek.com',
-  model: 'deepseek-flash',
+  model: 'deepseek-chat',
   apiKey: '',
   maxTokens: 2048
 })
@@ -103,7 +103,7 @@ function syncProviderForm(value, force = false) {
 function providerChanged(provider) {
   if (provider === 'deepseek') {
     if (!providerForm.baseUrl.includes('api.deepseek.com')) providerForm.baseUrl = 'https://api.deepseek.com'
-    if (!providerForm.model.startsWith('deepseek')) providerForm.model = 'deepseek-flash'
+    if (!providerForm.model.startsWith('deepseek')) providerForm.model = 'deepseek-chat'
     return
   }
   if (providerForm.baseUrl.includes('api.deepseek.com')) providerForm.baseUrl = ''
@@ -274,7 +274,7 @@ onMounted(() => {
                     <ui-form-item label="模型名称"
                       ><ui-input
                         v-model="providerForm.model"
-                        :placeholder="providerForm.provider === 'deepseek' ? '例如 deepseek-flash' : '填写 API 服务支持的模型名称'"
+                        :placeholder="providerForm.provider === 'deepseek' ? '例如 deepseek-chat' : '填写 API 服务支持的模型名称'"
                     /></ui-form-item>
                     <div>
                       <ui-form-item label="最大输出词元"

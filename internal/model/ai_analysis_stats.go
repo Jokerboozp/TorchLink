@@ -1,6 +1,39 @@
 package model
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
+
+var rootCauseCategoryAliases = map[string]string{
+	"施工扬尘":  "CONSTRUCTION_DUST",
+	"传感器污染": "SENSOR_POLLUTION",
+	"管网微漏":  "PIPE_MICRO_LEAK",
+	"电源故障":  "POWER_FAULT",
+	"设备老化":  "EQUIPMENT_AGING",
+	"真实火情":  "REAL_FIRE",
+	"真实火警":  "REAL_FIRE",
+	"其他":    "OTHER",
+}
+
+// NormalizeRootCauseCategory maps common Chinese root-cause labels to their
+// canonical uppercase enum keys while preserving canonical keys and custom values.
+func NormalizeRootCauseCategory(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if canonical, ok := rootCauseCategoryAliases[trimmed]; ok {
+		return canonical
+	}
+	upper := strings.ToUpper(trimmed)
+	for _, canonical := range rootCauseCategoryAliases {
+		if upper == canonical {
+			return canonical
+		}
+	}
+	return trimmed
+}
 
 // AIAnalysisOutcome counts verified alarms with one AI risk level, one
 // verification result and one prompt version.
@@ -50,9 +83,11 @@ func SummarizeAIAnalysis(outcomes []AIAnalysisOutcome) AIAnalysisStats {
 			continue
 		}
 		out.Analyzed += o.Count
-		if o.TopCategory != "" && o.VerifiedCategory != "" {
+		topCat := NormalizeRootCauseCategory(o.TopCategory)
+		verifiedCat := NormalizeRootCauseCategory(o.VerifiedCategory)
+		if topCat != "" && verifiedCat != "" {
 			out.TopComparable += o.Count
-			if o.TopCategory == o.VerifiedCategory {
+			if topCat == verifiedCat {
 				out.TopHits += o.Count
 			}
 		}

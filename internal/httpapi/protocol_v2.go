@@ -90,6 +90,10 @@ func (s *Server) protocolReleasesV2(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) publishProtocolReleaseV2(w http.ResponseWriter, r *http.Request) {
+	if !s.protocolCodeAllowed(r) {
+		problem(w, 403, "预编译 Go 协议包仅限平台管理员发布")
+		return
+	}
 	tenant, id, version := claims(r).TenantID, r.PathValue("id"), r.PathValue("version")
 	release, err := s.engine.Repo.GetProtocolRelease(r.Context(), tenant, id, version)
 	if err != nil {
@@ -583,14 +587,23 @@ func applyProtocolMetadataToProduct(product *model.Product, release model.Protoc
 	if rawProps, ok := release.Artifact["properties"]; ok && rawProps != nil {
 		if data, err := json.Marshal(rawProps); err == nil {
 			var defs []struct {
-				Code string   `json:"code"`
-				Name string   `json:"name"`
-				Type string   `json:"type"`
-				Unit string   `json:"unit"`
-				Min  *float64 `json:"min"`
-				Max  *float64 `json:"max"`
+				Code        string   `json:"code"`
+				Name        string   `json:"name"`
+				Type        string   `json:"type"`
+				Unit        string   `json:"unit"`
+				Min         *float64 `json:"min"`
+				Max         *float64 `json:"max"`
+				Description string   `json:"description"`
 			}
 			if json.Unmarshal(data, &defs) == nil && len(defs) > 0 {
+				existing := map[string]model.ThingField{}
+				if product.ThingModel != nil {
+					for _, prev := range product.ThingModel.Properties {
+						if prev.Identifier != "" {
+							existing[prev.Identifier] = prev
+						}
+					}
+				}
 				fields := make([]model.ThingField, 0, len(defs))
 				for _, d := range defs {
 					if strings.TrimSpace(d.Code) == "" {
@@ -600,14 +613,19 @@ func applyProtocolMetadataToProduct(product *model.Product, release model.Protoc
 					if dt == "" {
 						dt = "number"
 					}
-					fields = append(fields, model.ThingField{
+					field := model.ThingField{
 						Identifier: d.Code,
 						Name:       firstNonBlank(d.Name, d.Code),
 						DataType:   dt,
 						Unit:       d.Unit,
 						Min:        d.Min,
 						Max:        d.Max,
-					})
+					}
+					if prev, found := existing[d.Code]; found {
+						field.AlarmLow = prev.AlarmLow
+						field.AlarmHigh = prev.AlarmHigh
+					}
+					fields = append(fields, field)
 				}
 				if len(fields) > 0 {
 					if product.ThingModel == nil {

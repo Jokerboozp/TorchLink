@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -172,16 +173,12 @@ func (s *pgBusStore) getDeadLetter(ctx context.Context, topic string, id int64) 
 	return r, err
 }
 
-// compact drains eligible rows in small transactions within a time budget.
-// Both classes get a batch on every pass so busy subscribed topics cannot
-// starve old notifications without subscribers. DLQs and unread rows remain.
-func (s *pgBusStore) compact(ctx context.Context) (int64, error) {
-	deadline := time.Now().Add(busCompactBudget)
-	queries := []string{`
+const (
+	compactSubscribedSQL = `
 		WITH min_offsets AS (
 			SELECT topic, MIN(committed_id) AS min_id
 			FROM event_bus_offset
-			WHERE topic NOT LIKE '%.dlq'
+			WHERE topic NOT LIKE 'iot.dlq.%' AND topic NOT LIKE '%.dlq'
 			GROUP BY topic
 		),
 		victim AS (
@@ -194,14 +191,16 @@ func (s *pgBusStore) compact(ctx context.Context) (int64, error) {
 		)
 		DELETE FROM event_bus_message
 		WHERE id IN (SELECT id FROM victim)
-	`, `
+	`
+	compactUnsubscribedSQL = `
 		WITH subscribed AS (
 			SELECT DISTINCT topic FROM event_bus_offset
 		),
 		victim AS (
 			SELECT m.id
 			FROM event_bus_message m
-			WHERE m.topic NOT LIKE '%.dlq'
+			WHERE m.topic NOT LIKE 'iot.dlq.%'
+			  AND m.topic NOT LIKE '%.dlq'
 			  AND m.created_at < now() - interval '1 hour'
 			  AND m.topic NOT IN (SELECT topic FROM subscribed)
 			ORDER BY m.topic, m.id ASC
@@ -209,7 +208,26 @@ func (s *pgBusStore) compact(ctx context.Context) (int64, error) {
 		)
 		DELETE FROM event_bus_message
 		WHERE id IN (SELECT id FROM victim)
-	`}
+	`
+	compactRemainingSQL = `
+		WITH offsets AS (
+			SELECT topic, MIN(committed_id) AS min_id FROM event_bus_offset GROUP BY topic
+		)
+		SELECT count(*) FROM event_bus_message m
+		LEFT JOIN offsets o ON o.topic = m.topic
+		WHERE m.topic NOT LIKE 'iot.dlq.%' AND m.topic NOT LIKE '%.dlq' AND (
+			(o.topic IS NOT NULL AND m.id <= o.min_id AND m.created_at < now() - interval '5 minutes')
+			OR (o.topic IS NULL AND m.created_at < now() - interval '1 hour')
+		)
+	`
+)
+
+// compact drains eligible rows in small transactions within a time budget.
+// Both classes get a batch on every pass so busy subscribed topics cannot
+// starve old notifications without subscribers. DLQs and unread rows remain.
+func (s *pgBusStore) compact(ctx context.Context) (int64, error) {
+	deadline := time.Now().Add(busCompactBudget)
+	queries := []string{compactSubscribedSQL, compactUnsubscribedSQL}
 	for {
 		fullBatch := false
 		for _, query := range queries {
@@ -229,17 +247,7 @@ func (s *pgBusStore) compact(ctx context.Context) (int64, error) {
 	// Only count remaining candidates when the budget is exhausted. A drained
 	// pass already observed no backlog; avoid scanning retained rows every tick.
 	var remaining int64
-	err := s.pool.QueryRow(ctx, `
-		WITH offsets AS (
-			SELECT topic, MIN(committed_id) AS min_id FROM event_bus_offset GROUP BY topic
-		)
-		SELECT count(*) FROM event_bus_message m
-		LEFT JOIN offsets o ON o.topic = m.topic
-		WHERE m.topic NOT LIKE '%.dlq' AND (
-			(o.topic IS NOT NULL AND m.id <= o.min_id AND m.created_at < now() - interval '5 minutes')
-			OR (o.topic IS NULL AND m.created_at < now() - interval '1 hour')
-		)
-	`).Scan(&remaining)
+	err := s.pool.QueryRow(ctx, compactRemainingSQL).Scan(&remaining)
 	return remaining, err
 }
 
@@ -461,6 +469,9 @@ func (b *Bus) consume(ctx context.Context, topic, group, fullGroup string, lanes
 		return err
 	}
 	b.state.ClearError(group)
+	loopCtx, stopLoop := context.WithCancel(ctx)
+	defer stopLoop()
+	var laneAborted atomic.Bool
 	tracker := newSeqTracker(committed)
 	queues := make([]chan busRecord, lanes)
 	var workers sync.WaitGroup
@@ -471,11 +482,13 @@ func (b *Bus) consume(ctx context.Context, topic, group, fullGroup string, lanes
 			defer workers.Done()
 			aborted := false
 			for rec := range queue {
-				if !aborted {
-					if b.handle(ctx, topic, group, h, rec) {
+				if !aborted && loopCtx.Err() == nil {
+					if b.handle(loopCtx, topic, group, h, rec) {
 						tracker.finish(rec.ID)
 					} else {
 						aborted = true
+						laneAborted.Store(true)
+						stopLoop()
 					}
 				}
 				b.state.Finished(group, b.now())
@@ -483,8 +496,6 @@ func (b *Bus) consume(ctx context.Context, topic, group, fullGroup string, lanes
 		}(queues[i])
 	}
 
-	loopCtx, stopLoop := context.WithCancel(ctx)
-	defer stopLoop()
 	commitCtx, stopCommits := context.WithCancel(context.Background())
 	commitDone := make(chan struct{})
 	go func() {
@@ -507,10 +518,10 @@ func (b *Bus) consume(ctx context.Context, topic, group, fullGroup string, lanes
 	wakeCh := b.wakeTopic(topic, fullGroup)
 	cursor := committed
 	var fetchErr error
-	for ctx.Err() == nil && !b.isClosed() {
-		batch, err := b.store.fetchBatch(ctx, topic, cursor, 256)
+	for loopCtx.Err() == nil && !b.isClosed() {
+		batch, err := b.store.fetchBatch(loopCtx, topic, cursor, 256)
 		if err != nil {
-			if ctx.Err() == nil {
+			if loopCtx.Err() == nil {
 				fetchErr = err
 			}
 			break
@@ -519,7 +530,7 @@ func (b *Bus) consume(ctx context.Context, topic, group, fullGroup string, lanes
 		if len(batch) == 0 {
 			timer := time.NewTimer(b.pollInterval)
 			select {
-			case <-ctx.Done():
+			case <-loopCtx.Done():
 				timer.Stop()
 			case <-wakeCh:
 				timer.Stop()
@@ -528,7 +539,7 @@ func (b *Bus) consume(ctx context.Context, topic, group, fullGroup string, lanes
 			continue
 		}
 		for _, rec := range batch {
-			if ctx.Err() != nil {
+			if loopCtx.Err() != nil {
 				break
 			}
 			tracker.start(rec.ID)
@@ -536,10 +547,10 @@ func (b *Bus) consume(ctx context.Context, topic, group, fullGroup string, lanes
 			select {
 			case queues[buscommon.LaneFor(rec.Key, rec.ID, lanes)] <- rec:
 				cursor = rec.ID
-			case <-ctx.Done():
+			case <-loopCtx.Done():
 				b.state.Finished(group, b.now())
 			}
-			if ctx.Err() != nil {
+			if loopCtx.Err() != nil {
 				break
 			}
 		}
@@ -552,6 +563,9 @@ func (b *Bus) consume(ctx context.Context, topic, group, fullGroup string, lanes
 	stopLoop()
 	stopCommits()
 	<-commitDone
+	if fetchErr == nil && laneAborted.Load() && ctx.Err() == nil {
+		return errors.New("postgres event bus lane aborted")
+	}
 	return fetchErr
 }
 

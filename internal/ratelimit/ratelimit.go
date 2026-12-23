@@ -110,7 +110,7 @@ func NewCluster(shared Limiter, instances int) *Cluster {
 func (c *Cluster) SharedErrors() int64 { return c.errors.Load() }
 
 func (c *Cluster) share(limit int) int {
-	if c.Shared == nil {
+	if c.Instances <= 1 {
 		return limit
 	}
 	return max(1, limit/c.Instances)
@@ -137,7 +137,7 @@ func (c *Cluster) Hits(ctx context.Context, key string, d time.Duration) (int, t
 	}
 	n, reset, err := c.Local.Hits(ctx, key, d)
 	// Scale the local count so thresholds keep their cluster-wide meaning.
-	return n * max(1, c.Instances*boolInt(c.Shared != nil)), reset, err
+	return n * max(1, c.Instances), reset, err
 }
 
 func (c *Cluster) Reset(ctx context.Context, key string, d time.Duration) error {
@@ -149,11 +149,4 @@ func (c *Cluster) Reset(ctx context.Context, key string, d time.Duration) error 
 		}
 	}
 	return nil
-}
-
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }

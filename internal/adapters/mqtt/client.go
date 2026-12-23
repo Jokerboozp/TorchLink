@@ -1,6 +1,7 @@
 package mqttadapter
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -95,23 +96,64 @@ func (c *Client) Publish(ctx context.Context, topic string, payload []byte, qos 
 	}
 }
 func (c *Client) SubscribeRaw(handler func(context.Context, model.RawMessage) error) error {
-	return c.register("raw", []string{"/external/raw/#", "/jetlinks/raw/#"}, func(ctx context.Context, topic string, payload []byte) error {
-		var raw model.RawMessage
-		if err := json.Unmarshal(payload, &raw); err != nil {
+	return c.register("raw", []string{"/external/raw/#", "/iot/raw/#", "/jetlinks/raw/#"}, func(ctx context.Context, topic string, payload []byte) error {
+		raw, err := decodeRawMQTTPayload(payload)
+		if err != nil {
 			return Reject(err)
 		}
 		if err := applyRawTopicIdentity(topic, &raw); err != nil {
 			return Reject(err)
 		}
+		if raw.Transport == "" {
+			raw.Transport = "MQTT"
+		}
 		if raw.Source == "" {
 			raw.Source = "external-mqtt"
+		}
+		raw.ReceivedAt = ReceivedAt(ctx)
+		if raw.MessageID == "" {
+			now := time.Now()
+			if raw.ReceivedAt > 0 {
+				now = time.UnixMilli(raw.ReceivedAt)
+			}
+			raw.Normalize(now)
 		}
 		if err := raw.Validate(); err != nil {
 			return Reject(err)
 		}
-		raw.ReceivedAt = ReceivedAt(ctx)
 		return handler(ctx, raw)
 	})
+}
+
+// decodeRawMQTTPayload accepts either a model.RawMessage JSON envelope (with a
+// top-level "payload" field) or a raw business payload (JSON or text/bytes)
+// published directly by devices using custom Go MQTT protocol packages.
+func decodeRawMQTTPayload(payload []byte) (model.RawMessage, error) {
+	trimmed := bytes.TrimSpace(payload)
+	if len(trimmed) == 0 {
+		return model.RawMessage{}, fmt.Errorf("empty raw mqtt payload")
+	}
+	if trimmed[0] == '{' && json.Valid(trimmed) {
+		var probe map[string]json.RawMessage
+		if json.Unmarshal(trimmed, &probe) == nil {
+			if _, hasPayload := probe["payload"]; hasPayload {
+				var raw model.RawMessage
+				if err := json.Unmarshal(trimmed, &raw); err != nil {
+					return model.RawMessage{}, err
+				}
+				return raw, nil
+			}
+		}
+	}
+	raw := model.RawMessage{Transport: "MQTT"}
+	if json.Valid(trimmed) {
+		raw.PayloadFormat = "json"
+		raw.Payload = append(json.RawMessage(nil), trimmed...)
+	} else {
+		raw.PayloadFormat = "text"
+		raw.Payload, _ = json.Marshal(string(payload))
+	}
+	return raw, nil
 }
 func (c *Client) SubscribeDeviceState(handler func(context.Context, model.DeviceState) error) error {
 	return c.register("state", []string{"/iot/device/state/#"}, func(ctx context.Context, topic string, payload []byte) error {
@@ -130,8 +172,8 @@ func topicParts(topic string) []string {
 }
 func applyRawTopicIdentity(topic string, raw *model.RawMessage) error {
 	parts := topicParts(topic)
-	if len(parts) != 5 || (parts[0] != "external" && parts[0] != "jetlinks") || parts[1] != "raw" || parts[2] == "" || parts[3] == "" || parts[4] == "" {
-		return fmt.Errorf("expected /external/raw/{tenant}/{product}/{device} or /jetlinks/raw/{tenant}/{product}/{device}")
+	if len(parts) != 5 || (parts[0] != "external" && parts[0] != "iot" && parts[0] != "jetlinks") || parts[1] != "raw" || parts[2] == "" || parts[3] == "" || parts[4] == "" {
+		return fmt.Errorf("expected /external/raw/{tenant}/{product}/{device}, /iot/raw/{tenant}/{product}/{device} or /jetlinks/raw/{tenant}/{product}/{device}")
 	}
 	raw.TenantID, raw.ProductID, raw.DeviceID = parts[2], parts[3], parts[4]
 	return nil

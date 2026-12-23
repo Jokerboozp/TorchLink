@@ -97,12 +97,23 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 		return report, fmt.Errorf("单位建筑模块已停用")
 	}
 	activeAlarms := map[string]int{}
-	if err := e.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: tenantID, Status: "ACTIVE", Summary: true}, func(a model.Alarm) error { activeAlarms[a.DeviceID]++; return nil }); err != nil {
+	criticalAlarms := map[string]int{}
+	if err := e.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: tenantID, Status: "ACTIVE", Summary: true}, func(a model.Alarm) error {
+		activeAlarms[a.DeviceID]++
+		if strings.EqualFold(strings.TrimSpace(a.AlarmLevel), "CRITICAL") {
+			criticalAlarms[a.DeviceID]++
+		}
+		return nil
+	}); err != nil {
 		return report, err
 	}
 	items := []model.DeviceHealthItem{}
 	alarmCount := 0
 	seen := map[string]bool{}
+	deviceRole := map[string]string{}
+	deviceGateway := map[string]string{}
+	highFindingCount := map[string]int{}
+	nonOfflineHighCount := map[string]int{}
 	rank := map[string]int{"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
 	for offset := 0; ; offset += inspectionPageSize {
 		devices, _, err := e.engine.Repo.ListManagedDevicesFiltered(ctx, ports.DeviceFilter{TenantID: tenantID}, inspectionPageSize, offset)
@@ -161,6 +172,8 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 			item := withSignals(healthItem(d.ID, d.Name, d.ProductID, entry.State, activeAlarms[d.ID], now), signals[d.ID])
 			item.BuildingID = entry.BuildingID
 			item.DeviceCategory = entry.Product.Category
+			deviceRole[d.ID] = strings.ToUpper(strings.TrimSpace(d.DeviceRole))
+			deviceGateway[d.ID] = strings.TrimSpace(d.GatewayID)
 			alarmCount += item.ActiveAlarmCount
 			index[d.ID] = len(items)
 			items = append(items, item)
@@ -207,6 +220,12 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 				if item.Severity == "INFO" {
 					item.Findings = nil
 				}
+				if f.Severity == "HIGH" || f.Severity == "CRITICAL" {
+					highFindingCount[f.DeviceID]++
+					if f.Category != "offline_comm" {
+						nonOfflineHighCount[f.DeviceID]++
+					}
+				}
 				if rank[f.Severity] < rank[item.Severity] {
 					item.Severity = f.Severity
 				}
@@ -235,6 +254,47 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 			if len(states) < inspectionPageSize {
 				break
 			}
+		}
+	}
+	// Detect gateway-to-child offline cascade and elevate critical risks.
+	itemByID := make(map[string]int, len(items))
+	offlineGateways := map[string]bool{}
+	for i := range items {
+		itemByID[items[i].DeviceID] = i
+		if deviceRole[items[i].DeviceID] == "GATEWAY" && (items[i].BusinessStatus == "OFFLINE" || items[i].BusinessStatus == "SUSPECTED_OFFLINE") {
+			offlineGateways[items[i].DeviceID] = true
+		}
+	}
+	affectedChildren := map[string]int{}
+	cascadeDowngraded := map[string]bool{}
+	for i := range items {
+		id := items[i].DeviceID
+		gwID := deviceGateway[id]
+		if gwID != "" && offlineGateways[gwID] && (items[i].BusinessStatus == "OFFLINE" || items[i].BusinessStatus == "SUSPECTED_OFFLINE") {
+			affectedChildren[gwID]++
+			items[i].Findings = append(items[i].Findings, "所属主设备离线（级联影响）")
+			items[i].Evidence = append(items[i].Evidence, map[string]any{"category": "gateway_cascade", "gatewayId": gwID})
+			if items[i].ActiveAlarmCount == 0 && nonOfflineHighCount[id] == 0 && items[i].Severity == "HIGH" {
+				items[i].Severity = "LOW"
+				cascadeDowngraded[id] = true
+			}
+		}
+	}
+	for gwID, n := range affectedChildren {
+		if idx, ok := itemByID[gwID]; ok && n > 0 {
+			items[idx].Findings = append(items[idx].Findings, fmt.Sprintf("影响 %d 台子设备离线", n))
+			items[idx].Evidence = append(items[idx].Evidence, map[string]any{"category": "gateway_cascade", "affectedChildren": n})
+			if n >= 3 {
+				items[idx].Severity = "CRITICAL"
+			} else if rank["HIGH"] < rank[items[idx].Severity] {
+				items[idx].Severity = "HIGH"
+			}
+		}
+	}
+	for i := range items {
+		id := items[i].DeviceID
+		if criticalAlarms[id] > 0 || (!cascadeDowngraded[id] && highFindingCount[id] >= 2) {
+			items[i].Severity = "CRITICAL"
 		}
 	}
 	sort.Slice(items, func(i, j int) bool {

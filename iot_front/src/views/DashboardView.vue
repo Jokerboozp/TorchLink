@@ -7,6 +7,7 @@ import DashboardTrend from '../components/DashboardTrend.vue'
 import { compactCount, deviceSegments, ringSegments, productBars, dashboardDistributions } from '../dashboard.js'
 import DashboardDistribution from '../components/DashboardDistribution.vue'
 import StatusDot from '../components/layout/StatusDot.vue'
+import { can } from '../permissions'
 import { useRealtime } from '../composables/useRealtime'
 
 const emit = defineEmits(['navigate'])
@@ -38,16 +39,26 @@ const levels = computed(() => {
   return other ? [...known, { key: 'OTHER', name: '未设置', count: other, color: 'var(--gray-300)' }] : known
 })
 const kpis = computed(() => [
-  { label: '设备总数', value: stats.value.devices, note: '已登记设备' },
-  { label: '在线设备', value: stats.value.online, note: `在线率 ${rate.value}%` },
-  { label: '活动告警', value: stats.value.activeAlarms, note: '待确认或处置', tone: stats.value.activeAlarms ? 'warning' : '' },
+  { label: '设备总数', value: stats.value.devices, note: '已登记设备', target: 'devices' },
+  { label: '在线设备', value: stats.value.online, note: `在线率 ${rate.value}%`, target: 'devices' },
+  {
+    label: '活动告警',
+    value: stats.value.activeAlarms,
+    note: '待确认或处置',
+    tone: stats.value.activeAlarms ? 'warning' : '',
+    target: 'alarms'
+  },
   {
     label: '高等级告警',
     value: stats.value.highAlarms,
     note: stats.value.highAlarms ? '需优先处置' : '无紧急与高等级告警',
-    tone: stats.value.highAlarms ? 'danger' : ''
+    tone: stats.value.highAlarms ? 'danger' : '',
+    target: 'alarms'
   }
 ])
+function openKpi(item) {
+  if (item.target && can('menu:' + item.target)) emit('navigate', item.target)
+}
 // 相邻环段之间留出与背景同色的 2px 间隔。
 const ring = computed(() => {
   const shown = states.value.filter(item => item.count)
@@ -123,13 +134,20 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div class="stats-grid">
-      <section v-for="item in kpis" :key="item.label" class="stat-card" :class="item.tone && `stat-${item.tone}`">
+      <button
+        v-for="item in kpis"
+        :key="item.label"
+        type="button"
+        class="stat-card"
+        :class="[item.tone && `stat-${item.tone}`, item.target && can('menu:' + item.target) && 'stat-card--link']"
+        @click="openKpi(item)"
+      >
         <span>{{ item.label }}</span
         ><strong :title="data ? (item.value ?? 0).toLocaleString() : ''">{{ data ? compactCount(item.value) : '—' }}</strong>
         <small v-if="!data">{{ loadError ? '读取失败' : '等待更新' }}</small>
         <StatusDot v-else-if="item.tone" :tone="item.tone" :label="item.note" />
         <small v-else>{{ item.note }}</small>
-      </section>
+      </button>
     </div>
     <section class="dashboard-section" aria-labelledby="alarm-section-title">
       <div class="section-heading">
@@ -369,10 +387,21 @@ onBeforeUnmount(() => {
   min-width: 0;
   padding: 16px 20px;
   min-height: 104px;
+  text-align: left;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-xs);
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+.stat-card--link {
+  cursor: pointer;
+}
+.stat-card--link:hover {
+  border-color: var(--primary-border);
+  box-shadow: var(--shadow-sm);
 }
 .stat-card > span {
   color: var(--text-secondary);
@@ -650,22 +679,6 @@ onBeforeUnmount(() => {
   border-radius: inherit;
   transition: width 0.4s ease;
 }
-.fire-grid {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 16px;
-}
-.fire-card {
-  min-height: 84px;
-}
-.fire-card > strong {
-  font-size: 26px;
-}
-.fire-error {
-  margin: 0;
-  color: var(--danger-text);
-  font-size: 12px;
-}
 .product-chart {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -697,9 +710,6 @@ onBeforeUnmount(() => {
   .product-chart {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .fire-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
 }
 @media (max-width: 1000px) {
   .dashboard-primary {
@@ -730,12 +740,8 @@ onBeforeUnmount(() => {
   .dashboard-toolbar > span {
     display: none;
   }
-  .stats-grid,
-  .fire-grid {
+  .stats-grid {
     gap: 10px;
-  }
-  .fire-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .stat-card {
     padding: 14px;

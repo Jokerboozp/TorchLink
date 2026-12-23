@@ -67,6 +67,8 @@ type Server struct {
 	plugins        *plugin.Registry
 	autoDiagMu     sync.Mutex
 	autoDiagStorm  map[string]autoDiagnosis
+	autoDiagArea   map[string][]int64
+	autoDiagSem    chan struct{}
 }
 
 func New(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.Logger) *Server {

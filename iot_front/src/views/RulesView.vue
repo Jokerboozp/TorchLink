@@ -3,13 +3,13 @@ import { can } from '../permissions'
 import { takeNavigation } from '../router/paths'
 // 页面统一接收父级导航事件，避免多根节点透传监听器警告。
 defineEmits(['navigate'])
-import { onMounted, reactive, ref, watch } from 'vue'
-import { UiMessage } from '../ui/feedback.js'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { UiMessage, UiMessageBox } from '../ui/feedback.js'
 import { api, isAbort, notifyError, parseJSON, pretty } from '../api'
 import { useListLoader } from '../composables/useListLoader'
 import { confirmDelete } from '../deleteAction'
 import { alarmLevels, alarmType, alarmTypes, label, tagType } from '../labels'
-import { Plus, RefreshCw, Wand2 } from '@lucide/vue'
+import { Plus, RefreshCw, Search, Wand2 } from '@lucide/vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
@@ -34,6 +34,24 @@ const draftError = ref('')
 const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
+const keyword = ref('')
+const statusFilter = ref('')
+const togglingRules = reactive(new Set())
+const filteredRules = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  const st = statusFilter.value
+  if (!q && !st) return rules.value
+  return rules.value.filter(row => {
+    if (st === 'enabled' && !row.enabled) return false
+    if (st === 'disabled' && row.enabled) return false
+    if (!q) return true
+    return [row.name, row.id, row.description, alarmType(row.alarmType)].some(v =>
+      String(v || '')
+        .toLowerCase()
+        .includes(q)
+    )
+  })
+})
 // 页码与每页条数在刷新或切换菜单后恢复。
 usePageState('rules', { page, pageSize })
 const fieldDescriptions = [
@@ -378,8 +396,8 @@ function insertField(key) {
         : numeric
           ? { field, operator: '>', value: item.alarmHigh ?? item.max ?? 0 }
           : item.dataType === 'boolean'
-            ? { field, operator: 'eq', value: true }
-            : { field, operator: 'eq', value: '' }
+            ? { field, operator: '==', value: true }
+            : { field, operator: '==', value: '' }
   form.conditions = pretty([...conditions, condition])
 }
 
@@ -469,10 +487,39 @@ async function save(preview = false) {
     const id = value.id
     delete value.id
     delete value.genginePlaceholder
-    await api(id ? `/api/v1/rules/${encodeURIComponent(id)}` : '/api/v1/rules', {
-      method: id ? 'PUT' : 'POST',
-      body: JSON.stringify(value)
-    })
+    const path = id ? `/api/v1/rules/${encodeURIComponent(id)}` : '/api/v1/rules'
+    const method = id ? 'PUT' : 'POST'
+    const payload = JSON.stringify(value)
+    try {
+      await api(path, { method, body: payload })
+    } catch (err) {
+      if (err?.status === 409 && err?.details?.type === 'rule-conflict') {
+        const list = Array.isArray(err.details.conflicts) ? err.details.conflicts : []
+        const summary = list.length
+          ? list
+              .map(item =>
+                typeof item === 'string'
+                  ? item
+                  : [item.ruleName || item.name || item.ruleId || item.id, item.reason || item.detail || item.message]
+                      .filter(Boolean)
+                      .join('：')
+              )
+              .join('；')
+          : err.originalMessage || '与现有规则存在重叠或冲突'
+        try {
+          await UiMessageBox.confirm(`检测到规则冲突：${summary}。是否仍要强制保存？`, '规则冲突确认', {
+            type: 'warning',
+            confirmButtonText: '忽略冲突并保存',
+            cancelButtonText: '返回修改'
+          })
+        } catch {
+          return
+        }
+        await api(`${path}?confirmConflicts=true`, { method, body: payload })
+      } else {
+        throw err
+      }
+    }
     UiMessage.success('规则已保存')
     dialog.value = false
     await load()
@@ -492,6 +539,28 @@ function remove(id) {
     warning: '删除后规则将不再参与告警计算，历史告警仍会保留。',
     onDeleted: load
   })
+}
+
+async function toggleRuleEnabled(row, nextEnabled) {
+  if (!can('PUT /api/v1/rules/:id') || togglingRules.has(row.id)) return
+  const previous = row.enabled
+  togglingRules.add(row.id)
+  row.enabled = nextEnabled
+  try {
+    const payload = { ...row, enabled: nextEnabled }
+    delete payload.id
+    delete payload.genginePlaceholder
+    await api(`/api/v1/rules/${encodeURIComponent(row.id)}?confirmConflicts=true`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    })
+    UiMessage.success(nextEnabled ? '规则已启用' : '规则已停用')
+  } catch (error) {
+    row.enabled = previous
+    notifyError(error)
+  } finally {
+    togglingRules.delete(row.id)
+  }
 }
 
 function openDraft() {
@@ -553,6 +622,20 @@ function rowActions(row) {
 
 <template>
   <FilterBar>
+    <ui-input
+      v-model="keyword"
+      class="rules-search"
+      clearable
+      maxlength="128"
+      placeholder="搜索规则名称、编号或说明"
+      aria-label="搜索告警规则"
+    >
+      <template #prefix><Search class="rules-search-icon" /></template>
+    </ui-input>
+    <ui-select v-model="statusFilter" class="rules-status-select" clearable placeholder="全部状态" aria-label="按启用状态筛选">
+      <ui-option value="enabled" label="已启用" />
+      <ui-option value="disabled" label="已停用" />
+    </ui-select>
     <template #actions>
       <ui-button :loading="loading" @click="load"><RefreshCw />刷新</ui-button>
       <ui-button v-if="can('menu:ai')" v-permission="'POST /api/v1/ai/rule-draft'" @click="openDraft"><Wand2 />智能生成规则草稿</ui-button>
@@ -570,7 +653,7 @@ function rowActions(row) {
     @update:page="changePage"
     @update:page-size="changePageSize"
   >
-    <ui-table v-loading="loading" :data="rules">
+    <ui-table v-loading="loading" :data="filteredRules">
       <ui-table-column label="规则" min-width="230">
         <template #default="{ row }"
           ><b>{{ row.name }}</b
@@ -585,9 +668,17 @@ function rowActions(row) {
           ><ui-tag :type="tagType(row.level)" round>{{ label(alarmLevels, row.level, '未设置') }}</ui-tag></template
         ></ui-table-column
       >
-      <ui-table-column label="状态" width="100"
+      <ui-table-column label="状态" width="135"
         ><template #default="{ row }"
-          ><StatusDot :tone="row.enabled ? 'success' : 'info'" :label="row.enabled ? '已启用' : '草稿'" /></template
+          ><ui-switch
+            v-if="can('PUT /api/v1/rules/:id')"
+            :model-value="Boolean(row.enabled)"
+            :disabled="togglingRules.has(row.id)"
+            :active-text="row.enabled ? '已启用' : ''"
+            :inactive-text="row.enabled ? '' : '已停用'"
+            @update:model-value="val => toggleRuleEnabled(row, val)"
+          />
+          <StatusDot v-else :tone="row.enabled ? 'success' : 'info'" :label="row.enabled ? '已启用' : '草稿'" /></template
       ></ui-table-column>
       <ui-table-column label="触发条件" min-width="220" show-overflow-tooltip
         ><template #default="{ row }">{{ conditionText(row) }}</template></ui-table-column
@@ -598,7 +689,7 @@ function rowActions(row) {
       <ui-table-column label="操作" width="176" fixed="right" align="right"
         ><template #default="{ row }"><RowActions :actions="rowActions(row)" /></template
       ></ui-table-column>
-      <template #empty><ui-empty description="暂无规则，可手动添加或使用智能生成草稿" /></template>
+      <template #empty><ui-empty :description="keyword.trim() || statusFilter ? '没有符合筛选条件的告警规则' : '暂无规则，可手动添加或使用智能生成草稿'" /></template>
     </ui-table>
   </DataTableCard>
 
@@ -979,5 +1070,22 @@ function rowActions(row) {
 .visual-cond-actions {
   display: flex;
   gap: 8px;
+}
+.rules-search {
+  width: 240px;
+}
+.rules-status-select {
+  width: 140px;
+}
+.rules-search-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+}
+@media (max-width: 640px) {
+  .rules-search,
+  .rules-status-select {
+    width: 100%;
+  }
 }
 </style>

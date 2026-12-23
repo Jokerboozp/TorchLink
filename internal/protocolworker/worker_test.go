@@ -7,7 +7,7 @@ import (
 
 func TestIngressResponseCannotConsumeOrAcknowledgeIncompleteFrames(t *testing.T) {
 	for _, r := range []Response{
-		{NeedMore: true, Consumed: 1}, {NeedMore: true, Reply: "AA"}, {NeedMore: true, DeviceID: "device"},
+		{NeedMore: true, Consumed: 1}, {NeedMore: true, Reply: "AA"}, {NeedMore: true, DeviceID: "device"}, {NeedMore: true, Skip: true},
 		{Consumed: -1, DeviceID: "device"}, {Consumed: 3, DeviceID: "device"}, {Consumed: 2, DeviceID: "../other"},
 		{Consumed: 2, DeviceID: "device", Reply: "XY"}, {Consumed: 2, DeviceID: "device", Reply: strings.Repeat("00", MaxFrameBytes+1)},
 		{Consumed: 2, DeviceID: "device", State: []byte(strings.Repeat(" ", MaxStateBytes+1))},
@@ -16,7 +16,7 @@ func TestIngressResponseCannotConsumeOrAcknowledgeIncompleteFrames(t *testing.T)
 			t.Fatalf("unsafe result accepted: consumed=%d needMore=%v device=%q", r.Consumed, r.NeedMore, r.DeviceID)
 		}
 	}
-	for _, r := range []Response{{NeedMore: true}, {Consumed: 1, DeviceID: "device", Reply: "AA"}} {
+	for _, r := range []Response{{NeedMore: true}, {Consumed: 1, DeviceID: "device", Reply: "AA"}, {Consumed: 2, Skip: true, Reply: "06"}} {
 		if err := validateResponse("ingress", 2, r); err != nil {
 			t.Fatal(err)
 		}

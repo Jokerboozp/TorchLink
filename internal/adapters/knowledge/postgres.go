@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -34,6 +35,10 @@ type PostgresOptions struct {
 	Dimensions     int
 	Preprocessing  string
 	ExpectedConfig *ports.EmbeddingConfig
+	// Optional secret crypto hooks so __embedding_active__ keeps API keys
+	// encrypted even on environment-only first deployments.
+	EncryptSecret func(string) (string, error)
+	DecryptSecret func(string) (string, error)
 	// Reranker, when set, reorders the best candidates; on failure or timeout
 	// the hybrid order is kept.
 	Reranker ports.Reranker
@@ -422,7 +427,23 @@ func (p *Postgres) checkExpectedConfig(ctx context.Context, tx pgx.Tx) error {
 	if err = json.Unmarshal(raw, &cfg); err != nil {
 		return errors.New("stored embedding configuration is invalid")
 	}
-	if cfg != *p.options.ExpectedConfig {
+	expected := *p.options.ExpectedConfig
+	if strings.HasPrefix(cfg.APIKey, "enc:v1:") {
+		if p.options.DecryptSecret != nil {
+			plain, decErr := p.options.DecryptSecret(cfg.APIKey)
+			if decErr != nil {
+				return errors.New("stored embedding configuration is invalid")
+			}
+			cfg.APIKey = plain
+		} else {
+			if (cfg.APIKey != "") != (expected.APIKey != "") {
+				return errors.New("embedding configuration changed during rebuild")
+			}
+			cfg.APIKey = ""
+			expected.APIKey = ""
+		}
+	}
+	if cfg != expected {
 		return errors.New("embedding configuration changed during rebuild")
 	}
 	return nil
@@ -432,11 +453,31 @@ func (p *Postgres) persistActiveConfig(ctx context.Context, tx pgx.Tx) error {
 	if p.options.ExpectedConfig == nil {
 		return nil
 	}
-	raw, err := json.Marshal(*p.options.ExpectedConfig)
+	cfg := *p.options.ExpectedConfig
+	if cfg.APIKey != "" && !strings.HasPrefix(cfg.APIKey, "enc:v1:") {
+		if p.options.EncryptSecret != nil {
+			enc, err := p.options.EncryptSecret(cfg.APIKey)
+			if err != nil {
+				return err
+			}
+			cfg.APIKey = enc
+		} else {
+			// Reuse the already-encrypted API key from the desired __embedding__
+			// row when present so __embedding_active__ never stores plaintext.
+			var rawDesired []byte
+			if err := tx.QueryRow(ctx, `SELECT config FROM ai_model_config WHERE id='__embedding__' AND enabled=true`).Scan(&rawDesired); err == nil {
+				var desired ports.EmbeddingConfig
+				if json.Unmarshal(rawDesired, &desired) == nil && strings.HasPrefix(desired.APIKey, "enc:v1:") {
+					cfg.APIKey = desired.APIKey
+				}
+			}
+		}
+	}
+	raw, err := json.Marshal(cfg)
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO ai_model_config(id,tenant_id,provider,model,config,enabled,updated_at) VALUES('__embedding_active__','__global__','embedding-api',$1,$2,true,now()) ON CONFLICT(id) DO UPDATE SET model=excluded.model,config=excluded.config,enabled=true,updated_at=now()`, p.options.ExpectedConfig.Model, raw)
+	_, err = tx.Exec(ctx, `INSERT INTO ai_model_config(id,tenant_id,provider,model,config,enabled,updated_at) VALUES('__embedding_active__','__global__','embedding-api',$1,$2,true,now()) ON CONFLICT(id) DO UPDATE SET model=excluded.model,config=excluded.config,enabled=true,updated_at=now()`, cfg.Model, raw)
 	return err
 }
 
@@ -591,8 +632,12 @@ func (p *Postgres) SearchKnowledge(ctx context.Context, input ports.KnowledgeSea
 		return p.keywordSearch(ctx, input.Question, where, args, candidateLimit, poolLimit, limit, input.MinScore, useBigm)
 	}
 
-	query := buildHybridRRFQuery(where, p.options.Dimensions, useBigm)
+	terms := extractSearchTerms(input.Question, maxLexicalSearchTerms)
+	query := buildHybridRRFQuery(where, p.options.Dimensions, useBigm, len(terms))
 	args = append(args, vectorLiteral(vectors[0]), candidateLimit, input.Question, input.MinScore, poolLimit)
+	for _, term := range terms {
+		args = append(args, term)
+	}
 	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, err
@@ -622,24 +667,100 @@ func (p *Postgres) hasPGExtension(ctx context.Context, name string) bool {
 	return installed
 }
 
+const maxLexicalSearchTerms = 6
+
+// extractSearchTerms splits a natural-language query into up to maxTerms
+// deduplicated lexical tokens so multi-word queries match documents containing
+// any term rather than requiring the full raw query as one contiguous substring.
+func extractSearchTerms(question string, maxTerms int) []string {
+	if maxTerms <= 0 {
+		maxTerms = maxLexicalSearchTerms
+	}
+	rawTokens := strings.FieldsFunc(strings.TrimSpace(question), func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r)
+	})
+	seen := map[string]struct{}{}
+	var longTerms, shortTerms []string
+	for _, tok := range rawTokens {
+		tok = strings.TrimSpace(tok)
+		if tok == "" {
+			continue
+		}
+		key := strings.ToLower(tok)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		if len([]rune(tok)) >= 2 {
+			longTerms = append(longTerms, tok)
+		} else {
+			shortTerms = append(shortTerms, tok)
+		}
+	}
+	terms := longTerms
+	if len(terms) == 0 {
+		terms = shortTerms
+	}
+	if len(terms) == 0 {
+		if q := strings.TrimSpace(question); q != "" {
+			terms = []string{q}
+		}
+	}
+	if len(terms) > maxTerms {
+		terms = terms[:maxTerms]
+	}
+	return terms
+}
+
+// buildLexicalMatchSQL returns the WHERE predicate, score expression, and ORDER BY
+// expression for matching any of termCount parameters starting at firstParamIdx.
+func buildLexicalMatchSQL(useBigm bool, fullQuestionParamIdx, firstParamIdx, termCount int) (pred, score, order string) {
+	if termCount <= 0 {
+		if useBigm {
+			p := fmt.Sprintf(`content LIKE '%%' || public.likequery($%d) || '%%'`, fullQuestionParamIdx)
+			s := fmt.Sprintf(`public.bigm_similarity(content, $%d)::float8`, fullQuestionParamIdx)
+			return p, s, s + ` DESC, chunk_index ASC`
+		}
+		p := fmt.Sprintf(`strpos(lower(content), lower($%d)) > 0`, fullQuestionParamIdx)
+		return p, `0.5::float8`, `chunk_index ASC`
+	}
+	preds := make([]string, 0, termCount)
+	cases := make([]string, 0, termCount)
+	for i := 0; i < termCount; i++ {
+		idx := firstParamIdx + i
+		var cond string
+		if useBigm {
+			cond = fmt.Sprintf(`content LIKE '%%' || public.likequery($%d) || '%%'`, idx)
+		} else {
+			cond = fmt.Sprintf(`strpos(lower(content), lower($%d)) > 0`, idx)
+		}
+		preds = append(preds, cond)
+		cases = append(cases, fmt.Sprintf(`CASE WHEN %s THEN 1.0 ELSE 0.0 END`, cond))
+	}
+	pred = "(" + strings.Join(preds, " OR ") + ")"
+	matchRatio := fmt.Sprintf(`((%s) / %d.0)`, strings.Join(cases, " + "), termCount)
+	if useBigm {
+		sim := fmt.Sprintf(`public.bigm_similarity(content, $%d)::float8`, fullQuestionParamIdx)
+		score = fmt.Sprintf(`least(1.0, greatest(%s, %s * 0.75))::float8`, sim, matchRatio)
+		order = fmt.Sprintf(`%s DESC, %s DESC, chunk_index ASC`, score, sim)
+		return pred, score, order
+	}
+	score = fmt.Sprintf(`%s::float8`, matchRatio)
+	order = fmt.Sprintf(`%s DESC, chunk_index ASC`, score)
+	return pred, score, order
+}
+
 // buildHybridRRFQuery constructs a single read-only CTE SQL query that fuses
 // pgvector HNSW semantic recall and pg_bigm full-text recall via Reciprocal
 // Rank Fusion (1/(60+r_sem) + 1/(60+r_lex)) directly inside PostgreSQL.
-func buildHybridRRFQuery(where string, dimensions int, useBigm bool) string {
+func buildHybridRRFQuery(where string, dimensions int, useBigm bool, termCount int) string {
 	vectorExpr := fmt.Sprintf(`embedding::public.vector(%d) OPERATOR(public.<=>) $6::public.vector(%d)`, dimensions, dimensions)
-	lexicalPred := `strpos(lower(content), lower($8)) > 0`
-	lexicalScore := `0.5::float8`
-	lexicalOrder := `chunk_index ASC`
-	if useBigm {
-		lexicalPred = `content LIKE '%' || public.likequery($8) || '%'`
-		lexicalScore = `public.bigm_similarity(content, $8)::float8`
-		lexicalOrder = `public.bigm_similarity(content, $8) DESC`
-	}
+	lexicalPred, lexicalScore, lexicalOrder := buildLexicalMatchSQL(useBigm, 8, 11, termCount)
 	return fmt.Sprintf(`
 WITH semantic_hits AS (
 	SELECT document_id, chunk_id, workflow_id, product_id, category, tags, content,
 	       chunk_index, start_char, end_char, character_count, overlap_chars,
-	       greatest(0, least(1, 1 - (%s) / 2))::float8 AS sem_score,
+	       greatest(0, least(1, 1 - (%s)))::float8 AS sem_score,
 	       row_number() OVER (ORDER BY %s) AS rn
 	FROM ai_knowledge_chunk
 	WHERE %s
@@ -724,13 +845,13 @@ const queryEmbeddingTimeout = 10 * time.Second
 // is unavailable) when the embedding service is down.
 func (p *Postgres) keywordSearch(ctx context.Context, question, where string, args []any, candidates, poolLimit, limit int, minScore float64, useBigm bool) ([]ports.KnowledgeHit, error) {
 	fields := `document_id,chunk_id,workflow_id,product_id,category,tags,content,chunk_index,start_char,end_char,character_count,overlap_chars,(SELECT d.filename FROM ai_knowledge_doc d WHERE d.id=ai_knowledge_chunk.document_id AND d.tenant_id=ai_knowledge_chunk.tenant_id)`
-	var query string
-	if useBigm {
-		query = `SELECT ` + fields + `,public.bigm_similarity(content,$6)::float8 AS score FROM ai_knowledge_chunk WHERE ` + where + ` AND content LIKE '%' || public.likequery($6) || '%' AND public.bigm_similarity(content,$6) >= $7 ORDER BY score DESC LIMIT $8`
-	} else {
-		query = `SELECT ` + fields + `,0.5::float8 AS score FROM ai_knowledge_chunk WHERE ` + where + ` AND strpos(lower(content), lower($6)) > 0 AND 0.5 >= $7 ORDER BY chunk_index ASC LIMIT $8`
-	}
+	terms := extractSearchTerms(question, maxLexicalSearchTerms)
+	lexicalPred, lexicalScore, lexicalOrder := buildLexicalMatchSQL(useBigm, 6, 9, len(terms))
+	query := `SELECT ` + fields + `,` + lexicalScore + ` AS score FROM ai_knowledge_chunk WHERE ` + where + ` AND ` + lexicalPred + ` AND (` + lexicalScore + `) >= $7 ORDER BY ` + lexicalOrder + ` LIMIT $8`
 	args = append(args, question, minScore, min(candidates, poolLimit))
+	for _, term := range terms {
+		args = append(args, term)
+	}
 	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, err

@@ -163,6 +163,7 @@
 | `POST` | `/api/v1/device-registry/:id/verification` | 设备管理 | 新增 / 执行设备管理 |
 | `DELETE` | `/api/v1/device-registry/:id` | 设备管理 | 删除设备管理 |
 | `PUT` | `/api/v1/device-registry/:id` | 设备管理 | 编辑设备管理 |
+| `POST` | `/api/v1/device-registry/batch` | 设备管理 | 新增 / 执行设备管理 |
 | `GET` | `/api/v1/device-registry` | 设备管理 | — |
 | `POST` | `/api/v1/device-registry` | 设备管理 | 新增 / 执行设备管理 |
 

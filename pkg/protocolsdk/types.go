@@ -18,18 +18,46 @@ type PropertyDef struct {
 	Description string   `json:"description,omitempty"`
 }
 
+// EventDef describes an event reported by devices using this protocol.
+type EventDef struct {
+	Code        string        `json:"code"`
+	Name        string        `json:"name"`
+	Description string        `json:"description,omitempty"`
+	Fields      []PropertyDef `json:"fields,omitempty"`
+}
+
+// CommandDef describes an outbound command supported by this protocol.
+type CommandDef struct {
+	Code        string        `json:"code"`
+	Name        string        `json:"name"`
+	Description string        `json:"description,omitempty"`
+	Params      []PropertyDef `json:"params,omitempty"`
+}
+
+// ListenerDefaults suggests default TCP/UDP listener parameters for products
+// bound to this protocol package.
+type ListenerDefaults struct {
+	Network        string `json:"network,omitempty"` // tcp | udp
+	DefaultPort    int    `json:"defaultPort,omitempty"`
+	IdleTimeoutSec int    `json:"idleTimeoutSec,omitempty"`
+	FrameMaxBytes  int    `json:"frameMaxBytes,omitempty"`
+}
+
 // Metadata is self-declared by the protocol package and automatically inherited
 // by products that bind to this protocol package.
 type Metadata struct {
-	ID             string            `json:"id"`
-	Name           string            `json:"name"`
-	Version        string            `json:"version"`
-	Description    string            `json:"description,omitempty"`
-	Transport      string            `json:"transport"`                // MQTT | HTTP | TCP | UDP
-	PayloadFormat  string            `json:"payloadFormat"`            // json | hex | text
-	DeviceCategory string            `json:"deviceCategory,omitempty"` // e.g. smoke_detector, water_pressure, electrical_fire
-	Properties     []PropertyDef     `json:"properties,omitempty"`
-	FaultCodes     map[string]string `json:"faultCodes,omitempty"`
+	ID              string            `json:"id"`
+	Name            string            `json:"name"`
+	Version         string            `json:"version"`
+	Description     string            `json:"description,omitempty"`
+	Transport       string            `json:"transport"`                // MQTT | HTTP | TCP | UDP
+	PayloadFormat   string            `json:"payloadFormat"`            // json | hex | text
+	DeviceCategory  string            `json:"deviceCategory,omitempty"` // e.g. smoke_detector, water_pressure, electrical_fire
+	Properties      []PropertyDef     `json:"properties,omitempty"`
+	Events          []EventDef        `json:"events,omitempty"`
+	Commands        []CommandDef      `json:"commands,omitempty"`
+	DefaultListener *ListenerDefaults `json:"defaultListener,omitempty"`
+	FaultCodes      map[string]string `json:"faultCodes,omitempty"`
 }
 
 // Context carries raw message and session metadata into Decode/Ingress/Encode.
@@ -47,7 +75,7 @@ type Context struct {
 
 // Message is the normalized output of Decode.
 type Message struct {
-	MessageType string         `json:"messageType,omitempty"` // PROPERTY_REPORT | ALARM_REPORT | EVENT_REPORT | HEARTBEAT
+	MessageType string         `json:"messageType,omitempty"` // PROPERTY_REPORT | ALARM_REPORT | EVENT_REPORT | STATE_CHANGE | COMMAND_REPLY | HEARTBEAT
 	DeviceID    string         `json:"deviceId,omitempty"`
 	Timestamp   int64          `json:"timestamp,omitempty"`
 	Properties  map[string]any `json:"properties,omitempty"`
@@ -68,6 +96,7 @@ type Child struct {
 type Frame struct {
 	Consumed      int             `json:"consumed,omitempty"`
 	NeedMore      bool            `json:"needMore,omitempty"`
+	Skip          bool            `json:"skip,omitempty"`
 	DeviceID      string          `json:"deviceId,omitempty"`
 	DeviceName    string          `json:"deviceName,omitempty"`
 	Reply         []byte          `json:"-"`

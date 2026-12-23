@@ -45,6 +45,7 @@ const items = ref([])
 const loading = ref(false)
 const detail = ref(null)
 const detailVisible = ref(false)
+const detailTab = ref('overview')
 const failuresVisible = ref(false)
 const analysis = ref(null)
 const analysisLoading = ref(false)
@@ -66,6 +67,7 @@ usePageState('alarms', {
   status: toRef(filters, 'status'),
   level: toRef(filters, 'level'),
   deviceId: toRef(filters, 'deviceId'),
+  rootCauseCategory: toRef(filters, 'rootCauseCategory'),
   page,
   pageSize
 })
@@ -109,7 +111,7 @@ const reportMonth = ref(
 )
 function reportQuery() {
   const q = new URLSearchParams()
-  for (const key of ['status', 'level', 'deviceId']) if (filters[key]) q.set(key, filters[key])
+  for (const key of ['status', 'level', 'deviceId', 'rootCauseCategory']) if (filters[key]) q.set(key, filters[key])
   return q.toString()
 }
 async function loadStatistics() {
@@ -339,6 +341,7 @@ async function openDetail(id) {
     if (viewToken !== analysisViewToken) return
     detail.value = loaded
     analysis.value = null
+    detailTab.value = 'overview'
     detailVisible.value = true
     if (!can('menu:ai')) return
     const [savedResult, progressResult] = await Promise.allSettled([
@@ -802,129 +805,141 @@ function selectCluster(cluster) {
     :model-value="detailVisible"
     class="alarm-detail-dialog"
     title="告警详情"
-    width="min(760px, 94vw)"
+    width="min(780px, 94vw)"
     @update:model-value="setDetailVisible"
     @closed="handleDetailClosed"
   >
-    <!-- 告警详情的长报文跟随弹窗正文统一滚动。 -->
-    <ui-descriptions v-if="detail" :column="1" border>
-      <ui-descriptions-item label="告警内容">{{ detail.content || '—' }}</ui-descriptions-item>
-      <ui-descriptions-item label="告警编号">{{ detail.alarmId }}</ui-descriptions-item
-      ><ui-descriptions-item label="设备">{{ detail.deviceName || detail.deviceId }}</ui-descriptions-item
-      ><ui-descriptions-item v-if="detail.componentId" label="部件"
-        >{{ detail.componentName || detail.componentId }}（{{ detail.componentId }}）</ui-descriptions-item
-      ><ui-descriptions-item v-if="detail.componentLocation" label="部件位置">{{ detail.componentLocation }}</ui-descriptions-item
-      ><ui-descriptions-item label="告警类型">{{ alarmType(detail.alarmType) }}</ui-descriptions-item
-      ><ui-descriptions-item label="等级 / 状态"
-        ><ui-tag :type="tagType(detail.alarmLevel)">{{ label(alarmLevels, detail.alarmLevel) }}</ui-tag>
-        {{ label(alarmStatuses, detail.status) }}</ui-descriptions-item
-      ><ui-descriptions-item label="来源">{{ label(alarmSources, detail.source, '其他来源') }}</ui-descriptions-item
-      ><ui-descriptions-item label="首次发生">{{ formatTime(detail.firstTriggeredAt) }}</ui-descriptions-item
-      ><ui-descriptions-item label="最后发生">{{ formatTime(detail.lastTriggeredAt) }}</ui-descriptions-item
-      ><ui-descriptions-item label="触发次数">{{ detail.triggerCount }}</ui-descriptions-item>
-    </ui-descriptions>
-    <AlarmLocation v-if="detailVisible && detail && can('menu:sites')" :alarm="detail" />
-    <AlarmDisposition v-if="detailVisible && detail" ref="dispositionPanel" :alarm="detail" @updated="dispositionUpdated" />
-    <AlarmAttachments v-if="detailVisible && detail" :alarm="detail" @updated="dispositionUpdated" />
-    <AlarmNotifications v-if="detailVisible && detail && can('menu:notifications')" :alarm-id="detail.alarmId" />
-    <ui-card v-if="can('menu:ai')" shadow="never" class="top-gap">
-      <template #header
-        ><div class="card-header">
-          <strong>智能研判</strong
-          ><ui-button
-            v-permission="'POST /api/v1/ai/alarm-analysis/:alarmId/run'"
-            size="small"
-            type="primary"
-            :loading="analysisLoading"
-            :disabled="analysisLoading"
-            @click="runAnalysis"
-            >{{ analysisLoading ? '研判中…' : analysis ? '重新研判' : '开始研判' }}</ui-button
+    <ui-tabs v-if="detail" v-model="detailTab" class="alarm-detail-tabs">
+      <ui-tab-pane name="overview" label="概览与处置" display-directive="show">
+        <ui-descriptions :column="1" border>
+          <ui-descriptions-item label="告警内容">{{ detail.content || '—' }}</ui-descriptions-item>
+          <ui-descriptions-item label="告警编号">{{ detail.alarmId }}</ui-descriptions-item
+          ><ui-descriptions-item label="设备">{{ detail.deviceName || detail.deviceId }}</ui-descriptions-item
+          ><ui-descriptions-item v-if="detail.componentId" label="部件"
+            >{{ detail.componentName || detail.componentId }}（{{ detail.componentId }}）</ui-descriptions-item
+          ><ui-descriptions-item v-if="detail.componentLocation" label="部件位置">{{ detail.componentLocation }}</ui-descriptions-item
+          ><ui-descriptions-item label="告警类型">{{ alarmType(detail.alarmType) }}</ui-descriptions-item
+          ><ui-descriptions-item label="等级 / 状态"
+            ><ui-tag :type="tagType(detail.alarmLevel)">{{ label(alarmLevels, detail.alarmLevel) }}</ui-tag>
+            {{ label(alarmStatuses, detail.status) }}</ui-descriptions-item
+          ><ui-descriptions-item label="来源">{{ label(alarmSources, detail.source, '其他来源') }}</ui-descriptions-item
+          ><ui-descriptions-item label="首次发生">{{ formatTime(detail.firstTriggeredAt) }}</ui-descriptions-item
+          ><ui-descriptions-item label="最后发生">{{ formatTime(detail.lastTriggeredAt) }}</ui-descriptions-item
+          ><ui-descriptions-item label="触发次数">{{ detail.triggerCount }}</ui-descriptions-item>
+        </ui-descriptions>
+        <AlarmDisposition v-if="detailVisible && detail" ref="dispositionPanel" :alarm="detail" @updated="dispositionUpdated" />
+        <details class="raw-detail top-gap">
+          <summary>查看原始数据</summary>
+          <pre>{{ pretty(detail) }}</pre>
+        </details>
+      </ui-tab-pane>
+
+      <ui-tab-pane v-if="can('menu:ai')" name="ai" label="云端 AI 归因">
+        <ui-card shadow="never">
+          <template #header
+            ><div class="card-header">
+              <strong>智能研判</strong
+              ><ui-button
+                v-permission="'POST /api/v1/ai/alarm-analysis/:alarmId/run'"
+                size="small"
+                type="primary"
+                :loading="analysisLoading"
+                :disabled="analysisLoading"
+                @click="runAnalysis"
+                >{{ analysisLoading ? '研判中…' : analysis ? '重新研判' : '开始研判' }}</ui-button
+              >
+            </div></template
           >
-        </div></template
-      >
-      <div v-if="analysisProgress" class="analysis-progress" aria-live="polite">
-        <div class="analysis-progress-heading">
-          <strong>{{ analysisProgress.message || '智能正在处理' }}</strong
-          ><span v-if="hasProgress">{{ progressPercent }}%</span>
-        </div>
-        <ui-progress v-if="hasProgress" :percentage="progressPercent" :status="progressStatus" :stroke-width="10" />
-        <small v-if="analysisProgress.status === 'running'">{{ formatRemaining(analysisProgress.estimatedRemainingMs) }}</small>
-        <small v-else>{{ analysisProgress.status === 'succeeded' ? '处理完成' : analysisProgress.error || '处理失败' }}</small>
-      </div>
-      <ui-empty v-if="!analysis && !analysisLoading" description="该告警尚未研判，点击“开始研判”后执行" :image-size="52" />
-      <div v-if="analysis" class="analysis-grid">
-        <ui-alert :title="analysis.summary || '智能未返回摘要'" :type="riskAlertType(analysis.riskLevel)" :closable="false" show-icon />
-        <div>
-          <strong>风险等级：</strong>{{ alarmLevel(analysis.riskLevel) }}
-          <span class="subline">置信度 {{ analysis.confidence == null ? '—' : Number(analysis.confidence).toFixed(2) }}</span>
-        </div>
-        <div v-if="analysis.causes?.length">
-          <strong>可能原因 · 按置信度排序</strong>
-          <ol>
-            <li v-for="(cause, index) in analysis.causes" :key="index">
-              {{ cause.reason }}（{{ Math.round(cause.confidence * 100) }}%）
-              <ui-button v-for="key in cause.evidenceKeys" :key="key" size="small" text type="primary" @click="showEvidence(key)">
-                {{ analysis.evidence?.find(ev => ev.key === key)?.title || key }}
-              </ui-button>
-            </li>
-          </ol>
-        </div>
-        <div v-else-if="analysis.possibleReasons?.length">
-          <strong>可能原因</strong>
-          <ul>
-            <li v-for="item in analysis.possibleReasons" :key="item">{{ item }}</li>
-          </ul>
-        </div>
-        <div v-if="analysis.suspectedFalseAlarm != null || analysis.uncertainty || analysis.falseAlarmBasis">
-          <strong>{{
-            analysis.suspectedFalseAlarm == null ? '误报证据不足' : analysis.suspectedFalseAlarm ? '疑似误报，仍须现场核实' : '未判为误报'
-          }}</strong>
-          <p>{{ analysis.falseAlarmBasis }}</p>
-          <small v-if="analysis.uncertainty">待核实 · {{ analysis.uncertainty }}</small>
-        </div>
-        <div v-if="analysis.providers?.length">
-          <small v-for="p in analysis.providers" :key="p.id" class="subline"
-            >{{ p.name }} · {{ p.error || (p.status === 'ok' ? '已采集' : '暂无证据') }}
-          </small>
-        </div>
-        <div v-if="analysis.suggestions?.length">
-          <strong>建议处置</strong>
-          <ul>
-            <li v-for="item in analysis.suggestions" :key="item">{{ item }}</li>
-          </ul>
-        </div>
-        <div v-if="analysis.evidence?.length" class="evidence-section">
-          <strong>归因证据（{{ analysis.evidence.length }} 项）</strong>
-          <details :id="'analysis-evidence-' + ev.key" v-for="ev in analysis.evidence" :key="ev.key" class="evidence-item">
-            <summary>{{ ev.title || ev.key }}</summary>
-            <svg
-              v-if="trendPoints(ev.data)"
-              viewBox="0 0 320 80"
-              width="100%"
-              height="96"
-              role="img"
-              aria-label="按时间先后排列的测点采样趋势"
-            >
-              <polyline :points="trendPoints(ev.data)" fill="none" stroke="currentColor" stroke-width="2" />
-            </svg>
-            <table class="evidence-table">
-              <tbody>
-                <tr v-for="(row, i) in evidenceRows(ev.data)" :key="i">
-                  <th>{{ row.label }}</th>
-                  <td>{{ row.display }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </details>
-        </div>
-        <small class="subline">{{ analysisKnowledgeText(analysis) }}</small
-        ><small class="subline">模型：{{ analysis.model || '—' }} · 生成时间：{{ formatTime(analysis.createdAt) }}</small>
-      </div>
-    </ui-card>
-    <details v-if="detail" class="raw-detail top-gap">
-      <summary>查看原始数据</summary>
-      <pre>{{ pretty(detail) }}</pre>
-    </details>
+          <div v-if="analysisProgress" class="analysis-progress" aria-live="polite">
+            <div class="analysis-progress-heading">
+              <strong>{{ analysisProgress.message || '智能正在处理' }}</strong
+              ><span v-if="hasProgress">{{ progressPercent }}%</span>
+            </div>
+            <ui-progress v-if="hasProgress" :percentage="progressPercent" :status="progressStatus" :stroke-width="10" />
+            <small v-if="analysisProgress.status === 'running'">{{ formatRemaining(analysisProgress.estimatedRemainingMs) }}</small>
+            <small v-else>{{ analysisProgress.status === 'succeeded' ? '处理完成' : analysisProgress.error || '处理失败' }}</small>
+          </div>
+          <ui-empty v-if="!analysis && !analysisLoading" description="该告警尚未研判，点击“开始研判”后执行" :image-size="52" />
+          <div v-if="analysis" class="analysis-grid">
+            <ui-alert :title="analysis.summary || '智能未返回摘要'" :type="riskAlertType(analysis.riskLevel)" :closable="false" show-icon />
+            <div>
+              <strong>风险等级：</strong>{{ alarmLevel(analysis.riskLevel) }}
+              <span class="subline">置信度 {{ analysis.confidence == null ? '—' : Number(analysis.confidence).toFixed(2) }}</span>
+            </div>
+            <div v-if="analysis.causes?.length">
+              <strong>可能原因 · 按置信度排序</strong>
+              <ol>
+                <li v-for="(cause, index) in analysis.causes" :key="index">
+                  {{ cause.reason }}（{{ Math.round(cause.confidence * 100) }}%）
+                  <ui-button v-for="key in cause.evidenceKeys" :key="key" size="small" text type="primary" @click="showEvidence(key)">
+                    {{ analysis.evidence?.find(ev => ev.key === key)?.title || key }}
+                  </ui-button>
+                </li>
+              </ol>
+            </div>
+            <div v-else-if="analysis.possibleReasons?.length">
+              <strong>可能原因</strong>
+              <ul>
+                <li v-for="item in analysis.possibleReasons" :key="item">{{ item }}</li>
+              </ul>
+            </div>
+            <div v-if="analysis.suspectedFalseAlarm != null || analysis.uncertainty || analysis.falseAlarmBasis">
+              <strong>{{
+                analysis.suspectedFalseAlarm == null ? '误报证据不足' : analysis.suspectedFalseAlarm ? '疑似误报，仍须现场核实' : '未判为误报'
+              }}</strong>
+              <p>{{ analysis.falseAlarmBasis }}</p>
+              <small v-if="analysis.uncertainty">待核实 · {{ analysis.uncertainty }}</small>
+            </div>
+            <div v-if="analysis.providers?.length">
+              <small v-for="p in analysis.providers" :key="p.id" class="subline"
+                >{{ p.name }} · {{ p.error || (p.status === 'ok' ? '已采集' : '暂无证据') }}
+              </small>
+            </div>
+            <div v-if="analysis.suggestions?.length">
+              <strong>建议处置</strong>
+              <ul>
+                <li v-for="item in analysis.suggestions" :key="item">{{ item }}</li>
+              </ul>
+            </div>
+            <div v-if="analysis.evidence?.length" class="evidence-section">
+              <strong>归因证据（{{ analysis.evidence.length }} 项）</strong>
+              <details :id="'analysis-evidence-' + ev.key" v-for="ev in analysis.evidence" :key="ev.key" class="evidence-item">
+                <summary>{{ ev.title || ev.key }}</summary>
+                <svg
+                  v-if="trendPoints(ev.data)"
+                  viewBox="0 0 320 80"
+                  width="100%"
+                  height="96"
+                  role="img"
+                  aria-label="按时间先后排列的测点采样趋势"
+                >
+                  <polyline :points="trendPoints(ev.data)" fill="none" stroke="currentColor" stroke-width="2" />
+                </svg>
+                <table class="evidence-table">
+                  <tbody>
+                    <tr v-for="(row, i) in evidenceRows(ev.data)" :key="i">
+                      <th>{{ row.label }}</th>
+                      <td>{{ row.display }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </details>
+            </div>
+            <small class="subline">{{ analysisKnowledgeText(analysis) }}</small
+            ><small class="subline">模型：{{ analysis.model || '—' }} · 生成时间：{{ formatTime(analysis.createdAt) }}</small>
+          </div>
+        </ui-card>
+      </ui-tab-pane>
+
+      <ui-tab-pane name="location" label="定位与附件">
+        <AlarmLocation v-if="detailVisible && detail && can('menu:sites')" :alarm="detail" />
+        <AlarmAttachments v-if="detailVisible && detail" :alarm="detail" @updated="dispositionUpdated" />
+      </ui-tab-pane>
+
+      <ui-tab-pane v-if="can('menu:notifications')" name="notifications" label="通知记录">
+        <AlarmNotifications v-if="detailVisible && detail" :alarm-id="detail.alarmId" />
+      </ui-tab-pane>
+    </ui-tabs>
     <template #footer
       ><ui-button
         v-if="detailOpen && canAcknowledgeAlarm(detail.status)"
@@ -1118,7 +1133,7 @@ function selectCluster(cluster) {
 .evidence-table th,
 .evidence-table td {
   padding: 5px 8px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--border);
   font-weight: 400;
 }
 .alarm-batch-bar {
@@ -1130,7 +1145,7 @@ function selectCluster(cluster) {
   margin-bottom: 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--surface-subtle, var(--surface));
+  background: var(--surface-sunken);
 }
 .alarm-batch-actions {
   display: flex;
@@ -1156,7 +1171,7 @@ function selectCluster(cluster) {
   cursor: pointer;
 }
 .alarm-cluster-body {
-  border-top: 1px solid var(--line, var(--border));
+  border-top: 1px solid var(--border);
   padding: 6px 12px;
 }
 .alarm-cluster-row {
@@ -1165,7 +1180,7 @@ function selectCluster(cluster) {
   align-items: center;
   gap: 10px;
   padding: 7px 4px;
-  border-bottom: 1px solid var(--line, var(--border));
+  border-bottom: 1px solid var(--border);
   cursor: pointer;
 }
 .alarm-cluster-row:last-child {

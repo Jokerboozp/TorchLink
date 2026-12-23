@@ -9,7 +9,6 @@ import (
 
 	"iot-platform/internal/model"
 	"iot-platform/internal/onboarding"
-	"iot-platform/internal/protocolruntime"
 )
 
 func (s *Server) deviceAccessProfilesV2(w http.ResponseWriter, r *http.Request) {
@@ -103,6 +102,19 @@ func (s *Server) saveDeviceAccessProfileV2(w http.ResponseWriter, r *http.Reques
 				return
 			}
 		}
+		if v.ConnectionMode != "dial" && v.Enabled {
+			listenerProducts, prodErr := s.engine.Repo.ListListenerProducts(r.Context())
+			if prodErr != nil {
+				s.fail(w, r, prodErr, "读取产品监听配置失败")
+				return
+			}
+			for _, prod := range listenerProducts {
+				if other, ok := prod.ListenerProfile(); ok && other.Enabled && other.Network == v.Network && other.Port == v.Port && (other.TenantID != v.TenantID || other.ID != v.ID) {
+					problem(w, 409, "该监听端口已由产品监听配置占用")
+					return
+				}
+			}
+		}
 	} else {
 		if (v.WireFormat == "rtu_over_tcp") != (release.Transport == "MODBUS_RTU") {
 			problem(w, 422, "serial profile and release transport must match")
@@ -161,33 +173,7 @@ func (s *Server) testDeviceAccessProfileV2(w http.ResponseWriter, r *http.Reques
 		problem(w, 422, "TCP/UDP 监听请使用设备或协议模拟器发送报文验证")
 		return
 	}
-	release, err := s.engine.Repo.GetProtocolRelease(r.Context(), profile.TenantID, profile.ProtocolID, profile.ProtocolVersion)
-	if err != nil {
-		problem(w, 422, "protocol release not found")
-		return
-	}
-	if err := validateAccessProfile(profile); err != nil {
-		problem(w, 422, err.Error())
-		return
-	}
-	blocks, err := releaseBlocksForAPI(release)
-	if err != nil {
-		problem(w, 422, err.Error())
-		return
-	}
-	ctx, cancel := contextWithMaximum(r, 10*time.Second)
-	defer cancel()
-	raws, err := protocolruntime.ReadModbusTCPWithPolicy(ctx, profile, release, blocks[:1], s.cfg.ModbusAllowedCIDRs)
-	if err != nil {
-		problem(w, 422, err.Error())
-		return
-	}
-	message, err := s.engine.Parsers.ParseVersionWithConfigContext(ctx, release.ParserType, "", release.Config, raws[0])
-	if err != nil {
-		problem(w, 422, err.Error())
-		return
-	}
-	write(w, 200, map[string]any{"request": raws[0].Metadata, "response": raws[0].Payload, "standardMessage": message})
+	problem(w, 422, "旧版 Modbus 轮询接入已移除，请使用 Go 协议包（TCP/UDP 监听或主动连接）")
 }
 
 func legacyProtocolShim(release model.ProtocolRelease) model.ProtocolPackage {

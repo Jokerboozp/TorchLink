@@ -106,7 +106,7 @@ func (gb26875Protocol) Ingress(buf []byte, ctx protocolsdk.Context) (protocolsdk
 		return protocolsdk.Frame{}, errors.New("gb26875: missing 0x40 0x40 frame header")
 	}
 	if start > 0 {
-		return protocolsdk.Frame{Consumed: start}, nil
+		return protocolsdk.Frame{Consumed: start, Skip: true}, nil
 	}
 	if len(buf) < 30 {
 		return protocolsdk.Frame{NeedMore: true}, nil
@@ -128,8 +128,8 @@ func (gb26875Protocol) Ingress(buf []byte, ctx protocolsdk.Context) (protocolsdk
 	if frameBytes[27+appLen] != expectedSum {
 		return protocolsdk.Frame{
 			Consumed: totalLen,
-			DeviceID: devID,
 			Reply:    buildReply(frameBytes, 0x06),
+			Skip:     true,
 		}, nil
 	}
 	cmd := frameBytes[26]
@@ -174,42 +174,111 @@ func (gb26875Protocol) Decode(raw []byte, ctx protocolsdk.Context) (protocolsdk.
 		if len(app) < 11 {
 			return protocolsdk.Message{}, errors.New("gb26875: short component status payload")
 		}
-		obj := app[2:]
-		sysType, sysAddr, compType := obj[0], obj[1], obj[2]
-		compAddr := fmt.Sprintf("sys%d-%s", sysAddr, hex.EncodeToString(obj[3:7]))
-		status := binary.LittleEndian.Uint16(obj[7:9])
-		fireAlarm := (status & 0x0002) != 0
-		fault := (status & 0x0004) != 0
-		shielded := (status & 0x0008) != 0
-		powerFault := (status & 0x0100) != 0
+		data := app[2:]
+		count := int(app[1])
+		if count <= 0 {
+			count = 1
+		}
+		objLen := len(data)
+		if count > 1 {
+			switch {
+			case len(data) >= count*46:
+				objLen = 46
+			case len(data)%count == 0 && len(data)/count >= 9:
+				objLen = len(data) / count
+			case len(data) >= count*9:
+				objLen = 9
+			default:
+				count = len(data) / 9
+				objLen = 9
+			}
+		}
+		components := make([]any, 0, count)
+		var (
+			anyFire       bool
+			anyFault      bool
+			anyShielded   bool
+			anyPowerFault bool
+			primarySys    byte
+			primaryAddr   byte
+			primaryType   byte
+			primaryComp   string
+			primarySet    bool
+			alarmComp     string
+		)
+		for i := 0; i < count; i++ {
+			obj := data[i*objLen : (i+1)*objLen]
+			sysType, sysAddr, compType := obj[0], obj[1], obj[2]
+			compAddr := fmt.Sprintf("sys%d-%s", sysAddr, hex.EncodeToString(obj[3:7]))
+			status := binary.LittleEndian.Uint16(obj[7:9])
+			fireAlarm := (status & 0x0002) != 0
+			fault := (status & 0x0004) != 0
+			shielded := (status & 0x0008) != 0
+			powerFault := (status & 0x0100) != 0
+			components = append(components, map[string]any{
+				"id":   compAddr,
+				"name": "消防部件 " + compAddr,
+				"alarms": map[string]bool{
+					"FIRE":         fireAlarm,
+					"DEVICE_FAULT": fault || powerFault,
+				},
+			})
+			if !primarySet {
+				primarySys, primaryAddr, primaryType, primaryComp = sysType, sysAddr, compType, compAddr
+				primarySet = true
+			}
+			if fireAlarm {
+				if !anyFire {
+					alarmComp = compAddr
+					primarySys, primaryAddr, primaryType, primaryComp = sysType, sysAddr, compType, compAddr
+				}
+				anyFire = true
+			}
+			if fault || powerFault {
+				if !anyFire && !anyFault {
+					alarmComp = compAddr
+					primarySys, primaryAddr, primaryType, primaryComp = sysType, sysAddr, compType, compAddr
+				}
+				anyFault = true
+			}
+			if powerFault {
+				anyPowerFault = true
+			}
+			if shielded {
+				anyShielded = true
+			}
+		}
+		if alarmComp == "" {
+			alarmComp = primaryComp
+		}
 		props := map[string]any{
-			"system_type":       int(sysType),
-			"system_address":    int(sysAddr),
-			"component_type":    int(compType),
-			"component_address": compAddr,
-			"fire_alarm":        fireAlarm,
-			"fault":             fault || powerFault,
-			"shielded":          shielded,
-			"main_power_fault":  powerFault,
+			"system_type":       int(primarySys),
+			"system_address":    int(primaryAddr),
+			"component_type":    int(primaryType),
+			"component_address": primaryComp,
+			"fire_alarm":        anyFire,
+			"fault":             anyFault,
+			"shielded":          anyShielded,
+			"main_power_fault":  anyPowerFault,
 		}
 		msg := protocolsdk.Message{
 			DeviceID:    devID,
 			MessageType: "STATE_CHANGE",
-			Event:       map[string]any{"components": []any{map[string]any{"id": compAddr, "name": "消防部件 " + compAddr, "alarms": map[string]bool{"FIRE": fireAlarm, "DEVICE_FAULT": fault || powerFault}}}},
+			Event:       map[string]any{"components": components},
 			Properties:  props,
 		}
 		switch {
-		case fireAlarm:
+		case anyFire:
 			props["fault_code"] = "GB_FIRE"
 			msg.MessageType = "ALARM_REPORT"
 			msg.Alarm = map[string]any{
 				"alarmType": "FIRE",
 				"level":     "CRITICAL",
-				"content":   fmt.Sprintf("GB/T 26875 消防部件 %s 报火警", compAddr),
+				"content":   fmt.Sprintf("GB/T 26875 消防部件 %s 报火警", alarmComp),
 			}
-		case fault || powerFault:
+		case anyFault:
 			code := "GB_COMP_FAULT"
-			if powerFault {
+			if anyPowerFault {
 				code = "GB_MAIN_POWER"
 			}
 			props["fault_code"] = code
@@ -217,9 +286,9 @@ func (gb26875Protocol) Decode(raw []byte, ctx protocolsdk.Context) (protocolsdk.
 			msg.Alarm = map[string]any{
 				"alarmType": "DEVICE_FAULT",
 				"level":     "HIGH",
-				"content":   fmt.Sprintf("GB/T 26875 消防部件 %s 报故障（%s）", compAddr, code),
+				"content":   fmt.Sprintf("GB/T 26875 消防部件 %s 报故障（%s）", alarmComp, code),
 			}
-		case shielded:
+		case anyShielded:
 			props["fault_code"] = "GB_SHIELDED"
 		}
 		return msg, nil

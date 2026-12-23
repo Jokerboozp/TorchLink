@@ -72,6 +72,12 @@ func (s *Server) connectorStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if devicescope.Limited(r.Context()) {
 		profiles = nil
+	} else if products, prodErr := s.engine.Repo.ListProducts(r.Context(), tenant); prodErr == nil {
+		for _, prod := range products {
+			if lp, ok := prod.ListenerProfile(); ok {
+				profiles = append(profiles, lp)
+			}
+		}
 	}
 	items := []map[string]any{}
 	devices, err := s.engine.Repo.ListManagedDevices(r.Context(), tenant)

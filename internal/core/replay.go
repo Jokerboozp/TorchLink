@@ -196,9 +196,25 @@ func (e *Engine) runReplay(ctx context.Context, req model.ReplayRequest) {
 	defer ticker.Stop()
 	cancelTicker := time.NewTicker(replayCancelPoll)
 	defer cancelTicker.Stop()
+	ascLister, hasAsc := e.Repo.(interface {
+		ListRawIndexesAsc(context.Context, ports.RawFilter) ([]model.RawArchiveIndex, error)
+	})
+	rawResetter, hasReset := e.Repo.(interface {
+		ResetStandardMessagesByRaw(context.Context, string, string) error
+	})
+	var after *ports.RawCursor
 	offset := 0
 	for {
-		indexes, err := e.Repo.ListRawIndexes(ctx, ports.RawFilter{TenantID: req.TenantID, ProductID: req.ProductID, DeviceID: req.DeviceID, Start: req.Start, End: req.End, Limit: 500, Offset: offset})
+		filter := ports.RawFilter{TenantID: req.TenantID, ProductID: req.ProductID, DeviceID: req.DeviceID, Start: req.Start, End: req.End, Limit: 500}
+		var indexes []model.RawArchiveIndex
+		var err error
+		if hasAsc {
+			filter.After = after
+			indexes, err = ascLister.ListRawIndexesAsc(ctx, filter)
+		} else {
+			filter.Offset = offset
+			indexes, err = e.Repo.ListRawIndexes(ctx, filter)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				req.Status = "CANCELLED"
@@ -275,6 +291,9 @@ func (e *Engine) runReplay(ctx context.Context, req model.ReplayRequest) {
 					break
 				}
 				raw, _, err = e.prepareReplayRaw(ctx, raw, req.ParserVersion)
+				if err == nil && req.ParserVersion != "" && hasReset {
+					err = rawResetter.ResetStandardMessagesByRaw(ctx, raw.TenantID, raw.MessageID)
+				}
 				if err == nil {
 					var b []byte
 					b, err = json.Marshal(raw)
@@ -335,7 +354,12 @@ func (e *Engine) runReplay(ctx context.Context, req model.ReplayRequest) {
 			req.Status = "CANCELLED"
 			break
 		}
-		offset += len(indexes)
+		if hasAsc {
+			last := indexes[len(indexes)-1]
+			after = &ports.RawCursor{ReceivedAt: last.ReceivedAt, MessageID: last.MessageID}
+		} else {
+			offset += len(indexes)
+		}
 		if syncReplay(true) {
 			req.Status = "CANCELLED"
 			break

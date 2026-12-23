@@ -8,7 +8,8 @@ import { useDeviceSearch } from '../composables/useDeviceSearch'
 import { errorMessage } from '../presentation'
 import { usePageState } from '../composables/usePageState.js'
 import { confirmClose, trackDialogForm } from '../composables/unsavedGuard.js'
-import { confirmDelete } from '../deleteAction'
+import { confirmDelete, confirmed } from '../deleteAction'
+import { can } from '../permissions'
 import {
   businessStatuses,
   businessStatusTones,
@@ -21,7 +22,7 @@ import {
   label,
   tone
 } from '../labels'
-import { Plus, RefreshCw, Search } from '@lucide/vue'
+import { LayoutGrid, List, Plus, RefreshCw, Search } from '@lucide/vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
@@ -96,7 +97,10 @@ function maintenanceText(device) {
     ? '检修剩余 ' + Math.ceil((device.maintenanceUntil - nowMs.value) / 60000) + ' 分钟 ' + (device.maintenanceReason || '')
     : ''
 }
-const filters = reactive({ category: '', q: '', runtime: '' })
+const filters = reactive({ category: '', productId: '', status: '', q: '', runtime: '', tag: '' })
+const viewMode = ref('table')
+const selectedDeviceIds = ref([])
+const batchSubmitting = ref(false)
 const products = ref([])
 const registry = ref([]),
   registryTotal = ref(0),
@@ -121,9 +125,13 @@ watch(
 // 分组、筛选、页码和每页条数在刷新或切换菜单后恢复。
 usePageState('devices', {
   tab: deviceTab,
+  view: viewMode,
   category: toRef(filters, 'category'),
+  productId: toRef(filters, 'productId'),
+  status: toRef(filters, 'status'),
   q: toRef(filters, 'q'),
   runtime: toRef(filters, 'runtime'),
+  tag: toRef(filters, 'tag'),
   page: registryPage,
   pageSize: registryPageSize,
   pendingPage: unregisteredPage,
@@ -136,8 +144,81 @@ const dialog = ref(false),
   saving = ref(false)
 const credentialDialog = ref(false),
   credential = ref({})
-const filtered = computed(() => Boolean(filters.category || filters.q.trim() || filters.runtime))
+const filtered = computed(() =>
+  Boolean(filters.category || filters.productId || filters.status || filters.q.trim() || filters.runtime || filters.tag.trim())
+)
 const pendingTab = computed(() => deviceTab.value === 'pending')
+const displayedRegistry = computed(() => {
+  const rawTag = filters.tag.trim().toLowerCase()
+  if (!rawTag) return registry.value
+  const eqIndex = rawTag.indexOf('=')
+  const filterKey = eqIndex > 0 ? rawTag.slice(0, eqIndex).trim() : ''
+  const filterVal = eqIndex > 0 ? rawTag.slice(eqIndex + 1).trim() : ''
+  return registry.value.filter(row => {
+    const entries = Object.entries(row.device?.tags || {})
+    if (!entries.length) return false
+    if (filterKey) {
+      return entries.some(
+        ([k, v]) => k.toLowerCase().includes(filterKey) && String(v ?? '').toLowerCase().includes(filterVal)
+      )
+    }
+    return entries.some(([k, v]) => k.toLowerCase().includes(rawTag) || String(v ?? '').toLowerCase().includes(rawTag))
+  })
+})
+function onSelectionChange(rows) {
+  selectedDeviceIds.value = (rows || []).map(row => row?.device?.id).filter(Boolean)
+}
+function toggleCardSelect(id, checked) {
+  if (checked) {
+    if (!selectedDeviceIds.value.includes(id)) selectedDeviceIds.value = [...selectedDeviceIds.value, id]
+  } else {
+    selectedDeviceIds.value = selectedDeviceIds.value.filter(item => item !== id)
+  }
+}
+const batchActionLabels = {
+  enable: { title: '批量启用设备', verb: '启用', type: 'info' },
+  disable: { title: '批量停用设备', verb: '停用', type: 'warning' },
+  maintenance: { title: '批量进入检修', verb: '设为检修模式（60分钟）', type: 'warning' },
+  delete: { title: '批量删除设备', verb: '删除', type: 'warning' }
+}
+async function runBatchAction(action) {
+  const ids = [...selectedDeviceIds.value]
+  if (!ids.length || batchSubmitting.value) return
+  const meta = batchActionLabels[action]
+  const extraWarn = action === 'delete' ? '删除后无法恢复，且已有活动告警的设备将被跳过。' : ''
+  const ok = await confirmed(`确定对已选的 ${ids.length} 台设备执行“${meta.verb}”？${extraWarn}`, meta.title, {
+    type: meta.type,
+    confirmButtonText: `确定${action === 'maintenance' ? '检修' : meta.verb}`,
+    cancelButtonText: '取消'
+  })
+  if (!ok) return
+  batchSubmitting.value = true
+  try {
+    const body = { action, deviceIds: ids }
+    if (action === 'maintenance') {
+      body.maintenanceMinutes = 60
+      body.maintenanceReason = '现场检修'
+    }
+    const res = await api('/api/v1/device-registry/batch', {
+      method: 'POST',
+      body: JSON.stringify(body)
+    })
+    const succeeded = Number(res?.succeeded ?? 0)
+    const failed = Number(res?.failed ?? 0)
+    if (failed > 0) {
+      const firstErr = res?.errors?.[0]?.error
+      UiMessage.warning(`批量${meta.verb}完成：成功 ${succeeded} 台，失败 ${failed} 台${firstErr ? `（${firstErr}）` : ''}`)
+    } else {
+      UiMessage.success(`批量${meta.verb}成功，共 ${succeeded} 台设备`)
+    }
+    selectedDeviceIds.value = []
+    await load({ catalog: false })
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    batchSubmitting.value = false
+  }
+}
 
 function categoryOf(productId) {
   return products.value.find(item => item.id === productId)?.category || 'other'
@@ -159,6 +240,8 @@ function registryQuery() {
   const query = new URLSearchParams({ page: String(registryPage.value), pageSize: String(registryPageSize.value) })
   if (deviceTab.value !== 'all') query.set('role', deviceTab.value)
   if (filters.category) query.set('category', filters.category)
+  if (filters.productId) query.set('productId', filters.productId)
+  if (filters.status) query.set('status', filters.status)
   if (filters.q.trim()) query.set('q', filters.q.trim())
   if (filters.runtime) query.set('runtime', filters.runtime)
   return query.toString()
@@ -199,6 +282,7 @@ async function load({ catalog = true } = {}) {
       registry.value = list.items || []
       registryTotal.value = Number(list.total ?? list.count ?? 0)
       pendingCount.value = Number(pendingData?.total ?? pendingData?.count ?? 0)
+      selectedDeviceIds.value = []
     }
   } catch (error) {
     // 失败只在列表上方显示一处可重试的错误。
@@ -409,6 +493,10 @@ onMounted(() => {
   if (detail.onboarding) {
     onboarding.value = true
     onboardingProductId.value = detail.productId || ''
+  } else if (detail.productId) {
+    deviceTab.value = 'all'
+    filters.productId = detail.productId
+    registryPage.value = 1
   }
   if (detail.deviceId) connectionDevice.value = detail.deviceId
   load()
@@ -467,6 +555,17 @@ onBeforeUnmount(() => {
           ><template #prefix><Search class="devices-search-icon" /></template
         ></ui-input>
         <ui-select
+          v-model="filters.productId"
+          class="devices-select"
+          clearable
+          filterable
+          placeholder="全部产品"
+          aria-label="所属产品"
+          @change="changeFilter"
+        >
+          <ui-option v-for="item in products" :key="item.id" :value="item.id" :label="item.name || item.id" />
+        </ui-select>
+        <ui-select
           v-model="filters.category"
           class="devices-select"
           clearable
@@ -486,6 +585,28 @@ onBeforeUnmount(() => {
         >
           <ui-option v-for="(text, key) in businessStatuses" :key="key" :value="key" :label="text" />
         </ui-select>
+        <ui-select
+          v-model="filters.status"
+          class="devices-select"
+          clearable
+          placeholder="全部启用状态"
+          aria-label="启用状态"
+          @change="changeFilter"
+        >
+          <ui-option v-for="(text, key) in enabledStatuses" :key="key" :value="key" :label="text" />
+        </ui-select>
+        <ui-input
+          v-model="filters.tag"
+          class="devices-tag-filter"
+          clearable
+          maxlength="64"
+          placeholder="标签筛选（如 area=A区）"
+          aria-label="按标签筛选"
+        />
+        <ui-radio-group v-model="viewMode" class="segmented-choice-group" size="small" aria-label="视图切换">
+          <ui-radio-button value="cards"><span class="view-toggle-item"><LayoutGrid />卡片</span></ui-radio-button>
+          <ui-radio-button value="table"><span class="view-toggle-item"><List />列表</span></ui-radio-button>
+        </ui-radio-group>
       </template>
       <span v-if="updatesAvailable" class="devices-update-hint" role="status">有新数据，点击“刷新”查看</span>
       <template #actions>
@@ -545,68 +666,160 @@ onBeforeUnmount(() => {
       @update:page="changeRegistryPage"
       @update:page-size="changeRegistryPageSize"
     >
-      <div class="only-desktop">
-        <ui-table v-loading="loading" :data="registry" :empty-text="filtered ? '没有符合筛选条件的设备' : '暂无设备，点击“添加设备”开始'">
-          <ui-table-column label="设备" min-width="200"
-            ><template #default="{ row }"
-              ><button type="button" class="device-name" @click="connectionDevice = row.device.id">{{ row.device.name }}</button
-              ><small class="subline">{{ row.device.id }}</small
-              ><small class="subline">{{ maintenanceText(row.device) }}</small></template
-            ></ui-table-column
+      <div v-if="selectedDeviceIds.length > 0" class="device-batch-bar" role="region" aria-label="批量操作栏">
+        <span class="device-batch-bar__count">已选 <strong>{{ selectedDeviceIds.length }}</strong> 台设备</span>
+        <div class="device-batch-bar__actions">
+          <ui-button
+            v-if="can('PUT /api/v1/device-registry/:id')"
+            size="small"
+            :disabled="batchSubmitting"
+            @click="runBatchAction('enable')"
+            >批量启用</ui-button
           >
-          <ui-table-column label="设备模板" min-width="160"
-            ><template #default="{ row }">{{ productName(row.device.productId) }}</template></ui-table-column
+          <ui-button
+            v-if="can('PUT /api/v1/device-registry/:id')"
+            size="small"
+            :disabled="batchSubmitting"
+            @click="runBatchAction('disable')"
+            >批量停用</ui-button
           >
-          <ui-table-column label="设备类型" min-width="120"
-            ><template #default="{ row }">{{ label(categories, categoryOf(row.device.productId)) }}</template></ui-table-column
+          <ui-button
+            v-if="can('PUT /api/v1/device-registry/:id')"
+            size="small"
+            :disabled="batchSubmitting"
+            @click="runBatchAction('maintenance')"
+            >批量检修（60分钟）</ui-button
           >
-          <ui-table-column label="运行状态" width="110"
-            ><template #default="{ row }"
-              ><StatusDot
-                :tone="tone(businessStatusTones, row.runtimeState?.businessStatus || 'NEVER_SEEN')"
-                :label="label(businessStatuses, row.runtimeState?.businessStatus || 'NEVER_SEEN')" /></template
-          ></ui-table-column>
-          <ui-table-column label="启用" width="90"
-            ><template #default="{ row }"
-              ><StatusDot
-                :tone="tone(enabledStatusTones, row.device.status)"
-                :label="label(enabledStatuses, row.device.status)" /></template
-          ></ui-table-column>
-          <ui-table-column v-if="deviceTab !== 'DIRECT'" label="所属关系" min-width="170"
-            ><template #default="{ row }"
-              >{{ relation(row) }}<small v-if="row.device.autoRegistered" class="subline">由协议自动登记</small></template
-            ></ui-table-column
+          <ui-button
+            v-if="can('DELETE /api/v1/device-registry/:id')"
+            size="small"
+            type="danger"
+            :loading="batchSubmitting"
+            @click="runBatchAction('delete')"
+            >批量删除</ui-button
           >
-          <ui-table-column label="最后活跃" min-width="160"
-            ><template #default="{ row }">{{ formatTime(row.runtimeState?.lastSeenAt) }}</template></ui-table-column
-          >
-          <ui-table-column label="操作" fixed="right" width="176" align="right"
-            ><template #default="{ row }"><RowActions :actions="rowActions(row)" /></template
-          ></ui-table-column>
-        </ui-table>
+          <ui-button size="small" text :disabled="batchSubmitting" @click="selectedDeviceIds = []">取消选择</ui-button>
+        </div>
       </div>
-      <ul class="device-cards only-mobile" :class="{ 'ui-loading': loading }">
-        <li v-for="row in registry" :key="row.device.id" class="device-card">
-          <button type="button" class="device-card__title" @click="connectionDevice = row.device.id">
-            <strong>{{ row.device.name }}</strong
-            ><small>{{ row.device.id }}</small
-            ><small>{{ maintenanceText(row.device) }}</small>
-          </button>
-          <div class="device-card__meta">
-            <StatusDot
-              :tone="tone(businessStatusTones, row.runtimeState?.businessStatus || 'NEVER_SEEN')"
-              :label="label(businessStatuses, row.runtimeState?.businessStatus || 'NEVER_SEEN')"
-            />
-            <span>{{ productName(row.device.productId) }}</span>
-            <span v-if="roleOf(row.device) !== 'DIRECT'">{{ relation(row) }}</span>
-            <span>最后活跃 {{ formatTime(row.runtimeState?.lastSeenAt) }}</span>
-          </div>
-          <RowActions :actions="rowActions(row)" />
-        </li>
-        <li v-if="!registry.length && !loading" class="device-cards__empty">
-          {{ filtered ? '没有符合筛选条件的设备' : '暂无设备，点击“添加设备”开始' }}
-        </li>
-      </ul>
+
+      <div v-if="viewMode === 'cards'" class="device-cards-wrap" :class="{ 'ui-loading': loading }">
+        <ui-empty
+          v-if="!displayedRegistry.length && !loading"
+          :description="filtered ? '没有符合筛选条件的设备' : '暂无设备，点击“添加设备”开始'"
+        />
+        <div v-else class="device-card-grid">
+          <article
+            v-for="row in displayedRegistry"
+            :key="row.device.id"
+            class="jet-device-card"
+            :class="{ 'is-selected': selectedDeviceIds.includes(row.device.id) }"
+          >
+            <header class="jet-device-card__head">
+              <div class="jet-device-card__pick">
+                <ui-checkbox
+                  :model-value="selectedDeviceIds.includes(row.device.id)"
+                  :aria-label="`选择设备 ${row.device.name}`"
+                  @update:model-value="checked => toggleCardSelect(row.device.id, checked)"
+                />
+                <button type="button" class="jet-device-card__title" @click="connectionDevice = row.device.id">
+                  <strong :title="row.device.name">{{ row.device.name }}</strong>
+                  <small :title="row.device.id">{{ row.device.id }}</small>
+                </button>
+              </div>
+              <StatusDot
+                :tone="tone(businessStatusTones, row.runtimeState?.businessStatus || 'NEVER_SEEN')"
+                :label="label(businessStatuses, row.runtimeState?.businessStatus || 'NEVER_SEEN')"
+              />
+            </header>
+            <div class="jet-device-card__badges">
+              <ui-tag size="small" type="info" round>{{ productName(row.device.productId) }}</ui-tag>
+              <ui-tag size="small" round>{{ label(deviceRoles, roleOf(row.device), '独立设备') }}</ui-tag>
+              <ui-tag v-if="row.device.status === 'DISABLED'" size="small" type="warning" round>已停用</ui-tag>
+            </div>
+            <div class="jet-device-card__meta">
+              <span>品类：{{ label(categories, categoryOf(row.device.productId)) }}</span>
+              <span>最后活跃：{{ formatTime(row.runtimeState?.lastSeenAt) }}</span>
+              <span v-if="maintenanceText(row.device)" class="jet-device-card__maint">{{ maintenanceText(row.device) }}</span>
+            </div>
+            <footer class="jet-device-card__actions">
+              <RowActions :actions="rowActions(row)" />
+            </footer>
+          </article>
+        </div>
+      </div>
+
+      <template v-else>
+        <div class="only-desktop">
+          <ui-table
+            v-loading="loading"
+            :data="displayedRegistry"
+            :row-key="row => row.device.id"
+            :checked-row-keys="selectedDeviceIds"
+            :empty-text="filtered ? '没有符合筛选条件的设备' : '暂无设备，点击“添加设备”开始'"
+            @selection-change="onSelectionChange"
+          >
+            <ui-table-column type="selection" width="44" />
+            <ui-table-column label="设备" min-width="200"
+              ><template #default="{ row }"
+                ><button type="button" class="device-name" @click="connectionDevice = row.device.id">{{ row.device.name }}</button
+                ><small class="subline">{{ row.device.id }}</small
+                ><small class="subline">{{ maintenanceText(row.device) }}</small></template
+              ></ui-table-column
+            >
+            <ui-table-column label="设备模板" min-width="160"
+              ><template #default="{ row }">{{ productName(row.device.productId) }}</template></ui-table-column
+            >
+            <ui-table-column label="设备类型" min-width="120"
+              ><template #default="{ row }">{{ label(categories, categoryOf(row.device.productId)) }}</template></ui-table-column
+            >
+            <ui-table-column label="运行状态" width="110"
+              ><template #default="{ row }"
+                ><StatusDot
+                  :tone="tone(businessStatusTones, row.runtimeState?.businessStatus || 'NEVER_SEEN')"
+                  :label="label(businessStatuses, row.runtimeState?.businessStatus || 'NEVER_SEEN')" /></template
+            ></ui-table-column>
+            <ui-table-column label="启用" width="90"
+              ><template #default="{ row }"
+                ><StatusDot
+                  :tone="tone(enabledStatusTones, row.device.status)"
+                  :label="label(enabledStatuses, row.device.status)" /></template
+            ></ui-table-column>
+            <ui-table-column v-if="deviceTab !== 'DIRECT'" label="所属关系" min-width="170"
+              ><template #default="{ row }"
+                >{{ relation(row) }}<small v-if="row.device.autoRegistered" class="subline">由协议自动登记</small></template
+              ></ui-table-column
+            >
+            <ui-table-column label="最后活跃" min-width="160"
+              ><template #default="{ row }">{{ formatTime(row.runtimeState?.lastSeenAt) }}</template></ui-table-column
+            >
+            <ui-table-column label="操作" fixed="right" width="176" align="right"
+              ><template #default="{ row }"><RowActions :actions="rowActions(row)" /></template
+            ></ui-table-column>
+          </ui-table>
+        </div>
+        <ul class="device-cards only-mobile" :class="{ 'ui-loading': loading }">
+          <li v-for="row in displayedRegistry" :key="row.device.id" class="device-card">
+            <button type="button" class="device-card__title" @click="connectionDevice = row.device.id">
+              <strong>{{ row.device.name }}</strong
+              ><small>{{ row.device.id }}</small
+              ><small>{{ maintenanceText(row.device) }}</small>
+            </button>
+            <div class="device-card__meta">
+              <StatusDot
+                :tone="tone(businessStatusTones, row.runtimeState?.businessStatus || 'NEVER_SEEN')"
+                :label="label(businessStatuses, row.runtimeState?.businessStatus || 'NEVER_SEEN')"
+              />
+              <span>{{ productName(row.device.productId) }}</span>
+              <span v-if="roleOf(row.device) !== 'DIRECT'">{{ relation(row) }}</span>
+              <span>最后活跃 {{ formatTime(row.runtimeState?.lastSeenAt) }}</span>
+            </div>
+            <RowActions :actions="rowActions(row)" />
+          </li>
+          <li v-if="!displayedRegistry.length && !loading" class="device-cards__empty">
+            {{ filtered ? '没有符合筛选条件的设备' : '暂无设备，点击“添加设备”开始' }}
+          </li>
+        </ul>
+      </template>
     </DataTableCard>
 
     <DataTableCard
@@ -686,6 +899,139 @@ onBeforeUnmount(() => {
 }
 :deep(.filter-bar__filters .ui-select.devices-select) {
   width: 150px;
+}
+:deep(.filter-bar__filters .ui-input.devices-tag-filter) {
+  width: 170px;
+}
+.view-toggle-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.view-toggle-item svg {
+  width: 14px;
+  height: 14px;
+}
+.device-batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  background: var(--primary-soft);
+  border-bottom: 1px solid var(--primary-border);
+  font-size: var(--font-size-sm);
+  color: var(--primary-text);
+}
+.device-batch-bar__count strong {
+  font-weight: var(--font-weight-semibold);
+}
+.device-batch-bar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.device-cards-wrap {
+  padding: var(--space-4);
+  min-height: 180px;
+}
+.device-card-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+.jet-device-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+.jet-device-card:hover {
+  border-color: var(--primary-border);
+  box-shadow: var(--shadow-sm);
+}
+.jet-device-card.is-selected {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.jet-device-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.jet-device-card__pick {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.jet-device-card__title {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.jet-device-card__title strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-strong);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+}
+.jet-device-card__title:hover strong {
+  color: var(--primary-text);
+  text-decoration: underline;
+}
+.jet-device-card__title small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+}
+.jet-device-card__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.jet-device-card__meta {
+  display: grid;
+  gap: 4px;
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+.jet-device-card__maint {
+  color: var(--warning-text);
+}
+.jet-device-card__actions {
+  margin-top: auto;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 1120px) {
+  .device-card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 680px) {
+  .device-card-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .device-name {
   padding: 0;

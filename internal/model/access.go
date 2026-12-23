@@ -53,13 +53,12 @@ type APIKey struct {
 }
 
 const (
-	APICapabilityAlarmsRead      = "alarms:read"
-	APICapabilityAlarmsHandle    = "alarms:handle"
-	APICapabilityMessagesRead    = "messages:read"
-	APICapabilityMessagesReport  = "messages:report"
-	APICapabilityAIChat          = "ai:chat"
-	APICapabilityTopicsSubscribe = "topics:subscribe"
+	APICapabilityAlarmsRead     = "alarms:read"
+	APICapabilityAlarmsHandle   = "alarms:handle"
+	APICapabilityMessagesRead   = "messages:read"
+	APICapabilityMessagesReport = "messages:report"
+	APICapabilityAIChat         = "ai:chat"
 )
 
 // APICapabilities lists every capability an API key may be granted.
-var APICapabilities = []string{APICapabilityAlarmsRead, APICapabilityAlarmsHandle, APICapabilityMessagesRead, APICapabilityMessagesReport, APICapabilityAIChat, APICapabilityTopicsSubscribe}
+var APICapabilities = []string{APICapabilityAlarmsRead, APICapabilityAlarmsHandle, APICapabilityMessagesRead, APICapabilityMessagesReport, APICapabilityAIChat}

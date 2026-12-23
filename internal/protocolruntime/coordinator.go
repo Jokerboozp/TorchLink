@@ -108,8 +108,24 @@ func (c *Coordinator) Validate(ctx context.Context, p model.DeviceAccessProfile)
 	if err != nil || current.Owner != c.owner || current.Token != token {
 		return errors.New("execution ownership lost")
 	}
-	profile, err := c.repo.GetDeviceAccessProfile(ctx, p.TenantID, p.ID)
-	if err != nil || profile.Configuration() != p.Configuration() || !profile.Enabled {
+	var profile model.DeviceAccessProfile
+	if productID, ok := model.ProductListenerProductID(p.ID); ok {
+		prod, prodErr := c.repo.GetProduct(ctx, p.TenantID, productID)
+		if prodErr != nil {
+			return errors.New("execution configuration changed")
+		}
+		var enabled bool
+		profile, enabled = prod.ListenerProfile()
+		if !enabled {
+			return errors.New("execution configuration changed")
+		}
+	} else {
+		profile, err = c.repo.GetDeviceAccessProfile(ctx, p.TenantID, p.ID)
+		if err != nil {
+			return errors.New("execution configuration changed")
+		}
+	}
+	if profile.Configuration() != p.Configuration() || !profile.Enabled {
 		return errors.New("execution configuration changed")
 	}
 	return nil
