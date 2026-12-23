@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"iot-platform/internal/model"
+	"iot-platform/internal/parser"
 )
 
 // provisionTestDevice creates a tenant-scoped, repeatable fixture for the web
@@ -88,14 +89,14 @@ func testProtocolPackage(tenantID, id string, now int64) model.ProtocolPackage {
 	return model.ProtocolPackage{
 		ID:            id,
 		TenantID:      tenantID,
-		Name:          "测试设备 JSON 协议",
+		Name:          "测试设备标准 JSON 协议",
 		Version:       "1.0.0",
-		Protocol:      "json",
+		Protocol:      parser.StandardProtocolID,
 		Transport:     "HTTP",
 		PayloadFormat: "json",
-		ParserType:    "custom_json_parser",
+		ParserType:    parser.StandardParserName,
 		Status:        "PUBLISHED",
-		Description:   "系统生成的测试设备协议包，用于验证报文、解析、规则和告警链路。",
+		Description:   "系统生成的标准协议包，用于验证报文、解析、规则和告警链路。",
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}
@@ -107,7 +108,7 @@ func (s *Server) ensureTestProtocolPackage(ctx context.Context, tenantID, id str
 		pkg = testProtocolPackage(tenantID, id, now)
 		return pkg, true, s.engine.Repo.SaveProtocolPackage(ctx, pkg)
 	}
-	if reset || pkg.Status != "PUBLISHED" || pkg.ParserType != "custom_json_parser" || pkg.PayloadFormat != "json" {
+	if reset || pkg.Status != "PUBLISHED" || pkg.ParserType != parser.StandardParserName || pkg.Protocol != parser.StandardProtocolID || pkg.PayloadFormat != "json" {
 		createdAt := pkg.CreatedAt
 		pkg = testProtocolPackage(tenantID, id, now)
 		pkg.CreatedAt = createdAt
@@ -240,37 +241,48 @@ func legacyTestCondition(condition model.RuleCondition, field, operator, value s
 }
 
 func testDeviceTemplates() map[string]any {
-	tags := map[string]any{
-		"cityCode":     "city_001",
-		"districtCode": "district_01",
-		"buildingId":   "A-01",
-		"areaId":       "floor-01",
-		"deviceType":   "smoke",
-	}
-	properties := map[string]any{"temperature": 26.5, "smoke": false, "battery": 96}
 	return map[string]any{
 		"data": map[string]any{
 			"messageId": "raw_test_data_<unique>",
-			"payload":   map[string]any{"properties": properties, "tags": tags},
+			"headers":   map[string]string{"messageKind": "property"},
+			"payload": map[string]any{
+				"id":        "std_test_data_<unique>",
+				"timestamp": 0,
+				"data":      map[string]any{"temperature": 26.5, "smoke": false, "battery": 96},
+			},
 		},
 		"alarm": map[string]any{
 			"messageId": "raw_test_alarm_<unique>",
+			"headers":   map[string]string{"messageKind": "alarm"},
 			"payload": map[string]any{
-				"alarm":      true,
-				"properties": map[string]any{"temperature": 88.5, "smoke": true, "battery": 92},
-				"tags":       tags,
+				"id":        "std_test_alarm_<unique>",
+				"timestamp": 0,
+				"data": map[string]any{
+					"alarmType":   "SMOKE_DETECTED",
+					"alarmLevel":  "HIGH",
+					"content":     "测试设备检测到烟雾报警",
+					"temperature": 88.5,
+					"smoke":       true,
+					"battery":     92,
+				},
 			},
 		},
 		"recovery": map[string]any{
 			"messageId": "raw_test_recovery_<unique>",
-			"payload":   map[string]any{"properties": properties, "tags": tags},
+			"headers":   map[string]string{"messageKind": "property"},
+			"payload": map[string]any{
+				"id":        "std_test_recovery_<unique>",
+				"timestamp": 0,
+				"data":      map[string]any{"temperature": 26.5, "smoke": false, "battery": 96},
+			},
 		},
 		"event": map[string]any{
 			"messageId": "raw_test_event_<unique>",
+			"headers":   map[string]string{"messageKind": "event"},
 			"payload": map[string]any{
-				"event":      map[string]any{"type": "HEARTBEAT", "message": "测试事件"},
-				"properties": map[string]any{"battery": 96},
-				"tags":       tags,
+				"id":        "std_test_event_<unique>",
+				"timestamp": 0,
+				"data":      map[string]any{"event": "HEARTBEAT", "message": "测试事件", "battery": 96},
 			},
 		},
 	}

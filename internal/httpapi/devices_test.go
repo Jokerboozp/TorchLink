@@ -765,7 +765,7 @@ func TestTestDeviceUsesConfiguredAlarmRuleWithoutCreatingFixtureRule(t *testing.
 		t.Fatal(err)
 	}
 	realtime := local.NewRealtime()
-	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), realtime, parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), realtime, parser.NewRegistry(parser.StandardParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err := engine.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -806,9 +806,11 @@ func TestTestDeviceUsesConfiguredAlarmRuleWithoutCreatingFixtureRule(t *testing.
 	deviceID := fixture["device"].(map[string]any)["id"].(string)
 	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/device-registry/"+deviceID+"/debug", token, map[string]any{
 		"messageId": "raw_test_device_navigation",
+		"headers":   map[string]string{"messageKind": "property"},
 		"payload": map[string]any{
-			"properties": map[string]any{"temperature": 88.5, "smoke": true},
-			"tags":       map[string]any{"cityCode": "city_001", "districtCode": "district_01", "buildingId": "A-01", "deviceType": "smoke"},
+			"id":        "std_test_device_navigation",
+			"timestamp": time.Now().UnixMilli(),
+			"data":      map[string]any{"temperature": 88.5, "smoke": true},
 		},
 	}, http.StatusCreated)
 
@@ -838,7 +840,7 @@ func TestTestDeviceDirectAlarmCreatesAlarmAndUpdatesDeviceState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.StandardParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err := engine.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -857,10 +859,17 @@ func TestTestDeviceDirectAlarmCreatesAlarmAndUpdatesDeviceState(t *testing.T) {
 	deviceID := fixture["device"].(map[string]any)["id"].(string)
 	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/device-registry/"+deviceID+"/debug", token, map[string]any{
 		"messageId": "raw_direct_alarm",
+		"headers":   map[string]string{"messageKind": "alarm"},
 		"payload": map[string]any{
-			"alarm":      true,
-			"properties": map[string]any{"temperature": 88.5, "smoke": true, "battery": 92},
-			"tags":       map[string]any{"deviceType": "smoke"},
+			"id":        "std_direct_alarm",
+			"timestamp": time.Now().UnixMilli(),
+			"data": map[string]any{
+				"alarmType":   "SMOKE_DETECTED",
+				"alarmLevel":  "HIGH",
+				"temperature": 88.5,
+				"smoke":       true,
+				"battery":     92,
+			},
 		},
 	}, http.StatusCreated)
 	alarms := requestJSON(t, server.Client(), http.MethodGet, server.URL+"/api/v1/alarms?deviceId="+deviceID+"&status=ACTIVE", token, nil, http.StatusOK)
@@ -882,9 +891,11 @@ func TestTestDeviceDirectAlarmCreatesAlarmAndUpdatesDeviceState(t *testing.T) {
 
 	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/device-registry/"+deviceID+"/debug", token, map[string]any{
 		"messageId": "raw_direct_recovery",
+		"headers":   map[string]string{"messageKind": "property"},
 		"payload": map[string]any{
-			"properties": map[string]any{"temperature": 26.5, "smoke": false, "battery": 96},
-			"tags":       map[string]any{"deviceType": "smoke"},
+			"id":        "std_direct_recovery",
+			"timestamp": time.Now().UnixMilli(),
+			"data":      map[string]any{"temperature": 26.5, "smoke": false, "battery": 96},
 		},
 	}, http.StatusCreated)
 	alarms = requestJSON(t, server.Client(), http.MethodGet, server.URL+"/api/v1/alarms?deviceId="+deviceID+"&status=ACTIVE", token, nil, http.StatusOK)

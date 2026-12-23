@@ -37,7 +37,7 @@ const currentTemplate = computed({
 const currentTemplateName = computed(() => templateNames[activeTemplate.value])
 
 function storageKey() {
-  return `iot:test-device-templates:${session.tenant || 'default'}:${session.user || 'anonymous'}`
+  return `iot:test-device-templates:v2:${session.tenant || 'default'}:${session.user || 'anonymous'}`
 }
 
 // 本地保存模板只是便利功能；存储不可用或已满时不能影响发送。
@@ -152,6 +152,8 @@ async function sendTemplate(kind) {
     if (!body || Array.isArray(body) || typeof body !== 'object') throw new Error('报文必须是结构化数据对象')
     if (!body.payload || typeof body.payload !== 'object') throw new Error('报文必须包含 payload 对象')
     if (!body.messageId || String(body.messageId).includes('<unique>')) body.messageId = uniqueMessageId(kind)
+    if (!body.payload.id || String(body.payload.id).includes('<unique>')) body.payload.id = body.messageId
+    if (!Number(body.payload.timestamp)) body.payload.timestamp = Date.now()
   } catch (error) {
     notifyError(error)
     return
