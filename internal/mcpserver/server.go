@@ -17,11 +17,11 @@ func New(engine *core.Engine) http.Handler {
 	return newServer(engine, false, "/mcp")
 }
 
-// NewHarness exposes a scoped MCP surface backed by the shared aitools
+// NewWorkflow exposes a scoped MCP surface backed by the shared aitools
 // package. Authentication, audience and token-use checks live at the HTTP
 // boundary; each tool enforces its exact scope and device scope.
-func NewHarness(engine *core.Engine) http.Handler {
-	return newServer(engine, true, "/mcp/harness")
+func NewWorkflow(engine *core.Engine) http.Handler {
+	return newServer(engine, true, "/mcp/workflow")
 }
 
 func newServer(engine *core.Engine, strictScope bool, endpoint string) http.Handler {

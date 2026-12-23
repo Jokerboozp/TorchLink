@@ -472,7 +472,7 @@ func testAssistantDeviceScope(t *testing.T, inherited bool) {
 	cfg.JWTSecret = "scope-assistant-secret-at-least-32-bytes"
 	runtime := &captureWorkflowRuntime{}
 	engine := &core.Engine{Repo: devicescope.Wrap(repo), Clock: ports.RealClock{}, AIWorkflows: runtime}
-	engine.HarnessTokens = harnessTokens(cfg)
+	engine.MCPTokens = mcpTokens(cfg)
 	api := New(cfg, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	srv := httptest.NewServer(api.Handler())
 	defer srv.Close()
@@ -513,7 +513,7 @@ func testAssistantDeviceScope(t *testing.T, inherited bool) {
 	}
 	tool := func(token, name string, args map[string]any, wantError bool) string {
 		t.Helper()
-		reply := req("POST", "/mcp/harness", token, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}}, 200)
+		reply := req("POST", "/mcp/workflow", token, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}}, 200)
 		result, ok := reply["result"].(map[string]any)
 		if !ok {
 			t.Fatalf("invalid MCP reply: %v", reply)
@@ -526,19 +526,19 @@ func testAssistantDeviceScope(t *testing.T, inherited bool) {
 		return content[0].(map[string]any)["text"].(string)
 	}
 	first := chat(token)
-	// Harness opens each run with the MCP handshake before calling tools.
-	handshake := req("POST", "/mcp/harness", first.MCPToken, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "harness-test", "version": "1"}}}, 200)
+	// Verify the MCP handshake before calling scoped tools.
+	handshake := req("POST", "/mcp/workflow", first.MCPToken, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "runtime-test", "version": "1"}}}, 200)
 	if info, _ := handshake["result"].(map[string]any)["serverInfo"].(map[string]any); info == nil {
 		t.Fatalf("invalid MCP initialize reply: %v", handshake)
 	}
-	listed := req("POST", "/mcp/harness", first.MCPToken, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": map[string]any{}}, 200)
+	listed := req("POST", "/mcp/workflow", first.MCPToken, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": map[string]any{}}, 200)
 	tools, _ := listed["result"].(map[string]any)["tools"].([]any)
 	if len(tools) == 0 {
 		t.Fatalf("MCP tools/list returned no tools: %v", listed)
 	}
 	for _, item := range tools {
 		if name := item.(map[string]any)["name"].(string); strings.Contains(name, "shell") || strings.Contains(name, "command") {
-			t.Fatalf("harness exposes an unsafe tool %s", name)
+			t.Fatalf("runtime exposes an unsafe tool %s", name)
 		}
 	}
 	streamReq, err := http.NewRequest("POST", srv.URL+"/api/v1/ai/chat/stream", strings.NewReader(`{"question":"查询告警","workflowId":"system-observer","conversationId":"stream-conversation"}`))
@@ -560,7 +560,7 @@ func testAssistantDeviceScope(t *testing.T, inherited bool) {
 		t.Fatal("streaming authority leaked", text)
 	}
 
-	c, err := api.harnessAuth.Parse(first.MCPToken)
+	c, err := api.mcpAuth.Parse(first.MCPToken)
 	must(err)
 	if !c.ManagedUser || c.SessionVersion == 0 || c.HasScope(auth.ScopeCreateRuleDraft) || c.HasScope(auth.ScopeQueryKnowledgeBase) {
 		t.Fatal("assistant token does not retain user authority")
@@ -644,7 +644,7 @@ func testAssistantDeviceScope(t *testing.T, inherited bool) {
 	// All-device access still does not grant alarm or knowledge menus.
 	user["deviceScope"] = "all"
 	req("PUT", "/api/v1/access/users/reader", root, user, 200)
-	req("POST", "/mcp/harness", first.MCPToken, map[string]any{}, 401)
+	req("POST", "/mcp/workflow", first.MCPToken, map[string]any{}, 401)
 	token = login("reader", "scope-reader-password")["accessToken"].(string)
 	all := chat(token)
 	tool(all.MCPToken, "query_device_latest", map[string]any{"deviceId": "hidden"}, false)
@@ -676,7 +676,7 @@ func testAssistantDeviceScope(t *testing.T, inherited bool) {
 	// Disabling a user invalidates the already issued MCP credential.
 	user["enabled"] = false
 	req("PUT", "/api/v1/access/users/reader", root, user, 200)
-	req("POST", "/mcp/harness", aiOnly.MCPToken, map[string]any{}, 401)
+	req("POST", "/mcp/workflow", aiOnly.MCPToken, map[string]any{}, 401)
 	// Neither user requests nor the MCP bridge contaminate administrators/background work.
 	admin := chat(root)
 	if text := tool(admin.MCPToken, "query_alarm_list", nil, false); !strings.Contains(text, "hidden") || strings.Contains(text, "foreign") {
@@ -717,7 +717,7 @@ func TestAlarmAnalysisKnowledgeVariantFollowsRole(t *testing.T) {
 		captured <- req.Question
 		return strings.Replace(testAnalysisAnswer, "研判完成", "手动研判", 1), nil
 	}}
-	engine.HarnessTokens = localAITokens()
+	engine.MCPTokens = localAITokens()
 
 	cfg := config.Load()
 	cfg.AdminUser, cfg.AdminPassword = "root", "scope-root-password"
@@ -743,7 +743,7 @@ func TestAlarmAnalysisKnowledgeVariantFollowsRole(t *testing.T) {
 	}
 	plain, expert := login("plain", "plain-scope-password"), login("expert", "expert-scope-password")
 
-	// Without Harness the chat list stays empty, but the knowledge page can still
+	// Without a workflow runtime the chat list stays empty, but the knowledge page can still
 	// manage documents for the alarm analysis Agent.
 	if items := req("GET", "/api/v1/ai/workflows", root, nil, 200)["items"].([]any); len(items) != 0 {
 		t.Fatalf("chat workbench must not list business Agents: %v", items)
@@ -753,26 +753,26 @@ func TestAlarmAnalysisKnowledgeVariantFollowsRole(t *testing.T) {
 		t.Fatalf("knowledge page must offer the alarm analysis Agent: %v", items)
 	}
 
-	// Harness business runs are authorised by the feature's permission, not by
+	// AI business runs are authorised by the feature's permission, not by
 	// the chat assistant permission this role does not have.
 	plainClaims, err := api.auth.Parse(plain)
 	must(err)
 	identity := ports.AIRunIdentity{TenantID: plainClaims.TenantID, Username: "plain", ManagedUser: true, SessionVersion: plainClaims.SessionVersion, Scopes: []string{auth.ScopeQueryAlarmList}}
 	callTool := func(token string, status int) {
 		t.Helper()
-		requestJSON(t, srv.Client(), "POST", srv.URL+"/mcp/harness", token, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "query_alarm_list", "arguments": map[string]any{}}}, status)
+		requestJSON(t, srv.Client(), "POST", srv.URL+"/mcp/workflow", token, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "query_alarm_list", "arguments": map[string]any{}}}, status)
 	}
-	businessToken, err := api.harnessAuth.IssueBusinessRunToken("tenant-a", identity, "run-business", aiworkflow.WorkflowAlarmAnalysis, identity.Scopes, nil, time.Minute)
+	businessToken, err := api.mcpAuth.IssueBusinessRunToken("tenant-a", identity, "run-business", aiworkflow.WorkflowAlarmAnalysis, identity.Scopes, nil, time.Minute)
 	must(err)
 	callTool(businessToken, 200)
 	// Run credentials use their own key: one signed with the session key fails.
 	sessionSigned, err := api.auth.IssueBusinessRunToken("tenant-a", identity, "run-session-key", aiworkflow.WorkflowAlarmAnalysis, identity.Scopes, nil, time.Minute)
 	must(err)
 	callTool(sessionSigned, 401)
-	chatToken, err := api.harnessAuth.IssueHarnessForIdentity(plainClaims, "run-chat", identity.Scopes, nil, time.Minute)
+	chatToken, err := api.mcpAuth.IssueChatRunToken("tenant-a", identity, "run-chat", identity.Scopes, nil, time.Minute)
 	must(err)
 	callTool(chatToken, 403)
-	draftToken, err := api.harnessAuth.IssueBusinessRunToken("tenant-a", identity, "run-draft", aiworkflow.WorkflowRuleDraft, identity.Scopes, nil, time.Minute)
+	draftToken, err := api.mcpAuth.IssueBusinessRunToken("tenant-a", identity, "run-draft", aiworkflow.WorkflowRuleDraft, identity.Scopes, nil, time.Minute)
 	must(err)
 	callTool(draftToken, 403)
 
@@ -940,7 +940,7 @@ func TestAIRejectsPermissionChangesDuringKnowledgePrefetch(t *testing.T) {
 			requestCtx = devicescope.With(requestCtx, (&Server{}).scopeFor(user, permissions, "tenant-a"))
 			c := auth.Claims{TenantID: "tenant-a", Username: "expert", TokenUse: "user", SessionVersion: 1}
 			workflows := &localWorkflows{}
-			engine := &core.Engine{Repo: devicescope.Wrap(repo), Clock: ports.RealClock{}, AIWorkflows: workflows, HarnessTokens: localAITokens()}
+			engine := &core.Engine{Repo: devicescope.Wrap(repo), Clock: ports.RealClock{}, AIWorkflows: workflows, MCPTokens: localAITokens()}
 			api := New(config.Config{DevMode: true}, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 			engine.KB = changingKnowledgeBase{change: func() {
 				current, err := repo.LoadAccessState(ctx, "tenant-a")

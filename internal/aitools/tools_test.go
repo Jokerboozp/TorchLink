@@ -65,10 +65,10 @@ func TestBuildEinoToolsAndScopeEnforcement(t *testing.T) {
 	claims := auth.Claims{
 		TenantID:         "t1",
 		Username:         "alice",
-		TokenUse:         "harness",
+		TokenUse:         auth.TokenWorkflowMCP,
 		Scopes:           []string{auth.ScopeQueryDeviceLatest},
 		RunID:            "run-1",
-		RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{auth.HarnessAudience}},
+		RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{auth.MCPAudience}},
 	}
 	scopedCtx := auth.ContextWithClaims(ctx, claims)
 	scopedCtx = devicescope.With(scopedCtx, devicescope.Scope{Tenant: "t1", IDs: map[string]bool{"dev-1": true}})

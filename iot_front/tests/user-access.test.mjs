@@ -111,7 +111,7 @@ function realtime(api, options = {}) {
     return { changed: true, etag: tag, data }
   }
   const context = vm.createContext({
-    // Each harness gets its own store, as a fresh page would.
+    // Each test gets its own store, as a fresh page would.
     pinia: createPinia(),
     useRealtimeStore,
     api,

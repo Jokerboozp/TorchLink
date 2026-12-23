@@ -358,7 +358,7 @@
 
 | 方法 | 路径 | 菜单 | 单独授权的操作 |
 | --- | --- | --- | --- |
-| `POST` | `/mcp/harness` | — | — |
+| `POST` | `/mcp/workflow` | — | — |
 | `DELETE` | `/mcp` | — | — |
 | `GET` | `/mcp` | — | — |
 | `POST` | `/mcp` | — | — |

@@ -7,7 +7,7 @@ import { copyText } from '../clipboard'
 import { UiMessage } from '../ui/feedback.js'
 import { useAIConversation } from '../aiConversation'
 import { reconcileRuleDraftMessages, ruleDraftView } from '../ruleDraftStatus'
-import HarnessTraceDrawer from '../components/HarnessTraceDrawer.vue'
+import AITraceDrawer from '../components/AITraceDrawer.vue'
 import AgentManager from '../components/AgentManager.vue'
 import ChatPanel from '../components/ai/ChatPanel.vue'
 import ConversationList from '../components/ai/ConversationList.vue'
@@ -277,7 +277,7 @@ onBeforeUnmount(() => {
     />
   </div>
 
-  <HarnessTraceDrawer v-model="traceVisible" :run="selectedRun" />
+  <AITraceDrawer v-model="traceVisible" :run="selectedRun" />
 </template>
 
 <style scoped>

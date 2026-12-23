@@ -101,7 +101,7 @@ func TestHTTPWorkflow(t *testing.T) {
 	login := requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/auth/login", "", map[string]any{"username": "admin", "password": "admin123", "tenantId": "tenant_001"}, 200)
 	token := login["accessToken"].(string)
 	providers := requestJSON(t, server.Client(), http.MethodGet, server.URL+"/api/v1/ai/providers", token, nil, 200)
-	if providers["mode"] != "plugin-harness" || len(providers["items"].([]any)) != 3 {
+	if providers["mode"] != "eino" || len(providers["items"].([]any)) != 3 {
 		t.Fatalf("unexpected AI provider registry %#v", providers)
 	}
 	viewerToken, err := api.auth.Issue("viewer", "tenant_001", "viewer", nil, time.Hour)

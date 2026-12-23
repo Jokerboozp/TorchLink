@@ -39,7 +39,8 @@ IOT_AI_MODEL	AI 模型名称，默认 deepseek-flash
 IOT_AI_API_KEY	兼容外部 Provider 的密钥；标准部署留空，仅填写 DEEPSEEK_API_KEY
 DEEPSEEK_API_KEY	填写用户自己的 DeepSeek API Key；也可启动后在模型管理中填写并保存（连接测试可选）
 DEEPSEEK_BASE_URL	DeepSeek 模型 API 地址
-IOT_AI_HARNESS_TIMEOUT	AI 工作流单次对话超时时间
+IOT_AI_CHAT_TIMEOUT	AI 工作流单次对话超时时间
+IOT_AI_HARNESS_TIMEOUT	旧版兼容项，请改用 IOT_AI_CHAT_TIMEOUT，新值非空时优先
 IOT_EMBEDDING_URL	向量服务地址；默认随平台部署的 embedding 服务（bge-m3），也可填外部 HTTPS API 的 /v1 地址
 IOT_EMBEDDING_MODEL	向量模型；更换后知识库会按原始文档自动重建索引
 IOT_EMBEDDING_API_KEY	外部 Embedding API 密钥；本地向量服务无需填写
@@ -203,7 +204,8 @@ IOT_EMQX_CPUS	EMQX 容器 CPU 上限，默认 0 表示不限制
 IOT_PROTOCOL_RUNNER_PIDS	协议运行器容器进程数上限，默认 512
 IOT_AI_RUNS_PER_MINUTE	每个租户每分钟最多发起的 AI 任务数，0 为不限
 IOT_AI_DAILY_TOKEN_BUDGET	每个租户每日 AI 输入加输出词元上限，0 为不限
-IOT_AI_HARNESS_BUSINESS_TIMEOUT	单次业务 AI 运行（告警研判、巡检、报告、协议助手、规则草稿）的时限，默认 4m
+IOT_AI_BUSINESS_TIMEOUT	单次业务 AI 运行（告警研判、巡检、报告、协议助手、规则草稿）的时限，默认 4m
+IOT_AI_HARNESS_BUSINESS_TIMEOUT	旧版兼容项，请改用 IOT_AI_BUSINESS_TIMEOUT，新值非空时优先
 IOT_API_EMBEDDED_WORKERS	api 角色是否内嵌解析、业务处理与后台任务，默认 true；设为 false 时须另行部署各 Worker 角色
 IOT_CLICKHOUSE_CLUSTER	ClickHouse 集群名；设置后使用各分片复制表与同名 Distributed 表，默认空（单节点）
 IOT_CLICKHOUSE_INSERT_QUORUM	ClickHouse 集群插入的法定副本数，如 2 或 auto，默认空
@@ -213,7 +215,8 @@ IOT_DEVICE_SIGNAL_INTERVAL	设备健康信号的计算间隔，默认 10m
 IOT_DEVICE_SIGNAL_WINDOW	设备健康信号统计的数据时间窗，默认 24h
 IOT_EMBEDDING_TIMEOUT	向量服务单次请求超时，默认 1m
 IOT_GB28181_MEDIA_STANDBY_IPS	备用媒体服务器各自的国标媒体地址，逗号分隔，与 IOT_VIDEO_MEDIA_STANDBY_URLS 等长
-IOT_HARNESS_JWT_SECRET	Harness MCP 运行凭据的独立签名密钥；留空时由 IOT_JWT_SECRET 派生
+IOT_MCP_JWT_SECRET	AI 工作流 MCP 运行凭据的独立签名密钥；留空时由 IOT_JWT_SECRET 派生
+IOT_HARNESS_JWT_SECRET	旧版兼容项，请改用 IOT_MCP_JWT_SECRET，新值非空时优先
 IOT_INSTANCE_ID	进程实例编号；多实例同机运行时区分 MQTT 收件箱等本地目录，默认按进程角色
 IOT_KAFKA_AUTO_CREATE_TOPICS	是否允许自动创建 Kafka 主题，默认 true；集群设为 false，由 cmd/cluster-init 建主题
 IOT_KAFKA_TLS	连接 Kafka 是否使用 TLS，默认 false

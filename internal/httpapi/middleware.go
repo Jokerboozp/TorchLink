@@ -89,27 +89,27 @@ func (s *Server) authorize(role string) routerHandler {
 	}
 }
 
-func (s *Server) authorizeHarness() routerHandler {
+func (s *Server) authorizeWorkflowMCP() routerHandler {
 	allowedScopes := make(map[string]struct{})
-	for _, scope := range auth.HarnessReadScopes() {
+	for _, scope := range auth.MCPToolScopes() {
 		allowedScopes[scope] = struct{}{}
 	}
 	return func(c *routerContext) {
 		token := auth.Bearer(c.GetHeader("Authorization"))
-		claimsValue, err := s.harnessAuth.Parse(token)
+		claimsValue, err := s.mcpAuth.Parse(token)
 		if err != nil {
 			ginProblem(c, http.StatusUnauthorized, err.Error())
 			c.Abort()
 			return
 		}
-		if claimsValue.TokenUse != "harness" || !claimsValue.HasAudience(auth.HarnessAudience) || claimsValue.RunID == "" || claimsValue.TenantID == "" {
-			ginProblem(c, http.StatusForbidden, "invalid harness token")
+		if claimsValue.TokenUse != auth.TokenWorkflowMCP || !claimsValue.HasAudience(auth.MCPAudience) || claimsValue.RunID == "" || claimsValue.TenantID == "" {
+			ginProblem(c, http.StatusForbidden, "invalid runtime token")
 			c.Abort()
 			return
 		}
 		for _, scope := range claimsValue.Scopes {
 			if _, ok := allowedScopes[scope]; !ok {
-				ginProblem(c, http.StatusForbidden, "invalid harness scope")
+				ginProblem(c, http.StatusForbidden, "invalid runtime scope")
 				c.Abort()
 				return
 			}

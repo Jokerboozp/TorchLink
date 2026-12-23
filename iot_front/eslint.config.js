@@ -31,7 +31,7 @@ export default [
   {
     files: ['**/*.ts'],
     rules: {
-      // Response bodies and loosely shaped Harness events are typed as any on purpose.
+      // Response bodies and loosely shaped runtime events are typed as any on purpose.
       '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/no-unused-vars': ['error', { args: 'none', caughtErrors: 'none', ignoreRestSiblings: true }]
     }

@@ -45,6 +45,6 @@ func newBusinessEngine(t *testing.T, answer func(req ports.AIWorkflowRequest) (s
 	}
 	e := New(repo, archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	workflows := &stubWorkflows{Answer: answer}
-	e.AIWorkflows, e.HarnessTokens = workflows, auth.New("test-harness-secret")
+	e.AIWorkflows, e.MCPTokens = workflows, auth.New("test-runtime-secret")
 	return e, repo, workflows
 }

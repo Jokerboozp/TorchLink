@@ -28,7 +28,7 @@ const (
 	ComponentParser     = "parser"     // raw → standard message
 	ComponentProcessor  = "processor"  // device business stream, rules, alarms, state, outbox
 	ComponentJobs       = "jobs"       // periodic scans, retries and notifications
-	ComponentAIRuntime  = "ai-runtime" // Harness/Provider clients of the AI features (management)
+	ComponentAIRuntime  = "ai-runtime" // Embedded runtime and model clients of the AI features (management)
 )
 
 var workerRoles = []string{RoleParser, RoleProcessor, RoleJobs}

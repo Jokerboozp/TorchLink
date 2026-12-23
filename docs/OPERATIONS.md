@@ -44,3 +44,15 @@ FROM product_protocol_binding b
 LEFT JOIN protocol_release r USING (tenant_id, protocol_id, version)
 WHERE r.parser_type IS NULL OR r.parser_type NOT IN ('go_protocol_parser', 'iot_standard_parser');
 ```
+
+## 5. 内嵌 AI 工作流升级
+
+平台直接运行 Eino，模型和工作流接口的 `mode` 统一为 `eino`。DeepSeek 和 OpenAI 兼容模型的连接配置不变。浏览器 MCP 地址仍为 `/mcp`。工作流专用接口已由 `POST /mcp/harness` 改为 `POST /mcp/workflow`，仅接受新签发的工作流短期令牌。升级前等待在途任务结束，外部调用方如使用专用接口需同步更新路径并重新申请令牌。
+
+新变量非空时优先，未配置时仍读取对应旧变量。迁移时沿用原值，避免改变任务时限或轮换签名密钥。
+
+| 新变量 | 兼容旧变量 | 默认值 |
+| --- | --- | --- |
+| `IOT_AI_CHAT_TIMEOUT` | `IOT_AI_HARNESS_TIMEOUT` | 90s |
+| `IOT_AI_BUSINESS_TIMEOUT` | `IOT_AI_HARNESS_BUSINESS_TIMEOUT` | 4m |
+| `IOT_MCP_JWT_SECRET` | `IOT_HARNESS_JWT_SECRET` | 由平台 JWT 密钥独立派生 |

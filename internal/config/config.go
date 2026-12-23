@@ -40,12 +40,12 @@ type Config struct {
 	// MetricsToken, when set, is the bearer token /metrics requires.
 	MetricsToken string
 	JWTSecret    string
-	// HarnessJWTSecret signs AI MCP credentials; empty derives one from JWTSecret.
-	HarnessJWTSecret string
-	AdminUser        string
-	AdminPassword    string
-	AdminTenants     []string
-	PostgresDSN      string
+	// MCPJWTSecret signs AI MCP credentials; empty derives one from JWTSecret.
+	MCPJWTSecret  string
+	AdminUser     string
+	AdminPassword string
+	AdminTenants  []string
+	PostgresDSN   string
 	// Postgres pool and replica tuning (see postgres.PoolOptions).
 	PostgresMaxConnLifetime     time.Duration
 	PostgresHealthCheckPeriod   time.Duration
@@ -84,7 +84,7 @@ type Config struct {
 	AIBaseURL           string
 	AIModel             string
 	AIAPIKey            string
-	AIHarnessTimeout    time.Duration
+	AIChatTimeout       time.Duration
 	AIBusinessTimeout   time.Duration
 	// AIDailyTokenBudget caps input+output tokens per tenant per day (0: unlimited).
 	AIDailyTokenBudget   int64
@@ -150,7 +150,7 @@ func load() Config {
 		CORSAllowedOrigins:          split(os.Getenv("IOT_CORS_ALLOWED_ORIGINS")),
 		DataDir:                     get("IOT_DATA_DIR", "./data"),
 		JWTSecret:                   get("IOT_JWT_SECRET", defaultJWTSecret),
-		HarnessJWTSecret:            get("IOT_HARNESS_JWT_SECRET", ""),
+		MCPJWTSecret:                os.Getenv(aiEnvName("IOT_MCP_JWT_SECRET", "IOT_HARNESS_JWT_SECRET")),
 		MetricsToken:                get("IOT_METRICS_TOKEN", ""),
 		AdminUser:                   get("IOT_ADMIN_USER", "admin"),
 		AdminPassword:               get("IOT_ADMIN_PASSWORD", defaultAdminPassword),
@@ -184,8 +184,8 @@ func load() Config {
 		AIBaseURL:                   strings.TrimRight(os.Getenv("IOT_AI_BASE_URL"), "/"),
 		AIModel:                     strings.TrimSpace(os.Getenv("IOT_AI_MODEL")),
 		AIAPIKey:                    aiAPIKey,
-		AIHarnessTimeout:            duration("IOT_AI_HARNESS_TIMEOUT", 90*time.Second),
-		AIBusinessTimeout:           duration("IOT_AI_HARNESS_BUSINESS_TIMEOUT", 4*time.Minute),
+		AIChatTimeout:               duration(aiEnvName("IOT_AI_CHAT_TIMEOUT", "IOT_AI_HARNESS_TIMEOUT"), 90*time.Second),
+		AIBusinessTimeout:           duration(aiEnvName("IOT_AI_BUSINESS_TIMEOUT", "IOT_AI_HARNESS_BUSINESS_TIMEOUT"), 4*time.Minute),
 		AIDailyTokenBudget:          int64ValueOrZero("IOT_AI_DAILY_TOKEN_BUDGET", 0),
 		AIRunsPerMinute:             int64ValueOrZero("IOT_AI_RUNS_PER_MINUTE", 0),
 		EmbeddingDimensions:         int(int64Value("IOT_EMBEDDING_DIMENSIONS", 1024)),
@@ -292,8 +292,8 @@ func (c Config) Validate() error {
 	if c.AdminPassword == "" {
 		invalid = append(invalid, "IOT_ADMIN_PASSWORD must not be empty")
 	}
-	if c.HarnessJWTSecret != "" && (len(c.HarnessJWTSecret) < 32 || c.HarnessJWTSecret == c.JWTSecret || insecurePlaceholder(c.HarnessJWTSecret)) {
-		invalid = append(invalid, "IOT_HARNESS_JWT_SECRET must be at least 32 characters, differ from IOT_JWT_SECRET and not be a placeholder")
+	if c.MCPJWTSecret != "" && (len(c.MCPJWTSecret) < 32 || c.MCPJWTSecret == c.JWTSecret || insecurePlaceholder(c.MCPJWTSecret)) {
+		invalid = append(invalid, "IOT_MCP_JWT_SECRET must be at least 32 characters, differ from IOT_JWT_SECRET and not be a placeholder")
 	}
 	if c.MetricsToken != "" && (len(c.MetricsToken) < 32 || insecurePlaceholder(c.MetricsToken)) {
 		invalid = append(invalid, "IOT_METRICS_TOKEN must be at least 32 characters and not be a placeholder")
@@ -338,6 +338,14 @@ func embeddingQueryPrompt() string {
 		return ""
 	}
 	return strings.ReplaceAll(value, `\n`, "\n")
+}
+
+// Only deployments using the previous variable names need the fallback.
+func aiEnvName(name, legacy string) string {
+	if os.Getenv(name) == "" && os.Getenv(legacy) != "" {
+		return legacy
+	}
+	return name
 }
 
 func get(name, fallback string) string {

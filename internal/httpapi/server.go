@@ -37,8 +37,8 @@ type Server struct {
 	cfg        config.Config
 	engine     *core.Engine
 	auth       *auth.Manager
-	// harnessAuth signs and verifies Harness MCP credentials with their own key.
-	harnessAuth        *auth.Manager
+	// mcpAuth signs and verifies workflow MCP credentials with their own key.
+	mcpAuth            *auth.Manager
 	metrics            *metrics.Registry
 	log                *slog.Logger
 	router             *routerEngine
@@ -95,7 +95,7 @@ func NewWithPlugins(cfg config.Config, engine *core.Engine, m *metrics.Registry,
 		sites:          siteService(engine),
 		onboarding:     newOnboardingService(cfg, engine),
 		auth:           auth.New(cfg.JWTSecret),
-		harnessAuth:    harnessIssuer(cfg, engine),
+		mcpAuth:        mcpIssuer(cfg, engine),
 		metrics:        m,
 		log:            log,
 		router:         router,
@@ -143,13 +143,13 @@ func newWorkerServer(cfg config.Config, engine *core.Engine, m *metrics.Registry
 
 func (s *Server) Handler() http.Handler { return s.roleHandler() }
 
-// harnessIssuer verifies Harness MCP credentials with the issuer the engine
+// mcpIssuer verifies workflow MCP credentials with the issuer the engine
 // signs them with, or with one built from the same key when none is installed.
-func harnessIssuer(cfg config.Config, engine *core.Engine) *auth.Manager {
-	if issuer, ok := engine.HarnessTokens.(*auth.Manager); ok {
+func mcpIssuer(cfg config.Config, engine *core.Engine) *auth.Manager {
+	if issuer, ok := engine.MCPTokens.(*auth.Manager); ok {
 		return issuer
 	}
-	return auth.New(auth.HarnessSecret(cfg.JWTSecret, cfg.HarnessJWTSecret))
+	return auth.New(auth.MCPSecret(cfg.JWTSecret, cfg.MCPJWTSecret))
 }
 
 // Onboarding is the device registration and ingress service; the process also

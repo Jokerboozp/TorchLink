@@ -33,7 +33,7 @@ type sample struct {
 }
 
 // Each sample builds its prompt from a fixed context, runs it through the
-// scripted Harness and decodes the recorded answer with the platform's
+// scripted runtime and decodes the recorded answer with the platform's
 // decoder, so a prompt or decoder change that breaks the output contract fails
 // without calling a model.
 func TestPromptSamples(t *testing.T) {

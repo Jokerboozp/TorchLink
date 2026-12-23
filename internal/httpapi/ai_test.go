@@ -334,7 +334,7 @@ func TestAIAnalysisJobReportsProgressAndPersistsResult(t *testing.T) {
 	}
 	release := make(chan struct{})
 	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	engine.AIWorkflows, engine.HarnessTokens = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { <-release; return testAnalysisAnswer, nil }}, localAITokens()
+	engine.AIWorkflows, engine.MCPTokens = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { <-release; return testAnalysisAnswer, nil }}, localAITokens()
 	api := New(config.Config{DevMode: true}, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	_, _, err = repo.UpsertAlarm(context.Background(), model.Alarm{ID: "alarm-progress", TenantID: "tenant-a", DeviceID: "device-a", AlarmType: "SMOKE_DETECTED", AlarmLevel: "HIGH", Status: "ACTIVE", LastTriggeredAt: time.Now().UnixMilli()})
 	if err != nil {
@@ -375,7 +375,7 @@ func TestAIAnalysisFailureIsNotSuccessfulProgress(t *testing.T) {
 	engine.AIWorkflows = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) {
 		return "", errors.New(diagnostic)
 	}}
-	engine.HarnessTokens, engine.AIRuns = localAITokens(), repo
+	engine.MCPTokens, engine.AIRuns = localAITokens(), repo
 	api := New(config.Config{DevMode: true}, engine, metrics.New(), log)
 	alarm := model.Alarm{ID: "failed-analysis", TenantID: "tenant-a", DeviceID: "device-a", AlarmType: "FIRE", AlarmLevel: "HIGH", Status: "ACTIVE", LastTriggeredAt: time.Now().UnixMilli()}
 	if _, _, err := repo.UpsertAlarm(ctx, alarm); err != nil {
@@ -420,7 +420,7 @@ func TestAIAnalysisProgressCanBeLoadedWithoutJobID(t *testing.T) {
 	release := make(chan struct{})
 	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	engine.KB = knowledge.NewLocal()
-	engine.AIWorkflows, engine.HarnessTokens = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { <-release; return testAnalysisAnswer, nil }}, localAITokens()
+	engine.AIWorkflows, engine.MCPTokens = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { <-release; return testAnalysisAnswer, nil }}, localAITokens()
 	api := New(config.Config{DevMode: true}, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	_, _, err = repo.UpsertAlarm(context.Background(), model.Alarm{ID: "alarm-progress-resume", TenantID: "tenant-a", DeviceID: "device-a", AlarmType: "SMOKE_DETECTED", AlarmLevel: "HIGH", Status: "ACTIVE", LastTriggeredAt: time.Now().UnixMilli()})
 	if err != nil {
@@ -605,7 +605,7 @@ func TestHealthInspectionJobCanBeLoadedWithoutJobID(t *testing.T) {
 	var releaseOnce sync.Once
 	releaseJob := func() { releaseOnce.Do(func() { close(release) }) }
 	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	engine.AIWorkflows, engine.HarnessTokens = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { <-release; return "巡检建议已生成", nil }}, localAITokens()
+	engine.AIWorkflows, engine.MCPTokens = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { <-release; return "巡检建议已生成", nil }}, localAITokens()
 	api := New(config.Config{DevMode: true}, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	server := newTestHTTPServer(api)
 	defer server.Close()
@@ -653,7 +653,7 @@ func TestHealthInspectionJobIsSharedAcrossServerInstances(t *testing.T) {
 	releaseJob := func() { releaseOnce.Do(func() { close(release) }) }
 	defer releaseJob()
 	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	engine.AIWorkflows, engine.HarnessTokens = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { <-release; return "巡检建议已生成", nil }}, localAITokens()
+	engine.AIWorkflows, engine.MCPTokens = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { <-release; return "巡检建议已生成", nil }}, localAITokens()
 	first := New(config.Config{DevMode: true}, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	second := New(config.Config{DevMode: true}, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	firstServer, secondServer := newTestHTTPServer(first), newTestHTTPServer(second)
@@ -745,7 +745,7 @@ func TestHealthInspectionStaleRunningJobIsMarkedInterrupted(t *testing.T) {
 
 const testAnalysisAnswer = `{"summary":"研判完成","possibleReasons":["现场存在烟雾"],"suggestions":["核实现场"],"riskLevel":"HIGH","confidence":0.9}`
 
-// installEndpointWorkflows answers every business workflow through the Harness
+// installEndpointWorkflows answers every business workflow through the runtime
 // fake: rule drafts and protocol drafts reuse protocolEndpointAI's content.
 func installEndpointWorkflows(engine *core.Engine) *localWorkflows {
 	workflows := &localWorkflows{Answer: func(req ports.AIWorkflowRequest) (string, error) {
@@ -766,13 +766,13 @@ func installEndpointWorkflows(engine *core.Engine) *localWorkflows {
 		}
 		return testAnalysisAnswer, nil
 	}}
-	engine.AIWorkflows, engine.HarnessTokens = workflows, localAITokens()
+	engine.AIWorkflows, engine.MCPTokens = workflows, localAITokens()
 	return workflows
 }
 
-// testRunIdentity is an unmanaged caller allowed every Harness tool scope.
+// testRunIdentity is an unmanaged caller allowed every MCP tool scope.
 func testRunIdentity(username string) ports.AIRunIdentity {
-	return ports.AIRunIdentity{TenantID: "tenant-a", Username: username, Scopes: auth.HarnessReadScopes()}
+	return ports.AIRunIdentity{TenantID: "tenant-a", Username: username, Scopes: auth.MCPToolScopes()}
 }
 
 type captureWorkflowRuntime struct {
@@ -883,7 +883,7 @@ func (f *captureWorkflowRuntime) StreamChat(_ context.Context, in ports.AIWorkfl
 
 func (*captureWorkflowRuntime) Health(context.Context) error { return nil }
 
-func TestHarnessHTTPBridgeAndTenantScopedConversation(t *testing.T) {
+func TestWorkflowAPIAndTenantScopedConversation(t *testing.T) {
 	repo := memory.NewRepository()
 	archive, err := local.NewArchive(t.TempDir())
 	if err != nil {
@@ -906,7 +906,7 @@ func TestHarnessHTTPBridgeAndTenantScopedConversation(t *testing.T) {
 	registry := metrics.New()
 	cfg := config.Load()
 	cfg.JWTSecret = "test-secret-at-least-32-characters"
-	engine.HarnessTokens = harnessTokens(cfg)
+	engine.MCPTokens = mcpTokens(cfg)
 	api := New(cfg, engine, registry, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	server := httptest.NewServer(api.Handler())
 	defer server.Close()
@@ -976,18 +976,18 @@ func TestHarnessHTTPBridgeAndTenantScopedConversation(t *testing.T) {
 	runtime.mu.Lock()
 	captured := runtime.requests[0]
 	runtime.mu.Unlock()
-	claims, err := api.harnessAuth.Parse(captured.MCPToken)
+	claims, err := api.mcpAuth.Parse(captured.MCPToken)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if claims.TokenUse != "harness" || claims.RunID != captured.RunID || !claims.HasAudience(auth.HarnessAudience) || len(claims.Scopes) != len(auth.HarnessReadScopes()) {
-		t.Fatalf("unsafe harness token: %#v", claims)
+	if claims.TokenUse != auth.TokenWorkflowMCP || claims.RunID != captured.RunID || !claims.HasAudience(auth.MCPAudience) || len(claims.Scopes) != len(auth.MCPToolScopes()) {
+		t.Fatalf("unsafe runtime token: %#v", claims)
 	}
 	if claims.Knowledge == nil || claims.Knowledge.WorkflowID != "ops-assistant" || claims.Knowledge.TopK != 3 || claims.Knowledge.MinScore != .4 {
-		t.Fatalf("knowledge binding was not enforced in harness token: %#v", claims.Knowledge)
+		t.Fatalf("knowledge binding was not enforced in runtime token: %#v", claims.Knowledge)
 	}
 	if !strings.Contains(captured.Question, "平台知识策略") || !strings.Contains(captured.Question, "ops-assistant") {
-		t.Fatalf("knowledge policy was not supplied to harness: %q", captured.Question)
+		t.Fatalf("knowledge policy was not supplied to runtime: %q", captured.Question)
 	}
 	if captured.ConversationID == "browser-controlled" || captured.ConversationID != aiworkflow.ChatConversationID("tenant-a", "alice", "browser-controlled") {
 		t.Fatalf("conversation ID was not tenant scoped: %q", captured.ConversationID)
@@ -996,7 +996,7 @@ func TestHarnessHTTPBridgeAndTenantScopedConversation(t *testing.T) {
 		t.Fatalf("maxTokens was not clamped: %d", captured.MaxTokens)
 	}
 	if captured.Model != "deepseek-chat" {
-		t.Fatalf("model was not passed to harness: %q", captured.Model)
+		t.Fatalf("model was not passed to runtime: %q", captured.Model)
 	}
 
 	engine.KB = knowledge.NewLocal()
@@ -1009,7 +1009,7 @@ func TestHarnessHTTPBridgeAndTenantScopedConversation(t *testing.T) {
 	forced := runtime.requests[len(runtime.requests)-1]
 	runtime.mu.Unlock()
 	if !strings.Contains(forced.Question, "doc-1") || !strings.Contains(forced.Question, "chunk-1") || !strings.Contains(forced.Question, "现场 复核") {
-		t.Fatalf("forced knowledge evidence was not supplied to Harness: %q", forced.Question)
+		t.Fatalf("forced knowledge evidence was not supplied to the model: %q", forced.Question)
 	}
 
 	api.SetAIProviderRuntime(&providerConfigTestRuntime{config: ports.AIPluginConfig{Provider: "deepseek", Model: "deepseek-chat", MaxTokens: 3072}})
@@ -1053,8 +1053,8 @@ func TestHarnessHTTPBridgeAndTenantScopedConversation(t *testing.T) {
 		t.Fatalf("unsafe or duplicate terminal event: %s", failedBody)
 	}
 
-	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/mcp/harness", token, map[string]any{}, http.StatusUnauthorized) // session key cannot sign run credentials
-	getMCP, _ := http.NewRequest(http.MethodGet, server.URL+"/mcp/harness", nil)
+	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/mcp/workflow", token, map[string]any{}, http.StatusUnauthorized) // session key cannot sign run credentials
+	getMCP, _ := http.NewRequest(http.MethodGet, server.URL+"/mcp/workflow", nil)
 	getMCP.Header.Set("Authorization", "Bearer "+token)
 	getMCPResp, err := server.Client().Do(getMCP)
 	if err != nil {
@@ -1062,16 +1062,16 @@ func TestHarnessHTTPBridgeAndTenantScopedConversation(t *testing.T) {
 	}
 	getMCPResp.Body.Close()
 	if getMCPResp.StatusCode != http.StatusMethodNotAllowed {
-		t.Fatalf("GET /mcp/harness status=%d", getMCPResp.StatusCode)
+		t.Fatalf("GET /mcp/workflow status=%d", getMCPResp.StatusCode)
 	}
-	harnessToken, err := api.auth.IssueHarness("alice", "tenant-a", "run-x", auth.HarnessReadScopes(), 2*time.Minute)
+	mcpToken, err := api.auth.IssueChatRunToken("tenant-a", ports.AIRunIdentity{Username: "alice"}, "run-x", auth.MCPToolScopes(), nil, 2*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	requestJSON(t, server.Client(), http.MethodGet, server.URL+"/api/v1/ai/workflows", harnessToken, nil, http.StatusForbidden)
+	requestJSON(t, server.Client(), http.MethodGet, server.URL+"/api/v1/ai/workflows", mcpToken, nil, http.StatusForbidden)
 }
 
-func TestHarnessConversationIDIsStableAndTenantScoped(t *testing.T) {
+func TestChatConversationIDIsStableAndTenantScoped(t *testing.T) {
 	a := aiworkflow.ChatConversationID("tenant-a", "alice", "conversation-1")
 	if a != aiworkflow.ChatConversationID("tenant-a", "alice", "conversation-1") {
 		t.Fatal("conversation derivation is not stable")
@@ -1407,7 +1407,7 @@ func TestAlarmAnalysisNearbyAlarmsFollowDeviceScope(t *testing.T) {
 	repo := devicescope.Wrap(base)
 	engine := &core.Engine{Repo: devicescope.Wrap(repo), Clock: ports.RealClock{}, Bus: local.NewBus(), Realtime: local.NewRealtime(), Locator: sites.New(repo)}
 	workflows := &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { return testAnalysisAnswer, nil }}
-	engine.AIWorkflows, engine.HarnessTokens = workflows, localAITokens()
+	engine.AIWorkflows, engine.MCPTokens = workflows, localAITokens()
 	for _, id := range []string{"mine", "visible", "hidden"} {
 		_ = base.SaveManagedDevice(ctx, model.ManagedDevice{ID: id, TenantID: "t1", ProductID: "p", AccessKey: "ak-" + id})
 	}
@@ -1500,7 +1500,7 @@ func (failingProviderStore) SaveAIProviderConfig(context.Context, ports.AIPlugin
 }
 
 // Reconciliation pushes the stored configuration; when saving fails the
-// switch is undone at once on the runtime and the Harness, matching the
+// switch is undone at once on the model client and workflow runtime, matching the
 // response instead of being reverted silently later.
 func TestAIProviderConfigSaveFailureRestoresPreviousEverywhere(t *testing.T) {
 	repo := memory.NewRepository()
@@ -1534,7 +1534,7 @@ func TestAIProviderConfigSaveFailureRestoresPreviousEverywhere(t *testing.T) {
 		t.Fatalf("runtime kept the unsaved provider: %+v", runtime.CurrentConfig())
 	}
 	if len(workflow.updates) != 2 || workflow.updates[0].Model != "new-model" || workflow.updates[1] != previous {
-		t.Fatalf("Harness was not restored: %+v", workflow.updates)
+		t.Fatalf("Workflow runtime was not restored: %+v", workflow.updates)
 	}
 }
 
@@ -1576,7 +1576,7 @@ func TestChatRunStatesMissingKnowledgeEvidence(t *testing.T) {
 	engine.KB = knowledge.NewLocal()
 	cfg := config.Load()
 	cfg.JWTSecret = "test-secret-at-least-32-characters"
-	engine.HarnessTokens = harnessTokens(cfg)
+	engine.MCPTokens = mcpTokens(cfg)
 	api := New(cfg, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	server := httptest.NewServer(api.Handler())
 	defer server.Close()
@@ -1606,7 +1606,7 @@ func TestChatConversationsBelongToTheUser(t *testing.T) {
 	engine.AIConversations = repo
 	cfg := config.Load()
 	cfg.JWTSecret = "test-secret-at-least-32-characters"
-	engine.HarnessTokens = harnessTokens(cfg)
+	engine.MCPTokens = mcpTokens(cfg)
 	api := New(cfg, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	server := httptest.NewServer(api.Handler())
 	defer server.Close()
@@ -1711,7 +1711,7 @@ func TestAIQuotaLimitsRunsAndDailyTokens(t *testing.T) {
 	}
 }
 
-const localTestHarnessSecret = "test-harness-secret-for-unit-tests-0123456789"
+const localTestMCPSecret = "test-runtime-secret-for-unit-tests-0123456789"
 
 type localWorkflows struct {
 	mu      sync.Mutex
@@ -1770,10 +1770,10 @@ func (w *localWorkflows) Last() ports.AIWorkflowRequest {
 	return w.reqs[len(w.reqs)-1]
 }
 
-func localAITokens() *auth.Manager { return auth.New(localTestHarnessSecret) }
+func localAITokens() *auth.Manager { return auth.New(localTestMCPSecret) }
 
 func localAIContext(ctx context.Context) context.Context {
-	return ports.WithAIRunIdentity(ctx, ports.AIRunIdentity{TenantID: "t1", Username: "aitest", Scopes: auth.HarnessReadScopes()})
+	return ports.WithAIRunIdentity(ctx, ports.AIRunIdentity{TenantID: "t1", Username: "aitest", Scopes: auth.MCPToolScopes()})
 }
 
 func localAIClaims(req ports.AIWorkflowRequest) (auth.Claims, error) {
@@ -1843,7 +1843,7 @@ func TestAutoDiagnosisUsesOneRunWithOptionalKnowledge(t *testing.T) {
 		engine := core.New(devicescope.Wrap(repo), nil, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), log)
 		engine.KB = knowledge.NewLocal()
 		var calls atomic.Int32
-		engine.AIWorkflows, engine.HarnessTokens = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { calls.Add(1); return testAnalysisAnswer, nil }}, localAITokens()
+		engine.AIWorkflows, engine.MCPTokens = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { calls.Add(1); return testAnalysisAnswer, nil }}, localAITokens()
 		cfg := config.Config{DevMode: true, AIAutoDiagnosisLevels: []string{"HIGH"}, AIRunsPerMinute: 1}
 		scope := model.AlarmAnalysisWorkflowID
 		if disabled {

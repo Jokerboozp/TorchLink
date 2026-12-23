@@ -457,7 +457,7 @@ func KnowledgeEvidence(hits []ports.KnowledgeHit, limit int) string {
 	return out + aiprompt.KnowledgeEvidenceFooter
 }
 
-// AppendKnowledgeEvidence bounds the complete Harness input, not each piece
+// AppendKnowledgeEvidence bounds the complete runtime input, not each piece
 // separately. Whole excerpts keep citation markers and UTF-8 text valid.
 func AppendKnowledgeEvidence(prompt string, hits []ports.KnowledgeHit, maxBytes int) (string, error) {
 	encoded, _ := json.Marshal(prompt)

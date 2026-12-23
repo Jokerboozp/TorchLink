@@ -24,7 +24,7 @@ const (
 	AIRunTimeout   = "TIMEOUT"
 )
 
-// AIRunRecord is the finished record of one Harness run. It holds metadata
+// AIRunRecord is the finished record of one workflow run. It holds metadata
 // and sizes only, never prompts, answers or credentials.
 type AIRunRecord struct {
 	RunID         string  `json:"runId"`
@@ -36,7 +36,7 @@ type AIRunRecord struct {
 	InputBytes    int     `json:"inputBytes"`
 	OutputBytes   int     `json:"outputBytes"`
 	Usage         AIUsage `json:"usage"`
-	// UsageReported is false when the Harness did not return token usage.
+	// UsageReported is false when the runtime did not return token usage.
 	UsageReported bool   `json:"usageReported"`
 	ToolCalls     int    `json:"toolCalls"`
 	DurationMs    int64  `json:"durationMs"`

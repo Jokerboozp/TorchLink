@@ -30,7 +30,7 @@ func workflowScopes(ctx context.Context) []string {
 		auth.ScopeCreateRuleDraft:      allowsRoute(p, "POST", "/api/v1/ai/rule-draft"),
 	}
 	out := []string{}
-	for _, scope := range auth.HarnessReadScopes() {
+	for _, scope := range auth.MCPToolScopes() {
 		if scope == auth.ScopeQueryKnowledgeBase && !reg.Enabled("knowledge") || scope == auth.ScopeCreateRuleDraft && !reg.Enabled("ai-diagnosis") {
 			continue
 		}
@@ -41,7 +41,7 @@ func workflowScopes(ctx context.Context) []string {
 	return out
 }
 
-// aiRunContext makes the caller the identity of a Harness business run. The
+// aiRunContext makes the caller the identity of an AI business run. The
 // MCP endpoint re-checks managed users' permissions and device scope on every
 // tool call, so the run can never read more than the caller.
 func aiRunContext(ctx context.Context, c auth.Claims) context.Context {

@@ -198,7 +198,7 @@ type AIPluginRegistry interface {
 }
 
 // AIProviderRuntime supplies model connection tests and health checks. Business
-// model calls run through Harness with this provider's synchronized configuration.
+// model calls run through Eino with this provider's synchronized configuration.
 type AIProviderRuntime interface {
 	AIClient
 	AIInspectable
@@ -206,9 +206,9 @@ type AIProviderRuntime interface {
 	Configure(context.Context, AIPluginConfig) error
 }
 
-// AIWorkflowProviderRuntime keeps the Harness sidecar's model provider in
+// AIWorkflowProviderRuntime keeps the embedded runtime's model provider in
 // sync with the platform provider.  Implementations may reject a change while
-// an active workflow is still using the sidecar.
+// an active workflow is still using the runtime.
 type AIWorkflowProviderRuntime interface {
 	ConfigureProvider(context.Context, AIPluginConfig) error
 }
@@ -332,8 +332,7 @@ type AIWorkflowResult struct {
 	WorkflowID string `json:"workflowId,omitempty"`
 	Model      string `json:"model,omitempty"`
 	Answer     string `json:"answer"`
-	// Usage is the provider's token usage; UsageReported is false when the
-	// Harness did not report it.
+	// UsageReported is false when the provider omits token usage.
 	Usage         model.AIUsage `json:"usage"`
 	UsageReported bool          `json:"usageReported,omitempty"`
 	ToolCalls     int           `json:"toolCalls,omitempty"`
@@ -359,7 +358,7 @@ type AIWorkflowAdminManager interface {
 	DeleteWorkflow(context.Context, string) error
 }
 
-// BuiltinAIWorkflowIDs are the read-only Agents shipped with the Harness.
+// BuiltinAIWorkflowIDs are the read-only Agents shipped with the runtime.
 var BuiltinAIWorkflowIDs = []string{"alarm-handler", "ops-assistant", "system-observer", "device-health-inspector", "protocol-assistant", "rule-drafter"}
 
 // IsBuiltinAIWorkflow reports whether id names a shipped, read-only Agent.
@@ -381,7 +380,7 @@ type StoredAIWorkflowManifest struct {
 	Deleted  bool
 }
 
-// AIWorkflowManifestStore keeps the dynamic Agents every Harness instance is
+// AIWorkflowManifestStore keeps the dynamic Agents every runtime instance is
 // reconciled to; the instances' own plugin directories are copies.
 type AIWorkflowManifestStore interface {
 	ListAIWorkflowManifests(context.Context) ([]StoredAIWorkflowManifest, error)

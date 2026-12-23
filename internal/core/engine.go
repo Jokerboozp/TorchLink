@@ -48,8 +48,8 @@ type Engine struct {
 	DeviceSignals  ports.DeviceSignalStore
 	TelemetryStats ports.DeviceTelemetryStats
 	SignalOptions  DeviceSignalOptions
-	// HarnessTokens signs MCP credentials for AI business runs.
-	HarnessTokens    ports.HarnessTokenIssuer
+	// MCPTokens signs MCP credentials for AI business runs.
+	MCPTokens        ports.MCPTokenIssuer
 	KB               ports.KnowledgeBase
 	KnowledgeReindex *KnowledgeReindexer
 	Parsers          *parser.Registry

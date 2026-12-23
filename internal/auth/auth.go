@@ -20,7 +20,8 @@ type contextKey string
 const claimsContextKey contextKey = "iot-auth-claims"
 
 const (
-	HarnessAudience           = "iot-platform-mcp"
+	TokenWorkflowMCP          = "workflow-mcp"
+	MCPAudience               = "iot-platform-mcp"
 	ScopeQueryDeviceLatest    = "mcp:tool:query_device_latest"
 	ScopeQuerySystemOverview  = "mcp:tool:query_system_overview"
 	ScopeQueryAlarmList       = "mcp:tool:query_alarm_list"
@@ -31,7 +32,7 @@ const (
 	ScopeCreateRuleDraft      = "mcp:tool:create_rule_draft"
 )
 
-func HarnessReadScopes() []string {
+func MCPToolScopes() []string {
 	return []string{ScopeQuerySystemOverview, ScopeQueryDeviceLatest, ScopeQueryAlarmList, ScopeQueryAlarmDetail, ScopeQueryPropertyHistory, ScopeQuerySimilarAlarms, ScopeQueryKnowledgeBase, ScopeCreateRuleDraft}
 }
 
@@ -56,7 +57,7 @@ type Claims struct {
 	SessionVersion int64           `json:"sessionVersion,omitempty"`
 	RunID          string          `json:"runId,omitempty"`
 	Knowledge      *KnowledgeScope `json:"knowledge,omitempty"`
-	// Workflow marks a Harness business run (alarm analysis, inspection, ...);
+	// Workflow marks an AI business run (alarm analysis, inspection, ...);
 	// the MCP endpoint then checks that feature's permission instead of chat.
 	Workflow string `json:"workflow,omitempty"`
 	jwt.RegisteredClaims
@@ -78,14 +79,15 @@ type Manager struct {
 
 func New(secret string) *Manager { return &Manager{[]byte(secret), "iot-platform"} }
 
-// HarnessSecret is the key that signs Harness MCP credentials. It differs from
+// MCPSecret is the key that signs workflow MCP credentials. It differs from
 // the browser session key, so a leaked run credential can never be replayed
 // as a user session and vice versa. An explicit key wins; otherwise it is
 // derived from the platform JWT key with HKDF.
-func HarnessSecret(jwtSecret, explicit string) string {
+func MCPSecret(jwtSecret, explicit string) string {
 	if explicit = strings.TrimSpace(explicit); explicit != "" {
 		return explicit
 	}
+	// Keep the derivation label stable across upgrades.
 	key, err := hkdf.Key(sha256.New, []byte(jwtSecret), nil, "iot-platform harness mcp v1", 32)
 	if err != nil {
 		// HKDF only fails for an oversized key length, which is fixed above.
@@ -166,10 +168,6 @@ func (m *Manager) IssueTopicClient(user, tenant string, subscribe, publish []str
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, c).SignedString(m.secret)
 }
 
-func (m *Manager) IssueHarness(user, tenant, runID string, scopes []string, ttl time.Duration) (string, error) {
-	return m.IssueHarnessWithKnowledge(user, tenant, runID, scopes, nil, ttl)
-}
-
 func (m *Manager) IssueUser(user, tenant string, version int64, ttl time.Duration) (string, error) {
 	now := time.Now()
 	claims := Claims{Username: user, TenantID: tenant, Role: "operator", TokenUse: "user", SessionVersion: version, RegisteredClaims: jwt.RegisteredClaims{Issuer: m.issuer, Subject: user, IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(ttl))}}
@@ -187,16 +185,7 @@ func (m *Manager) IssuePasswordChange(user, tenant string, version int64, ttl ti
 // TokenPasswordChange marks a token that may only change its own password.
 const TokenPasswordChange = "password-change"
 
-func (m *Manager) IssueHarnessWithKnowledge(user, tenant, runID string, scopes []string, knowledge *KnowledgeScope, ttl time.Duration) (string, error) {
-	return m.issueHarness(Claims{Username: user, TenantID: tenant}, runID, scopes, knowledge, ttl)
-}
-
-// IssueHarnessForIdentity preserves managed account identity across the HTTP bridge.
-func (m *Manager) IssueHarnessForIdentity(parent Claims, runID string, scopes []string, knowledge *KnowledgeScope, ttl time.Duration) (string, error) {
-	return m.issueHarness(parent, runID, scopes, knowledge, ttl)
-}
-
-// IssueBusinessRunToken implements ports.HarnessTokenIssuer.
+// IssueBusinessRunToken implements ports.MCPTokenIssuer.
 func (m *Manager) IssueBusinessRunToken(tenantID string, identity ports.AIRunIdentity, runID, workflowID string, scopes []string, knowledge *ports.AIKnowledgeRunScope, ttl time.Duration) (string, error) {
 	if strings.TrimSpace(workflowID) == "" {
 		return "", errors.New("business workflow is required")
@@ -204,32 +193,18 @@ func (m *Manager) IssueBusinessRunToken(tenantID string, identity ports.AIRunIde
 	return m.issueRunToken(tenantID, identity, runID, workflowID, scopes, knowledge, ttl)
 }
 
-// IssueChatRunToken implements ports.HarnessTokenIssuer for assistant chat;
+// IssueChatRunToken implements ports.MCPTokenIssuer for assistant chat;
 // the MCP endpoint then checks the caller's assistant permission.
 func (m *Manager) IssueChatRunToken(tenantID string, identity ports.AIRunIdentity, runID string, scopes []string, knowledge *ports.AIKnowledgeRunScope, ttl time.Duration) (string, error) {
 	return m.issueRunToken(tenantID, identity, runID, "", scopes, knowledge, ttl)
 }
 
 func (m *Manager) issueRunToken(tenantID string, identity ports.AIRunIdentity, runID, workflowID string, scopes []string, knowledge *ports.AIKnowledgeRunScope, ttl time.Duration) (string, error) {
-	parent := Claims{
-		Username:       identity.Username,
-		TenantID:       tenantID,
-		SessionVersion: identity.SessionVersion,
-		Workflow:       workflowID,
-		Permissions:    append([]string(nil), identity.Permissions...),
-	}
-	if identity.ManagedUser {
-		parent.TokenUse = "user"
-	}
 	var scope *KnowledgeScope
 	if knowledge != nil {
 		scope = &KnowledgeScope{WorkflowID: knowledge.WorkflowID, TopK: knowledge.TopK, MinScore: knowledge.MinScore}
 	}
-	return m.issueHarness(parent, runID, scopes, scope, ttl)
-}
-
-func (m *Manager) issueHarness(parent Claims, runID string, scopes []string, knowledge *KnowledgeScope, ttl time.Duration) (string, error) {
-	user, tenant := parent.Username, parent.TenantID
+	user, tenant := identity.Username, tenantID
 	if user == "" || tenant == "" || runID == "" || ttl <= 0 {
 		return "", errors.New("user, tenant, runId and positive ttl are required")
 	}
@@ -239,17 +214,17 @@ func (m *Manager) issueHarness(parent Claims, runID string, scopes []string, kno
 		TenantID:       tenant,
 		Role:           "viewer",
 		Scopes:         append([]string(nil), scopes...),
-		Permissions:    append([]string(nil), parent.Permissions...),
-		TokenUse:       "harness",
+		Permissions:    append([]string(nil), identity.Permissions...),
+		TokenUse:       TokenWorkflowMCP,
 		RunID:          runID,
-		Knowledge:      knowledge,
-		Workflow:       parent.Workflow,
-		ManagedUser:    parent.TokenUse == "user",
-		SessionVersion: parent.SessionVersion,
+		Knowledge:      scope,
+		Workflow:       workflowID,
+		ManagedUser:    identity.ManagedUser,
+		SessionVersion: identity.SessionVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    m.issuer,
-			Subject:   "harness:" + user,
-			Audience:  jwt.ClaimStrings{HarnessAudience},
+			Subject:   TokenWorkflowMCP + ":" + user,
+			Audience:  jwt.ClaimStrings{MCPAudience},
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
 			ID:        fmt.Sprintf("%d", now.UnixNano()),

@@ -42,10 +42,22 @@ func TestDeepSeekKeyEnablesProviderWhenProviderIsUnset(t *testing.T) {
 }
 
 func TestAIWorkflowTimeoutConfiguration(t *testing.T) {
-	t.Setenv("IOT_AI_HARNESS_TIMEOUT", "45s")
+	t.Setenv("IOT_AI_CHAT_TIMEOUT", "")
+	t.Setenv("IOT_AI_BUSINESS_TIMEOUT", "")
+	t.Setenv("IOT_MCP_JWT_SECRET", "")
+	t.Setenv("IOT_AI_HARNESS_TIMEOUT", "20s")
+	t.Setenv("IOT_AI_HARNESS_BUSINESS_TIMEOUT", "3m")
+	t.Setenv("IOT_HARNESS_JWT_SECRET", strings.Repeat("a", 48))
+	old := Load()
+	if old.AIChatTimeout != 20*time.Second || old.AIBusinessTimeout != 3*time.Minute || old.MCPJWTSecret != strings.Repeat("a", 48) {
+		t.Fatal("existing AI configuration was ignored")
+	}
+	t.Setenv("IOT_AI_BUSINESS_TIMEOUT", "5m")
+	t.Setenv("IOT_MCP_JWT_SECRET", strings.Repeat("b", 48))
+	t.Setenv("IOT_AI_CHAT_TIMEOUT", "45s")
 	cfg := Load()
-	if cfg.AIHarnessTimeout != 45*time.Second {
-		t.Fatalf("unexpected AI workflow timeout: %v", cfg.AIHarnessTimeout)
+	if cfg.AIChatTimeout != 45*time.Second || cfg.AIBusinessTimeout != 5*time.Minute || cfg.MCPJWTSecret != strings.Repeat("b", 48) {
+		t.Fatalf("unexpected AI workflow timeout: %v", cfg.AIChatTimeout)
 	}
 }
 
@@ -71,14 +83,14 @@ func TestProductionConfigRequiresExplicitStrongJWTSecret(t *testing.T) {
 	if err := Load().Validate(); err != nil {
 		t.Fatalf("production configuration rejected explicit strong secrets: %v", err)
 	}
-	// A dedicated Harness key must be strong and must not reuse the session key.
-	t.Setenv("IOT_HARNESS_JWT_SECRET", strings.Repeat("j", 48))
+	// A dedicated MCP key must be strong and must not reuse the session key.
+	t.Setenv("IOT_MCP_JWT_SECRET", strings.Repeat("j", 48))
 	if err := Load().Validate(); err == nil {
-		t.Fatal("production configuration accepted the session key as the Harness key")
+		t.Fatal("production configuration accepted the session key as the MCP key")
 	}
-	t.Setenv("IOT_HARNESS_JWT_SECRET", strings.Repeat("h", 48))
+	t.Setenv("IOT_MCP_JWT_SECRET", strings.Repeat("h", 48))
 	if err := Load().Validate(); err != nil {
-		t.Fatalf("production configuration rejected a dedicated Harness key: %v", err)
+		t.Fatalf("production configuration rejected a dedicated MCP key: %v", err)
 	}
 	t.Setenv("IOT_METRICS_TOKEN", "short")
 	if err := Load().Validate(); err == nil {
@@ -219,10 +231,10 @@ func TestProductionConfigAllowsCustomAdminPasswords(t *testing.T) {
 	}
 }
 
-func TestEmbeddedEinoRequiresNoExternalHarness(t *testing.T) {
+func TestEmbeddedEinoRoleConfiguration(t *testing.T) {
 	cfg := Config{DevMode: true}
 	if err := cfg.Validate(); err != nil {
-		t.Fatalf("combined role must not require external Harness: %v", err)
+		t.Fatalf("combined role must not require an external runtime: %v", err)
 	}
 	gateway := Config{DevMode: true, ProcessRole: "gateway", PostgresDSN: "dsn"}
 	if err := gateway.Validate(); err != nil {
@@ -409,7 +421,7 @@ func TestInvalidTypedValuesAreReported(t *testing.T) {
 	cases := map[string]string{
 		"IOT_API_EMBEDDED_WORKERS": "no",
 		"IOT_NOTIFY_ENABLED":       "off",
-		"IOT_AI_HARNESS_TIMEOUT":   "90",
+		"IOT_AI_CHAT_TIMEOUT":      "90",
 		"IOT_CLUSTER_INSTANCES":    "two",
 		"IOT_INGEST_MAX_BACKLOG":   "-1",
 	}

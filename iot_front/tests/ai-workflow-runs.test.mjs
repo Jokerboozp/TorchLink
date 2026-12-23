@@ -123,7 +123,7 @@ test('completed run race refreshes and unavailable list preserves last known row
   let offline = false
   const { panel, notices } = component(async (_path, options) => {
     if (options?.method === 'POST') throw Object.assign(new Error('ended'), { status: 404 })
-    if (offline) throw new Error('Harness unavailable')
+    if (offline) throw new Error('runtime unavailable')
     return { items: [{ runId: 'run-1', status: 'running' }] }
   })
   await panel.loadRuns()
@@ -132,7 +132,7 @@ test('completed run race refreshes and unavailable list preserves last known row
   offline = true
   await panel.loadRuns()
   assert.equal(panel.items.value.length, 1)
-  assert.equal(panel.error.value, 'Harness unavailable')
+  assert.equal(panel.error.value, 'runtime unavailable')
 })
 
 test('unmount aborts list request and ignores late results', async () => {

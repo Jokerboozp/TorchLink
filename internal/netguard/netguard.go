@@ -116,8 +116,7 @@ var directTransport = func() *http.Transport {
 	return t
 }()
 
-// Direct returns the transport for platform components (Prometheus, Loki,
-// Grafana, backup and capacity services, Harness, ClickHouse). It ignores
+// Direct returns the transport for platform components. It ignores
 // HTTP_PROXY and similar variables, which would otherwise receive these
 // requests together with their service credentials.
 func Direct() *http.Transport { return directTransport }

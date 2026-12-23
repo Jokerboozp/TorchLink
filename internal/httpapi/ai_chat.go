@@ -365,7 +365,7 @@ type aiFailure struct {
 }
 
 // aiFailureOf maps an AI run error to what the user sees: reasons the user
-// can act on keep their message, a busy Harness asks to retry, and model or
+// can act on keep their message, a busy runtime asks to retry, and model or
 // gateway failures get a generic message with a logged reference.
 func (s *Server) aiFailureOf(r *http.Request, err error) aiFailure {
 	var rejected *ports.AIRequestError

@@ -10,7 +10,7 @@ import (
 	"iot-platform/internal/ports"
 )
 
-// GenerateReport summarises tenant data through the ops-assistant Harness
+// GenerateReport summarises tenant data through the ops-assistant AI
 // workflow. The data is gathered through repository ports; the model never
 // receives SQL access.
 func (e *Service) GenerateReport(ctx context.Context, tenantID, period string, start, end int64) (string, error) {
@@ -41,7 +41,7 @@ func (e *Service) GenerateReport(ctx context.Context, tenantID, period string, s
 		return "", err
 	}
 	// Storage aggregates obey exactly the caller's device scope. Never ship full
-	// states or alarm Details (which contain the original telemetry) to Harness.
+	// states or alarm Details (which contain the original telemetry) to the model.
 	summary := map[string]map[string]int{}
 	omittedGroups := 0
 	for _, g := range groups {

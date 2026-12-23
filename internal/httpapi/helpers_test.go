@@ -117,8 +117,8 @@ func forEachStore(t *testing.T, check func(t *testing.T, repo ports.Repository))
 	t.Run("postgres", func(t *testing.T) { check(t, postgresTestRepo(t)) })
 }
 
-// harnessTokens is the Harness MCP credential issuer the process installs in
+// mcpTokens is the workflow MCP credential issuer the process installs in
 // the engine; chat runs sign with it and the API verifies with the same key.
-func harnessTokens(cfg config.Config) *auth.Manager {
-	return auth.New(auth.HarnessSecret(cfg.JWTSecret, cfg.HarnessJWTSecret))
+func mcpTokens(cfg config.Config) *auth.Manager {
+	return auth.New(auth.MCPSecret(cfg.JWTSecret, cfg.MCPJWTSecret))
 }

@@ -40,7 +40,7 @@ func newBusinessEngine(t *testing.T, answer func(ports.AIWorkflowRequest) (strin
 	}
 	e := wrap(core.New(repo, archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil))))
 	workflows := &localWorkflows{Answer: answer}
-	e.AIWorkflows, e.HarnessTokens = workflows, localAITokens()
+	e.AIWorkflows, e.MCPTokens = workflows, localAITokens()
 	e.KB = knowledge.NewLocal()
 	return e, repo, workflows
 }
@@ -51,9 +51,9 @@ func sortedScopes(c auth.Claims) string {
 	return strings.Join(scopes, ",")
 }
 
-// Every business feature runs its own Harness workflow with only the tool
+// Every business feature runs its own AI workflow with only the tool
 // scopes that feature needs.
-func TestBusinessFeaturesRunTheirHarnessWorkflows(t *testing.T) {
+func TestBusinessFeaturesRunTheirWorkflows(t *testing.T) {
 	ctx := localAIContext(context.Background())
 	e, repo, workflows := newBusinessEngine(t, func(req ports.AIWorkflowRequest) (string, error) {
 		switch req.WorkflowID {
@@ -90,7 +90,7 @@ func TestBusinessFeaturesRunTheirHarnessWorkflows(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if claims.Workflow != req.WorkflowID || claims.TokenUse != "harness" || claims.TenantID != "t1" {
+		if claims.Workflow != req.WorkflowID || claims.TokenUse != auth.TokenWorkflowMCP || claims.TenantID != "t1" {
 			t.Fatalf("%s token is not bound to its workflow: %#v", req.WorkflowID, claims)
 		}
 		if got := sortedScopes(claims); got != want[req.WorkflowID] {
@@ -133,14 +133,14 @@ func TestBusinessRunNeverExceedsCallerScopes(t *testing.T) {
 	}
 }
 
-func TestBusinessRunRequiresIdentityAndHarness(t *testing.T) {
+func TestBusinessRunRequiresIdentityAndRuntime(t *testing.T) {
 	e, _, workflows := newBusinessEngine(t, nil)
 	if _, err := e.DraftRule(context.Background(), "t1", "高温报警"); err == nil || len(workflows.Requests()) != 0 {
 		t.Fatalf("a run without identity must be refused, err=%v", err)
 	}
 	e.AIWorkflows = nil
 	if _, err := e.DraftRule(localAIContext(context.Background()), "t1", "高温报警"); !errors.Is(err, ErrAIWorkflowsUnavailable) {
-		t.Fatalf("missing Harness must be reported, got %v", err)
+		t.Fatalf("missing runtime must be reported, got %v", err)
 	}
 }
 
@@ -171,7 +171,7 @@ func (k *businessKnowledgeIndex) Requests() []ports.KnowledgeSearchRequest {
 	return append([]ports.KnowledgeSearchRequest(nil), k.requests...)
 }
 
-func installBusinessHarnessHTTP(t *testing.T, engine *testEngine, beforeRun func(ports.AIWorkflowRequest)) <-chan ports.AIWorkflowRequest {
+func installBusinessRuntime(t *testing.T, engine *testEngine, beforeRun func(ports.AIWorkflowRequest)) <-chan ports.AIWorkflowRequest {
 	t.Helper()
 	received := make(chan ports.AIWorkflowRequest, 8)
 	engine.AIWorkflows = &localWorkflows{
@@ -186,7 +186,7 @@ func installBusinessHarnessHTTP(t *testing.T, engine *testEngine, beforeRun func
 	return received
 }
 
-func TestBusinessFirstHarnessRequestContainsScopedKnowledgeEvidence(t *testing.T) {
+func TestBusinessFirstRuntimeRequestContainsScopedKnowledgeEvidence(t *testing.T) {
 	for _, feature := range []struct {
 		workflow string
 		tools    []string
@@ -214,9 +214,9 @@ func TestBusinessFirstHarnessRequestContainsScopedKnowledgeEvidence(t *testing.T
 					t.Fatal(err)
 				}
 			}
-			received := installBusinessHarnessHTTP(t, engine, func(request ports.AIWorkflowRequest) {
+			received := installBusinessRuntime(t, engine, func(request ports.AIWorkflowRequest) {
 				if len(index.Requests()) != 1 {
-					t.Error("knowledge must be retrieved before the first HTTP Harness request")
+					t.Error("knowledge must be retrieved before the first workflow request")
 				}
 			})
 			result, err := engine.runBusinessWorkflow(ctx, "t1", feature.workflow, "", "高温 核实", "高温 核实", feature.tools, 2048)
@@ -234,11 +234,11 @@ func TestBusinessFirstHarnessRequestContainsScopedKnowledgeEvidence(t *testing.T
 			}
 			for _, text := range []string{"documentId=allowed-doc", "chunkId=allowed-chunk", "高温 核实 现场设备"} {
 				if !strings.Contains(request.Question, text) {
-					t.Fatalf("first Harness request is missing source evidence %q: %q", text, request.Question)
+					t.Fatalf("first runtime request is missing source evidence %q: %q", text, request.Question)
 				}
 			}
 			if strings.Contains(request.Question, "机密") {
-				t.Fatalf("a forbidden document reached the first Harness request: %q", request.Question)
+				t.Fatalf("a forbidden document reached the first runtime request: %q", request.Question)
 			}
 			if feature.workflow == WorkflowRuleDraft && (claims.HasScope(auth.ScopeQueryKnowledgeBase) || claims.Knowledge != nil) {
 				t.Fatalf("prefetch must not expand the rule Agent tool whitelist: %#v", claims)
@@ -257,7 +257,7 @@ func TestAutoRetrievalLeavesSearchToTheKnowledgeTool(t *testing.T) {
 	if err := repo.SaveWorkflowKnowledgeBinding(ctx, model.WorkflowKnowledgeBinding{TenantID: "t1", WorkflowID: WorkflowOpsReport, RetrievalMode: "auto", TopK: 3, MinScore: 0.1, NoMatchPolicy: "allow-model"}); err != nil {
 		t.Fatal(err)
 	}
-	received := installBusinessHarnessHTTP(t, engine, nil)
+	received := installBusinessRuntime(t, engine, nil)
 	if _, err := engine.runBusinessWorkflow(ctx, "t1", WorkflowOpsReport, "", "高温 核实", "高温 核实", []string{"query_alarm_list", "query_knowledge_base"}, 2048); err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestAutoRetrievalLeavesSearchToTheKnowledgeTool(t *testing.T) {
 	}
 }
 
-func TestBusinessKnowledgePermissionAndRequiredEvidenceBeforeHarness(t *testing.T) {
+func TestBusinessKnowledgePermissionAndRequiredEvidenceBeforeRuntime(t *testing.T) {
 	for _, policy := range []string{"allow-model", "require-evidence"} {
 		t.Run(policy, func(t *testing.T) {
 			engine, repo, _ := newBusinessEngine(t, nil)
@@ -278,14 +278,14 @@ func TestBusinessKnowledgePermissionAndRequiredEvidenceBeforeHarness(t *testing.
 			if err := repo.SaveWorkflowKnowledgeBinding(ctx, model.WorkflowKnowledgeBinding{TenantID: "t1", WorkflowID: WorkflowOpsReport, RetrievalMode: "always", NoMatchPolicy: policy}); err != nil {
 				t.Fatal(err)
 			}
-			received := installBusinessHarnessHTTP(t, engine, nil)
+			received := installBusinessRuntime(t, engine, nil)
 			_, err := engine.runBusinessWorkflow(ctx, "t1", WorkflowOpsReport, "", "高温 核实", "高温 核实", []string{"query_alarm_list", "query_knowledge_base"}, 2048)
 			if len(index.Requests()) != 0 {
 				t.Fatal("a caller without knowledge permission must not prefetch")
 			}
 			if policy == "require-evidence" {
 				if err == nil || len(received) != 0 {
-					t.Fatalf("required evidence without permission must fail before Harness: %v", err)
+					t.Fatalf("required evidence without permission must fail before execution: %v", err)
 				}
 				return
 			}
@@ -301,21 +301,21 @@ func TestBusinessKnowledgePermissionAndRequiredEvidenceBeforeHarness(t *testing.
 	}
 }
 
-func TestBusinessKnowledgeEvidenceStaysInsideHarnessInputBudget(t *testing.T) {
+func TestBusinessKnowledgeEvidenceStaysInsideRuntimeInputBudget(t *testing.T) {
 	engine, _, _ := newBusinessEngine(t, nil)
 	index := &businessKnowledgeIndex{Local: knowledge.NewLocal(), hits: []ports.KnowledgeHit{{DocumentID: "manual", ChunkID: "manual-1", WorkflowID: WorkflowHealthInspection, Content: strings.Repeat("知识", 6000)}}}
 	engine.KB = index
-	received := installBusinessHarnessHTTP(t, engine, nil)
+	received := installBusinessRuntime(t, engine, nil)
 	if _, err := engine.runBusinessWorkflow(localAIContext(context.Background()), "t1", WorkflowHealthInspection, "", strings.Repeat("上", 7000), "上", []string{"query_knowledge_base"}, 2048); err != nil {
 		t.Fatal(err)
 	}
 	request := <-received
 	if len(request.Question) > 30<<10 || !utf8.ValidString(request.Question) || !strings.Contains(request.Question, "documentId=manual chunkId=manual-1") {
-		t.Fatalf("bounded evidence must reach Harness with valid text and source references: %d bytes", len(request.Question))
+		t.Fatalf("bounded evidence must reach the model with valid text and source references: %d bytes", len(request.Question))
 	}
 }
 
-func TestBusinessKnowledgeFailuresNeverReachHarness(t *testing.T) {
+func TestBusinessKnowledgeFailuresNeverReachRuntime(t *testing.T) {
 	for _, failure := range []string{"missing-evidence", "retrieval-error", "unscoped-index", "mismatched-identity", "mismatched-run-tenant", "managed-missing-tenant", "oversized-input"} {
 		t.Run(failure, func(t *testing.T) {
 			engine, repo, _ := newBusinessEngine(t, nil)
@@ -340,9 +340,9 @@ func TestBusinessKnowledgeFailuresNeverReachHarness(t *testing.T) {
 			case "oversized-input":
 				question = strings.Repeat("文", 11000)
 			}
-			received := installBusinessHarnessHTTP(t, engine, nil)
+			received := installBusinessRuntime(t, engine, nil)
 			if _, err := engine.runBusinessWorkflow(ctx, "t1", WorkflowHealthInspection, "", question, question, []string{"query_knowledge_base"}, 2048); err == nil || len(received) != 0 {
-				t.Fatalf("%s must fail before the first Harness request: %v", failure, err)
+				t.Fatalf("%s must fail before the first runtime request: %v", failure, err)
 			}
 			if strings.Contains(failure, "mismatched") || failure == "managed-missing-tenant" {
 				if len(index.Requests()) != 0 {
@@ -366,7 +366,7 @@ func TestBusinessMissingKnowledgeAllowModelAndAlarmPrefetchGuards(t *testing.T) 
 	ctx := ports.WithAIRunIdentity(context.Background(), ports.AIRunIdentity{Username: "reader", Scopes: []string{auth.ScopeQueryAlarmList}})
 	count := len(workflows.Requests())
 	if _, err := engine.runAlarmAnalysisWorkflow(ctx, model.Alarm{TenantID: "t1", ID: "alarm"}, alarmContext{}, []ports.KnowledgeHit{{Content: "知识机密"}}, true); err == nil || len(workflows.Requests()) != count {
-		t.Fatalf("unauthorized preloaded alarm evidence must never reach Harness: %v", err)
+		t.Fatalf("unauthorized preloaded alarm evidence must never reach the model: %v", err)
 	}
 	index := &businessKnowledgeIndex{Local: knowledge.NewLocal()}
 	engine.KB = index
@@ -406,9 +406,9 @@ func TestAlarmEventsDoNotStartAnalysis(t *testing.T) {
 	}
 }
 
-// A busy Harness makes background runs wait for a free slot instead of
+// A busy runtime makes background runs wait for a free slot instead of
 // failing; the wait is bounded.
-func TestBusinessRunWaitsWhileHarnessIsBusy(t *testing.T) {
+func TestBusinessRunWaitsWhileRuntimeIsBusy(t *testing.T) {
 	originalWait, originalDelay := businessRunCapacityWait, businessRunRetryDelay
 	businessRunCapacityWait, businessRunRetryDelay = time.Second, 10*time.Millisecond
 	defer func() { businessRunCapacityWait, businessRunRetryDelay = originalWait, originalDelay }()
@@ -421,7 +421,7 @@ func TestBusinessRunWaitsWhileHarnessIsBusy(t *testing.T) {
 		return "结论", nil
 	})
 	if report, err := e.GenerateReport(localAIContext(context.Background()), "t1", "日报", 1, 2); err != nil || report != "结论" {
-		t.Fatalf("run must succeed after the Harness frees a slot: %q %v", report, err)
+		t.Fatalf("run must succeed after the runtime frees a slot: %q %v", report, err)
 	}
 	if len(workflows.Requests()) != 3 {
 		t.Fatalf("expected two busy attempts and one success, got %d", len(workflows.Requests()))
@@ -430,7 +430,7 @@ func TestBusinessRunWaitsWhileHarnessIsBusy(t *testing.T) {
 	e, _, _ = newBusinessEngine(t, func(ports.AIWorkflowRequest) (string, error) { return "", ports.ErrAIWorkflowBusy })
 	started := time.Now()
 	if _, err := e.GenerateReport(localAIContext(context.Background()), "t1", "日报", 1, 2); !errors.Is(err, ports.ErrAIWorkflowBusy) {
-		t.Fatalf("a Harness that stays busy must fail after the wait, got %v", err)
+		t.Fatalf("a runtime that stays busy must fail after the wait, got %v", err)
 	}
 	if time.Since(started) > 3*time.Second {
 		t.Fatal("waiting for capacity must be bounded")
@@ -453,7 +453,7 @@ func newAlarmKnowledgeEngine(t *testing.T) (*testEngine, *memory.Repository, *lo
 	realtime := local.NewRealtime()
 	e := wrap(core.New(repo, archive, local.NewBus(), realtime, parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil))))
 	ai := &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { return analysisAnswer, nil }}
-	e.AIWorkflows, e.HarnessTokens = ai, localAITokens()
+	e.AIWorkflows, e.MCPTokens = ai, localAITokens()
 	kb := knowledge.NewLocal()
 	e.KB = kb
 	for _, doc := range []struct{ workflow, id, text string }{
@@ -738,7 +738,7 @@ func TestRenderHealthInspectionPDFBoundsDeviceRows(t *testing.T) {
 func TestOpsReportBoundsContextAtLargeDevicePopulation(t *testing.T) {
 	e, repo, workflows := newBusinessEngine(t, func(req ports.AIWorkflowRequest) (string, error) {
 		if len(req.Question) > 20000 {
-			t.Errorf("ops report exceeds Harness input budget: %d bytes", len(req.Question))
+			t.Errorf("ops report exceeds runtime input budget: %d bytes", len(req.Question))
 		}
 		return "报告", nil
 	})
@@ -777,7 +777,7 @@ func TestKnowledgeEvidenceFitsCharacterAndEscapedJSONBudgets(t *testing.T) {
 }
 
 // Business runs have no conversation history and their own time limit; the
-// MCP credential must outlive waiting for a Harness slot plus the run.
+// MCP credential must outlive waiting for a runtime slot plus the run.
 func TestBusinessRunsAreOneShotWithTheirOwnTimeout(t *testing.T) {
 	e, _, workflows := newBusinessEngine(t, nil)
 	e.BusinessRunTimeout = 7 * time.Minute
@@ -918,8 +918,8 @@ func TestAIRunStatusTreatsCancellationAsStopped(t *testing.T) {
 	}
 }
 
-// Chat follows the business run steps: the credential outlives the Harness
-// limit, the run is recorded with the chat prompt version, and the Harness
+// Chat follows the business run steps: the credential outlives the runtime
+// limit, the run is recorded with the chat prompt version, and the runtime
 // conversation is bound to the tenant and user.
 func TestRunChatCredentialAndRecord(t *testing.T) {
 	engine, _, workflows := newBusinessEngine(t, func(ports.AIWorkflowRequest) (string, error) { return "回答", nil })
@@ -961,7 +961,7 @@ func TestChatRefusesBusinessAgents(t *testing.T) {
 	}
 }
 
-const localTestHarnessSecret = "test-harness-secret-for-unit-tests-0123456789"
+const localTestMCPSecret = "test-runtime-secret-for-unit-tests-0123456789"
 
 type localWorkflows struct {
 	mu              sync.Mutex
@@ -1038,10 +1038,10 @@ func (w *localWorkflows) Last() ports.AIWorkflowRequest {
 	return w.reqs[len(w.reqs)-1]
 }
 
-func localAITokens() *auth.Manager { return auth.New(localTestHarnessSecret) }
+func localAITokens() *auth.Manager { return auth.New(localTestMCPSecret) }
 
 func localAIContext(ctx context.Context) context.Context {
-	return ports.WithAIRunIdentity(ctx, ports.AIRunIdentity{TenantID: "t1", Username: "aitest", Scopes: auth.HarnessReadScopes()})
+	return ports.WithAIRunIdentity(ctx, ports.AIRunIdentity{TenantID: "t1", Username: "aitest", Scopes: auth.MCPToolScopes()})
 }
 
 func localAIClaims(req ports.AIWorkflowRequest) (auth.Claims, error) {

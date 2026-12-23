@@ -19,7 +19,7 @@ import (
 	"iot-platform/internal/ports"
 )
 
-// defaultChatRunTimeout matches the Harness client's default for one turn.
+// defaultChatRunTimeout matches the runtime client's default for one turn.
 const defaultChatRunTimeout = 90 * time.Second
 
 // ChatRequest is one assistant turn. ConversationID is chosen by the browser;
@@ -71,7 +71,7 @@ func (e *Service) RunChat(ctx context.Context, req ChatRequest, emit func(ports.
 		conversationID = runID
 	}
 	if identity.ManagedUser {
-		// A changed grant starts a new Harness conversation, so earlier turns
+		// A changed grant starts a new runtime conversation, so earlier turns
 		// that saw more data never reach a narrower session.
 		conversationID += "\x00" + identity.AccessVersion
 	}
@@ -133,7 +133,7 @@ func (e *Service) RunChat(ctx context.Context, req ChatRequest, emit func(ports.
 	if err = core.ValidateAIInput(prompt, 30<<10); err != nil {
 		return failed(err)
 	}
-	token, err := e.engine.HarnessTokens.IssueChatRunToken(tenantID, identity, runID, scopes, knowledge, e.chatRunTimeout()+time.Minute)
+	token, err := e.engine.MCPTokens.IssueChatRunToken(tenantID, identity, runID, scopes, knowledge, e.chatRunTimeout()+time.Minute)
 	if err != nil {
 		return failed(fmt.Errorf("签发 AI 运行凭据失败：%w", err))
 	}
@@ -230,7 +230,7 @@ func (e *Service) chatRunTimeout() time.Duration {
 	return defaultChatRunTimeout
 }
 
-// ChatConversationID derives the Harness conversation from the browser's id
+// ChatConversationID derives the runtime conversation from the browser's id
 // so one user's conversation can never be resumed by another tenant or user.
 func ChatConversationID(tenantID, username, conversationID string) string {
 	sum := sha256.Sum256([]byte(tenantID + "\x00" + username + "\x00" + conversationID))

@@ -207,7 +207,7 @@ func QueryKnowledgeBase(ctx context.Context, engine *core.Engine, opts Options, 
 	}
 	workflowID := in.WorkflowID
 	minScore := in.MinScore
-	if c, ok := auth.ClaimsFromContext(ctx); ok && c.TokenUse == "harness" && c.Knowledge != nil {
+	if c, ok := auth.ClaimsFromContext(ctx); ok && c.TokenUse == auth.TokenWorkflowMCP && c.Knowledge != nil {
 		workflowID = c.Knowledge.WorkflowID
 		if c.Knowledge.TopK > 0 && limit > c.Knowledge.TopK {
 			limit = c.Knowledge.TopK
@@ -441,7 +441,7 @@ func tenantForTool(ctx context.Context, scope string, strict bool) (string, erro
 	if !ok || c.TenantID == "" {
 		return "", fmt.Errorf("authenticated tenant context is required")
 	}
-	if strict && (c.TokenUse != "harness" || !c.HasAudience(auth.HarnessAudience) || !c.HasScope(scope)) {
+	if strict && (c.TokenUse != auth.TokenWorkflowMCP || !c.HasAudience(auth.MCPAudience) || !c.HasScope(scope)) {
 		return "", fmt.Errorf("AI run token is not authorized for %s", scope)
 	}
 	return c.TenantID, nil

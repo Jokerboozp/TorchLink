@@ -1,5 +1,5 @@
 // Package aioutput parses structured answers written by models. It is shared by
-// the Harness business workflows and MCP tools so both accept the same shapes.
+// the AI business workflows and MCP tools so both accept the same shapes.
 package aioutput
 
 import (

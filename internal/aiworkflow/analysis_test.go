@@ -29,7 +29,7 @@ func TestRawToAlarmPipeline(t *testing.T) {
 	realtime := local.NewRealtime()
 	e := wrap(core.New(repo, archive, bus, realtime, parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil))))
 	e.AIWorkflows = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { return analysisAnswer, nil }}
-	e.HarnessTokens = localAITokens()
+	e.MCPTokens = localAITokens()
 	e.KB = knowledge.NewLocal()
 	if err = e.Start(ctx); err != nil {
 		t.Fatal(err)
@@ -102,7 +102,7 @@ func TestAnalyzeAlarmPersistsReadableFallbackOnProviderError(t *testing.T) {
 	}
 	e := wrap(core.New(repo, archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil))))
 	e.AIWorkflows = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { return "", errors.New("provider response invalid") }}
-	e.HarnessTokens = localAITokens()
+	e.MCPTokens = localAITokens()
 	if _, _, err = repo.UpsertAlarm(ctx, model.Alarm{ID: "alarm-ai-failure", TenantID: "t1", DeviceID: "device-1", AlarmType: "FIRE", AlarmLevel: "HIGH", Status: "ACTIVE", LastTriggeredAt: time.Now().UnixMilli()}); err != nil {
 		t.Fatal(err)
 	}

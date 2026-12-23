@@ -18,7 +18,7 @@ import (
 	"iot-platform/internal/ports"
 )
 
-// Business AI features run as Harness workflows so every model call shares the
+// Business AI features run as AI workflows so every model call shares the
 // same Agent persona, tool policy, MCP permission checks and run records.
 const (
 	WorkflowAlarmAnalysis    = model.AlarmAnalysisWorkflowID
@@ -41,7 +41,7 @@ func BusinessWorkflowIDs() []string {
 
 // AIWorkflowsReady reports whether business AI features can run.
 func (e *Service) AIWorkflowsReady() bool {
-	return e.engine.AIWorkflows != nil && e.engine.HarnessTokens != nil
+	return e.engine.AIWorkflows != nil && e.engine.MCPTokens != nil
 }
 
 // runBusinessWorkflow runs one business Agent for the identity in ctx. The
@@ -165,8 +165,8 @@ func (e *Service) runBusinessWorkflow(ctx context.Context, tenantID, workflowID,
 		identity, _ = ports.AIRunIdentityFrom(ctx)
 	}
 	timeout := e.businessRunTimeout()
-	// The MCP credential must outlive waiting for a Harness slot and the run.
-	token, err := e.engine.HarnessTokens.IssueBusinessRunToken(tenantID, identity, runID, workflowID, scopes, knowledge, businessRunCapacityWait+timeout+time.Minute)
+	// The MCP credential must outlive waiting for a runtime slot and the run.
+	token, err := e.engine.MCPTokens.IssueBusinessRunToken(tenantID, identity, runID, workflowID, scopes, knowledge, businessRunCapacityWait+timeout+time.Minute)
 	if err != nil {
 		return ports.AIWorkflowResult{RunID: runID}, fmt.Errorf("签发 AI 工作流凭据失败：%w", err)
 	}
@@ -323,14 +323,14 @@ func (e *Service) businessRunTimeout() time.Duration {
 }
 
 // BusinessRunBudget is the longest a business run can take: waiting for a
-// free Harness slot plus the run itself. Callers that bound a run with their
+// free runtime slot plus the run itself. Callers that bound a run with their
 // own context derive the deadline from it so the inner budget is reachable.
 func (e *Service) BusinessRunBudget() time.Duration {
 	return businessRunCapacityWait + e.businessRunTimeout()
 }
 
 // businessRunCapacityWait bounds how long a business run waits for a free
-// Harness slot; interactive chat is not retried and keeps its own slot.
+// runtime slot; interactive chat is not retried and keeps its own slot.
 var (
 	businessRunCapacityWait = 2 * time.Minute
 	businessRunRetryDelay   = time.Second
@@ -342,7 +342,7 @@ func WithModelStage(ctx context.Context, update func(bool)) context.Context {
 	return context.WithValue(ctx, modelStageKey{}, update)
 }
 
-// streamWhenAvailable waits with backoff while the Harness reports it is at
+// streamWhenAvailable waits with backoff while the runtime reports it is at
 // its concurrency limit, instead of failing background work immediately. The
 // MCP token stays valid because it outlives the wait. started is when the
 // final attempt began, so run durations exclude the wait for a slot.

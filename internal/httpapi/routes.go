@@ -258,12 +258,12 @@ func (s *Server) knowledgeRoutes() {
 	s.router.POST("/api/v1/knowledge/seeds/fire-safety", s.authorize("operator"), s.endpoint(s.seedFireSafetyKnowledge))
 }
 
-// mcpRoutes registers MCP endpoints for browser assistants and the Harness.
+// mcpRoutes registers MCP endpoints for browser assistants and the runtime.
 func (s *Server) mcpRoutes() {
 	mcpHandler := wrapHTTPHandler(mcpserver.New(s.engine))
 	s.router.GET("/mcp", s.authorize("viewer"), mcpHandler)
 	s.router.POST("/mcp", s.authorize("viewer"), mcpHandler)
 	s.router.DELETE("/mcp", s.authorize("viewer"), mcpHandler)
-	harnessMCPHandler := wrapHTTPHandler(mcpserver.NewHarness(s.engine))
-	s.router.POST("/mcp/harness", s.authorizeHarness(), harnessMCPHandler)
+	workflowMCPHandler := wrapHTTPHandler(mcpserver.NewWorkflow(s.engine))
+	s.router.POST("/mcp/workflow", s.authorizeWorkflowMCP(), workflowMCPHandler)
 }

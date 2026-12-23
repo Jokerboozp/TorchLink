@@ -23,14 +23,14 @@ func AIRejected(status int, message string) error {
 	return &AIRequestError{Status: status, Message: message}
 }
 
-// ErrAIWorkflowBusy means the Harness is running as many workflows as it
+// ErrAIWorkflowBusy means the runtime is running as many workflows as it
 // allows; the caller may wait and retry.
 var ErrAIWorkflowBusy = errors.New("AI 工作流服务繁忙")
 
 // ErrAIWorkflowRunsActive means provider changes must wait for running workflows.
 var ErrAIWorkflowRunsActive = errors.New("AI 工作流正在运行，暂不能切换模型")
 
-// ErrAIWorkflowPartial means a catalog change reached some Harness instances
+// ErrAIWorkflowPartial means a catalog change reached some runtime instances
 // but not all; with a manifest store the remaining instances are reconciled.
 var ErrAIWorkflowPartial = errors.New("AI 工作流变更只同步到部分实例")
 
@@ -77,7 +77,7 @@ type AIWorkflowRunManager interface {
 	StopWorkflowRun(context.Context, string, string) error
 }
 
-// AIRunIdentity is the account a Harness business run acts for. Browser users
+// AIRunIdentity is the account an AI business run acts for. Browser users
 // keep ManagedUser so the MCP endpoint re-checks their current permissions and
 // device scope on every tool call; other accounts, such as the configured
 // administrator, have only the tool scopes listed here.
@@ -119,9 +119,9 @@ type AIKnowledgeRunScope struct {
 	MinScore   float64
 }
 
-// HarnessTokenIssuer signs the short-lived MCP credential of a Harness run:
+// MCPTokenIssuer signs the short-lived MCP credential of a workflow run:
 // business runs are bound to their workflow, chat runs to the assistant.
-type HarnessTokenIssuer interface {
+type MCPTokenIssuer interface {
 	IssueBusinessRunToken(tenantID string, identity AIRunIdentity, runID, workflowID string, scopes []string, knowledge *AIKnowledgeRunScope, ttl time.Duration) (string, error)
 	IssueChatRunToken(tenantID string, identity AIRunIdentity, runID string, scopes []string, knowledge *AIKnowledgeRunScope, ttl time.Duration) (string, error)
 }

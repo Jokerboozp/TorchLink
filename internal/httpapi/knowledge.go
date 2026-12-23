@@ -22,8 +22,8 @@ import (
 // workflow: an enabled chat Agent or the alarm analysis workflow.
 func (s *Server) knowledgeWorkflowExists(ctx context.Context, workflowID string) (bool, error) {
 	if s.engine.AIWorkflows == nil {
-		// Without a Harness nothing can retrieve the documents yet; uploads stay
-		// possible so an index can be prepared before the sidecar is deployed.
+		// Without a runtime nothing can retrieve the documents yet; uploads stay
+		// possible so an index can be prepared before the runtime is deployed.
 		return true, nil
 	}
 	items, err := s.engine.AIWorkflows.ListWorkflows(ctx)

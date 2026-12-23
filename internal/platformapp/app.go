@@ -176,7 +176,7 @@ type app struct {
 	deps              core.Deps
 	runtimeAI         *aiadapter.RuntimeProvider
 	einoRuntime       *einoruntime.Runtime
-	harnessTokens     *auth.Manager
+	mcpTokens         *auth.Manager
 	knowledgeRuntime  *core.KnowledgeRuntime
 	api               *httpapi.Server
 	plugins           *plugin.Registry
@@ -346,8 +346,8 @@ func (a *app) buildEngine() {
 	a.deps.AIConversations = a.stores.conversationStore
 	a.deps.DeviceSignals, a.deps.TelemetryStats = a.stores.signalStore, a.stores.telemetryStats
 	a.deps.SignalOptions = core.DeviceSignalOptions{Window: cfg.DeviceSignalWindow, RaiseAlarms: cfg.DeviceSignalAlarm}
-	a.harnessTokens = auth.New(auth.HarnessSecret(cfg.JWTSecret, cfg.HarnessJWTSecret))
-	a.deps.HarnessTokens = a.harnessTokens
+	a.mcpTokens = auth.New(auth.MCPSecret(cfg.JWTSecret, cfg.MCPJWTSecret))
+	a.deps.MCPTokens = a.mcpTokens
 	a.registry.SetProcessInfo(cfg.ProcessRole, cfg.InstanceID, version.Version)
 	log.Info("platform build", "version", version.Version, "revision", version.Commit(), "role", cfg.ProcessRole)
 	if a.lagBus != nil && cfg.IngestMaxBacklog > 0 {
@@ -470,10 +470,10 @@ func (a *app) startAI() {
 		ManifestStore:     a.stores.manifestStore,
 		ConversationStore: a.stores.conversationStore,
 		ActiveRuns:        activeRuns,
-		TokenVerifier:     a.harnessTokens,
+		TokenVerifier:     a.mcpTokens,
 		ProviderConfig:    providerConfig,
 		LocalAIHosts:      cfg.LocalAIHosts,
-		DefaultTimeout:    cfg.AIHarnessTimeout,
+		DefaultTimeout:    cfg.AIChatTimeout,
 		Metrics:           a.registry,
 		Log:               log,
 	})
@@ -484,7 +484,7 @@ func (a *app) startAI() {
 	}
 	a.deps.AIWorkflows = a.einoRuntime
 	a.deps.BusinessRunTimeout = cfg.AIBusinessTimeout
-	a.deps.ChatRunTimeout = cfg.AIHarnessTimeout
+	a.deps.ChatRunTimeout = cfg.AIChatTimeout
 	log.Info("embedded Eino AI workflow runtime enabled", "provider", providerConfig.Provider, "model", providerConfig.Model)
 }
 

@@ -19,21 +19,21 @@ import (
 	"iot-platform/internal/model"
 )
 
-func TestHarnessToolSurfaceIsReadOnlyAndScopeChecked(t *testing.T) {
-	handler := NewHarness(&core.Engine{})
+func TestWorkflowToolSurfaceIsReadOnlyAndScopeChecked(t *testing.T) {
+	handler := NewWorkflow(&core.Engine{})
 	claims := auth.Claims{
 		Username: "alice",
 		TenantID: "tenant-a",
-		TokenUse: "harness",
+		TokenUse: auth.TokenWorkflowMCP,
 		RunID:    "run-1",
 		Scopes:   []string{auth.ScopeQueryDeviceLatest},
 		RegisteredClaims: jwt.RegisteredClaims{
-			Audience: jwt.ClaimStrings{auth.HarnessAudience},
+			Audience: jwt.ClaimStrings{auth.MCPAudience},
 		},
 	}
 
 	listBody := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`
-	list := httptest.NewRequest(http.MethodPost, "http://localhost/mcp/harness", strings.NewReader(listBody))
+	list := httptest.NewRequest(http.MethodPost, "http://localhost/mcp/workflow", strings.NewReader(listBody))
 	list.Header.Set("Content-Type", "application/json")
 	list = list.WithContext(auth.ContextWithClaims(context.Background(), claims))
 	listResponse := httptest.NewRecorder()
@@ -49,7 +49,7 @@ func TestHarnessToolSurfaceIsReadOnlyAndScopeChecked(t *testing.T) {
 	}
 
 	callBody := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"query_alarm_list","arguments":{}}}`
-	call := httptest.NewRequest(http.MethodPost, "http://localhost/mcp/harness", strings.NewReader(callBody))
+	call := httptest.NewRequest(http.MethodPost, "http://localhost/mcp/workflow", strings.NewReader(callBody))
 	call.Header.Set("Content-Type", "application/json")
 	call = call.WithContext(auth.ContextWithClaims(context.Background(), claims))
 	callResponse := httptest.NewRecorder()
@@ -59,13 +59,13 @@ func TestHarnessToolSurfaceIsReadOnlyAndScopeChecked(t *testing.T) {
 	}
 }
 
-func TestHarnessCreateRuleDraftPersistsDisabledRule(t *testing.T) {
+func TestWorkflowCreateRuleDraftPersistsDisabledRule(t *testing.T) {
 	repo := memory.NewRepository()
 	engine := &core.Engine{Repo: repo}
-	handler := NewHarness(engine)
-	claims := auth.Claims{Username: "alice", TenantID: "tenant-a", TokenUse: "harness", RunID: "run-draft", Scopes: []string{auth.ScopeCreateRuleDraft}, RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{auth.HarnessAudience}}}
+	handler := NewWorkflow(engine)
+	claims := auth.Claims{Username: "alice", TenantID: "tenant-a", TokenUse: auth.TokenWorkflowMCP, RunID: "run-draft", Scopes: []string{auth.ScopeCreateRuleDraft}, RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{auth.MCPAudience}}}
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_rule_draft","arguments":{"inputText":"如果 temperature 超过 80，打开告警中心","ruleJson":"{\"name\":\"高温\",\"alarmType\":\"HIGH_TEMPERATURE\",\"level\":\"HIGH\",\"match\":\"all\",\"conditions\":[{\"field\":\"temperature\",\"operator\":\"gt\",\"value\":80}],\"actions\":[{\"type\":\"OPEN_PAGE\",\"page\":\"alarms\"}]}"}}}`
-	req := httptest.NewRequest(http.MethodPost, "http://localhost/mcp/harness", strings.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "http://localhost/mcp/workflow", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req = req.WithContext(auth.ContextWithClaims(context.Background(), claims))
 	response := httptest.NewRecorder()
@@ -155,12 +155,12 @@ func TestAlarmToolsReturnSummaryPages(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	handler := NewHarness(&core.Engine{Repo: repo})
-	claims := auth.Claims{Username: "alice", TenantID: "tenant-a", TokenUse: "harness", RunID: "run-page", Scopes: auth.HarnessReadScopes(), RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{auth.HarnessAudience}}}
+	handler := NewWorkflow(&core.Engine{Repo: repo})
+	claims := auth.Claims{Username: "alice", TenantID: "tenant-a", TokenUse: auth.TokenWorkflowMCP, RunID: "run-page", Scopes: auth.MCPToolScopes(), RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{auth.MCPAudience}}}
 	call := func(name string, args map[string]any) map[string]any {
 		t.Helper()
 		params, _ := json.Marshal(map[string]any{"name": name, "arguments": args})
-		req := httptest.NewRequest(http.MethodPost, "http://localhost/mcp/harness", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+string(params)+`}`))
+		req := httptest.NewRequest(http.MethodPost, "http://localhost/mcp/workflow", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":`+string(params)+`}`))
 		req.Header.Set("Content-Type", "application/json")
 		req = req.WithContext(auth.ContextWithClaims(context.Background(), claims))
 		response := httptest.NewRecorder()
@@ -212,7 +212,7 @@ func TestAlarmToolsReturnSummaryPages(t *testing.T) {
 	}
 }
 
-// Outside a Harness run the browser endpoint carries no per-action
+// Outside a workflow run the browser endpoint carries no per-action
 // permissions, so only the built-in administrator may save rule drafts.
 func TestBrowserCreateRuleDraftRequiresBuiltinAdmin(t *testing.T) {
 	repo := memory.NewRepository()

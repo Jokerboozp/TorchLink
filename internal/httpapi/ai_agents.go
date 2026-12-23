@@ -29,7 +29,7 @@ func (s *Server) aiWorkflows(w http.ResponseWriter, r *http.Request) {
 		if s.log != nil {
 			s.log.WarnContext(r.Context(), "list AI workflows failed", "error", err)
 		}
-		writeList(w, 200, []ports.AIWorkflowPlugin{}, 0, pagination, map[string]any{"configured": true, "mode": "harness", "healthy": false, "healthMessage": "AI 工作流引擎当前不可用"})
+		writeList(w, 200, []ports.AIWorkflowPlugin{}, 0, pagination, map[string]any{"configured": true, "mode": "eino", "healthy": false, "healthMessage": "AI 工作流引擎当前不可用"})
 		return
 	}
 	if forKnowledge {
@@ -38,7 +38,7 @@ func (s *Server) aiWorkflows(w http.ResponseWriter, r *http.Request) {
 		items = chatWorkflowPlugins(items)
 	}
 	items, total := pageItems(items, pagination)
-	writeList(w, 200, items, total, pagination, map[string]any{"configured": true, "mode": "harness", "healthy": true, "healthMessage": "AI 工作流服务连接正常"})
+	writeList(w, 200, items, total, pagination, map[string]any{"configured": true, "mode": "eino", "healthy": true, "healthMessage": "内嵌 AI 工作流运行正常"})
 }
 
 func alarmAnalysisWorkflowPlugin() ports.AIWorkflowPlugin {
@@ -65,7 +65,7 @@ func (s *Server) aiWorkflowManifests(w http.ResponseWriter, r *http.Request) {
 	pagination := parseListPagination(r)
 	manager, ok := s.engine.AIWorkflows.(ports.AIWorkflowAdminManager)
 	if !ok {
-		problem(w, http.StatusServiceUnavailable, "AI workflow harness does not support plugin management")
+		problem(w, http.StatusServiceUnavailable, "AI runtime does not support plugin management")
 		return
 	}
 	items, err := manager.ListWorkflowManifests(r.Context())
@@ -80,9 +80,9 @@ func (s *Server) aiWorkflowManifests(w http.ResponseWriter, r *http.Request) {
 	items, total := pageItems(items, pagination)
 	writeList(w, http.StatusOK, items, total, pagination, map[string]any{
 		"configured":    true,
-		"mode":          "harness",
+		"mode":          "eino",
 		"healthy":       true,
-		"healthMessage": "AI 工作流服务连接正常",
+		"healthMessage": "内嵌 AI 工作流运行正常",
 		"allowedTools":  dynamicAgentTools,
 		"builtinIds":    ports.BuiltinAIWorkflowIDs,
 	})
@@ -95,7 +95,7 @@ func (s *Server) saveAIWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 	manager, ok := s.engine.AIWorkflows.(ports.AIWorkflowManager)
 	if !ok {
-		problem(w, http.StatusServiceUnavailable, "AI workflow harness does not support dynamic agents")
+		problem(w, http.StatusServiceUnavailable, "AI runtime does not support dynamic agents")
 		return
 	}
 	var manifest ports.AIWorkflowManifest
@@ -113,7 +113,7 @@ func (s *Server) saveAIWorkflow(w http.ResponseWriter, r *http.Request) {
 		if s.log != nil {
 			s.log.WarnContext(r.Context(), "save dynamic AI workflow failed", "workflow", manifest.ID, "error", err)
 		}
-		problem(w, http.StatusBadGateway, "AI workflow harness rejected the agent manifest")
+		problem(w, http.StatusBadGateway, "AI runtime rejected the agent manifest")
 		return
 	}
 	s.audit(r, "ai.workflow.agent.save", "ai-workflow", plugin.ID, map[string]any{"name": plugin.Name, "version": plugin.Version, "enabled": plugin.Enabled, "capabilities": len(plugin.Capabilities), "knowledgeEnabled": plugin.KnowledgeEnabled})
@@ -127,7 +127,7 @@ func (s *Server) updateAIWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 	manager, ok := s.engine.AIWorkflows.(ports.AIWorkflowManager)
 	if !ok {
-		problem(w, http.StatusServiceUnavailable, "AI workflow harness does not support dynamic agents")
+		problem(w, http.StatusServiceUnavailable, "AI runtime does not support dynamic agents")
 		return
 	}
 	var manifest ports.AIWorkflowManifest
@@ -171,7 +171,7 @@ func (s *Server) updateAIWorkflow(w http.ResponseWriter, r *http.Request) {
 		if s.log != nil {
 			s.log.WarnContext(r.Context(), "update dynamic AI workflow failed", "workflow", manifest.ID, "error", err)
 		}
-		problem(w, http.StatusBadGateway, "AI workflow harness rejected the agent manifest")
+		problem(w, http.StatusBadGateway, "AI runtime rejected the agent manifest")
 		return
 	}
 	s.audit(r, "ai.workflow.agent.update", "ai-workflow", plugin.ID, map[string]any{"name": plugin.Name, "version": plugin.Version, "enabled": plugin.Enabled, "capabilities": len(plugin.Capabilities), "knowledgeEnabled": plugin.KnowledgeEnabled})
@@ -185,7 +185,7 @@ func (s *Server) deleteAIWorkflow(w http.ResponseWriter, r *http.Request) {
 	}
 	manager, ok := s.engine.AIWorkflows.(ports.AIWorkflowAdminManager)
 	if !ok {
-		problem(w, http.StatusServiceUnavailable, "AI workflow harness does not support plugin management")
+		problem(w, http.StatusServiceUnavailable, "AI runtime does not support plugin management")
 		return
 	}
 	workflowID := strings.TrimSpace(r.PathValue("id"))
@@ -203,7 +203,7 @@ func (s *Server) deleteAIWorkflow(w http.ResponseWriter, r *http.Request) {
 		if s.log != nil {
 			s.log.WarnContext(r.Context(), "delete dynamic AI workflow failed", "workflow", workflowID, "error", err)
 		}
-		problem(w, http.StatusBadGateway, "AI workflow harness rejected the delete request")
+		problem(w, http.StatusBadGateway, "AI runtime rejected the delete request")
 		return
 	}
 	s.audit(r, "ai.workflow.agent.delete", "ai-workflow", workflowID, nil)
@@ -211,7 +211,7 @@ func (s *Server) deleteAIWorkflow(w http.ResponseWriter, r *http.Request) {
 }
 
 // recordAIWorkflowChange stores a dynamic Agent change that at least one
-// Harness instance accepted; reconciliation brings the other instances along.
+// runtime instance accepted; reconciliation brings the other instances along.
 // Without a store, any instance failure is reported to the caller.
 func (s *Server) recordAIWorkflowChange(ctx context.Context, change ports.StoredAIWorkflowManifest, err error) error {
 	if err != nil && (s.aiManifestStore == nil || !errors.Is(err, ports.ErrAIWorkflowPartial)) {
@@ -223,7 +223,7 @@ func (s *Server) recordAIWorkflowChange(ctx context.Context, change ports.Stored
 		}
 	}
 	if err != nil && s.log != nil {
-		s.log.Warn("AI workflow change reached only some Harness instances; reconciliation completes it", "workflow", change.ID, "error", err)
+		s.log.Warn("AI workflow change reached only some runtime instances; reconciliation completes it", "workflow", change.ID, "error", err)
 	}
 	return nil
 }

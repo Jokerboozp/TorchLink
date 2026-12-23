@@ -1,6 +1,6 @@
 // Package aiworkflow runs the platform's business AI workflows (alarm
 // analysis, device inspection, operations reports, protocol assistant and rule
-// drafts) as Harness runs. It reads platform data through the core engine but
+// drafts) through Eino. It reads platform data through the core engine but
 // is kept out of the message pipeline, which does not depend on it.
 package aiworkflow
 
@@ -17,7 +17,7 @@ type Authorizer interface {
 	AuthorizeRun(ctx context.Context, tenantID, workflowID string) (context.Context, error)
 }
 
-// Service runs business workflows over the engine's stores and Harness
+// Service runs business workflows over the engine's stores and runtime
 // configuration.
 type Service struct {
 	engine *core.Engine

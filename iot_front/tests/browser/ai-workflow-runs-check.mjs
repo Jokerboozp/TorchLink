@@ -1,4 +1,4 @@
-// Isolated browser acceptance: synthetic API only; never contacts a real Harness.
+// Isolated browser acceptance: synthetic API only; never contacts a live model provider.
 import { startBrowser, delay } from '../helpers/browser.mjs'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'

@@ -10,7 +10,7 @@ import (
 
 // RuntimeProvider is a small atomic switch in front of a concrete provider.
 // Model management uses it for connection tests and health checks; business
-// workflows use the selected configuration through Harness.
+// workflows use the selected configuration through Eino.
 type RuntimeProvider struct {
 	mu       sync.RWMutex
 	registry ports.AIPluginRegistry

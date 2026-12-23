@@ -48,7 +48,7 @@ func (s *Server) aiProviders(w http.ResponseWriter, r *http.Request) {
 	}
 	active.DefaultBaseURL = ""
 	items, total := pageItems(items, pagination)
-	meta := map[string]any{"active": active, "healthy": healthy, "healthMessage": healthMessage, "mode": "plugin-harness"}
+	meta := map[string]any{"active": active, "healthy": healthy, "healthMessage": healthMessage, "mode": "eino"}
 	if s.aiProviderRuntime != nil {
 		meta["config"] = s.aiProviderConfigView(r, s.aiProviderRuntime.CurrentConfig(), active)
 	}
@@ -187,7 +187,7 @@ func (s *Server) updateAIProviderConfig(w http.ResponseWriter, r *http.Request) 
 	}
 	if s.aiWorkflowProvider != nil {
 		if err := s.aiWorkflowProvider.ConfigureProvider(configureCtx, candidate); err != nil {
-			// Some Harness instances may already have switched before another
+			// Some runtime instances may already have switched before another
 			// refused; put every path back on the previous configuration.
 			s.rollbackAIProvider(current)
 			if errors.Is(err, ports.ErrAIWorkflowRunsActive) {
@@ -220,7 +220,7 @@ func (s *Server) updateAIProviderConfig(w http.ResponseWriter, r *http.Request) 
 }
 
 // rollbackAIProvider restores the previous provider on the direct runtime and
-// every Harness instance. A failed restore is logged; reconciliation then
+// every runtime instance. A failed restore is logged; reconciliation then
 // pushes the stored (previous) configuration.
 func (s *Server) rollbackAIProvider(previous ports.AIPluginConfig) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -232,7 +232,7 @@ func (s *Server) rollbackAIProvider(previous ports.AIPluginConfig) {
 		return
 	}
 	if err := s.aiWorkflowProvider.ConfigureProvider(ctx, previous); err != nil && s.log != nil {
-		s.log.Warn("restore Harness provider; reconciliation will retry", "provider", previous.Provider, "error", err)
+		s.log.Warn("restore workflow provider; reconciliation will retry", "provider", previous.Provider, "error", err)
 	}
 }
 
