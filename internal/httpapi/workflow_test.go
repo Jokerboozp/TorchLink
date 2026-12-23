@@ -329,10 +329,17 @@ func TestHTTPWorkflow(t *testing.T) {
 	}, http.StatusCreated)
 	testIngest := requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/device-registry/"+testDeviceID+"/debug", token, map[string]any{
 		"messageId": "raw_test_device_alarm_e2e",
+		"headers":   map[string]string{"messageKind": "alarm"},
 		"payload": map[string]any{
-			"alarm":      true,
-			"properties": map[string]any{"temperature": 88.5, "smoke": true, "battery": 92},
-			"tags":       map[string]any{"cityCode": "city_001", "districtCode": "district_01", "buildingId": "A-01", "deviceType": "smoke"},
+			"id":        "std_test_device_alarm_e2e",
+			"timestamp": time.Now().UnixMilli(),
+			"data": map[string]any{
+				"alarmType":   "SMOKE_DETECTED",
+				"alarmLevel":  "HIGH",
+				"temperature": 88.5,
+				"smoke":       true,
+				"battery":     92,
+			},
 		},
 	}, http.StatusCreated)
 	if testIngest["created"] != true {
