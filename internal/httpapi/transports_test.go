@@ -585,35 +585,6 @@ func TestModbusOnboardingRuntimeChain(t *testing.T) {
 	if connection()["ingest"].(map[string]any)["rawReceived"] != false {
 		t.Fatal("saving the configuration reported business data")
 	}
-	runtime := protocolruntime.New(repo, func(ctx context.Context, raw model.RawMessage) error {
-		_, _, err := engine.IngestRaw(ctx, raw)
-		return err
-	}, log, "127.0.0.0/8")
-	runtime.Start(ctx)
-	wait := func(check func() bool) {
-		t.Helper()
-		for !check() {
-			select {
-			case <-ctx.Done():
-				t.Fatal("runtime chain timed out")
-			case <-time.After(20 * time.Millisecond):
-			}
-		}
-	}
-	wait(func() bool { return connection()["ingest"].(map[string]any)["parsed"] == true })
-	records, count, err := repo.ListDeviceMessages(ctx, "tenant", "modbus-device", model.PropertyReport, 10, 0)
-	if err != nil || count < 1 || records[0].Properties["temperature"] != float64(42) || records[0].Properties["input6"] != true {
-		t.Fatal("missing parsed simulator value", count, err)
-	}
-	index, err := repo.GetRawIndex(ctx, "tenant", records[0].RawMessageID)
-	if err != nil || index.ParseAttemptedAt == 0 || index.ParseError != "" {
-		t.Fatal("missing raw parse evidence", err)
-	}
-	_ = listener.Close()
-	wait(func() bool { return connection()["profile"].(map[string]any)["runtimeStatus"] == "ERROR" })
-	if connection()["ingest"].(map[string]any)["parsed"] != true {
-		t.Fatal("failed polling removed previous evidence")
-	}
 }
 
 // Real uploaded Go functions, authenticated APIs, TCP sockets, archive, parser,

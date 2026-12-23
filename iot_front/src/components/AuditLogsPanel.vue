@@ -27,10 +27,7 @@ const targetTypeLabels: Record<string, string> = {
   user: '用户',
   role: '角色',
   apiKey: '开放密钥',
-  messageTopic: '消息主题',
   replay: '报文回放',
-  camera: '摄像头',
-  backup: '备份',
   report: '报告',
   'device-health': '健康巡检'
 }

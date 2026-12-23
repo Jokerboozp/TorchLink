@@ -63,8 +63,8 @@
 - Go 版本以 `go.mod` 为准；Node 要求和可用脚本以 `iot_front/package.json` 为准。沿用项目依赖与锁文件，非必要不升级或更换包管理器。
 - 本地、在线、离线是三套独立配置：本地为 `compose.local.yaml` / `.env.local`；在线为 `compose.yaml` / `.env.online`；离线为生成包中的 Compose 配置 / `.env.offline`。
 - 首次准备、构建和部署可能启动容器或下载依赖，只在任务需要时运行；单纯修改代码或文档不必重启整套服务。
-- 首次环境准备使用 `scripts/setup-local.sh` / `.ps1`；源码 API 为 `go run ./cmd/iot-platform --env-file .env.local`，前端在 `iot_front` 执行 `npm run dev`。虚拟机依赖、参数和 IDE 设置统一见 `docs/DEPLOY_LOCAL.md#本地运行`。
-- Windows 遇到 npm 执行策略问题时使用 `npm.cmd`。前端日常入口为 `http://localhost:5173`；Vite 默认代理 API 到 `http://localhost:8081`，可用 `VITE_API_PROXY_TARGET` 覆盖，具体见 `iot_front/vite.config.js`。
+- 首次环境准备使用 `scripts/setup-local.sh`；源码 API 为 `go run ./cmd/iot-platform --env-file .env.local`，前端在 `iot_front` 执行 `npm run dev`。虚拟机依赖、参数和 IDE 设置统一见 `docs/DEPLOY_LOCAL.md#本地运行`。
+- 前端日常入口为 `http://localhost:5173`；Vite 默认代理 API 到 `http://localhost:8081`，可用 `VITE_API_PROXY_TARGET` 覆盖，具体见 `iot_front/vite.config.js`。
 - 进程环境变量优先于环境文件；排查配置时注意 IDE 遗留变量。不给用户复制硬编码凭据到 IDE 的配置方案。
 - 宿主机连接依赖须使用宿主机可达地址及已发布端口；Compose 服务名供容器内部使用，不固定某台机器的 IP。
 - 项目介绍和文档索引查 README；启动、停止及部署查 `docs/DEPLOYMENT.md`，运维查 `docs/OPERATIONS.md`，开发与测试查 `docs/DEVELOPMENT.md`。
@@ -135,7 +135,7 @@
 - 配置示例可提交，真实 `.env`、数据目录、构建输出和离线包按仓库忽略规则管理。不要为方便验证而读取并输出全部环境秘密。
 - 既有 Compose 项目名、数据卷及凭据具有运行状态，修改配置文件不等于数据库密码已同步更新；升级须沿用正确环境，避免误建空卷后误判数据丢失。
 - 删除数据卷、清理数据库、注销 WSL、删除或移动 VHDX 等操作先核对明确目标、损失范围和可恢复性，未经任务授权不得执行；日常启停不使用卷清理代替。
-- 脚本兼顾项目目标 Windows / Linux 环境，不随意使用目标机不支持的新命令。部署改动需要区分脚本模拟验证、镜像构建和目标机实际执行。
+- 脚本仅面向 Linux 环境（Bash），不随意使用目标机不支持的新命令。部署改动需要区分脚本模拟验证、镜像构建和目标机实际执行。
 - 本文件随仓库版本管理，可跟随仓库克隆和备份保留规则；本地修改只有在提交并同步至远端或其他备份后才有异机恢复副本。业务数据库、对象存储和凭据仍需各自备份。
 
 ## 11. 仓库内参考文档

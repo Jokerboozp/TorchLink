@@ -17,7 +17,7 @@ TorchLink 默认采用**单机最小运行栈**，所有核心能力在 `Postgre
 ## 2. 在线一键部署
 
 ```bash
-# 首次启动会生成 .env.online，已有文件保留。Windows 使用 scripts/deploy-online.ps1
+# 首次启动会生成 .env.online，已有文件保留
 bash scripts/deploy-online.sh
 
 # 可选组件

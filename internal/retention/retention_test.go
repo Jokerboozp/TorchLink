@@ -18,11 +18,10 @@ type call struct {
 }
 
 type fakeStore struct {
-	rows    map[string]int64
-	calls   []call
-	oldest  time.Time
-	windows []model.BackupWindow
-	fail    string
+	rows   map[string]int64
+	calls  []call
+	oldest time.Time
+	fail   string
 }
 
 func (f *fakeStore) PurgeRange(_ context.Context, table string, from, to time.Time, limit int) (int64, error) {
@@ -36,9 +35,6 @@ func (f *fakeStore) PurgeRange(_ context.Context, table string, from, to time.Ti
 }
 func (f *fakeStore) OldestRetained(context.Context, string) (time.Time, bool, error) {
 	return f.oldest, !f.oldest.IsZero(), nil
-}
-func (f *fakeStore) BackupWindows(context.Context) ([]model.BackupWindow, error) {
-	return f.windows, nil
 }
 
 type counters map[string]float64
@@ -98,40 +94,19 @@ func TestRunOnceContinuesAfterTableFailure(t *testing.T) {
 	}
 }
 
-func TestRequireBackupPurgesOnlyCoveredDays(t *testing.T) {
-	loc := time.FixedZone("CST", 8*3600)
-	now := time.Date(2026, 10, 3, 4, 0, 0, 0, loc)
+func TestRequireBackupRefusesSilentPurge(t *testing.T) {
 	cfg := testConfig()
-	cfg.RequireBackup, cfg.StandardDays = true, 2
-	day := func(d int) time.Time { return time.Date(2026, 9, d, 0, 0, 0, 0, loc) }
-	store := &fakeStore{rows: map[string]int64{}, oldest: day(28).Add(5 * time.Hour), windows: []model.BackupWindow{
-		{Start: day(28), End: day(29)},
-		{Start: day(30), End: day(30).AddDate(0, 0, 1)},
-	}}
-	s := New(cfg, store, counters{}, slog.New(slog.NewTextHandler(io.Discard, nil)), loc)
-	s.now, s.sleep = func() time.Time { return now }, func(context.Context, time.Duration) {}
-	if _, err := s.RunOnce(context.Background()); err != nil {
-		t.Fatal(err)
+	cfg.RequireBackup = true
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected RequireBackup validation error")
 	}
-	purged := []time.Time{}
-	for _, c := range store.calls {
-		if c.table == model.RetentionStandardMessages {
-			purged = append(purged, c.from)
-		}
-		if c.table == model.RetentionRawIndex || c.table == model.RetentionRawLog {
-			if c.from.IsZero() {
-				t.Fatal("device message tables must be purged per covered day")
-			}
-		}
+	store := &fakeStore{rows: map[string]int64{model.RetentionStandardMessages: 5}}
+	s := New(cfg, store, counters{}, slog.New(slog.NewTextHandler(io.Discard, nil)), time.UTC)
+	if _, err := s.RunOnce(context.Background()); err == nil {
+		t.Fatal("expected RunOnce to fail when RequireBackup is enabled")
 	}
-	// 09-28 and 09-30 are covered; 09-29 has no backup; 10-01 is the cutoff day.
-	if len(purged) != 2 || !purged[0].Equal(day(28)) || !purged[1].Equal(day(30)) {
-		t.Fatalf("purged days %v", purged)
-	}
-	for _, c := range store.calls {
-		if c.table == model.RetentionAudit && !c.from.IsZero() {
-			t.Fatal("non-message tables are not gated on backups")
-		}
+	if len(store.calls) != 0 {
+		t.Fatalf("must not purge when RequireBackup is enabled, got %d calls", len(store.calls))
 	}
 }
 

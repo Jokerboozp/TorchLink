@@ -3,7 +3,7 @@
 离线环境同样基于精简运行栈：`postgres` + `platform-api` + `platform-web`（以及可选 `emqx`、`embedding`、`reranker`、`protocol-runner`）。
 
 ## 1. 准备离线镜像
-在与目标机架构相同的联网构建机运行，按需添加 `--profile emqx`、`--profile embedding` 等。Windows 使用对应的 PowerShell 脚本。已有 Docker 的目标可用 `--skip-docker-runtime` 省去 Linux 运行包。
+在与目标机架构相同的联网构建机运行，按需添加 `--profile emqx`、`--profile embedding` 等。已有 Docker 的目标可用 `--skip-docker-runtime` 省去 Linux 运行包。
 
 ```bash
 bash scripts/package-offline.sh --output-dir offline-bundles

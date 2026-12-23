@@ -36,8 +36,8 @@ docker save -o "$bundle/images.tar" $images
 deployment_hash "$bundle/images.tar" > "$bundle/images.sha256"
 printf '{"generatedCredentials":%s}\n' "$generated" > "$bundle/manifest.json"
 cp "$root"/compose{,.offline}.yaml "$bundle/"
-cp "$root"/scripts/{deploy-offline,init-offline-env}.{sh,ps1} "$bundle/scripts/"
-cp "$root"/scripts/lib/{deployment.sh,deployment.ps1,docker-bootstrap.sh} "$bundle/scripts/lib/"
+cp "$root"/scripts/{deploy-offline,init-offline-env}.sh "$bundle/scripts/"
+cp "$root"/scripts/lib/{deployment.sh,docker-bootstrap.sh} "$bundle/scripts/lib/"
 if [ "$skip_runtime" = 0 ]; then
   arch="$(docker info --format '{{.Architecture}}')"
   prepare_docker_runtime "$bundle/docker-runtime" "$arch" 0

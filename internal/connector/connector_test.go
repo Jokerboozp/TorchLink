@@ -10,7 +10,7 @@ func TestTypesDescribeOnlySupportedConnections(t *testing.T) {
 		}
 		seen[d.Type] = d.Capabilities
 	}
-	if len(seen) != 6 || !seen[ModbusTCP].ReadOnce || seen[HTTP].Command || !seen[MQTT].DeviceCredential || !seen[TCP].Listener {
+	if len(seen) != 4 || seen[HTTP].Command || !seen[MQTT].DeviceCredential || !seen[TCP].Listener || !seen[UDP].Listener {
 		t.Fatalf("incorrect capabilities: %+v", seen)
 	}
 }

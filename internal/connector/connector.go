@@ -33,8 +33,6 @@ func Types() []Description {
 	return []Description{
 		{MQTT, "MQTT 标准设备", true, Capabilities{Preview: true, DeviceCredential: true, Command: true}},
 		{HTTP, "HTTP 标准上报", true, Capabilities{Preview: true, DeviceCredential: true}},
-		{ModbusTCP, "Modbus TCP", true, Capabilities{Preview: true, ReadOnce: true}},
-		{ModbusRTUTCP, "Modbus RTU 串口透传 TCP", true, Capabilities{Preview: true, ReadOnce: true}},
 		{TCP, "TCP 设备", true, Capabilities{Preview: true, Listener: true, Command: true}},
 		{UDP, "UDP 设备", true, Capabilities{Preview: true, Listener: true, Command: true}},
 	}

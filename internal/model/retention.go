@@ -16,17 +16,15 @@ const (
 	// RetentionAIConversations purges whole conversations by last activity;
 	// their messages are removed with them.
 	RetentionAIConversations = "ai_conversation"
-	RetentionVideoEvents     = "video_alarm_event"
 	RetentionNotifications   = "notification_task"
 	// RetentionStandardKeys holds the recent standard message IDs that
 	// deduplicate concurrent inserts into the partitioned standard_message.
 	RetentionStandardKeys = "standard_message_key"
 	// Finished control-plane tasks: device commands, onboarding batches,
-	// replays, failed backups and restores, health inspections.
+	// replays and health inspections.
 	RetentionDeviceCommands    = "device_command"
 	RetentionOnboarding        = "onboarding_record"
 	RetentionReplays           = "replay_task"
-	RetentionBackupTasks       = "backup_task"
 	RetentionHealthInspections = "health_inspection_job"
 )
 
@@ -35,18 +33,6 @@ type TablePartition struct {
 	Name string
 	From time.Time
 	To   time.Time
-}
-
-// BackupWindow is a range of device messages covered by a completed backup;
-// a zero Start means everything before End.
-type BackupWindow struct {
-	Start time.Time
-	End   time.Time
-}
-
-// Covers reports whether the window includes the whole of [from, to).
-func (w BackupWindow) Covers(from, to time.Time) bool {
-	return !from.Before(w.Start) && !to.After(w.End)
 }
 
 // DeadLetter is one message moved to a dead-letter topic iot.dlq.<group>.

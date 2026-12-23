@@ -92,16 +92,9 @@ jobs:
         run: |
           IOT_JWT_SECRET=ci-placeholder-secret-at-least-32-chars POSTGRES_PASSWORD=ci-placeholder-password docker compose -f compose.yaml config -q
           docker compose -f compose.local.yaml config -q
-      - name: PowerShell 脚本语法检查
-        shell: pwsh
+      - name: Bash 脚本语法检查
         run: |
-          $failed = 0
-          foreach ($file in Get-ChildItem scripts -Recurse -Filter *.ps1) {
-            $tokens = $null; $errors = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
-            foreach ($e in $errors) { $failed++; Write-Host "::error file=$($file.FullName),line=$($e.Extent.StartLineNumber)::$($e.Message)" }
-          }
-          if ($failed) { exit 1 }
+          find scripts -type f -name '*.sh' -exec bash -n {} +
       - name: Web 镜像以非 root 启动
         run: |
           docker build -q -t torchlink-web-check iot_front

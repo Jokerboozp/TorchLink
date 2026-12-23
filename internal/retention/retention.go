@@ -1,6 +1,5 @@
 // Package retention deletes traffic-driven data older than the configured
-// retention so PostgreSQL stays bounded. ClickHouse tables use table TTLs
-// set by the ClickHouse adapter instead.
+// retention so PostgreSQL stays bounded.
 package retention
 
 import (
@@ -18,7 +17,6 @@ import (
 type Store interface {
 	PurgeRange(ctx context.Context, table string, from, to time.Time, limit int) (int64, error)
 	OldestRetained(ctx context.Context, table string) (time.Time, bool, error)
-	BackupWindows(ctx context.Context) ([]model.BackupWindow, error)
 }
 
 // PartitionStore is implemented by a store whose large tables are
@@ -36,14 +34,6 @@ type Metrics interface {
 	Add(string, uint64)
 	Inc(string)
 	Set(string, float64)
-}
-
-// deviceMessageTables are exported by the daily backup; RequireBackup gates
-// their purge on backup coverage.
-var deviceMessageTables = map[string]bool{
-	model.RetentionStandardMessages: true,
-	model.RetentionRawIndex:         true,
-	model.RetentionRawLog:           true,
 }
 
 type Service struct {
@@ -87,14 +77,12 @@ func (s *Service) tables() []Table {
 		{model.RetentionAIToolCalls, c.AILogDays},
 		{model.RetentionAIRuns, c.AILogDays},
 		{model.RetentionAIConversations, c.AILogDays},
-		{model.RetentionVideoEvents, c.VideoEventDays},
 		{model.RetentionAlarms, c.AlarmDays},
 		{model.RetentionNotifications, c.AlarmDays},
 		{model.RetentionAudit, c.AuditDays},
 		{model.RetentionDeviceCommands, c.TaskDays},
 		{model.RetentionOnboarding, c.TaskDays},
 		{model.RetentionReplays, c.TaskDays},
-		{model.RetentionBackupTasks, c.TaskDays},
 		{model.RetentionHealthInspections, c.TaskDays},
 	}
 }
@@ -144,30 +132,20 @@ type Result map[string]int64
 func (s *Service) RunOnce(ctx context.Context) (Result, error) {
 	result := Result{}
 	var failures []error
-	var windows []model.BackupWindow
 	if s.cfg.RequireBackup {
-		var err error
-		if windows, err = s.store.BackupWindows(ctx); err != nil {
-			s.inc("retention_failed_total")
-			return result, fmt.Errorf("read backup coverage: %w", err)
-		}
+		s.inc("retention_failed_total")
+		return result, errors.New("IOT_RETENTION_REQUIRE_BACKUP 已随独立备份服务移除；请确认备份后关闭该开关")
 	}
 	for _, table := range s.tables() {
 		if table.Days <= 0 {
 			continue
 		}
 		cutoff := config.Cutoff(s.now(), table.Days)
-		var deleted int64
-		var err error
-		if err = s.dropPartitions(ctx, table.Name, cutoff, windows); err != nil {
+		if err := s.dropPartitions(ctx, table.Name, cutoff); err != nil {
 			s.inc("retention_failed_total")
 			s.log.Error("retention partition drop failed", "table", table.Name, "error", err)
 		}
-		if s.cfg.RequireBackup && deviceMessageTables[table.Name] {
-			deleted, err = s.purgeCovered(ctx, table.Name, cutoff, windows)
-		} else {
-			deleted, err = s.purge(ctx, table.Name, time.Time{}, cutoff)
-		}
+		deleted, err := s.purge(ctx, table.Name, time.Time{}, cutoff)
 		result[table.Name] = deleted
 		if deleted > 0 && s.metrics != nil {
 			s.metrics.Add("retention_deleted_total", uint64(deleted))
@@ -214,48 +192,9 @@ func (s *Service) purge(ctx context.Context, table string, from, to time.Time) (
 	}
 }
 
-// purgeCovered deletes, day by day in the backup time zone, only the days
-// that a completed backup covers; uncovered days are kept and reported.
-func (s *Service) purgeCovered(ctx context.Context, table string, cutoff time.Time, windows []model.BackupWindow) (int64, error) {
-	oldest, found, err := s.store.OldestRetained(ctx, table)
-	if err != nil || !found || !oldest.Before(cutoff) {
-		return 0, err
-	}
-	var total int64
-	skipped := 0
-	day := oldest.In(s.location)
-	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, s.location)
-	for day.Before(cutoff) {
-		next := day.AddDate(0, 0, 1)
-		end := next
-		if end.After(cutoff) {
-			end = cutoff
-		}
-		if covered(windows, day, next) {
-			n, err := s.purge(ctx, table, day, end)
-			total += n
-			if err != nil {
-				return total, err
-			}
-		} else {
-			skipped++
-		}
-		day = next
-	}
-	if skipped > 0 {
-		s.log.Warn("retention kept days without a completed backup", "table", table, "days", skipped)
-		if s.metrics != nil {
-			s.metrics.Set("retention_unbacked_days_"+table, float64(skipped))
-		}
-	}
-	return total, nil
-}
-
-// dropPartitions drops the monthly partitions that ended before cutoff
-// (and, with RequireBackup, whose whole month a backup covers), then the
-// legacy partition once purging emptied it. Rows of partitions that still
-// hold pending messages are left to the row purge.
-func (s *Service) dropPartitions(ctx context.Context, table string, cutoff time.Time, windows []model.BackupWindow) error {
+// dropPartitions drops the monthly partitions that ended before cutoff.
+// Rows of partitions that still hold pending messages are left to the row purge.
+func (s *Service) dropPartitions(ctx context.Context, table string, cutoff time.Time) error {
 	ps, ok := s.store.(PartitionStore)
 	if !ok {
 		return nil
@@ -265,9 +204,6 @@ func (s *Service) dropPartitions(ctx context.Context, table string, cutoff time.
 		return err
 	}
 	for _, p := range parts {
-		if s.cfg.RequireBackup && deviceMessageTables[table] && !s.coveredRange(windows, p.From, p.To) {
-			continue
-		}
 		dropped, err := ps.DropPartition(ctx, table, p.Name)
 		if err != nil {
 			return err
@@ -278,32 +214,6 @@ func (s *Service) dropPartitions(ctx context.Context, table string, cutoff time.
 		}
 	}
 	return nil
-}
-
-// coveredRange reports whether completed backups cover all of [from, to),
-// checking each backup-day slice separately.
-func (s *Service) coveredRange(windows []model.BackupWindow, from, to time.Time) bool {
-	for at := from; at.Before(to); {
-		local := at.In(s.location)
-		next := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, s.location).AddDate(0, 0, 1)
-		if next.After(to) {
-			next = to
-		}
-		if !covered(windows, at, next) {
-			return false
-		}
-		at = next
-	}
-	return true
-}
-
-func covered(windows []model.BackupWindow, from, to time.Time) bool {
-	for _, w := range windows {
-		if w.Covers(from, to) {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Service) inc(name string) {

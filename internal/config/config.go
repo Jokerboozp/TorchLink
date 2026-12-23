@@ -47,12 +47,11 @@ type Config struct {
 	AdminTenants  []string
 	PostgresDSN   string
 	// Postgres pool and replica tuning (see postgres.PoolOptions).
-	PostgresMaxConnLifetime     time.Duration
-	PostgresHealthCheckPeriod   time.Duration
-	PostgresConnectTimeout      time.Duration
-	PostgresReadDSN             string
-	PostgresMaxReplicaLag       time.Duration
-	RawHighFrequencyIntervalSec int64
+	PostgresMaxConnLifetime   time.Duration
+	PostgresHealthCheckPeriod time.Duration
+	PostgresConnectTimeout    time.Duration
+	PostgresReadDSN           string
+	PostgresMaxReplicaLag     time.Duration
 	// MQTTDeviceTokenTTL is the lifetime of standard MQTT/HTTP device tokens.
 	MQTTDeviceTokenTTL time.Duration
 	// IngestMaxBacklog pauses new raw ingest while the parser plus storage
@@ -161,7 +160,6 @@ func load() Config {
 		PostgresConnectTimeout:      duration("IOT_POSTGRES_CONNECT_TIMEOUT", 5*time.Second),
 		PostgresReadDSN:             postgresDSN(os.Getenv("IOT_POSTGRES_READ_DSN")),
 		PostgresMaxReplicaLag:       duration("IOT_POSTGRES_MAX_REPLICA_LAG", 5*time.Second),
-		RawHighFrequencyIntervalSec: int64Value("IOT_RAW_HIGH_FREQUENCY_INTERVAL_SEC", 60),
 		ConsumerConcurrency:         int64Value("IOT_CONSUMER_CONCURRENCY", 16),
 		ConsumerMaxBlock:            duration("IOT_CONSUMER_MAX_BLOCK", 30*time.Minute),
 		ProtocolRunnerSocket:        strings.TrimSpace(get("IOT_PROTOCOL_RUNNER_SOCKET", "")),

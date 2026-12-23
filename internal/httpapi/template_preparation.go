@@ -583,16 +583,3 @@ func copyMetadata(m map[string]any) map[string]any {
 	}
 	return out
 }
-
-func (s *Server) allowDirectTemplateProtocolChange(w http.ResponseWriter, r *http.Request) bool {
-	_, count, err := s.engine.Repo.ListManagedDevicesFiltered(r.Context(), ports.DeviceFilter{TenantID: claims(r).TenantID, RestrictProducts: true, ProductIDs: []string{r.PathValue("id")}}, 1, 0)
-	if err != nil {
-		s.fail(w, r, err, "读取模板使用情况失败")
-		return false
-	}
-	if count > 0 {
-		problem(w, 409, "已有设备使用此模板，请在模板准备流程中应用或回滚完整配置")
-		return false
-	}
-	return true
-}

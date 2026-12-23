@@ -8,19 +8,17 @@ import (
 	"time"
 )
 
-// RetentionConfig bounds how long traffic-driven data stays in PostgreSQL
-// and ClickHouse. A value of 0 days keeps the data forever. Business records
-// that the operator edits (devices, rules, fire safety, users) are never
-// purged by this policy.
+// RetentionConfig bounds how long traffic-driven data stays in PostgreSQL.
+// A value of 0 days keeps the data forever. Business records that the operator
+// edits (devices, rules, users) are never purged by this policy.
 type RetentionConfig struct {
 	Enabled bool
 	// At is the time of day ("HH:MM", in Timezone) of the daily run.
 	At string
-	// Timezone also defines the days matched against daily backups, so it
-	// follows IOT_BACKUP_TIMEZONE unless set separately.
+	// Timezone defines the daily retention schedule time zone.
 	Timezone string
-	// RequireBackup restricts purging of device messages to days covered by
-	// a completed DEVICE_DAILY or later FULL backup.
+	// RequireBackup is retained only to fail fast if an upgraded deployment
+	// still enables the removed backup-service retention gate.
 	RequireBackup bool
 	// BatchSize rows are deleted per statement, with a short pause between
 	// statements so purging never monopolizes the database.
@@ -33,14 +31,10 @@ type RetentionConfig struct {
 	RawDays         int
 	StateEventDays  int
 	AILogDays       int
-	VideoEventDays  int
 	ReservationDays int
-	// TaskDays keeps finished commands, onboarding batches, replays, failed
-	// backups and health inspections.
-	TaskDays int
-	// ClickHouse table TTLs.
-	TelemetryDays  int
-	ClickRawDays   int
+	// TaskDays keeps finished commands, onboarding batches, replays and
+	// health inspections.
+	TaskDays       int
 	retentionError error
 }
 
@@ -64,11 +58,8 @@ func loadRetention() RetentionConfig {
 		{&c.RawDays, "IOT_RETENTION_RAW_DAYS", 180},
 		{&c.StateEventDays, "IOT_RETENTION_STATE_EVENT_DAYS", 90},
 		{&c.AILogDays, "IOT_RETENTION_AI_LOG_DAYS", 180},
-		{&c.VideoEventDays, "IOT_RETENTION_VIDEO_EVENT_DAYS", 1095},
 		{&c.ReservationDays, "IOT_RETENTION_RESERVATION_DAYS", 7},
 		{&c.TaskDays, "IOT_RETENTION_TASK_DAYS", 180},
-		{&c.TelemetryDays, "IOT_RETENTION_TELEMETRY_DAYS", 365},
-		{&c.ClickRawDays, "IOT_RETENTION_CLICKHOUSE_RAW_DAYS", 180},
 	} {
 		value, err := daysValue(item.name, item.fallback)
 		if err != nil && c.retentionError == nil {
@@ -96,6 +87,9 @@ func daysValue(name string, fallback int) (int, error) {
 func (c RetentionConfig) Validate() error {
 	if c.retentionError != nil {
 		return c.retentionError
+	}
+	if c.RequireBackup {
+		return fmt.Errorf("IOT_RETENTION_REQUIRE_BACKUP 已随独立备份服务移除；请确认已通过 scripts/pg-backup.sh 完成备份后关闭该开关")
 	}
 	if _, err := time.Parse("15:04", c.At); err != nil {
 		return fmt.Errorf("IOT_RETENTION_TIME must be HH:MM")

@@ -8,7 +8,7 @@ import { demoConfig, redactDemo, demoGatewaysReady } from './lib/demo-config.mjs
 import { writeDemoSamples } from './lib/demo-samples.mjs'
 
 const stages=['inspect','business','protocols','mqtt','children','services','refine','access']
-const names={inspect:'读取功能入口',business:'HTTP设备、属性、告警、规则、回放、摄像头',protocols:'JSON/CSV/Go协议、产品与网关',mqtt:'MQTT模拟设备和控制回执',children:'主设备与子设备',services:'知识、AI问答、巡检、备份',refine:'Excel、TCP/UDP、接入测试和模型测试',access:'用户、角色和设备告警权限'}
+const names={inspect:'读取功能入口',business:'HTTP设备、属性、告警、规则与回放',protocols:'受管协议包与产品绑定',mqtt:'MQTT模拟设备和控制回执',children:'主设备与子设备',services:'知识、AI问答与智能巡检',refine:'接入测试、巡检报告与模型测试',access:'用户、角色和设备告警权限'}
 const args=process.argv.slice(2), overrides={}
 let dry=false, selected=stages
 const flags={'--origin':'IOT_DEMO_ORIGIN','--env-file':'IOT_DEMO_ENV_FILE','--tenant':'IOT_DEMO_TENANT','--prefix':'IOT_DEMO_PREFIX','--output':'IOT_DEMO_OUTPUT','--mqtt-url':'IOT_DEMO_MQTT_URL','--device-host':'IOT_DEMO_DEVICE_HOST','--tcp-port':'IOT_DEMO_TCP_PORT','--udp-port':'IOT_DEMO_UDP_PORT'}
@@ -16,9 +16,9 @@ if(args.includes('--help')) {
   console.log(`用法：node scripts/generate-demo-data.mjs --origin http://服务器:8080 [--env-file .env.offline] [--tenant tenant_001]
 可选：--prefix demo-名称 --output 结果目录 --mqtt-url mqtt://服务器:1883
       --device-host 服务器 --tcp-port 29075 --udp-port 29076
-      --skip-ai --skip-backup --skip-mqtt --skip-sockets --stages ${stages.join(',')} --dry-run
+      --skip-ai --skip-mqtt --skip-sockets --stages ${stages.join(',')} --dry-run
 凭据：IOT_ADMIN_USER / IOT_ADMIN_PASSWORD；演示用户可另设 IOT_DEMO_USER_PASSWORD。
-默认创建唯一演示前缀；产生真实演示及内置测试数据、模型请求、备份任务，不执行数据库恢复。
+默认创建唯一演示前缀；产生真实演示及内置测试数据、模型请求。
 TCP/UDP 端口必须已映射且空闲；MQTT 需要 iot_front/node_modules/mqtt。
 --dry-run 仅显示计划，不连接服务器、不生成数据。`)
   process.exit(0)
@@ -87,7 +87,7 @@ try {
   simulator?.kill('SIGTERM');if(simulator?.done)await simulator.done
   const state=JSON.parse(await readFile(join(dir,'results.json'),'utf8').catch(()=>JSON.stringify({ids:{},results:[]})))
   const results=state.results.slice(start)
-  const report={origin,tenant,prefix,createdAt:new Date().toISOString(),interrupted,stages:exits,results,ids:state.ids,limits:['未执行数据库恢复、真实摄像头视频或真实物理设备控制','模拟器在脚本结束时停止；历史数据保留，在线状态可能随时间变化','AI和备份为真实服务调用；未通过和跳过项不计作验收通过','接口数据验证不等同于每个页面按钮的浏览器验收']}
+  const report={origin,tenant,prefix,createdAt:new Date().toISOString(),interrupted,stages:exits,results,ids:state.ids,limits:['未执行真实物理设备控制','模拟器在脚本结束时停止；历史数据保留，在线状态可能随时间变化','AI为真实服务调用；未通过和跳过项不计作验收通过','接口数据验证不等同于每个页面按钮的浏览器验收']}
   await writeFile(join(dir,'report.json'),JSON.stringify(report,null,2))
   const esc=value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
   await writeFile(join(dir,'report.html'),`<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><title>平台演示数据运行报告</title><style>body{font:16px/1.6 system-ui;max-width:1100px;margin:30px auto;padding:20px}table{width:100%;border-collapse:collapse}td,th{border:1px solid #ddd;padding:8px;text-align:left}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style><h1>平台演示数据运行报告</h1><p>${esc(origin)} · ${esc(tenant)} · ${esc(prefix)}</p><h2>阶段结果</h2><table>${exits.map(x=>`<tr><td>${esc(x.stage)}</td><td>${esc(x.status)}</td><td>${esc(x.detail)}</td></tr>`).join('')}</table><h2>功能检查</h2><table><tr><th>功能</th><th>结果</th><th>说明</th></tr>${results.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(x.status)}</td><td>${esc(x.detail)}</td></tr>`).join('')}</table><h2>生成的资源</h2><pre>${esc(JSON.stringify(state.ids,null,2))}</pre><h2>范围</h2><ul>${report.limits.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`)

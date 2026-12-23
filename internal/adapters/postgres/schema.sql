@@ -148,76 +148,11 @@ CREATE TABLE IF NOT EXISTS event_outbox (
   payload bytea NOT NULL
 );
 
+-- Retained minimally because numbered migrations 0001 and 0026 index it.
 CREATE TABLE IF NOT EXISTS video_alarm_event (
   tenant_id text NOT NULL, event_id text NOT NULL, camera_id text NOT NULL,
   alarm_type text NOT NULL, event_time bigint NOT NULL, body jsonb NOT NULL,
   PRIMARY KEY (tenant_id, event_id)
-);
-CREATE TABLE IF NOT EXISTS video_camera_mapping (
-  tenant_id text NOT NULL, camera_id text NOT NULL, camera_name text, brand text, camera_point text, device_id text, project_id text,
-  ingest_mode text NOT NULL DEFAULT 'direct', city_code text, district_code text, building text, floor text, room text, area_id text,
-  related_device_ids jsonb NOT NULL DEFAULT '[]', related_floor_ids jsonb NOT NULL DEFAULT '[]', related_room_ids jsonb NOT NULL DEFAULT '[]',
-  video_platform_id text, stream_url text, stream_type text, sdk_endpoint text, sdk_camera_id text, sdk_credential_ref text,
-  enabled boolean NOT NULL DEFAULT true,
-  PRIMARY KEY (tenant_id, camera_id)
-);
-ALTER TABLE video_camera_mapping ADD COLUMN IF NOT EXISTS ingest_mode text NOT NULL DEFAULT 'direct';
-ALTER TABLE video_camera_mapping ADD COLUMN IF NOT EXISTS brand text;
-ALTER TABLE video_camera_mapping ADD COLUMN IF NOT EXISTS camera_point text;
-ALTER TABLE video_camera_mapping ADD COLUMN IF NOT EXISTS device_id text;
-ALTER TABLE video_camera_mapping ADD COLUMN IF NOT EXISTS room text;
-ALTER TABLE video_camera_mapping ADD COLUMN IF NOT EXISTS city_code text;
-ALTER TABLE video_camera_mapping ADD COLUMN IF NOT EXISTS district_code text;
-ALTER TABLE video_camera_mapping ADD COLUMN IF NOT EXISTS stream_type text;
-ALTER TABLE video_camera_mapping ADD COLUMN IF NOT EXISTS related_floor_ids jsonb NOT NULL DEFAULT '[]';
-ALTER TABLE video_camera_mapping ADD COLUMN IF NOT EXISTS related_room_ids jsonb NOT NULL DEFAULT '[]';
-ALTER TABLE video_camera_mapping ADD COLUMN IF NOT EXISTS sdk_endpoint text;
-ALTER TABLE video_camera_mapping ADD COLUMN IF NOT EXISTS sdk_camera_id text;
-ALTER TABLE video_camera_mapping ADD COLUMN IF NOT EXISTS sdk_credential_ref text;
-CREATE TABLE IF NOT EXISTS video_camera_relation (
-  tenant_id text NOT NULL, camera_id text NOT NULL, relation_type text NOT NULL,
-  target_id text NOT NULL,
-  PRIMARY KEY (tenant_id, camera_id, relation_type, target_id),
-  CHECK (relation_type IN ('device','floor','room'))
-);
-CREATE INDEX IF NOT EXISTS video_camera_relation_target_idx ON video_camera_relation(tenant_id, relation_type, target_id);
-INSERT INTO video_camera_relation(tenant_id,camera_id,relation_type,target_id)
-SELECT tenant_id,camera_id,'device',jsonb_array_elements_text(coalesce(related_device_ids,'[]'::jsonb))
-FROM video_camera_mapping
-ON CONFLICT DO NOTHING;
-INSERT INTO video_camera_relation(tenant_id,camera_id,relation_type,target_id)
-SELECT tenant_id,camera_id,'floor',jsonb_array_elements_text(coalesce(related_floor_ids,'[]'::jsonb))
-FROM video_camera_mapping
-ON CONFLICT DO NOTHING;
-INSERT INTO video_camera_relation(tenant_id,camera_id,relation_type,target_id)
-SELECT tenant_id,camera_id,'room',jsonb_array_elements_text(coalesce(related_room_ids,'[]'::jsonb))
-FROM video_camera_mapping
-ON CONFLICT DO NOTHING;
--- Cameras are now associated with at most one device. Keep the first legacy
--- association during migration, then enforce the cardinality with a unique
--- partial index. Floor/room JSON columns remain only as legacy storage.
-DELETE FROM video_camera_relation relation
-WHERE relation.relation_type = 'device'
-  AND relation.target_id <> (
-    SELECT MIN(candidate.target_id)
-    FROM video_camera_relation candidate
-    WHERE candidate.tenant_id = relation.tenant_id
-      AND candidate.camera_id = relation.camera_id
-      AND candidate.relation_type = 'device'
-  );
-UPDATE video_camera_mapping mapping
-SET device_id = relation.target_id
-FROM video_camera_relation relation
-WHERE relation.tenant_id = mapping.tenant_id
-  AND relation.camera_id = mapping.camera_id
-  AND relation.relation_type = 'device'
-  AND (mapping.device_id IS NULL OR mapping.device_id = '');
-CREATE UNIQUE INDEX IF NOT EXISTS video_camera_relation_camera_device_unique_idx
-  ON video_camera_relation(tenant_id, camera_id) WHERE relation_type = 'device';
-CREATE TABLE IF NOT EXISTS video_alarm_media (
-  tenant_id text NOT NULL, event_id text NOT NULL, media_type text NOT NULL,
-  object_bucket text NOT NULL, object_key text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (tenant_id, event_id, media_type, object_key)
 );
 
 CREATE TABLE IF NOT EXISTS ai_model_config (
@@ -354,11 +289,6 @@ CREATE TABLE IF NOT EXISTS replay_task (
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS replay_task_active_idx ON replay_task (tenant_id, status) WHERE status IN ('PENDING', 'RUNNING');
-CREATE TABLE IF NOT EXISTS backup_task (
-  id text PRIMARY KEY, backup_type text NOT NULL, status text NOT NULL, object_key text,
-  checksum text, details jsonb NOT NULL DEFAULT '{}', started_at timestamptz, completed_at timestamptz
-);
-CREATE INDEX IF NOT EXISTS backup_task_history_idx ON backup_task (completed_at DESC NULLS LAST, started_at DESC);
 CREATE TABLE IF NOT EXISTS audit_log (
   id text PRIMARY KEY, tenant_id text NOT NULL, actor text NOT NULL, action text NOT NULL,
   target_type text NOT NULL, target_id text NOT NULL, details jsonb NOT NULL DEFAULT '{}',
@@ -396,23 +326,6 @@ CREATE TABLE IF NOT EXISTS component_alarm_state (
 -- relational tables of migration 0005; the former platform_access document
 -- table is renamed to platform_access_legacy by migration 0006.
 
--- Fire safety records live in fire_safety_record (migration 0007); the former
--- platform_fire_safety document table is renamed by migration 0008.
-
--- Ops center preferences are private to one account in one tenant.
-CREATE TABLE IF NOT EXISTS ops_user_item (
- tenant_id text NOT NULL,
- username text NOT NULL,
- kind text NOT NULL,
- id text NOT NULL,
- name text NOT NULL DEFAULT '',
- body jsonb NOT NULL DEFAULT '{}'::jsonb,
- created_at bigint NOT NULL,
- updated_at bigint NOT NULL,
- PRIMARY KEY (tenant_id, username, kind, id)
-);
-CREATE INDEX IF NOT EXISTS idx_ops_user_item_recent ON ops_user_item(tenant_id, username, kind, updated_at DESC);
-
 -- Platform connection fields moved from device tags to top-level body keys.
 -- Existing top-level values win; the statement is idempotent.
 UPDATE device_registry SET body = (body || jsonb_strip_nulls(jsonb_build_object(
@@ -447,37 +360,6 @@ JOIN protocol_release r ON r.tenant_id = p.tenant_id AND r.status = 'PUBLISHED'
 WHERE p.protocol_package_id <> 'iot-standard@1.0.0'
 ON CONFLICT (tenant_id, product_id) DO NOTHING;
 
--- Optional camera live module. Live access settings, sealed credentials and
--- play sessions are kept apart from camera metadata (video_camera_mapping), so
--- saving a camera's name or location never touches live configuration.
-CREATE TABLE IF NOT EXISTS video_module_state (
-  id text PRIMARY KEY, enabled boolean NOT NULL DEFAULT false,
-  updated_by text NOT NULL DEFAULT '', updated_at bigint NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS video_camera_live_config (
-  tenant_id text NOT NULL, camera_id text NOT NULL, enabled boolean NOT NULL DEFAULT false,
-  body jsonb NOT NULL, updated_at bigint NOT NULL,
-  PRIMARY KEY (tenant_id, camera_id)
-);
-CREATE TABLE IF NOT EXISTS video_camera_credential (
-  tenant_id text NOT NULL, camera_id text NOT NULL, key_id text NOT NULL,
-  nonce bytea NOT NULL, ciphertext bytea NOT NULL, updated_at bigint NOT NULL,
-  PRIMARY KEY (tenant_id, camera_id)
-);
-CREATE TABLE IF NOT EXISTS video_play_session (
-  id text PRIMARY KEY, tenant_id text NOT NULL, camera_id text NOT NULL,
-  expires_at bigint NOT NULL, revoked_at bigint NOT NULL DEFAULT 0, body jsonb NOT NULL
-);
-CREATE INDEX IF NOT EXISTS video_play_session_active_idx ON video_play_session(expires_at) WHERE revoked_at = 0;
--- GB28181 devices. device_id is the SIP identity and therefore global; body is
--- administrator-owned, state is written by the signalling server.
-CREATE TABLE IF NOT EXISTS video_gb_device (
-  device_id text PRIMARY KEY, tenant_id text NOT NULL, body jsonb NOT NULL,
-  state jsonb NOT NULL DEFAULT '{}'::jsonb, key_id text NOT NULL DEFAULT '',
-  nonce bytea, ciphertext bytea, updated_at bigint NOT NULL
-);
-CREATE INDEX IF NOT EXISTS video_gb_device_tenant_idx ON video_gb_device(tenant_id);
-
 -- 巡检明细按不可变任务 ID 分页存储。迁移与元数据裁剪在 Migrate 的同一事务内。
 CREATE TABLE IF NOT EXISTS health_inspection_item (
  tenant_id text NOT NULL, job_id text NOT NULL, position integer NOT NULL, body jsonb NOT NULL,
@@ -504,32 +386,6 @@ ALTER TABLE standard_message ADD COLUMN IF NOT EXISTS attempts integer NOT NULL 
 ALTER TABLE alarm_record ADD COLUMN IF NOT EXISTS version bigint NOT NULL DEFAULT 0;
 ALTER TABLE device_state ADD COLUMN IF NOT EXISTS version bigint NOT NULL DEFAULT 0;
 
--- Durable external HTTP ingestion configuration, receipts and scheduled jobs.
--- Revision fences expired workers; claims always use the primary database.
-CREATE TABLE IF NOT EXISTS external_data_entry (
- tenant_id text NOT NULL, kind text NOT NULL, id text NOT NULL,
- source_id text NOT NULL DEFAULT '', endpoint_id text NOT NULL DEFAULT '',
- status text NOT NULL DEFAULT '', due_at bigint NOT NULL DEFAULT 0,
- lease_until bigint NOT NULL DEFAULT 0, owner text NOT NULL DEFAULT '',
- revision bigint NOT NULL CHECK (revision > 0),
- created_at bigint NOT NULL, updated_at bigint NOT NULL, body jsonb NOT NULL,
- PRIMARY KEY (tenant_id, kind, id)
-);
-CREATE INDEX IF NOT EXISTS external_data_entry_list_idx ON external_data_entry(tenant_id,kind,created_at DESC,id);
-CREATE INDEX IF NOT EXISTS external_data_entry_source_idx ON external_data_entry(tenant_id,kind,source_id,created_at DESC,id);
-CREATE INDEX IF NOT EXISTS external_data_entry_endpoint_idx ON external_data_entry(tenant_id,kind,endpoint_id,status,created_at DESC,id);
-CREATE INDEX IF NOT EXISTS external_data_entry_status_idx ON external_data_entry(tenant_id,kind,status,created_at DESC,id);
-CREATE INDEX IF NOT EXISTS external_data_entry_job_idx ON external_data_entry(tenant_id,kind,(body->>'jobId'),status);
-CREATE INDEX IF NOT EXISTS external_data_entry_updated_idx ON external_data_entry(tenant_id,kind,source_id,endpoint_id,status,updated_at DESC,id);
-CREATE INDEX IF NOT EXISTS external_data_entry_pending_idx ON external_data_entry(kind,due_at,created_at,tenant_id,id) WHERE status IN ('PENDING','RETRY');
-CREATE INDEX IF NOT EXISTS external_data_entry_running_idx ON external_data_entry(kind,lease_until,due_at) WHERE status='RUNNING';
-
--- Tenant overrides for externally published message topics, updated with CAS.
-CREATE TABLE IF NOT EXISTS message_topic_configs (
- tenant_id text PRIMARY KEY,
- revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0),
- body jsonb NOT NULL
-);
 -- Object storage files whose records are gone; a Jobs task deletes them.
 CREATE TABLE IF NOT EXISTS object_cleanup (
  bucket text NOT NULL,

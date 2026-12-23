@@ -29,7 +29,6 @@ var retentionTables = map[string]struct {
 	model.RetentionAIToolCalls:      {"created_at", false, ""},
 	model.RetentionAIRuns:           {"started_at", true, ""},
 	model.RetentionAIConversations:  {"updated_at", true, ""},
-	model.RetentionVideoEvents:      {"event_time", true, ""},
 	model.RetentionNotifications:    {"created_at", true, "status IN ('SENT','FAILED','CANCELLED')"},
 	model.RetentionStandardKeys:     {"created_at", true, ""},
 	// A command older than a day is final: ObservedOutcome reports any
@@ -40,9 +39,6 @@ var retentionTables = map[string]struct {
 	model.RetentionOnboarding: {"updated_at", true, `((kind IN ('device-batch','device-credential-expiry') AND status='COMPLETED')
  OR (kind LIKE 'device-batch-row:%' AND NOT EXISTS (SELECT 1 FROM onboarding_record b WHERE b.tenant_id=onboarding_record.tenant_id AND b.kind='device-batch' AND 'device-batch-row:'||b.id=onboarding_record.kind)))`},
 	model.RetentionReplays: {"created_at", false, "status IN ('COMPLETED','FAILED','CANCELLED','INTERRUPTED')"},
-	// Completed backups own their artifacts and backup coverage; the backup
-	// service prunes them. Only failures and finished restores are purged.
-	model.RetentionBackupTasks: {"started_at", false, "(status='FAILED' OR (backup_type IN ('RESTORE','RESTORE_DRILL') AND status<>'RUNNING'))"},
 	// The latest successful inspection backs the AI overview; it is kept.
 	model.RetentionHealthInspections: {"started_at", true, `(status<>'running' AND NOT (status='succeeded' AND started_at >= (SELECT max(j.started_at) FROM health_inspection_job j WHERE j.tenant_id=health_inspection_job.tenant_id AND j.status='succeeded')))`},
 }
@@ -132,40 +128,4 @@ func (r *Repository) OldestRetained(ctx context.Context, table string) (time.Tim
 		return time.Time{}, false, err
 	}
 	return *v, true, nil
-}
-
-// BackupWindows lists the device message ranges covered by completed
-// backups: a DEVICE_DAILY backup covers its recorded day, a FULL backup
-// covers everything received before it started.
-func (r *Repository) BackupWindows(ctx context.Context) ([]model.BackupWindow, error) {
-	rows, err := r.pool.Query(ctx, `SELECT backup_type, started_at,
-  NULLIF(details->'components'->>'start',''), NULLIF(details->'components'->>'end','')
-FROM backup_task WHERE status='COMPLETED' AND backup_type IN ('DEVICE_DAILY','FULL') AND started_at IS NOT NULL`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.BackupWindow{}
-	for rows.Next() {
-		var kind string
-		var started time.Time
-		var start, end *string
-		if err = rows.Scan(&kind, &started, &start, &end); err != nil {
-			return nil, err
-		}
-		window := model.BackupWindow{End: started}
-		if kind == "DEVICE_DAILY" {
-			if start == nil || end == nil {
-				continue
-			}
-			from, fromErr := time.Parse(time.RFC3339Nano, *start)
-			to, toErr := time.Parse(time.RFC3339Nano, *end)
-			if fromErr != nil || toErr != nil {
-				continue
-			}
-			window = model.BackupWindow{Start: from, End: to}
-		}
-		out = append(out, window)
-	}
-	return out, rows.Err()
 }

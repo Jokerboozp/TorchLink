@@ -62,11 +62,10 @@ const fieldDescriptions = [
   { field: 'recovery[].value', meaning: '恢复判断的目标值，类型应与设备上报值一致。', example: '70' },
   {
     field: 'actions',
-    meaning: '告警后的前端联动数组，只允许打开已登记摄像头或平台页面。',
-    example: '[{"type":"OPEN_CAMERA","cameraId":"camera-001"}]'
+    meaning: '告警后的前端联动数组，只允许打开平台页面。',
+    example: '[{"type":"OPEN_PAGE","page":"alarms"}]'
   },
-  { field: 'actions[].type', meaning: '联动类型：OPEN_CAMERA 或 OPEN_PAGE。', example: 'OPEN_CAMERA' },
-  { field: 'actions[].cameraId', meaning: 'OPEN_CAMERA 要打开的摄像头标识，服务端会校验租户归属。', example: 'camera-001' },
+  { field: 'actions[].type', meaning: '联动类型：OPEN_PAGE。', example: 'OPEN_PAGE' },
   { field: 'actions[].page', meaning: 'OPEN_PAGE 要打开的平台页面代码，不能填写外部 URL。', example: 'alarms' },
   {
     field: 'expression',

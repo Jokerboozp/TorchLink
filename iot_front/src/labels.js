@@ -19,9 +19,7 @@ export const inspectionSeverities = { INFO: '正常', MEDIUM: '关注', HIGH: '�
 export const alarmStatuses = { ACTIVE: '活动中', ACKED: '已确认', RECOVERED: '已恢复', CLOSED: '已关闭', SUPPRESSED: '已抑制' }
 export const alarmSources = {
   device: '设备上报',
-  video: '视频分析',
   'managed-device': '受管设备',
-  'external-ingest': '外部接入',
   mqtt: 'MQTT 接入',
   http: 'HTTP 接入',
   manual: '人工录入'
@@ -44,33 +42,14 @@ export const stateSources = {
   RAW_MESSAGE_TIMEOUT: '上报超时'
 }
 export const dataStatuses = { ACTIVE: '数据活跃', SILENT: '数据静默', UNKNOWN: '未知' }
-export const backupTypes = {
-  DATABASE: '整库备份',
-  FULL: '设备数据备份',
-  DEVICE_DAILY: '设备数据日备份',
-  INCREMENTAL: '增量备份',
-  RAW_LOGS: '原始日志日备份',
-  RESTORE_DRILL: '文件校验',
-  RESTORE: '恢复验证'
-}
-export const backupComponents = {
-  raw: '原始报文',
-  parsed: '解析数据',
-  'backup-manifest': '备份清单',
-  postgresql: 'PostgreSQL 整库',
-  clickhouse: 'ClickHouse 数据表'
-}
-export const backupStatuses = { RUNNING: '执行中', COMPLETED: '已完成', FAILED: '失败' }
 export const categories = {
   smoke_detector: '烟感探测器',
   electrical_fire: '电气火灾探测器',
   smoke: '烟雾探测器',
   fire: '火灾探测器',
   water_pressure: '水压传感器',
-  camera: '摄像机',
   gateway: '边缘网关',
   sensor: '通用传感器',
-  video_ai: '视频智能分析设备',
   other: '其他设备'
 }
 export const parsers = {

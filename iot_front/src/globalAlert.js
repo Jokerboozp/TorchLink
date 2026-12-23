@@ -158,7 +158,6 @@ function detailText(data, kind) {
   const details = asObject(data.details)
   const nested = nestedMessage(data)
   const nestedEvent = asObject(nested?.event)
-  const videoEvent = asObject(details?.videoEvent)
   const candidate =
     kind === 'fault'
       ? firstText(
@@ -178,9 +177,7 @@ function detailText(data, kind) {
           nestedEvent?.message,
           nestedEvent?.description,
           nestedEvent?.name,
-          nestedEvent?.type,
-          videoEvent?.alarmName,
-          videoEvent?.description
+          nestedEvent?.type
         )
       : firstText(
           data.alarmContent,
@@ -201,9 +198,7 @@ function detailText(data, kind) {
           nestedEvent?.message,
           nestedEvent?.description,
           nestedEvent?.name,
-          nestedEvent?.type,
-          videoEvent?.alarmName,
-          videoEvent?.description
+          nestedEvent?.type
         )
   return candidate && !['FAULT', 'ALARM'].includes(upper(candidate)) ? candidate : ''
 }

@@ -103,14 +103,7 @@ func TestCoordinatorLossCancelsOldExecution(t *testing.T) {
 
 func TestCentralRuntimeDoesNotExecuteEdgeProfiles(t *testing.T) {
 	ctx := context.Background()
-	repo := memory.NewRepository()
 	p := model.DeviceAccessProfile{TenantID: "tenant", ID: "edge-poll", EdgeNodeID: "remote", Mode: "poll", Enabled: true}
-	_ = repo.SaveDeviceAccessProfile(ctx, p)
-	r := New(repo, func(context.Context, model.RawMessage) error { t.Error("remote task executed locally"); return nil }, nil)
-	r.scan(ctx, time.Now())
-	if len(r.running) != 0 || len(r.last) != 0 {
-		t.Fatal("remote task scheduled")
-	}
 	if _, e := ReadModbusTCPWithPolicy(ctx, p, model.ProtocolRelease{}, nil, nil); e == nil {
 		t.Fatal("remote preview allowed")
 	}

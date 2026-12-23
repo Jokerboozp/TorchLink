@@ -30,35 +30,6 @@ export interface AIWorkflowEvent {
   toolCalls?: number
 }
 
-export type LiveVideoState = 'not_deployed' | 'misconfigured' | 'disabled' | 'enabled' | 'degraded'
-
-/** Live video module status (video.Status), wrapped by GET /api/v1/video/status. */
-export interface LiveVideoStatus {
-  state: LiveVideoState
-  deployed: boolean
-  enabled: boolean
-  mediaHealthy: boolean
-  activeMediaServer?: string
-  message: string
-  transcodeAvailable: boolean
-  updatedBy?: string
-  updatedAt?: number
-  brands?: Record<string, unknown>[]
-  profiles?: Record<string, unknown>[]
-  activeSessions: number
-  activeSources: number
-  activeTranscodes: number
-  maxTranscodes?: number
-  heartbeatSeconds?: number
-  gb28181?: Record<string, unknown>
-}
-
-export interface LiveVideoStatusResponse {
-  status: LiveVideoStatus
-  canWatch: boolean
-  canManageModule: boolean
-}
-
 /** GET /api/v1/events: alarms and device states changed since the cursor. */
 export interface EventSnapshot {
   alarms: Record<string, unknown>[]

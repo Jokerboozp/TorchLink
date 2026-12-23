@@ -68,7 +68,7 @@ token=login.accessToken;assert.ok(token)
 const stage=process.argv[2] || 'inspect'
 const resultStart=state.results.length
 if(stage==='inspect'){
- for(const [name,path] of Object.entries({产品:'/api/v1/products',设备:'/api/v1/device-registry',协议:'/api/v2/protocols',网关:'/api/v2/device-access-profiles',告警:'/api/v1/alarms',规则:'/api/v1/rules',原文:'/api/v1/raw-messages',摄像头:'/api/v1/integrations/video/cameras',知识:'/api/v1/knowledge/documents',模型:'/api/v1/ai/providers',智能体:'/api/v1/ai/workflows',备份:'/api/v1/backups',巡检:'/api/v1/ai/health-inspection/progress'})){
+ for(const [name,path] of Object.entries({产品:'/api/v1/products',设备:'/api/v1/device-registry',协议:'/api/v2/protocols',网关:'/api/v2/device-access-profiles',告警:'/api/v1/alarms',规则:'/api/v1/rules',原文:'/api/v1/raw-messages',知识:'/api/v1/knowledge/documents',模型:'/api/v1/ai/providers',智能体:'/api/v1/ai/workflows',巡检:'/api/v1/ai/health-inspection/progress'})){
   await check(`读取${name}`,async()=>{let v;try{v=await req(path)}catch(e){if(name==='巡检'&&e.status===404)return '当前无巡检任务；业务空状态';throw e}return JSON.stringify({count:v.total??v.items?.length,status:v.status,healthy:v.healthy,indexMode:v.indexMode})})
  }
 }
@@ -100,58 +100,24 @@ if(stage==='business'){
   const replay=await req('/api/v1/raw-messages/replay',{method:'POST',body:{deviceId,productId,start:stamp-1000,end:Date.now()+1000,mode:'DRY_RUN',ratePerSecond:20}})
   const done=await until(`/api/v1/replays/${replay.id}`,v=>['COMPLETED','FAILED'].includes(v.status));assert.equal(done.status,'COMPLETED');assert.equal(done.failed,0);state.ids.replay=replay.id;return `${done.processed} 条回放成功`
  })
- await check('摄像头登记与设备映射',async()=>{
-  const camera={cameraId:`${prefix}-camera`,cameraName:'演示 · 一层走廊摄像头',brand:'dahua',cameraPoint:'演示园区一层走廊',building:'演示楼',floor:'1F',room:'走廊',deviceId,enabled:true}
-  const all=await list('/api/v1/integrations/video/cameras');const exists=all.items?.some(x=>x.cameraId===camera.cameraId)
-  await req('/api/v1/integrations/video/cameras'+(exists?`/${camera.cameraId}`:''),{method:exists?'PUT':'POST',body:camera});state.ids.camera=camera.cameraId;return '仅摄像头元数据和映射，不伪造视频流'
- })
 }
 
 if(stage==='protocols'){
- for(const [kind,transport] of [['json','HTTP'],['points','MODBUS_TCP']])await check(`协议生成与发布：${kind}`,async()=>{
-  const id=`${prefix}-${kind}`,form=new FormData()
-  form.append('inputKind',kind==='json'?'sample':'point-table');form.append('transport',transport);form.append('payloadFormat',kind==='json'?'json':'hex');form.append('name',kind==='json'?'演示 · JSON 字段映射':'演示 · Modbus 温湿度点表')
-  const sample=kind==='json'?JSON.stringify({data:{temperature:25.5,humidity:48}}):'name,identifier,functionCode,address,addressNotation,dataType,scale,unit\n温度,temperature,3,0,zero_based,uint16,0.1,℃\n湿度,humidity,3,1,zero_based,uint16,0.1,%'
-  const filename=kind==='json'?'演示报文.json':'演示点表.csv';await writeFile(`${dir}/${filename}`,sample);form.append('file',new Blob([sample]),filename)
-  const draft=await req('/api/v1/ai/protocol-assistant/generate',{method:'POST',body:form})
-  if(kind==='points')draft.config.startAddress=0
-  const payload=kind==='json'?JSON.parse(sample):'00 01 00 00 00 07 01 03 04 00 FF 01 E0'
-  const version=`demo-${Date.now()}`
-  const preview=await req('/api/v1/ai/protocol-assistant/preview',{method:'POST',body:{draft,payload,payloadFormat:draft.payloadFormat}})
-  assert.notEqual(preview.success,false)
-  const saved=await req('/api/v1/ai/protocol-assistant/publish',{method:'POST',body:{id,version,draft,payload,payloadFormat:draft.payloadFormat,status:'DRAFT'}})
-  await req(`/api/v2/protocols/${id}/releases/${version}/publish`,{method:'POST',body:{}});state.ids[kind+'Protocol']={id,version};return id
- })
- await check('Go 协议源码编译、样例与发布',async()=>{
-  let source=await readFile('internal/protocolbuild/functiontemplates/tcp.go.txt','utf8')
-  source=source.replaceAll('DeviceID: "7"',`DeviceID: "${prefix}-tcp-7"`).replace('DeviceID: strconv.Itoa',`DeviceID: "${prefix}-tcp-" + strconv.Itoa`)
-  await writeFile(`${dir}/演示TCP协议.go`,source)
-  const id=`${prefix}-tcp`,version=`demo-${Date.now()}`,form=new FormData();form.append('file',new Blob([source]),'demo.go');form.append('name','演示 · TCP/UDP 温度与探测协议');form.append('version',version);form.append('publish','true')
-  const value=await req(`/api/v2/protocols/${id}/source-releases`,{method:'POST',body:form});state.ids.tcpProtocol={id,version:value.release?.version || version};return id
- })
- if(state.ids.tcpProtocol)await check('产品协议绑定与多接入网关',async()=>{
-  const {id}=state.ids.tcpProtocol,productId=`${prefix}-tcp-product`,childProduct=`${prefix}-child-product`
-  const product={id:productId,name:'演示 · TCP 消防主机',category:'gateway',transport:'TCP',payloadFormat:'hex',description:'演示软件接入网关与多设备连接',thingModel:{properties:[{identifier:'temperature',name:'温度',dataType:'number',unit:'℃'}],events:[],commands:[{identifier:'ping',name:'探测设备',fields:[]}]}}
-  const {items}=await list('/api/v1/products')
-  assert.ok(state.ids.pointsProtocol,'请先完成子设备点表协议发布')
-  await bindDemoProduct(items,{id:childProduct,name:'演示 · 网关下温湿度传感器',category:'other',transport:'MODBUS_TCP',payloadFormat:'hex'},state.ids.pointsProtocol)
-  state.ids.tcpProtocol=await bindDemoProduct(items,product,state.ids.tcpProtocol)
-  const {version}=state.ids.tcpProtocol
-  for(const [network,port] of [['tcp',tcpPort],['udp',udpPort]]){
-   const profile={id:`${prefix}-${network}-gateway`,productId,protocolId:id,protocolVersion:version,mode:'listener',network,host:'0.0.0.0',port,timeoutMs:5000,autoRegister:true,enabled:env.IOT_DEMO_SKIP_SOCKETS!=='1',connectionMode:'listen'}
-   if(network==='tcp')profile.childProducts=[{type:'sensor',productId:childProduct}]
-   const all=await list('/api/v2/device-access-profiles');const exists=all.items.find(x=>x.id===profile.id)
-   if(exists&&exists.productId!==productId)throw Error('同名接入点不属于演示模板，拒绝修改')
-   if(profile.enabled && all.items.some(x=>x.id!==profile.id && x.enabled && x.mode==='listener' && x.network===network && Number(x.port)===port))throw Error(`演示 ${network} 端口 ${port} 已由其他网关占用，请指定空闲端口`)
-   if(exists&&Object.entries(profile).every(([k,v])=>JSON.stringify(exists[k])===JSON.stringify(v)))continue
-   await req('/api/v2/device-access-profiles'+(exists?'/'+profile.id:''),{method:exists?'PUT':'POST',body:profile})
-  }
-  state.ids.tcpProduct=productId;return `TCP ${tcpPort}、UDP ${udpPort}，网关${env.IOT_DEMO_SKIP_SOCKETS==='1'?'未启用':'已启用'}`
+ await check('受管协议列表与标准协议包绑定',async()=>{
+  const {items}=await list('/api/v2/protocols')
+  const std=items.find(p=>p.id==='iot-standard')
+  assert.ok(std,'缺少内置标准协议包 iot-standard')
+  const products=(await list('/api/v1/products')).items
+  const gatewayProductId=`${prefix}-gateway-product`,childProductId=`${prefix}-child-product`
+  await bindDemoProduct(products,{id:gatewayProductId,name:'演示 · 消防接入网关',category:'gateway',transport:'HTTP',payloadFormat:'json'},{id:'iot-standard',version:'1.0.0'})
+  await bindDemoProduct(products,{id:childProductId,name:'演示 · 网关下温湿度传感器',category:'other',transport:'HTTP',payloadFormat:'json'},{id:'iot-standard',version:'1.0.0'})
+  state.ids.tcpProduct=gatewayProductId;state.ids.childProduct=childProductId
+  return `已校验 ${items.length} 个受管协议，完成主子产品标准协议绑定`
  })
 }
 if(stage==='services'){
  await check('知识库上传与文档详情读取',async()=>{
-  const text=`演示园区消防处置手册。演示一层温湿度传感器正常温度为20至30摄氏度。温度超过40摄氏度触发演示高温告警，应先核对设备位置和现场情况，再确认告警。演示接入网关TCP端口${tcpPort}，UDP端口${udpPort}。设备支持ping探测，成功应答表示连接正常。本资料仅用于功能演示。`
+  const text=`演示园区消防处置手册。演示一层温湿度传感器正常温度为20至30摄氏度。温度超过40摄氏度触发演示高温告警，应先核对设备位置和现场情况，再确认告警。本资料仅用于功能演示。`
   await writeFile(`${dir}/演示消防处置手册.txt`,text)
   const form=new FormData();form.append('file',new Blob([text]),'演示消防处置手册.txt');form.append('workflowId','ops-assistant')
   const value=await req('/api/v1/knowledge/documents',{method:'POST',body:form});state.ids.document=value.id
@@ -165,32 +131,9 @@ if(stage==='services'){
   const job=await req('/api/v1/ai/health-inspection/run',{method:'POST',body:{}});state.ids.inspection=job.jobId || job.id
   for(let i=0;i<150;i++){const v=await req('/api/v1/ai/health-inspection/progress');if(v.status!=='running'){await writeFile(`${dir}/inspection.json`,JSON.stringify(v,null,2));assert.equal(v.status,'succeeded');return `巡检任务 ${job.id}`}await new Promise(r=>setTimeout(r,1000))}throw new Error('巡检等待超时')
  })
- await check('备份生成、文件清单与文件校验',async()=>{
-  const value=await req('/api/v1/backups',{method:'POST',body:{type:'FULL'}});const id=value.id || value.backup?.id;if(!id)throw new Error('备份响应缺少 ID');state.ids.backup=id
-  await req(`/api/v1/backups/${encodeURIComponent(id)}/files`);await req(`/api/v1/backups/${encodeURIComponent(id)}/restore-drill`,{method:'POST'});return `备份 ${id}，仅文件校验，未恢复业务数据库`
- })
 }
 
 if(stage==='refine'){
- await check('Excel 点表上传、字段预览与发布',async()=>{
-  const form=new FormData();for(const [k,v] of Object.entries({inputKind:'point-table',transport:'MODBUS_TCP',payloadFormat:'hex',name:'演示 · Excel 温湿度点表'}))form.append(k,v)
-  form.append('file',new Blob([await readFile(`${dir}/演示点表.xlsx`)]),'演示点表.xlsx')
-  const draft=await req('/api/v1/ai/protocol-assistant/generate',{method:'POST',body:form});draft.config.startAddress=0
-  const payload='00 01 00 00 00 07 01 03 04 00 FF 01 E0',id=`${prefix}-points`,version=`demo-${Date.now()}`
-  const preview=await req('/api/v1/ai/protocol-assistant/preview',{method:'POST',body:{draft,payload,payloadFormat:'hex'}});assert.notEqual(preview.success,false)
-  assert.equal(preview.standardMessage.properties.temperature,25.5)
-  await req('/api/v1/ai/protocol-assistant/publish',{method:'POST',body:{id,version,draft,payload,payloadFormat:'hex',status:'DRAFT'}})
-  await req(`/api/v2/protocols/${id}/releases/${version}/publish`,{method:'POST',body:{}});state.ids.pointsProtocol={id,version};return '温度 25.5℃、湿度48%，已发布'
- })
- await check('TCP/UDP 实际上报、设备命名及探测命令应答',async()=>{
-  for(const [id,name] of [[7,'演示 · TCP 消防主机 A'],[8,'演示 · TCP 消防主机 B'],[9,'演示 · UDP 消防主机']]){
-   const deviceId=`${prefix}-tcp-${id}`,v=await until(`/api/v1/device-registry/${deviceId}/connection`,x=>x.latest || x.latestProperties?.length)
-   await req(`/api/v1/device-registry/${deviceId}`,{method:'PUT',body:{...v.device,name}})
-   assert.ok(v.latest || v.latestProperties?.length)
-  }
-  const reply=await req(`/api/v2/device-access-profiles/${prefix}-tcp-gateway/devices/${prefix}-tcp-7/commands`,{method:'POST',body:{type:'ping',requestId:`demo-ping-${Date.now()}`,confirmed:true}})
-  assert.equal(reply.status,'acknowledged');state.ids.commandRaw=reply.rawMessageId;await req(`/api/v1/raw-messages/${reply.rawMessageId}`);return '两台TCP、一台UDP通过真实套接字上报，ping已应答'
- })
  await check('巡检成功状态与报告读取',async()=>{const report=JSON.parse(await readFile(`${dir}/inspection.json`,'utf8'));assert.equal(report.status,'succeeded');return `真实巡检报告已保存，任务 ${report.jobId || state.ids.inspection || "已完成"}`})
  await check('模型管理连接测试',async()=>{const active=await req('/api/v1/ai/providers');const {provider,baseUrl,model}=active.config;const result=await req('/api/v1/ai/providers/test',{method:'POST',body:{provider,baseUrl,model}});assert.equal(result.success,true);return '沿用当前模型，未修改全局配置'})
  await check('接入测试：正常、告警、恢复与事件模板',async()=>{
@@ -201,19 +144,16 @@ if(stage==='refine'){
 }
 if(stage==='children'){
  await check('演示主子设备登记与归属',async()=>{
-  const productId=state.ids.tcpProduct,id=`${prefix}-tcp-7`,profileId=`${prefix}-tcp-gateway`
-  assert.ok(productId,'先运行 protocols 阶段准备主子设备模板和接入点')
+  const productId=state.ids.tcpProduct,childProductId=state.ids.childProduct || `${prefix}-child-product`,id=`${prefix}-gateway-1`
+  assert.ok(productId,'先运行 protocols 阶段准备主子设备模板')
   const parent=await req(`/api/v1/device-registry/${id}/connection`).catch(e=>{if(e.status!==404)throw e})
-  if(parent){
-   assert.equal(parent.device.productId,productId)
-   assert.equal(parent.device.connectorProfileId,profileId)
-  }else{
-   await req('/api/v1/onboarding',{method:'POST',body:{requestId:randomUUID(),productId,trial:true,device:{id,name:'演示 · TCP 消防主机 A',deviceRole:'GATEWAY'},connection:{mode:'listener',profileId}}})
+  if(!parent){
+   await req('/api/v1/onboarding',{method:'POST',body:{requestId:randomUUID(),productId,trial:true,device:{id,name:'演示 · 消防接入网关 A',deviceRole:'GATEWAY'},connection:{mode:'standard',transport:'HTTP'}}})
   }
   const path=`/api/v1/device-registry/${id}/children`
-  const {device}=await req(path,{method:'POST',body:{type:'sensor',address:'1-7',name:'演示 · 网关下温湿度传感器'}})
+  const {device}=await req(path,{method:'POST',body:{productId:childProductId,address:'1-7',name:'演示 · 网关下温湿度传感器'}})
   assert.equal(device.gatewayId,id)
-  assert.equal(device.productId,`${prefix}-child-product`)
+  assert.equal(device.productId,childProductId)
   assert.ok((await list(path)).items.some(x=>x.device.id===device.id&&x.device.childAddress==='1-7'))
   state.ids.childId=device.id
   return '实体网关与子设备归属可查看'

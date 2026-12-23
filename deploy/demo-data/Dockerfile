@@ -9,10 +9,9 @@ RUN npm --prefix iot_front ci --omit=dev --ignore-scripts --no-audit --no-fund \
 COPY scripts/generate-demo-data.mjs ./scripts/
 COPY scripts/lib/demo-config.mjs scripts/lib/demo-samples.mjs ./scripts/lib/
 COPY scripts/tests/demo-platform.mjs scripts/tests/demo-devices.mjs scripts/tests/demo-mqtt-device.mjs ./scripts/tests/
-COPY internal/protocolbuild/functiontemplates/tcp.go.txt ./internal/protocolbuild/functiontemplates/
 
-# Check the runtime, module resolution and bundled Go template during packaging.
+# Check the runtime and module resolution during packaging.
 RUN node scripts/generate-demo-data.mjs --origin http://127.0.0.1:1 --dry-run \
-    && node --input-type=module -e "import {createRequire} from 'node:module'; import {readFileSync} from 'node:fs'; createRequire('/workspace/iot_front/package.json')('mqtt'); readFileSync('internal/protocolbuild/functiontemplates/tcp.go.txt')"
+    && node --input-type=module -e "import {createRequire} from 'node:module'; createRequire('/workspace/iot_front/package.json')('mqtt')"
 
 ENTRYPOINT ["node", "scripts/generate-demo-data.mjs"]

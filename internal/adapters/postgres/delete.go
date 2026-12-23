@@ -69,7 +69,7 @@ func (r *Repository) deleteResource(ctx context.Context, tenant, kind, id, detac
 	lookup := map[string]struct{ table, column string }{
 		"device": {"device_registry", "id"}, "product": {"iot_product", "id"},
 		"profile": {"device_access_profile", "id"}, "protocol": {"protocol_definition", "id"},
-		"camera": {"video_camera_mapping", "camera_id"}, "alarm": {"alarm_record", "id"},
+		"alarm":     {"alarm_record", "id"},
 		"knowledge": {"ai_knowledge_doc", "id"},
 	}
 	target, ok := lookup[kind]
@@ -113,8 +113,6 @@ func (r *Repository) deleteResource(ctx context.Context, tenant, kind, id, detac
 		"device": {
 			"SELECT EXISTS(SELECT 1 FROM device_registry WHERE tenant_id=$1 AND body->>'gatewayId'=$2)",
 			"SELECT EXISTS(SELECT 1 FROM device_access_profile WHERE tenant_id=$1 AND device_id=$2)",
-			"SELECT EXISTS(SELECT 1 FROM video_camera_mapping WHERE tenant_id=$1 AND (device_id=$2 OR related_device_ids ? $2))",
-			"SELECT EXISTS(SELECT 1 FROM video_camera_relation WHERE tenant_id=$1 AND relation_type='device' AND target_id=$2)",
 			"SELECT EXISTS(SELECT 1 FROM alarm_record WHERE tenant_id=$1 AND device_id=$2 AND status IN ('ACTIVE','ACKED'))",
 		},
 		"product": {
@@ -132,10 +130,6 @@ func (r *Repository) deleteResource(ctx context.Context, tenant, kind, id, detac
 			"SELECT EXISTS(SELECT 1 FROM product_protocol_binding WHERE tenant_id=$1 AND (protocol_id=$2 OR body->>'previousProtocolId'=$2))",
 			"SELECT EXISTS(SELECT 1 FROM device_access_profile WHERE tenant_id=$1 AND body->>'protocolId'=$2)",
 			"SELECT EXISTS(SELECT 1 FROM iot_product WHERE tenant_id=$1 AND protocol_package_id=$2)",
-		},
-		"camera": {
-			"SELECT EXISTS(SELECT 1 FROM video_camera_relation WHERE tenant_id=$1 AND camera_id=$2)",
-			"SELECT EXISTS(SELECT 1 FROM alarm_rule WHERE tenant_id=$1 AND body->'actions' @> jsonb_build_array(jsonb_build_object('cameraId',$2::text)))",
 		},
 		"alarm": {"SELECT EXISTS(SELECT 1 FROM alarm_record WHERE tenant_id=$1 AND id=$2 AND status IN ('ACTIVE','ACKED'))"},
 	}

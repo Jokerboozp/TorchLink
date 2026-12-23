@@ -79,29 +79,6 @@ func (s *Server) deviceMQTTToken(w http.ResponseWriter, r *http.Request) {
 	write(w, 200, response)
 }
 
-func (s *Server) mqttLoadToken(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		ProductID string `json:"productId"`
-	}
-	if decode(w, r, &input) != nil {
-		return
-	}
-	if input.ProductID == "" {
-		problem(w, 422, "productId is required")
-		return
-	}
-	c := claims(r)
-	topic := fmt.Sprintf("/external/raw/%s/%s/#", c.TenantID, input.ProductID)
-	acl := []auth.ACLRule{{Permission: "allow", Action: "publish", Topic: topic}}
-	token, err := s.auth.IssueWithACL("loadgen:"+c.Username, c.TenantID, "loadgen", nil, acl, time.Hour)
-	if err != nil {
-		s.fail(w, r, err, "")
-		return
-	}
-	s.audit(r, "mqtt.load-token.issue", "product", input.ProductID, map[string]any{"topic": topic, "expiresIn": 3600})
-	write(w, 200, map[string]any{"username": "loadgen:" + c.Username, "token": token, "expiresIn": 3600, "publishTopicPrefix": strings.TrimSuffix(topic, "#")})
-}
-
 func (s *Server) mqttWebSocketURL(r *http.Request) string {
 	if s.cfg.MQTTWebSocketURL != "" {
 		return s.cfg.MQTTWebSocketURL

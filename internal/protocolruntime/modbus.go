@@ -8,12 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"iot-platform/internal/logkey"
-	"log/slog"
 	"net"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"iot-platform/internal/modbusframe"
@@ -39,20 +36,6 @@ type ModbusException struct{ Code byte }
 
 func (e *ModbusException) Error() string { return fmt.Sprintf("Modbus exception code 0x%02X", e.Code) }
 
-// Runtime executes active protocol collection plans. It deliberately depends
-// on the repository and an ingest callback rather than the HTTP or core
-// packages, keeping the active transport layer separate from parsing.
-type Runtime struct {
-	coordinator  *Coordinator
-	repo         Store
-	ingest       IngestFunc
-	log          *slog.Logger
-	mu           sync.Mutex
-	last         map[string]time.Time
-	running      map[string]bool
-	allowedCIDRs []string
-}
-
 // Store is the part of the platform store the protocol runtime uses: device
 // registration, templates, protocol releases, access profiles and execution
 // leases.
@@ -61,157 +44,6 @@ type Store interface {
 	ports.ProductStore
 	ports.ProtocolStore
 	ports.OperationsStore
-}
-
-func New(repo Store, ingest IngestFunc, log *slog.Logger, allowedCIDRs ...string) *Runtime {
-	return &Runtime{repo: repo, ingest: ingest, log: log, last: map[string]time.Time{}, running: map[string]bool{}, allowedCIDRs: append([]string(nil), allowedCIDRs...)}
-}
-
-func (r *Runtime) SetCoordinator(c *Coordinator) { r.coordinator = c }
-
-func (r *Runtime) Start(ctx context.Context) {
-	go func() {
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case now := <-ticker.C:
-				r.scan(ctx, now)
-			}
-		}
-	}()
-}
-
-func (r *Runtime) scan(ctx context.Context, now time.Time) {
-	profiles, err := r.repo.ListDeviceAccessProfiles(ctx, "")
-	if err != nil {
-		r.log.Error("list protocol access profiles", "error", err)
-		return
-	}
-	for _, profile := range profiles {
-		if !profile.Enabled || profile.Mode == "listener" || profile.EdgeNodeID != "" {
-			continue
-		}
-		executionCtx := ctx
-		if r.coordinator != nil {
-			var owned bool
-			executionCtx, owned = r.coordinator.Claim(ctx, profile)
-			if !owned {
-				continue
-			}
-		}
-		release, err := r.pollingRelease(ctx, profile)
-		if err != nil {
-			r.updateFailure(ctx, profile, err)
-			continue
-		}
-		blocks, err := releaseBlocks(release)
-		if err != nil {
-			r.updateFailure(ctx, profile, err)
-			continue
-		}
-		due := make([]model.ModbusReadBlock, 0, len(blocks))
-		r.mu.Lock()
-		for _, block := range blocks {
-			key := profile.TenantID + "\x00" + profile.ID + "\x00" + block.ID
-			interval := time.Duration(block.PollIntervalSec) * time.Second
-			if interval <= 0 {
-				interval = 10 * time.Second
-			}
-			if last := r.last[key]; last.IsZero() || now.Sub(last) >= interval {
-				due = append(due, block)
-			}
-		}
-		profileKey := profile.TenantID + "\x00" + profile.ID
-		if len(due) > 0 && !r.running[profileKey] && len(r.running) < 32 {
-			r.running[profileKey] = true
-			for _, block := range due {
-				r.last[profileKey+"\x00"+block.ID] = now
-			}
-		} else {
-			due = nil
-		}
-		r.mu.Unlock()
-		if len(due) == 0 {
-			continue
-		}
-		go r.collect(executionCtx, profile, release, due, profileKey)
-	}
-}
-
-// A template binding controls future polls. Existing legacy profiles without a
-// binding retain their fixed release; lookup failures never fall back to it.
-func (r *Runtime) pollingRelease(ctx context.Context, profile model.DeviceAccessProfile) (model.ProtocolRelease, error) {
-	protocolID, version := profile.ProtocolID, profile.ProtocolVersion
-	binding, err := r.repo.GetProductProtocolBinding(ctx, profile.TenantID, profile.ProductID)
-	if err == nil {
-		protocolID, version = binding.ProtocolID, binding.Version
-	} else if !errors.Is(err, model.ErrNotFound) {
-		return model.ProtocolRelease{}, fmt.Errorf("load polling template binding: %w", err)
-	}
-	release, err := r.repo.GetProtocolRelease(ctx, profile.TenantID, protocolID, version)
-	if err != nil {
-		return release, err
-	}
-	if release.Status != "PUBLISHED" {
-		return release, errors.New("polling protocol release is not published")
-	}
-	return release, nil
-}
-
-func (r *Runtime) collect(ctx context.Context, profile model.DeviceAccessProfile, release model.ProtocolRelease, blocks []model.ModbusReadBlock, key string) {
-	defer func() { r.mu.Lock(); delete(r.running, key); r.mu.Unlock() }()
-	raws, err := ReadModbusTCPWithPolicy(ctx, profile, release, blocks, r.allowedCIDRs)
-	if err != nil {
-		r.updateFailure(ctx, profile, err)
-		return
-	}
-	for _, raw := range raws {
-		if r.coordinator != nil {
-			if err = r.coordinator.Validate(ctx, profile); err != nil {
-				r.updateFailure(ctx, profile, err)
-				return
-			}
-		}
-		if err = r.ingest(ctx, raw); err != nil {
-			r.updateFailure(ctx, profile, err)
-			return
-		}
-	}
-	_, err = r.repo.UpdateDeviceAccessStatus(ctx, profile, "ONLINE", "", time.Now().UnixMilli())
-	if err != nil && r.log != nil {
-		r.log.Warn("save collection status", "profileId", profile.ID, "error", err)
-	}
-}
-
-func (r *Runtime) updateFailure(ctx context.Context, profile model.DeviceAccessProfile, err error) {
-	_, saveErr := r.repo.UpdateDeviceAccessStatus(ctx, profile, "ERROR", limitError(err.Error(), 512), time.Now().UnixMilli())
-	if r.log != nil {
-		r.log.Warn("active protocol collection failed", "profileId", profile.ID, logkey.Device, profile.DeviceID, "error", err)
-		if saveErr != nil {
-			r.log.Warn("save collection status", "profileId", profile.ID, "error", saveErr)
-		}
-	}
-}
-
-func releaseBlocks(release model.ProtocolRelease) ([]model.ModbusReadBlock, error) {
-	if release.Transport != "MODBUS_TCP" && release.Transport != "MODBUS_RTU" {
-		return nil, errors.New("中心轮询仅支持 Modbus TCP")
-	}
-	var blocks []model.ModbusReadBlock
-	b, err := json.Marshal(release.Config["blocks"])
-	if err != nil {
-		return nil, err
-	}
-	if err = json.Unmarshal(b, &blocks); err != nil {
-		return nil, fmt.Errorf("decode collection blocks: %w", err)
-	}
-	if len(blocks) == 0 {
-		return nil, errors.New("protocol release has no collection blocks")
-	}
-	return blocks, nil
 }
 
 func ReadModbusTCPWithPolicy(ctx context.Context, profile model.DeviceAccessProfile, release model.ProtocolRelease, blocks []model.ModbusReadBlock, allowedCIDRs []string) ([]model.RawMessage, error) {

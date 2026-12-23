@@ -327,7 +327,6 @@ type HealthInspectionJob struct {
 	Scope   InspectionScope `json:"scope"`
 	Attempt int             `json:"attempt,omitempty"`
 
-	CapacityRunID        string             `json:"capacityRunId,omitempty"`
 	ID                   string             `json:"jobId"`
 	TenantID             string             `json:"tenantId"`
 	Actor                string             `json:"actor,omitempty"`
@@ -348,7 +347,6 @@ type HealthInspectionJob struct {
 // keeps progress readable after a restart and from every API replica.
 type AlarmAnalysisJob struct {
 	DeviceAudience       string     `json:"deviceAudience,omitempty"`
-	CapacityRunID        string     `json:"capacityRunId,omitempty"`
 	ID                   string     `json:"jobId"`
 	TenantID             string     `json:"tenantId"`
 	AlarmID              string     `json:"alarmId"`

@@ -358,10 +358,8 @@ func (a *app) buildEngine() {
 		legacyRaw = reader
 	}
 	a.deps.RawStore = rawstore.New(rawstore.Config{
-		PostgreSQL:               a.stores.postgresRaw,
-		Resolver:                 a.repo,
-		Legacy:                   legacyRaw,
-		HighFrequencyIntervalSec: cfg.RawHighFrequencyIntervalSec,
+		PostgreSQL: a.stores.postgresRaw,
+		Legacy:     legacyRaw,
 	})
 	a.deps.Metrics = a.registry
 }

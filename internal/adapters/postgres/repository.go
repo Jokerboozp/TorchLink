@@ -4,7 +4,6 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
-	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,26 +22,13 @@ type Repository struct {
 	stop    context.CancelFunc
 	// marks batches raw_archive_index bookkeeping; nil writes directly.
 	marks *rawMarks
-	// externalProperties stores telemetry messages without properties,
-	// which ClickHouse keeps instead.
-	externalProperties atomic.Bool
 	// aiSecretKey encrypts AI provider API keys stored in ai_model_config.
 	aiSecretKey []byte
 }
 
-// SetExternalTelemetryProperties stores the properties of telemetry
-// messages (property and alarm reports) only in ClickHouse: the rows keep
-// the index, processing, event and tag columns, and the ClickHouse
-// repository restores the properties on read. Call it before processing
-// starts; rows written earlier keep their properties.
-func (r *Repository) SetExternalTelemetryProperties(on bool) { r.externalProperties.Store(on) }
-
 // standardColumns encodes the stored body, properties, event and tags.
 func (r *Repository) standardColumns(v model.StandardMessage) (body, props, event, tags []byte) {
 	props, _ = json.Marshal(v.Properties)
-	if r.externalProperties.Load() && v.Telemetry() {
-		v.Properties, props = nil, []byte("{}")
-	}
 	body, _ = json.Marshal(v)
 	event, _ = json.Marshal(v.Event)
 	tags, _ = json.Marshal(v.Tags)

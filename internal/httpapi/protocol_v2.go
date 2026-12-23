@@ -329,12 +329,6 @@ func validateProtocolReleaseV2(release model.ProtocolRelease) error {
 		return errors.New("transport and payloadFormat are required")
 	}
 	switch release.ParserType {
-	case parser.PollResponseParserName:
-		_, err := parser.PollPoints(release.Config)
-		return err
-	case parser.ModbusTCPParserName, parser.ModbusRTUParserName:
-		_, err := releaseBlocksForAPI(release)
-		return err
 	case parser.GoProtocolParserName:
 		artifact, ok := release.Config["artifact"].(map[string]any)
 		if !ok || strings.TrimSpace(fmt.Sprint(artifact["path"])) == "" {
@@ -343,12 +337,10 @@ func validateProtocolReleaseV2(release model.ProtocolRelease) error {
 		if artifact["runtime"] != protocolworker.Runtime {
 			return errors.New("protocol runtime must be go-protocol-v2")
 		}
-	case "configurable_json_parser", "configurable_hex_parser":
-		if len(release.Config) == 0 {
-			return errors.New("configurable protocol release config is required")
-		}
+	case parser.StandardParserName:
+		return nil
 	default:
-		return errors.New("unsupported protocol v2 parserType")
+		return errors.New("仅支持发布预编译 Go 协议包或内置标准协议")
 	}
 	return nil
 }
