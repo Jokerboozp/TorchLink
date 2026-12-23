@@ -155,6 +155,15 @@ export const tone = (map, value) =>
       .toUpperCase()
   ] || 'neutral'
 export const dispositionResults = { REAL_FIRE: '真实火警', FALSE_ALARM: '误报', TEST: '测试', MAINTENANCE: '检修', FAULT: '设备故障' }
+export const rootCauseCategories = {
+  CONSTRUCTION_DUST: '施工扬尘/油烟干扰',
+  SENSOR_POLLUTION: '传感器污染/积灰',
+  PIPE_MICRO_LEAK: '管网微漏/稳压异常',
+  POWER_FAULT: '供电/电池/线路故障',
+  EQUIPMENT_AGING: '设备老化/硬件故障',
+  REAL_FIRE: '真实火情/险情',
+  OTHER: '其他原因'
+}
 // 与服务端 Alarm.RequiresVerification 一致：紧急告警和火灾类告警关闭前须填写核实结论。
 const fireTypes = new Set(['FIRE', 'FIRE_RISK', 'SMOKE_DETECTED', 'FLAME_DETECTED', 'ELECTRICAL_FIRE', 'MANUAL_ALARM', 'GAS_LEAK'])
 export const requiresVerification = alarm =>

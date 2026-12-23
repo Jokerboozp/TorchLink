@@ -4,21 +4,11 @@ import { reactive, ref, watch } from 'vue'
 import { api, formatTime } from '../api'
 import { errorMessage } from '../presentation'
 import { UiMessage } from '../ui/feedback.js'
-import { dispositionResults, requiresVerification } from '../labels'
+import { dispositionResults, requiresVerification, rootCauseCategories } from '../labels'
 import { useUnsavedGuard } from '../composables/unsavedGuard.js'
 
 const props = defineProps({ alarm: { type: Object, required: true } })
 const emit = defineEmits(['updated'])
-
-const rootCauseCategories = {
-  CONSTRUCTION_DUST: '施工扬尘/油烟干扰',
-  SENSOR_POLLUTION: '传感器污染/积灰',
-  PIPE_MICRO_LEAK: '管网微漏/稳压异常',
-  POWER_FAULT: '供电/电池/线路故障',
-  EQUIPMENT_AGING: '设备老化/硬件故障',
-  REAL_FIRE: '真实火情/险情',
-  OTHER: '其他原因'
-}
 
 const form = reactive({ result: '', rootCauseCategory: '', rootCauseDetail: '', notes: '', arrivedAt: '' })
 const saving = ref(false),
