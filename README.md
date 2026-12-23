@@ -12,6 +12,41 @@ FirePulse（烽哨）是一套面向消防与园区场景的**独立、轻底座
 | **双重可插拔与最小运行栈** | 默认只需 `PostgreSQL (pgvector + pg_bigm + PG Bus) + 单二进制 (+ 可选 EMQX / Embedding / protocol-runner)`；通过 `IOT_ENABLED_PLUGINS` 裁剪可选模块（前后端路由、后台任务与菜单按 `/api/v1/capabilities` 同步裁剪） |
 | **安全与运维排障** | 租户与用户级设备范围（`devicescope`）隔离、只读受控 AI 工具与 `/mcp` 端点、保留独立**原始报文**（含回放与批量导出）与**模拟测试**菜单 |
 
+## 功能预览
+
+### 运行监控与平面可视化
+
+| 运行总览 | 平面监控 |
+|---|---|
+| ![运行总览](docs/images/dashboard.png) | ![平面监控](docs/images/floorplan.png) |
+| 汇总设备在线态势、近 7/30 天告警趋势、最新活动告警、风险等级与处置分布。 | 按单位/建筑/楼层平面图实时呈现设备点位与告警状态，支持点击定位与联动排查。 |
+
+### 告警处置、规则联动与两段式智能巡检
+
+| 告警中心 | 告警规则与 AI 草稿 |
+|---|---|
+| ![告警中心](docs/images/alarms.png) | ![告警规则](docs/images/rules.png) |
+| 支持按等级/状态/根因筛选、同源故障聚合、核实结论沉淀与月报导出。 | 支持可视化条件规则、页面联动与自然语言生成规则草稿（默认禁用，人工确认后启用）。 |
+
+| 智能巡检 | 原始报文与排障回放 |
+|---|---|
+| ![智能巡检](docs/images/inspection.png) | ![原始报文](docs/images/raw-messages.png) |
+| 第一段由可插拔巡检插件完成全量确定性扫描，第二段交由 AI 归纳共性根因并输出可下载巡检报告与趋势对比。 | 保留设备上报原文与解析状态（失败不丢原文），支持按设备/时间筛选、单条回放与批量导出。 |
+
+### 云端 AI 运维与消防知识库
+
+| 智能助手（内嵌 Eino 工作流） | 消防知识库（PostgreSQL + pgvector） |
+|---|---|
+| ![智能助手](docs/images/ai-assistant.png) | ![知识库](docs/images/knowledge.png) |
+| 基于只读受控工具查询设备、告警与趋势，辅助故障归因与运维决策，不自动控制设备。 | 支持上传消防排查手册与处置规范，基于 `pgvector + pg_bigm` 与本地 Embedding/Reranker 混合检索。 |
+
+### 类 JetLinks 协议包接入与设备管理
+
+| 协议包开发与发布 | 设备台账与接入管理 |
+|---|---|
+| ![协议开发](docs/images/protocols.png) | ![设备管理](docs/images/devices.png) |
+| 上传基于 `pkg/protocolsdk` 预编译的 Go 协议包（`.zip`），自动校验 SHA256 与内置样例，支持版本管理与运行态监控。 | 支持独立设备与主子设备统一登记、模板复用、标签检索与实时数据查看。 |
+
 ## 快速开始（本地开发）
 
 ```bash
