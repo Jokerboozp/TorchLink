@@ -722,7 +722,7 @@ func TestNewTemplateOnVersionedReleaseIsBound(t *testing.T) {
 	a := newTestAPI(t, repo, nil)
 	api, server := a.Server, a.server
 	token, _ := api.auth.Issue("tester", "tenant", "admin", nil, time.Hour)
-	if err := repo.CreateProtocolRelease(ctx, model.ProtocolRelease{TenantID: "tenant", ProtocolID: "meter", Version: "1", Transport: "MODBUS_TCP", PayloadFormat: "hex", ParserType: parser.ModbusTCPParserName, Status: "PUBLISHED"}); err != nil {
+	if err := repo.CreateProtocolRelease(ctx, model.ProtocolRelease{TenantID: "tenant", ProtocolID: "meter", Version: "1", Transport: "MODBUS_TCP", PayloadFormat: "hex", ParserType: "modbus_tcp_parser_v2", Status: "PUBLISHED"}); err != nil {
 		t.Fatal(err)
 	}
 	requestJSON(t, server.Client(), "POST", server.URL+"/api/v1/products", token, map[string]any{"id": "meter-product", "name": "电表", "protocolPackageId": "meter@1"}, 422)

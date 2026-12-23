@@ -13,7 +13,7 @@ import (
 // with the tenant's site index cached alongside the access state.
 func (s *Server) scopeFor(u model.PlatformUser, p map[string]bool, tenant string) devicescope.Scope {
 	v := devicescope.Scope{Tenant: tenant, IDs: map[string]bool{}}
-	if !p["menu:devices"] {
+	if !p["menu:devices"] && !p["menu:floorplan"] {
 		return v
 	}
 	v.All = u.DeviceScope == "all"

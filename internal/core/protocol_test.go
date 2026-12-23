@@ -11,15 +11,7 @@ import (
 
 	"iot-platform/internal/adapters/memory"
 	"iot-platform/internal/model"
-	"iot-platform/internal/parser"
 )
-
-func TestProtocolAssistantRejectsInvalidGoMapping(t *testing.T) {
-	err := parser.ValidateModbusCoilConfig(map[string]any{"fields": []any{map[string]any{"name": "x", "coilAddress": -1}}})
-	if err == nil {
-		t.Fatal("invalid coil address was accepted")
-	}
-}
 
 func TestParseAndCompileModbusPointTable(t *testing.T) {
 	csv := "标识,名称,功能码,地址,数据类型,倍率,轮询周期\n" +

@@ -26,8 +26,8 @@ func (s *Server) userEvents(w http.ResponseWriter, r *http.Request) {
 		problem(w, 403, "此接口用于已登录用户消息")
 		return
 	}
-	wantAlarms := p["*"] || p["menu:alarms"] || p["menu:dashboard"]
-	wantStates := p["*"] || p["menu:devices"] || p["menu:raw"]
+	wantAlarms := p["*"] || p["menu:alarms"] || p["menu:dashboard"] || p["menu:floorplan"]
+	wantStates := p["*"] || p["menu:devices"] || p["menu:raw"] || p["menu:floorplan"]
 	permissions := permissionList(p)
 	accessVersion := requestAccessVersion(r.Context(), c)
 	access := eventAccess(c.TenantID+"\x00"+c.Username+"\x00"+accessVersion, permissions)
@@ -57,7 +57,7 @@ func (s *Server) userEvents(w http.ResponseWriter, r *http.Request) {
 		}
 		if wantAlarms {
 			alarms = scopedEventAlarms(r.Context(), c.TenantID, changedRows(snapshot.alarms, snapshot.alarmRevs, since, delta))
-			for _, act := range s.engine.RecentUIActions(c.TenantID) {
+			for _, act := range s.engine.RecentUIActions(r.Context(), c.TenantID) {
 				if act.DeviceID == "" || devicescope.Allowed(r.Context(), c.TenantID, act.DeviceID) {
 					uiActions = append(uiActions, act)
 				}

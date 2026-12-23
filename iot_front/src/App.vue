@@ -116,7 +116,7 @@ function openFirstMatch() {
 }
 
 // 实时通道跟随权限：获得告警、设备等菜单时补连，全部失去时停止，避免授权后要重新登录才有告警提醒。
-const realtimeAllowed = () => can(['menu:devices', 'menu:alarms', 'menu:dashboard', 'menu:raw'])
+const realtimeAllowed = () => can(['menu:devices', 'menu:alarms', 'menu:dashboard', 'menu:raw', 'menu:floorplan'])
 watch(realtimeAllowed, (allowed, before) => {
   if (!authenticated.value || allowed === before) return
   if (allowed) connect()
@@ -274,7 +274,7 @@ function startSession(data, username) {
   // 登录前打开的深链接（例如通知中的告警详情）在登录后继续打开。
   applyRoute()
   loginForm.value.password = ''
-  if (can(['menu:devices', 'menu:alarms', 'menu:dashboard', 'menu:raw'])) connect()
+  if (realtimeAllowed()) connect()
 }
 
 async function login() {
@@ -450,7 +450,7 @@ onMounted(async () => {
   window.addEventListener('focus', syncOnFocus)
   window.addEventListener('keydown', closeNavigationOnEscape)
   await syncIdentity()
-  if (authenticated.value && can(['menu:devices', 'menu:alarms', 'menu:dashboard', 'menu:raw'])) connect()
+  if (authenticated.value && realtimeAllowed()) connect()
 })
 
 onBeforeUnmount(() => {

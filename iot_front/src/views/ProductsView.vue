@@ -108,6 +108,29 @@ const needsListener = computed(() =>
   ['TCP', 'UDP', 'TCP_UDP'].includes(String(selectedRelease.value?.transport || form.transport).toUpperCase())
 )
 
+const impactLoading = ref(false)
+const bindingImpact = ref(null)
+
+async function loadBindingImpact(key) {
+  bindingImpact.value = null
+  if (!isEditing.value || !form.id || !key) return
+  if (currentBinding.value && key === `${currentBinding.value.protocolId}@${currentBinding.value.version}`) return
+  const at = key.lastIndexOf('@')
+  if (at <= 0) return
+  const protocolId = key.slice(0, at)
+  const version = key.slice(at + 1)
+  impactLoading.value = true
+  try {
+    bindingImpact.value = await api(
+      `/api/v2/products/${encodeURIComponent(form.id)}/protocol-binding/impact?protocolId=${encodeURIComponent(protocolId)}&version=${encodeURIComponent(version)}`
+    )
+  } catch {
+    bindingImpact.value = null
+  } finally {
+    impactLoading.value = false
+  }
+}
+
 function onReleaseChange(key) {
   const rel = protocolReleases.value.find(r => r.key === key)
   if (!rel) return
@@ -135,6 +158,7 @@ function onReleaseChange(key) {
   if (['TCP', 'UDP', 'TCP_UDP'].includes(String(rel.transport).toUpperCase())) {
     form.listener.network = rel.transport === 'UDP' ? 'udp' : 'tcp'
   }
+  loadBindingImpact(key)
 }
 
 function resetForm(product = null) {
@@ -165,6 +189,7 @@ function resetForm(product = null) {
 function openCreate() {
   isEditing.value = false
   currentBinding.value = null
+  bindingImpact.value = null
   resetForm(null)
   selectedReleaseKey.value = 'iot-standard@1.0.0'
   editorOpen.value = true
@@ -173,6 +198,7 @@ function openCreate() {
 async function openEdit(product) {
   isEditing.value = true
   currentBinding.value = null
+  bindingImpact.value = null
   resetForm(product)
   selectedReleaseKey.value = product.protocolPackageId || ''
   editorOpen.value = true
@@ -361,9 +387,27 @@ onMounted(async () => {
               <ui-option v-for="item in protocolReleases" :key="item.key" :value="item.key" :label="item.name" />
             </ui-select>
           </ui-form-item>
-          <p v-if="isEditing && currentBinding && selectedReleaseKey !== currentBinding.protocolId + '@' + currentBinding.version">
-            切换将影响本产品全部设备的新报文解析，请先核对物模型、告警字段与监听端口。历史原文保留原版本。
-          </p>
+          <div
+            v-if="isEditing && currentBinding && selectedReleaseKey !== currentBinding.protocolId + '@' + currentBinding.version"
+            class="impact-box"
+          >
+            <p class="impact-tip">
+              切换将影响本产品全部设备的新报文解析，历史原文保留原版本。
+              <span v-if="impactLoading">正在评估升级影响…</span>
+            </p>
+            <div v-if="bindingImpact" class="impact-summary">
+              <span>受影响设备：<b>{{ bindingImpact.totalDevices }}</b> 台（在线 {{ bindingImpact.onlineDevices }} / 离线 {{ bindingImpact.offlineDevices }}）</span>
+              <span v-if="bindingImpact.addedProperties?.length">新增字段：{{ bindingImpact.addedProperties.join('、') }}</span>
+              <span v-if="bindingImpact.removedProperties?.length" class="impact-warn">移除字段：{{ bindingImpact.removedProperties.join('、') }}</span>
+              <span v-if="bindingImpact.changedProperties?.length">变更字段：{{ bindingImpact.changedProperties.join('、') }}</span>
+              <span v-if="bindingImpact.affectedRules?.length" class="impact-warn">
+                受影响规则（{{ bindingImpact.affectedRules.length }}）：{{ bindingImpact.affectedRules.map(r => `${r.name}（缺少 ${r.missingFields.join('/')}）`).join('；') }}
+              </span>
+              <ul v-if="bindingImpact.warnings?.length" class="impact-warnings">
+                <li v-for="w in bindingImpact.warnings" :key="w">{{ w }}</li>
+              </ul>
+            </div>
+          </div>
           <ui-form-item label="消防设备品类">
             <ui-select v-model="form.category">
               <ui-option v-for="(name, id) in categories" :key="id" :value="id" :label="name" />
@@ -458,6 +502,31 @@ onMounted(async () => {
   border-radius: var(--radius-md);
   background: var(--surface-muted, var(--surface));
   font-size: var(--font-size-sm);
+}
+.impact-box {
+  grid-column: 1 / -1;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-hover, var(--surface));
+  font-size: var(--font-size-xs);
+}
+.impact-tip {
+  margin: 0 0 var(--space-1);
+  color: var(--text-secondary);
+}
+.impact-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.impact-warn {
+  color: var(--danger, #dc2626);
+}
+.impact-warnings {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--warning, #d97706);
 }
 .subline {
   display: block;

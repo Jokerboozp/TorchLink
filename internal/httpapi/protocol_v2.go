@@ -15,6 +15,7 @@ import (
 	"iot-platform/internal/model"
 	"iot-platform/internal/onboarding"
 	"iot-platform/internal/parser"
+	"iot-platform/internal/ports"
 	"iot-platform/internal/protocolworker"
 )
 
@@ -156,6 +157,307 @@ func (s *Server) rollbackProductProtocolV2(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	write(w, 200, binding)
+}
+
+func (s *Server) productProtocolBindingImpact(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	tenant, productID := claims(r).TenantID, r.PathValue("id")
+	protocolID := strings.TrimSpace(r.URL.Query().Get("protocolId"))
+	version := strings.TrimSpace(r.URL.Query().Get("version"))
+	if protocolID == "" || version == "" {
+		problem(w, 422, "protocolId and version are required")
+		return
+	}
+	product, err := s.engine.Repo.GetProduct(ctx, tenant, productID)
+	if err != nil {
+		problem(w, 404, "product not found")
+		return
+	}
+	if protocolID == parser.StandardProtocolID && version == "1.0.0" {
+		_ = s.onboarding.EnsureStandardRelease(ctx, tenant)
+	}
+	target, err := s.engine.Repo.GetProtocolRelease(ctx, tenant, protocolID, version)
+	if err != nil {
+		problem(w, 404, "protocol release not found")
+		return
+	}
+	currentBinding, _ := s.engine.Repo.GetProductProtocolBinding(ctx, tenant, productID)
+
+	// Affected devices & online/offline breakdown (respecting caller's device scope).
+	devices, totalDevices, err := s.engine.Repo.ListManagedDevicesFiltered(ctx, ports.DeviceFilter{
+		TenantID:         tenant,
+		RestrictProducts: true,
+		ProductIDs:       []string{productID},
+	}, 500, 0)
+	if err != nil {
+		s.fail(w, r, err, "读取受影响设备失败")
+		return
+	}
+	onlineDevices, offlineDevices := 0, 0
+	if len(devices) > 0 {
+		ids := make([]string, 0, len(devices))
+		for _, d := range devices {
+			ids = append(ids, d.ID)
+		}
+		if states, stErr := s.engine.Repo.GetDeviceStatesByIDs(ctx, tenant, ids); stErr == nil {
+			for _, st := range states {
+				switch strings.ToUpper(strings.TrimSpace(st.BusinessStatus)) {
+				case "ONLINE", "ALARM":
+					onlineDevices++
+				case "OFFLINE", "SUSPECTED_OFFLINE":
+					offlineDevices++
+				}
+			}
+		}
+	}
+
+	// Compare current product properties against target release properties.
+	currentProps := map[string]model.ThingField{}
+	if product.ThingModel != nil {
+		for _, f := range product.ThingModel.Properties {
+			if f.Identifier != "" {
+				currentProps[f.Identifier] = f
+			}
+		}
+	}
+	candidateProduct := product
+	candidateProduct.ThingModel = nil
+	applyProtocolMetadataToProduct(&candidateProduct, target)
+	targetProps := map[string]model.ThingField{}
+	if candidateProduct.ThingModel != nil {
+		for _, f := range candidateProduct.ThingModel.Properties {
+			if f.Identifier != "" {
+				targetProps[f.Identifier] = f
+			}
+		}
+	}
+	addedProps, removedProps, changedProps := []string{}, []string{}, []string{}
+	if len(targetProps) > 0 {
+		for id, tf := range targetProps {
+			cf, existed := currentProps[id]
+			if !existed {
+				addedProps = append(addedProps, id)
+			} else if cf.DataType != tf.DataType || cf.Unit != tf.Unit {
+				changedProps = append(changedProps, id)
+			}
+		}
+		for id := range currentProps {
+			if _, ok := targetProps[id]; !ok {
+				removedProps = append(removedProps, id)
+			}
+		}
+	}
+	slices.Sort(addedProps)
+	slices.Sort(removedProps)
+	slices.Sort(changedProps)
+
+	// Find alarm rules referencing removed properties.
+	removedSet := map[string]bool{}
+	for _, id := range removedProps {
+		removedSet[id] = true
+	}
+	type impactedRule struct {
+		ID            string   `json:"id"`
+		Name          string   `json:"name"`
+		Enabled       bool     `json:"enabled"`
+		MissingFields []string `json:"missingFields"`
+	}
+	affectedRules := []impactedRule{}
+	if len(removedSet) > 0 {
+		if rules, rErr := s.engine.Repo.ListRules(ctx, tenant); rErr == nil {
+			for _, rule := range rules {
+				if rule.ProductID != "" && rule.ProductID != productID {
+					continue
+				}
+				missing := []string{}
+				seen := map[string]bool{}
+				for _, cond := range append(append([]model.RuleCondition{}, rule.Conditions...), rule.Recovery...) {
+					if strings.HasPrefix(cond.Field, "tags.") {
+						continue
+					}
+					field := strings.TrimPrefix(strings.TrimPrefix(cond.Field, "properties."), "event.")
+					if removedSet[field] && !seen[field] {
+						seen[field] = true
+						missing = append(missing, field)
+					}
+				}
+				if len(missing) > 0 {
+					slices.Sort(missing)
+					affectedRules = append(affectedRules, impactedRule{
+						ID:            rule.ID,
+						Name:          rule.Name,
+						Enabled:       rule.Enabled,
+						MissingFields: missing,
+					})
+				}
+			}
+		}
+	}
+
+	warnings := []string{}
+	riskLevel := "low"
+	if target.Status != "PUBLISHED" {
+		warnings = append(warnings, fmt.Sprintf("目标版本状态为 %s，发布后方可正式绑定。", target.Status))
+		riskLevel = "high"
+	}
+	if product.Transport != "" && target.Transport != "" && !strings.EqualFold(product.Transport, target.Transport) {
+		warnings = append(warnings, fmt.Sprintf("传输方式将从 %s 变更为 %s，请核对设备连接配置。", product.Transport, target.Transport))
+		if riskLevel == "low" {
+			riskLevel = "medium"
+		}
+	}
+	if len(affectedRules) > 0 {
+		warnings = append(warnings, fmt.Sprintf("有 %d 条告警规则引用了新版本将移除的物模型字段，切换前请先调整规则。", len(affectedRules)))
+		riskLevel = "high"
+	} else if len(removedProps) > 0 && totalDevices > 0 {
+		warnings = append(warnings, fmt.Sprintf("新版本将移除 %d 个物模型字段，影响 %d 台设备。", len(removedProps), totalDevices))
+		if riskLevel == "low" {
+			riskLevel = "medium"
+		}
+	}
+	write(w, 200, map[string]any{
+		"productId":         productID,
+		"currentProtocolId": currentBinding.ProtocolID,
+		"currentVersion":    currentBinding.Version,
+		"targetProtocolId":  protocolID,
+		"targetVersion":     version,
+		"targetStatus":      target.Status,
+		"riskLevel":         riskLevel,
+		"totalDevices":      totalDevices,
+		"onlineDevices":     onlineDevices,
+		"offlineDevices":    offlineDevices,
+		"addedProperties":   addedProps,
+		"removedProperties": removedProps,
+		"changedProperties": changedProps,
+		"affectedRules":     affectedRules,
+		"warnings":          warnings,
+	})
+}
+
+func (s *Server) regressProtocolReleaseV2(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	tenant, protocolID, version := claims(r).TenantID, r.PathValue("id"), r.PathValue("version")
+	var in struct {
+		ProductID string `json:"productId"`
+		Limit     int    `json:"limit"`
+	}
+	if decode(w, r, &in) != nil {
+		return
+	}
+	in.ProductID = strings.TrimSpace(in.ProductID)
+	if in.ProductID == "" {
+		problem(w, 422, "productId is required")
+		return
+	}
+	if in.Limit <= 0 {
+		in.Limit = 10
+	}
+	if in.Limit > 20 {
+		in.Limit = 20
+	}
+	if protocolID == parser.StandardProtocolID && version == "1.0.0" {
+		_ = s.onboarding.EnsureStandardRelease(ctx, tenant)
+	}
+	target, err := s.engine.Repo.GetProtocolRelease(ctx, tenant, protocolID, version)
+	if err != nil {
+		problem(w, 404, "protocol release not found")
+		return
+	}
+	if !parser.ManagedParserType(target.ParserType) {
+		problem(w, 422, "仅支持对预编译 Go 协议包或标准协议执行回归测试")
+		return
+	}
+	// Resolve current active release for comparison if different from target.
+	var baseline *model.ProtocolRelease
+	if binding, bErr := s.engine.Repo.GetProductProtocolBinding(ctx, tenant, in.ProductID); bErr == nil && (binding.ProtocolID != protocolID || binding.Version != version) {
+		if rel, rErr := s.engine.Repo.GetProtocolRelease(ctx, tenant, binding.ProtocolID, binding.Version); rErr == nil && parser.ManagedParserType(rel.ParserType) {
+			baseline = &rel
+		}
+	}
+	indices, err := s.engine.Repo.ListRawIndexes(ctx, ports.RawFilter{
+		TenantID:  tenant,
+		ProductID: in.ProductID,
+		Limit:     in.Limit,
+	})
+	if err != nil {
+		s.fail(w, r, err, "读取历史原始报文失败")
+		return
+	}
+	type regressItem struct {
+		RawMessageID string         `json:"rawMessageId"`
+		DeviceID     string         `json:"deviceId"`
+		ReceivedAt   int64          `json:"receivedAt"`
+		Status       string         `json:"status"` // passed | changed | failed
+		MessageType  string         `json:"messageType,omitempty"`
+		Properties   map[string]any `json:"properties,omitempty"`
+		AddedKeys    []string       `json:"addedKeys,omitempty"`
+		RemovedKeys  []string       `json:"removedKeys,omitempty"`
+		ChangedKeys  []string       `json:"changedKeys,omitempty"`
+		Error        string         `json:"error,omitempty"`
+	}
+	items := make([]regressItem, 0, len(indices))
+	passed, changed, failed := 0, 0, 0
+	for _, idx := range indices {
+		raw, gErr := s.engine.GetRaw(ctx, idx)
+		if gErr != nil {
+			failed++
+			items = append(items, regressItem{RawMessageID: idx.MessageID, DeviceID: idx.DeviceID, ReceivedAt: idx.ReceivedAt, Status: "failed", Error: "原始报文读取失败"})
+			continue
+		}
+		targetMsg, tErr := s.engine.Parsers.ParseVersionWithConfigContext(ctx, target.ParserType, "", target.Config, raw)
+		if tErr != nil {
+			failed++
+			items = append(items, regressItem{RawMessageID: idx.MessageID, DeviceID: idx.DeviceID, ReceivedAt: idx.ReceivedAt, Status: "failed", Error: tErr.Error()})
+			continue
+		}
+		entry := regressItem{
+			RawMessageID: idx.MessageID,
+			DeviceID:     idx.DeviceID,
+			ReceivedAt:   idx.ReceivedAt,
+			Status:       "passed",
+			MessageType:  string(targetMsg.MessageType),
+			Properties:   targetMsg.Properties,
+		}
+		if baseline != nil {
+			if baseMsg, bErr := s.engine.Parsers.ParseVersionWithConfigContext(ctx, baseline.ParserType, "", baseline.Config, raw); bErr == nil {
+				for k, tv := range targetMsg.Properties {
+					bv, ok := baseMsg.Properties[k]
+					if !ok {
+						entry.AddedKeys = append(entry.AddedKeys, k)
+					} else if fmt.Sprint(bv) != fmt.Sprint(tv) {
+						entry.ChangedKeys = append(entry.ChangedKeys, k)
+					}
+				}
+				for k := range baseMsg.Properties {
+					if _, ok := targetMsg.Properties[k]; !ok {
+						entry.RemovedKeys = append(entry.RemovedKeys, k)
+					}
+				}
+				slices.Sort(entry.AddedKeys)
+				slices.Sort(entry.RemovedKeys)
+				slices.Sort(entry.ChangedKeys)
+				if baseMsg.MessageType != targetMsg.MessageType || len(entry.AddedKeys)+len(entry.RemovedKeys)+len(entry.ChangedKeys) > 0 {
+					entry.Status = "changed"
+				}
+			}
+		}
+		if entry.Status == "changed" {
+			changed++
+		} else {
+			passed++
+		}
+		items = append(items, entry)
+	}
+	write(w, 200, map[string]any{
+		"protocolId": protocolID,
+		"version":    version,
+		"productId":  in.ProductID,
+		"total":      len(items),
+		"passed":     passed,
+		"changed":    changed,
+		"failed":     failed,
+		"items":      items,
+	})
 }
 
 func (s *Server) bindProtocolRelease(r *http.Request, protocolID, version, productID string) (model.ProductProtocolBinding, error) {

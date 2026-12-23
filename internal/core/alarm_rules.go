@@ -124,9 +124,17 @@ func (e *Engine) recordUIAction(event model.UIActionEvent) {
 }
 
 // RecentUIActions returns recent rule UI actions for a tenant so HTTP polling
-// delivers OPEN_PAGE linkages even without an optional MQTT broker.
-func (e *Engine) RecentUIActions(tenantID string) []model.UIActionEvent {
+// delivers OPEN_PAGE linkages even without an optional MQTT broker, including
+// across split worker/api processes backed by PostgreSQL.
+func (e *Engine) RecentUIActions(ctx context.Context, tenantID string) []model.UIActionEvent {
 	cutoff := e.Clock.Now().Add(-uiActionRetention).UnixMilli()
+	if reader, ok := e.Repo.(interface {
+		RecentUIActions(context.Context, string, int64, int) ([]model.UIActionEvent, error)
+	}); ok {
+		if items, err := reader.RecentUIActions(ctx, tenantID, cutoff, uiActionMaxPerTenant); err == nil {
+			return items
+		}
+	}
 	e.uiActionsMu.RLock()
 	defer e.uiActionsMu.RUnlock()
 	list := e.uiActions[tenantID]

@@ -50,6 +50,39 @@ func normalizePage(limit, offset int) (int, int) {
 	return limit, offset
 }
 
+// RecentUIActions reads recent rule UI actions from the durable PG event bus
+// so split worker/api processes share OPEN_PAGE linkages without extra storage.
+func (r *Repository) RecentUIActions(ctx context.Context, tenant string, sinceMs int64, limit int) ([]model.UIActionEvent, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	since := time.UnixMilli(sinceMs)
+	rows, err := r.pool.Query(ctx, `SELECT payload FROM event_bus_message WHERE topic=$1 AND created_at>=$2 ORDER BY id DESC LIMIT 200`, model.TopicUIAction, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]model.UIActionEvent, 0, limit)
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var ev model.UIActionEvent
+		if json.Unmarshal(raw, &ev) != nil || ev.TenantID != tenant || ev.TriggeredAt < sinceMs {
+			continue
+		}
+		out = append(out, ev)
+		if len(out) >= limit {
+			break
+		}
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, rows.Err()
+}
+
 func New(ctx context.Context, dsn string) (*Repository, error) {
 	return NewWithOptions(ctx, dsn, PoolOptions{})
 }

@@ -166,9 +166,9 @@ func planFor(product model.Product, release model.ProtocolRelease) AccessPlan {
 		if strings.EqualFold(product.Transport, "HTTP") {
 			plan.Connector = "HTTP"
 		}
-	case release.ParserType == parser.ModbusTCPParserName:
+	case release.ParserType == "modbus_tcp_parser_v2":
 		plan.Mode, plan.Connector = ModePoll, "MODBUS_TCP"
-	case release.ParserType == parser.ModbusRTUParserName:
+	case release.ParserType == "modbus_rtu_parser_v2":
 		plan.Mode, plan.Connector = ModePoll, "MODBUS_RTU_TCP"
 	case transport == "TCP" || transport == "UDP" || transport == "TCP_UDP":
 		if release.ParserType != parser.GoProtocolParserName || release.Artifact["runtime"] != protocolworker.Runtime || !protocolworker.HasCapability(release, "ingress") {

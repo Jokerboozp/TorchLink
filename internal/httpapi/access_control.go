@@ -93,7 +93,7 @@ func allowsRoute(p map[string]bool, method, path string) bool {
 	}
 	// Broker token is restricted separately. Managed users cannot access generic MCP.
 	if path == "/api/v1/events" {
-		return p["menu:devices"] || p["menu:alarms"] || p["menu:dashboard"] || p["menu:raw"]
+		return p["menu:devices"] || p["menu:alarms"] || p["menu:dashboard"] || p["menu:raw"] || p["menu:floorplan"]
 	}
 	if path == "/api/v1/mqtt/token" {
 		return false

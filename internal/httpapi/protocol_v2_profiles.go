@@ -182,7 +182,7 @@ func (s *Server) testDeviceAccessProfileV2(w http.ResponseWriter, r *http.Reques
 		problem(w, 422, err.Error())
 		return
 	}
-	message, err := s.engine.Parsers.ParseStored(ctx, release.ParserType, "", release.Config, raws[0])
+	message, err := s.engine.Parsers.ParseVersionWithConfigContext(ctx, release.ParserType, "", release.Config, raws[0])
 	if err != nil {
 		problem(w, 422, err.Error())
 		return

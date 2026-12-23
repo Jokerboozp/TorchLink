@@ -34,7 +34,7 @@ export const PAGES: PageRouteDef[] = [
   { name: 'integration', linkable: true },
   { name: 'ai', linkable: true, layout: 'full' },
   { name: 'knowledge', linkable: true },
-  { name: 'aiProviders', linkable: true },
+  { name: 'aiProviders' },
   { name: 'sites' },
   { name: 'access' }
 ]

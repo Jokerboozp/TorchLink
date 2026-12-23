@@ -365,6 +365,43 @@ onBeforeUnmount(() => {
           <span v-for="c in report.checks" :key="c.id">{{ c.name }} · {{ c.status === 'failed' ? c.error : c.count + ' 项发现' }}</span>
         </div>
         <ui-alert :title="report.summary" type="info" :closable="false" show-icon />
+        <div v-if="history.length >= 2" class="inspection-trend top-gap" aria-label="巡检健康趋势">
+          <div class="inspection-trend-head">
+            <strong>巡检健康趋势（近 {{ Math.min(history.length, 10) }} 次）</strong>
+            <small>点击任意柱条可切换查看对应历史报告</small>
+          </div>
+          <div class="inspection-trend-bars">
+            <button
+              v-for="h in [...history].slice(0, 10).reverse()"
+              :key="h.reportId"
+              type="button"
+              class="trend-col"
+              :class="{ active: h.reportId === report?.reportId }"
+              :title="`${formatTime(h.generatedAt)} · 正常 ${h.counts?.healthy || 0} / 关注 ${h.counts?.attention || 0} / 高风险 ${h.counts?.critical || 0} / 离线 ${h.counts?.offline || 0}`"
+              @click="loadReportPage(1, h.reportId)"
+            >
+              <span class="trend-bar-track">
+                <span
+                  class="trend-bar-healthy"
+                  :style="{
+                    height: `${h.counts?.total ? Math.round(((h.counts?.healthy || 0) / h.counts.total) * 100) : 0}%`
+                  }"
+                />
+                <span
+                  v-if="(h.counts?.critical || 0) > 0"
+                  class="trend-bar-risk"
+                  :style="{
+                    height: `${Math.min(100, Math.round(((h.counts?.critical || 0) / (h.counts?.total || 1)) * 100))}%`
+                  }"
+                />
+              </span>
+              <small class="trend-pct"
+                >{{ h.counts?.total ? Math.round(((h.counts?.healthy || 0) / h.counts.total) * 100) : 0 }}%</small
+              >
+              <small class="trend-date">{{ formatTime(h.generatedAt).slice(5, 10) }}</small>
+            </button>
+          </div>
+        </div>
         <div class="inspection-counts top-gap">
           <div>
             <span>设备总数</span><strong>{{ counts.total || 0 }}</strong>
@@ -667,6 +704,73 @@ onBeforeUnmount(() => {
     flex: 1;
     min-width: 0;
   }
+}
+.inspection-trend {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-hover);
+}
+.inspection-trend-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+.inspection-trend-head strong {
+  color: var(--text-strong);
+  font-size: var(--font-size-sm);
+}
+.inspection-trend-bars {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(46px, 1fr));
+  gap: 8px;
+  align-items: end;
+}
+.trend-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  cursor: pointer;
+}
+.trend-col.active,
+.trend-col:hover {
+  border-color: var(--brand, #2563eb);
+  background: var(--surface);
+}
+.trend-bar-track {
+  position: relative;
+  width: 20px;
+  height: 54px;
+  border-radius: 4px;
+  background: var(--border);
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+}
+.trend-bar-healthy {
+  width: 100%;
+  background: var(--success, #16a34a);
+}
+.trend-bar-risk {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  background: var(--danger, #dc2626);
+}
+.trend-pct,
+.trend-date {
+  font-size: 11px;
+  color: var(--text-muted);
 }
 @media (max-width: 560px) {
   .inspection-progress-meta {

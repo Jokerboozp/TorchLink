@@ -425,7 +425,7 @@ func TestEnrollListenerCreatesReusesAndDialsConnections(t *testing.T) {
 func TestEnrollPollCreatesDeviceConnectionAndBinding(t *testing.T) {
 	s, repo := enrollFixture(t)
 	ctx := context.Background()
-	protocolProduct(t, repo, model.Product{ID: "meter"}, model.ProtocolRelease{ProtocolID: "meter", Version: "1", Transport: "MODBUS_TCP", ParserType: parser.ModbusTCPParserName}, false)
+	protocolProduct(t, repo, model.Product{ID: "meter"}, model.ProtocolRelease{ProtocolID: "meter", Version: "1", Transport: "MODBUS_TCP", ParserType: "modbus_tcp_parser_v2"}, false)
 	q := enrollRequest("meter-1")
 	q.ProductID, q.Connection = "meter", EnrollConnection{Mode: ModePoll, Host: "127.0.0.1"}
 	r, err := s.Enroll(ctx, "tenant", q)
@@ -442,7 +442,7 @@ func TestEnrollPollCreatesDeviceConnectionAndBinding(t *testing.T) {
 	if binding, err := repo.GetProductProtocolBinding(ctx, "tenant", "meter"); err != nil || binding.ProtocolID != "meter" || binding.Version != "1" {
 		t.Fatalf("binding %+v %v", binding, err)
 	}
-	protocolProduct(t, repo, model.Product{ID: "rtu"}, model.ProtocolRelease{ProtocolID: "rtu", Version: "1", Transport: "MODBUS_RTU", ParserType: parser.ModbusRTUParserName}, true)
+	protocolProduct(t, repo, model.Product{ID: "rtu"}, model.ProtocolRelease{ProtocolID: "rtu", Version: "1", Transport: "MODBUS_RTU", ParserType: "modbus_rtu_parser_v2"}, true)
 	rtu := enrollRequest("rtu-1")
 	unit := 7
 	rtu.ProductID, rtu.Connection = "rtu", EnrollConnection{Mode: ModePoll, Host: "127.0.0.1", Port: 4001, UnitID: &unit}

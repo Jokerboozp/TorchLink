@@ -204,13 +204,41 @@ func TestReplayDiff(t *testing.T) {
 	}
 }
 
+type versionedReplayTestParser struct{}
+
+func (versionedReplayTestParser) Name() string           { return "versioned_replay_test_parser" }
+func (versionedReplayTestParser) Version() string        { return "1.0.0" }
+func (versionedReplayTestParser) Match(parser.Meta) bool { return false }
+func (versionedReplayTestParser) Parse(raw model.RawMessage) (*model.StandardMessage, error) {
+	return nil, errors.New("config required")
+}
+func (versionedReplayTestParser) ParseWithConfig(raw model.RawMessage, config map[string]any) (*model.StandardMessage, error) {
+	var body struct {
+		Properties map[string]any `json:"properties"`
+	}
+	if err := json.Unmarshal(raw.Payload, &body); err != nil {
+		return nil, err
+	}
+	field, _ := config["field"].(string)
+	return &model.StandardMessage{
+		MessageID:    "std_" + raw.MessageID,
+		RawMessageID: raw.MessageID,
+		TenantID:     raw.TenantID,
+		ProductID:    raw.ProductID,
+		DeviceID:     raw.DeviceID,
+		MessageType:  model.PropertyReport,
+		Timestamp:    raw.ReceivedAt,
+		Properties:   map[string]any{"temperature": body.Properties[field]},
+	}, nil
+}
+
 func TestReplaySelectedProtocolVersion(t *testing.T) {
 	ctx := context.Background()
 	repo := memory.NewRepository()
 	e := newRuleTestEngine(t, repo, &ruleTestClock{now: time.Unix(1000, 0)})
-	e.Parsers = parser.NewRegistry(parser.ConfigurableJSONParser{})
-	for version, path := range map[string]string{"1": "$.properties.temperature", "2": "$.properties.correctedTemperature"} {
-		if err := repo.CreateProtocolRelease(ctx, model.ProtocolRelease{TenantID: "audit", ProtocolID: "custom", Version: version, PointTableVersion: "points-" + version, Status: "PUBLISHED", ParserType: "configurable_json_parser", Config: map[string]any{"properties": map[string]any{"temperature": path}}}); err != nil {
+	e.Parsers = parser.NewRegistry(versionedReplayTestParser{})
+	for version, field := range map[string]string{"1": "temperature", "2": "correctedTemperature"} {
+		if err := repo.CreateProtocolRelease(ctx, model.ProtocolRelease{TenantID: "audit", ProtocolID: "custom", Version: version, PointTableVersion: "points-" + version, Status: "PUBLISHED", ParserType: "versioned_replay_test_parser", Config: map[string]any{"field": field}}); err != nil {
 			t.Fatal(err)
 		}
 	}

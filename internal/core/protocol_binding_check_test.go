@@ -41,7 +41,7 @@ func TestUnboundTemplatesAreNotGuessed(t *testing.T) {
 	if err = repo.SaveProtocolPackage(ctx, model.ProtocolPackage{ID: "published", TenantID: "t1", Status: "PUBLISHED", ParserType: "configurable_json_parser"}); err != nil {
 		t.Fatal(err)
 	}
-	if err = repo.CreateProtocolRelease(ctx, model.ProtocolRelease{TenantID: "t1", ProtocolID: "p", Version: "1", Status: "PUBLISHED", ParserType: "custom_json_parser"}); err != nil {
+	if err = repo.CreateProtocolRelease(ctx, model.ProtocolRelease{TenantID: "t1", ProtocolID: "p", Version: "1", Status: "PUBLISHED", ParserType: parser.StandardParserName}); err != nil {
 		t.Fatal(err)
 	}
 	if err = repo.SaveProductProtocolBinding(ctx, model.ProductProtocolBinding{TenantID: "t1", ProductID: "bound", ProtocolID: "p", Version: "1"}); err != nil {
@@ -55,7 +55,7 @@ func TestUnboundTemplatesAreNotGuessed(t *testing.T) {
 	if err != nil || !strings.Contains(idx.ParseError, "未绑定") {
 		t.Fatalf("unbound JSON must fail to parse: %+v %v", idx, err)
 	}
-	bound := model.RawMessage{MessageID: "raw_bound", TenantID: "t1", ProductID: "bound", DeviceID: "d2", Protocol: "json", PayloadFormat: "json", ReceivedAt: 2, Payload: json.RawMessage(`{"properties":{"temperature":20}}`)}
+	bound := model.RawMessage{MessageID: "raw_bound", TenantID: "t1", ProductID: "bound", DeviceID: "d2", Protocol: "json", PayloadFormat: "json", ReceivedAt: 2, Headers: map[string]string{"messageKind": "property"}, Payload: json.RawMessage(`{"id":"m2","timestamp":2,"data":{"temperature":20}}`)}
 	if _, _, err = e.IngestRaw(ctx, bound); err != nil {
 		t.Fatal(err)
 	}

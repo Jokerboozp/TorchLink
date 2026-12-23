@@ -156,6 +156,8 @@ var exactRouteActions = map[string]string{
 	"GET /api/v1/ai/runs/history":                              "查看 AI 运行记录",
 	"GET /api/v1/ai/runs/usage":                                "查看 AI 用量统计",
 	"POST /api/v1/ai/runs/:id/stop":                            "强制停止 AI 工作流",
+	"GET /api/v2/products/:id/protocol-binding/impact":         "预览协议升级影响",
+	"POST /api/v2/protocols/:id/releases/:version/regress":     "历史原文回归测试",
 }
 
 var routeActionContains = [][2]string{

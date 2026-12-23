@@ -4,18 +4,22 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"iot-platform/internal/adapters/local"
+	"iot-platform/internal/adapters/memory"
 	"iot-platform/internal/config"
 	"iot-platform/internal/core"
 	"iot-platform/internal/devicescope"
@@ -24,7 +28,6 @@ import (
 	"iot-platform/internal/parser"
 	"iot-platform/internal/ports"
 	"iot-platform/internal/protocolruntime"
-	"net"
 )
 
 // TestPlanAProtocolSDKPackUploadInheritAndIngest proves the 3-step JetLinks-style
@@ -310,4 +313,139 @@ func TestPlanAProtocolSDKPackUploadInheritAndIngest(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 	})
+}
+
+func TestProtocolUpgradeImpactRegressionAndFloorplanEvents(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	archive, err := local.NewArchive(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewPlatformRegistry(t.TempDir()), log)
+	cfg := config.Load()
+	cfg.JWTSecret = "protocol-impact-regression-test-key"
+	srv := New(cfg, engine, metrics.New(), log)
+	adminToken, err := srv.auth.Issue("tester", "t1", "admin", nil, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	_ = repo.CreateProtocolRelease(ctx, model.ProtocolRelease{
+		TenantID: "t1", ProtocolID: "demo-proto", Version: "1.0.0", Transport: "HTTP", PayloadFormat: "json",
+		ParserType: parser.StandardParserName, Status: "PUBLISHED", CreatedAt: now, PublishedAt: now,
+		Artifact: map[string]any{"properties": []map[string]any{{"code": "temperature", "name": "温度", "type": "number"}, {"code": "legacy_flag", "name": "旧字段", "type": "boolean"}}},
+	})
+	_ = repo.CreateProtocolRelease(ctx, model.ProtocolRelease{
+		TenantID: "t1", ProtocolID: "demo-proto", Version: "2.0.0", Transport: "HTTP", PayloadFormat: "json",
+		ParserType: parser.StandardParserName, Status: "PUBLISHED", CreatedAt: now, PublishedAt: now,
+		Artifact: map[string]any{"properties": []map[string]any{{"code": "temperature", "name": "温度", "type": "number"}, {"code": "pressure", "name": "水压", "type": "number"}}},
+	})
+	_ = repo.SaveProduct(ctx, model.Product{
+		TenantID: "t1", ID: "prod-1", Name: "烟感产品", Transport: "HTTP", PayloadFormat: "json", Status: "ENABLED",
+		ProtocolPackageID: "demo-proto@1.0.0",
+		ThingModel:        &model.ThingModel{Properties: []model.ThingField{{Identifier: "temperature", DataType: "number"}, {Identifier: "legacy_flag", DataType: "boolean"}}},
+	})
+	_ = repo.SaveProductProtocolBinding(ctx, model.ProductProtocolBinding{TenantID: "t1", ProductID: "prod-1", ProtocolID: "demo-proto", Version: "1.0.0"})
+	_ = repo.SaveManagedDevice(ctx, model.ManagedDevice{TenantID: "t1", ID: "dev-1", ProductID: "prod-1", Name: "1号烟感", Status: "ENABLED"})
+	_ = repo.UpsertDeviceState(ctx, model.DeviceState{TenantID: "t1", ProductID: "prod-1", DeviceID: "dev-1", BusinessStatus: "ONLINE", LastSeenAt: now})
+	_ = repo.SaveRule(ctx, model.AlarmRule{
+		ID: "rule-legacy", TenantID: "t1", ProductID: "prod-1", Name: "旧字段告警", AlarmType: "DEVICE_FAULT", Level: "HIGH", Enabled: true,
+		Conditions: []model.RuleCondition{{Field: "legacy_flag", Operator: "eq", Value: true}},
+	})
+	_, _, _ = repo.UpsertAlarm(ctx, model.Alarm{ID: "alarm-1", TenantID: "t1", DeviceID: "dev-1", AlarmType: "SMOKE_DETECTED", AlarmLevel: "HIGH", Status: "ACTIVE", LastTriggeredAt: now})
+
+	// 1. Upgrade impact preview reports affected devices, property diff, and broken rule.
+	req := httptest.NewRequest(http.MethodGet, "/api/v2/products/prod-1/protocol-binding/impact?protocolId=demo-proto&version=2.0.0", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("impact status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var impact map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &impact); err != nil {
+		t.Fatal(err)
+	}
+	if impact["riskLevel"] != "high" || impact["totalDevices"].(float64) != 1 || impact["onlineDevices"].(float64) != 1 {
+		t.Fatalf("unexpected impact summary: %#v", impact)
+	}
+	if len(impact["affectedRules"].([]any)) != 1 {
+		t.Fatalf("expected 1 affected rule, got %#v", impact["affectedRules"])
+	}
+
+	// 2. Historical raw regression runs against archived messages.
+	raw := model.RawMessage{
+		MessageID: "raw-hist-1", TenantID: "t1", ProductID: "prod-1", DeviceID: "dev-1",
+		Protocol: "iot-standard", PayloadFormat: "json", ReceivedAt: now,
+		Headers: map[string]string{"messageKind": "property"},
+		Payload: json.RawMessage(`{"id":"m1","timestamp":` + fmt.Sprint(now) + `,"data":{"temperature":36.5}}`),
+	}
+	idx, err := engine.RawStore.PutRaw(ctx, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = repo.SaveRawIndex(ctx, idx)
+	regReq := httptest.NewRequest(http.MethodPost, "/api/v2/protocols/demo-proto/releases/2.0.0/regress", strings.NewReader(`{"productId":"prod-1","limit":5}`))
+	regReq.Header.Set("Authorization", "Bearer "+adminToken)
+	regReq.Header.Set("Content-Type", "application/json")
+	regRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(regRec, regReq)
+	if regRec.Code != 200 {
+		t.Fatalf("regress status=%d body=%s", regRec.Code, regRec.Body.String())
+	}
+	var regOut map[string]any
+	if err := json.Unmarshal(regRec.Body.Bytes(), &regOut); err != nil {
+		t.Fatal(err)
+	}
+	if regOut["total"].(float64) != 1 || regOut["passed"].(float64) != 1 || regOut["failed"].(float64) != 0 {
+		t.Fatalf("unexpected regress result: %#v", regOut)
+	}
+
+	// 3. A user with only menu:floorplan receives alarms and device states from /api/v1/events.
+	roleReq := httptest.NewRequest(http.MethodPost, "/api/v1/access/roles", strings.NewReader(`{"id":"floor-only","name":"平面值班","permissions":["menu:floorplan"]}`))
+	roleReq.Header.Set("Authorization", "Bearer "+adminToken)
+	roleReq.Header.Set("Content-Type", "application/json")
+	roleRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(roleRec, roleReq)
+	if roleRec.Code != 200 {
+		t.Fatalf("create role status=%d body=%s", roleRec.Code, roleRec.Body.String())
+	}
+	userReq := httptest.NewRequest(http.MethodPost, "/api/v1/access/users", strings.NewReader(`{"username":"floor-user","password":"floor-user-pass-123","enabled":true,"roleIds":["floor-only"],"deviceScope":"all"}`))
+	userReq.Header.Set("Authorization", "Bearer "+adminToken)
+	userReq.Header.Set("Content-Type", "application/json")
+	userRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(userRec, userReq)
+	if userRec.Code != 200 {
+		t.Fatalf("create user status=%d body=%s", userRec.Code, userRec.Body.String())
+	}
+	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"tenantId":"t1","username":"floor-user","password":"floor-user-pass-123"}`))
+	loginReq.Header.Set("Content-Type", "application/json")
+	loginRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(loginRec, loginReq)
+	if loginRec.Code != 200 {
+		t.Fatalf("floor-user login status=%d body=%s", loginRec.Code, loginRec.Body.String())
+	}
+	var loginOut struct {
+		AccessToken string `json:"accessToken"`
+	}
+	if err := json.Unmarshal(loginRec.Body.Bytes(), &loginOut); err != nil || loginOut.AccessToken == "" {
+		t.Fatalf("decode login: %v %s", err, loginRec.Body.String())
+	}
+	floorToken := loginOut.AccessToken
+	evReq := httptest.NewRequest(http.MethodGet, "/api/v1/events", nil)
+	evReq.Header.Set("Authorization", "Bearer "+floorToken)
+	evRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(evRec, evReq)
+	if evRec.Code != 200 {
+		t.Fatalf("floorplan events status=%d body=%s", evRec.Code, evRec.Body.String())
+	}
+	var evOut map[string]any
+	if err := json.Unmarshal(evRec.Body.Bytes(), &evOut); err != nil {
+		t.Fatal(err)
+	}
+	if len(evOut["alarms"].([]any)) != 1 || len(evOut["devices"].([]any)) != 1 {
+		t.Fatalf("floorplan-only user missed realtime events: %#v", evOut)
+	}
 }

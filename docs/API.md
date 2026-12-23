@@ -329,6 +329,7 @@
 
 | 方法 | 路径 | 菜单 | 单独授权的操作 |
 | --- | --- | --- | --- |
+| `GET` | `/api/v2/products/:id/protocol-binding/impact` | 设备模板 | — |
 | `POST` | `/api/v2/products/:id/protocol-binding/rollback` | 设备模板 | 回滚 |
 | `GET` | `/api/v2/products/:id/protocol-binding` | 设备模板 | — |
 | `POST` | `/api/v2/products/:id/protocol-binding` | 设备模板 | 绑定协议 |
@@ -341,6 +342,7 @@
 | `GET` | `/api/v2/protocols/:id/releases/:version/package` | 协议开发 | 下载制品 |
 | `POST` | `/api/v2/protocols/:id/releases/:version/preview` | 协议开发 | 解析测试 |
 | `POST` | `/api/v2/protocols/:id/releases/:version/publish` | 协议开发 | 发布 |
+| `POST` | `/api/v2/protocols/:id/releases/:version/regress` | 协议开发 | 历史原文回归测试 |
 | `DELETE` | `/api/v2/protocols/:id/releases/:version` | 协议开发 | 删除协议版本 |
 | `GET` | `/api/v2/protocols/:id/releases` | 协议开发 | — |
 | `DELETE` | `/api/v2/protocols/:id` | 协议开发 | 删除协议开发 |

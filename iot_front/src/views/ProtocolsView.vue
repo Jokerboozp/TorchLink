@@ -42,6 +42,35 @@ const selectedRelease = ref(null)
 const versionsOpen = ref(false)
 const managedProtocolId = ref('')
 const managedProtocol = computed(() => protocols.value.find(item => item.definition.id === managedProtocolId.value) || null)
+const productOptions = ref([])
+const regressProductId = ref('')
+const regressing = ref(false)
+const regressResult = ref(null)
+
+async function ensureProducts() {
+  if (productOptions.value.length) return
+  try {
+    const res = await api('/api/v1/products?page=1&pageSize=100')
+    productOptions.value = res.items || []
+  } catch {
+    /* 无产品读取权限时保持为空 */
+  }
+}
+
+async function runRegression() {
+  if (!selectedProtocol.value || !selectedRelease.value || !regressProductId.value || regressing.value) return
+  regressing.value = true
+  try {
+    regressResult.value = await api(
+      `/api/v2/protocols/${encodeURIComponent(selectedProtocol.value.id)}/releases/${encodeURIComponent(selectedRelease.value.version)}/regress`,
+      { method: 'POST', body: JSON.stringify({ productId: regressProductId.value, limit: 10 }) }
+    )
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    regressing.value = false
+  }
+}
 
 function manageVersions(row) {
   managedProtocolId.value = row.definition.id
@@ -51,9 +80,11 @@ function viewRelease(row, release) {
   versionsOpen.value = false
   previewOpen.value = false
   previewContext.value = null
+  regressResult.value = null
   selectedProtocol.value = row.definition
   selectedRelease.value = { ...release, protocolId: row.definition.id }
   releaseOpen.value = true
+  ensureProducts()
 }
 
 const canPreviewRelease = computed(() => {
@@ -388,6 +419,46 @@ onMounted(async () => {
           </ui-descriptions>
         </div>
 
+        <section
+          v-if="can('POST /api/v2/protocols/:id/releases/:version/regress') && productOptions.length"
+          class="meta-section regress-box"
+        >
+          <h4>历史原文抽样回归</h4>
+          <div class="regress-bar">
+            <ui-select v-model="regressProductId" filterable placeholder="选择要抽样验证的产品" style="min-width: 240px">
+              <ui-option v-for="p in productOptions" :key="p.id" :value="p.id" :label="`${p.name}（${p.id}）`" />
+            </ui-select>
+            <ui-button size="small" type="primary" plain :disabled="!regressProductId" :loading="regressing" @click="runRegression"
+              >抽样回归（最近 10 条）</ui-button
+            >
+          </div>
+          <div v-if="regressResult" class="regress-summary">
+            <p>
+              共抽样 <b>{{ regressResult.total }}</b> 条：通过 <b>{{ regressResult.passed }}</b> · 存在差异
+              <b>{{ regressResult.changed }}</b> · 失败 <b>{{ regressResult.failed }}</b>
+            </p>
+            <ui-table v-if="regressResult.items?.length" :data="regressResult.items" empty-text="暂无历史原始报文">
+              <ui-table-column prop="deviceId" label="设备" width="140" />
+              <ui-table-column label="结果" width="90"
+                ><template #default="{ row }">{{
+                  row.status === 'passed' ? '一致' : row.status === 'changed' ? '有差异' : '失败'
+                }}</template></ui-table-column
+              >
+              <ui-table-column label="说明" min-width="220"
+                ><template #default="{ row }">
+                  <span v-if="row.error">{{ row.error }}</span>
+                  <span v-else-if="row.status === 'changed'"
+                    >{{ row.addedKeys?.length ? `新增: ${row.addedKeys.join(',')} ` : ''
+                    }}{{ row.removedKeys?.length ? `移除: ${row.removedKeys.join(',')} ` : ''
+                    }}{{ row.changedKeys?.length ? `变化: ${row.changedKeys.join(',')}` : '' }}</span
+                  >
+                  <span v-else>{{ row.messageType || '解析通过' }}</span>
+                </template></ui-table-column
+              >
+            </ui-table>
+          </div>
+        </section>
+
         <div class="release-buttons release-detail-actions">
           <ui-button
             v-if="canPreviewRelease"
@@ -514,5 +585,16 @@ onMounted(async () => {
   display: block;
   color: var(--text-muted);
   font-size: var(--font-size-xs);
+}
+.regress-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.regress-summary p {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-sm);
 }
 </style>

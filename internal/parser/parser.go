@@ -32,15 +32,15 @@ type ContextParser interface {
 	ParseWithContext(context.Context, model.RawMessage, map[string]any) (*model.StandardMessage, error)
 }
 
-type Registry struct{ parsers, automatic, storedOnly []Parser }
+type Registry struct{ parsers, automatic []Parser }
 
 func NewRegistry(parsers ...Parser) *Registry { return &Registry{parsers: parsers, automatic: parsers} }
 
-// Only the standard envelope is autodetected. Legacy decoders are for stored bindings and replay.
+// NewPlatformRegistry registers only the built-in standard envelope parser
+// (autodetected) and the precompiled Go protocol package runner (explicitly bound).
 func NewPlatformRegistry(root string) *Registry {
 	r := NewRegistry(StandardParser{})
 	r.parsers = append(r.parsers, ExternalParser{Root: root})
-	r.storedOnly = []Parser{ConfigurableJSONParser{}, ConfigurableHexParser{}, JSONParser{}, PollResponseParser{}, ModbusTCPParser{}, ModbusRTUParser{}, ModbusCoilParser{}}
 	return r
 }
 
@@ -64,14 +64,6 @@ func (r *Registry) ParseVersionWithConfig(name, version string, config map[strin
 
 func (r *Registry) ParseVersionWithConfigContext(ctx context.Context, name, version string, config map[string]any, raw model.RawMessage) (*model.StandardMessage, error) {
 	return parseRegistered(ctx, r.parsers, name, version, config, raw)
-}
-
-// ParseStored accepts a parser selected by a persisted binding or replay snapshot only.
-func (r *Registry) ParseStored(ctx context.Context, name, version string, config map[string]any, raw model.RawMessage) (*model.StandardMessage, error) {
-	if len(r.storedOnly) > 0 && !ManagedParserType(name) {
-		return parseRegistered(ctx, r.storedOnly, name, version, config, raw)
-	}
-	return r.ParseVersionWithConfigContext(ctx, name, version, config, raw)
 }
 
 func parseRegistered(ctx context.Context, parsers []Parser, name, version string, config map[string]any, raw model.RawMessage) (*model.StandardMessage, error) {

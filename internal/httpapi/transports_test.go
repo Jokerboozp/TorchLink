@@ -539,7 +539,7 @@ func TestModbusOnboardingRuntimeChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UnixMilli()
-	release := model.ProtocolRelease{TenantID: "tenant", ProtocolID: "meter", Version: "1", Transport: "MODBUS_TCP", PayloadFormat: "hex", ParserType: parser.ModbusTCPParserName, Status: "PUBLISHED", PointTableVersion: "1", CreatedAt: now, PublishedAt: now, Config: map[string]any{"points": table.Points, "blocks": blocks}}
+	release := model.ProtocolRelease{TenantID: "tenant", ProtocolID: "meter", Version: "1", Transport: "MODBUS_TCP", PayloadFormat: "hex", ParserType: "modbus_tcp_parser_v2", Status: "PUBLISHED", PointTableVersion: "1", CreatedAt: now, PublishedAt: now, Config: map[string]any{"points": table.Points, "blocks": blocks}}
 	table.TenantID, table.ProtocolID, table.Version, table.CreatedAt = "tenant", "meter", "1", now
 	if err = repo.CreatePointTableRelease(ctx, table); err != nil {
 		t.Fatal(err)

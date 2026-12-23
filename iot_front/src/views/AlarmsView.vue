@@ -556,6 +556,48 @@ function rowActions(row) {
     { key: 'delete', label: '删除', type: 'danger', permission: 'DELETE /api/v1/alarms/:id', hidden: open, onClick: () => removeAlarm(row) }
   ]
 }
+
+const groupBySource = ref(false)
+const levelWeight = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1, INFO: 0 }
+const alarmClusters = computed(() => {
+  const clusters = []
+  const WINDOW_MS = 10 * 60 * 1000
+  for (const row of items.value) {
+    const loc = row.location
+    const scopeKey = loc?.floorId || loc?.buildingId || row.gatewayId || row.deviceId || 'unknown'
+    const scopeLabel = loc
+      ? [loc.unitName, loc.buildingName, loc.floorName].filter(Boolean).join(' · ') || scopeKey
+      : row.deviceName || row.deviceId
+    const key = `${scopeKey}|${row.alarmType || ''}`
+    const ts = Number(row.lastTriggeredAt || 0)
+    const match = clusters.find(c => c.key === key && Math.abs(c.latestAt - ts) <= WINDOW_MS)
+    if (match) {
+      match.items.push(row)
+      match.latestAt = Math.max(match.latestAt, ts)
+      match.earliestAt = Math.min(match.earliestAt, ts)
+      if ((levelWeight[String(row.alarmLevel || '').toUpperCase()] || 0) > (levelWeight[match.topLevel] || 0)) {
+        match.topLevel = String(row.alarmLevel || '').toUpperCase()
+      }
+    } else {
+      clusters.push({
+        key,
+        id: `${key}|${row.alarmId}`,
+        scopeLabel,
+        alarmType: row.alarmType,
+        topLevel: String(row.alarmLevel || 'INFO').toUpperCase(),
+        latestAt: ts,
+        earliestAt: ts,
+        items: [row]
+      })
+    }
+  }
+  return clusters
+})
+function selectCluster(cluster) {
+  const next = new Set(selectedAlarmIds.value)
+  for (const row of cluster.items) next.add(row.alarmId)
+  selectedAlarmIds.value = [...next]
+}
 </script>
 
 <template>
@@ -571,6 +613,9 @@ function rowActions(row) {
       ><ui-option v-for="(text, key) in rootCauseCategories" :key="key" :label="text" :value="key"
     /></ui-select>
     <ui-button v-if="filtered" text @click="resetFilters">重置筛选</ui-button>
+    <ui-button :type="groupBySource ? 'primary' : 'default'" plain @click="groupBySource = !groupBySource">{{
+      groupBySource ? '已按同源聚合' : '同源故障聚合'
+    }}</ui-button>
     <template #actions
       ><span v-permission="'GET /api/v1/alarms/reports/monthly'" class="monthly-report"
         ><ui-month v-model="reportMonth" aria-label="月报月份" placeholder="选择月份" /><ui-button
@@ -646,7 +691,36 @@ function rowActions(row) {
     @update:page="changePage"
     @update:page-size="changePageSize"
   >
-    <div class="only-desktop">
+    <div v-if="groupBySource" class="alarm-clusters" aria-label="同源故障聚合列表">
+      <div v-if="!alarmClusters.length" class="muted-text">{{ filtered ? '没有符合筛选条件的告警' : '暂无告警' }}</div>
+      <details v-for="cluster in alarmClusters" :key="cluster.id" class="alarm-cluster" :open="cluster.items.length > 1">
+        <summary class="alarm-cluster-head">
+          <ui-tag :type="tagType(cluster.topLevel)" size="small" round>{{ label(alarmLevels, cluster.topLevel, '未设置') }}</ui-tag>
+          <b>{{ cluster.scopeLabel }}</b>
+          <span>{{ alarmType(cluster.alarmType) }}</span>
+          <ui-tag size="small">{{ cluster.items.length }} 条关联告警</ui-tag>
+          <small class="subline">{{ formatTime(cluster.latestAt) }}</small>
+          <ui-button
+            v-if="cluster.items.length > 1"
+            v-permission="'POST /api/v1/alarms/batch-actions'"
+            size="small"
+            text
+            @click.prevent="selectCluster(cluster)"
+            >全选本组</ui-button
+          >
+        </summary>
+        <div class="alarm-cluster-body">
+          <div v-for="row in cluster.items" :key="row.alarmId" class="alarm-cluster-row" @click="openDetail(row)">
+            <span><b>{{ row.deviceName || row.deviceId }}</b>{{ row.componentName ? ` · ${row.componentName}` : '' }}</span>
+            <span class="subline">{{ row.content || alarmType(row.alarmType) }}</span>
+            <ui-tag :type="tagType(row.status)" size="small">{{ label(alarmStatuses, row.status, row.status) }}</ui-tag>
+            <small class="subline">{{ formatTime(row.lastTriggeredAt) }}</small>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <div v-else class="only-desktop">
       <ui-table v-loading="loading" :data="items" :empty-text="filtered ? '没有符合筛选条件的告警' : '暂无告警'">
         <ui-table-column width="46" align="center">
           <template #header>
@@ -1062,5 +1136,39 @@ function rowActions(row) {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.alarm-clusters {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.alarm-cluster {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.alarm-cluster-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+.alarm-cluster-body {
+  border-top: 1px solid var(--line, var(--border));
+  padding: 6px 12px;
+}
+.alarm-cluster-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(160px, 2fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 4px;
+  border-bottom: 1px solid var(--line, var(--border));
+  cursor: pointer;
+}
+.alarm-cluster-row:last-child {
+  border-bottom: none;
 }
 </style>

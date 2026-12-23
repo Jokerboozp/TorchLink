@@ -311,7 +311,7 @@ func TestOnboardingBrowser(t *testing.T) {
 	if err = repo.CreatePointTableRelease(ctx, table); err != nil {
 		t.Fatal(err)
 	}
-	if err = repo.CreateProtocolRelease(ctx, model.ProtocolRelease{TenantID: "tenant", ProtocolID: "browser-modbus", Version: "1", Transport: "MODBUS_TCP", PayloadFormat: "hex", ParserType: parser.ModbusTCPParserName, Status: "PUBLISHED", PointTableVersion: "1", CreatedAt: published, PublishedAt: published, Config: map[string]any{"points": table.Points, "blocks": blocks}}); err != nil {
+	if err = repo.CreateProtocolRelease(ctx, model.ProtocolRelease{TenantID: "tenant", ProtocolID: "browser-modbus", Version: "1", Transport: "MODBUS_TCP", PayloadFormat: "hex", ParserType: "modbus_tcp_parser_v2", Status: "PUBLISHED", PointTableVersion: "1", CreatedAt: published, PublishedAt: published, Config: map[string]any{"points": table.Points, "blocks": blocks}}); err != nil {
 		t.Fatal(err)
 	}
 	if err = repo.SaveProduct(ctx, model.Product{TenantID: "tenant", ID: "browser-modbus-product", Name: "Modbus 测试产品", Status: "ENABLED", ProtocolPackageID: "browser-modbus@1"}); err != nil {
