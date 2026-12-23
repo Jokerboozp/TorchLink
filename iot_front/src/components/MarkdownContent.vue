@@ -33,9 +33,24 @@ const html = computed(() => {
 .markdown-content > :last-child {
   margin-bottom: 0;
 }
-.markdown-content p {
+.markdown-content p,
+.inner-card .markdown-content p {
   margin: 0 0 10px;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
   white-space: normal;
+}
+.markdown-content :not(pre) > code {
+  display: inline;
+  padding: 1px 5px;
+  overflow: visible;
+  font-size: 0.92em;
+}
+.markdown-content pre code {
+  display: block;
+  padding: 0;
+  overflow: auto;
 }
 .markdown-content h1,
 .markdown-content h2,

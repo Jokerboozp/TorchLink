@@ -32,6 +32,7 @@ const formFor = alarm => {
 }
 let baseline = ''
 const dirty = () => editing.value && JSON.stringify(form) !== baseline
+const hasResult = () => Boolean(form.result)
 function reset(alarm) {
   Object.assign(form, formFor(alarm))
   baseline = JSON.stringify(form)
@@ -47,7 +48,7 @@ watch(
   { immediate: true }
 )
 useUnsavedGuard(dirty)
-defineExpose({ dirty })
+defineExpose({ dirty, hasResult, save })
 function cancelEdit() {
   reset(props.alarm)
   editing.value = false
@@ -77,8 +78,10 @@ async function save() {
     baseline = JSON.stringify(form)
     UiMessage.success('核实结论与真实根因已保存')
     emit('updated', updated)
+    return updated
   } catch (e) {
     error.value = errorMessage(e)
+    return null
   } finally {
     saving.value = false
   }

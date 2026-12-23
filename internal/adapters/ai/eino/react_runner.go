@@ -14,6 +14,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"iot-platform/internal/aitools"
+	"iot-platform/internal/auth"
 	"iot-platform/internal/ports"
 )
 
@@ -28,10 +29,13 @@ func (r *Runtime) runReAct(
 ) (string, error) {
 	var tools []tool.BaseTool
 	if r.engine != nil && len(manifest.AllowedTools) > 0 {
-		var err error
-		tools, err = aitools.BuildEinoTools(r.engine, manifest.AllowedTools)
-		if err != nil {
-			return "", err
+		allowed := filterAllowedTools(ctx, manifest.AllowedTools)
+		if len(allowed) > 0 {
+			var err error
+			tools, err = aitools.BuildEinoTools(r.engine, allowed)
+			if err != nil {
+				return "", err
+			}
 		}
 	}
 
@@ -76,6 +80,25 @@ func (r *Runtime) runReAct(
 		return "", err
 	}
 	return r.consumeStream(ctx, req, manifest, stream, observer)
+}
+
+// filterAllowedTools hides manifest tools that are not granted by the current
+// MCP run token so the model does not invoke unauthorized tools and abort the
+// ReAct loop (for example during scoped health inspections).
+func filterAllowedTools(ctx context.Context, allowed []string) []string {
+	claims, ok := auth.ClaimsFromContext(ctx)
+	if !ok || claims.TokenUse != auth.TokenWorkflowMCP {
+		return allowed
+	}
+	out := make([]string, 0, len(allowed))
+	for _, name := range allowed {
+		toolName := strings.TrimPrefix(strings.TrimSpace(name), "mcp__iot__")
+		scope := ports.MCPToolScope(toolName)
+		if scope == "" || claims.HasScope(scope) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func (r *Runtime) consumeStream(

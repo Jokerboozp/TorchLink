@@ -403,14 +403,20 @@ async function action(id, value) {
   if (actionPending[id]) return
   const inDetail = detailVisible.value && detail.value?.alarmId === id
   const row = items.value.find(item => item.alarmId === id) || (inDetail ? detail.value : null)
-  const target = inDetail ? detail.value : row
+  let target = inDetail ? detail.value : row
+  if (value === 'CLOSED' && inDetail && dispositionPanel.value?.dirty?.()) {
+    if (dispositionPanel.value.hasResult?.()) {
+      const saved = await dispositionPanel.value.save?.()
+      if (!saved) return
+      target = detail.value || saved
+    } else {
+      UiMessage.warning('核实结论还未保存，请先选择并保存核实结论再关闭告警')
+      return
+    }
+  }
   if (value === 'CLOSED' && target && !target.disposition && requiresVerification(target)) {
     UiMessage.warning('火警及紧急告警须先填写核实结论再关闭')
     if (!inDetail) await show(id)
-    return
-  }
-  if (value === 'CLOSED' && inDetail && dispositionPanel.value?.dirty?.()) {
-    UiMessage.warning('核实结论还未保存，请先保存再关闭告警')
     return
   }
   actionPending[id] = value

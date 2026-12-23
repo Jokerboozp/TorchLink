@@ -19,7 +19,7 @@ printf 'test compose' > "$test_root/runtime/docker-compose"
 printf x86_64 > "$test_root/runtime/architecture"
 for file in "$test_root/runtime/"docker-*; do docker_runtime_hash "$file" > "$file.sha256"; done
 calls="$test_root/calls"
-cli=0; daemon=0; compose_version=''; downloads=0; existing_service=0
+cli=0; daemon=0; compose_version=''; buildx_version=''; downloads=0; existing_service=0
 kernel=3.10.0
 machine_arch=x86_64
 command() {
@@ -35,7 +35,7 @@ docker() {
   case "$1" in
     info) [ "$cli" = 1 ] && [ "$daemon" = 1 ];;
     compose) [ -n "$compose_version" ] || return 1; echo "$compose_version";;
-    buildx) return 0;;
+    buildx) [ -n "$buildx_version" ] || return 1; echo "$buildx_version";;
   esac
 }
 docker_runtime_prerequisites() { printf 'prerequisites %s\n' "$1" >> "$calls"; }
@@ -45,11 +45,12 @@ docker_runtime_root() {
   case "$*" in
     *'install -m 0755'*'/iot-docker/'*) cli=1;;
     *'install -m 0755'*'cli-plugins/docker-compose'*) compose_version=2.27.3;;
+    *'install -m 0755'*'cli-plugins/docker-buildx'*) buildx_version='github.com/docker/buildx v0.39.1 test';;
     'systemctl enable --now docker') daemon=1;;
   esac
 }
 docker_runtime_download() { downloads=$((downloads+1)); return 91; }
-reset_case() { cli=0; daemon=0; compose_version=''; downloads=0; existing_service=0; : > "$calls"; }
+reset_case() { cli=0; daemon=0; compose_version=''; buildx_version=''; downloads=0; existing_service=0; : > "$calls"; }
 
 for compose_version in 2.24.4 2.40.3 v2.40.3+ds1-0ubuntu1~24.04.1 2.27.3-desktop.1; do
   docker_compose_ready || { echo "Supported Compose rejected: $compose_version"; exit 1; }
@@ -58,6 +59,14 @@ for compose_version in 2.24.3 1.29.2 invalid; do
   if docker_compose_ready; then echo "Unsupported Compose accepted: $compose_version"; exit 1; fi
 done
 echo 'PASS Compose versions: minimum version and distribution suffixes'
+
+for buildx_version in 'github.com/docker/buildx v0.17.0 abc' 'github.com/docker/buildx 0.30.1 0.30.1-0ubuntu1' 'github.com/docker/buildx v0.39.1 abc' 'github.com/docker/buildx v1.0.0 abc'; do
+  docker_buildx_ready || { echo "Supported Buildx rejected: $buildx_version"; exit 1; }
+done
+for buildx_version in 'github.com/docker/buildx v0.14.1 abc' 'github.com/docker/buildx 0.16.2 abc' invalid ''; do
+  if docker_buildx_ready; then echo "Unsupported Buildx accepted: $buildx_version"; exit 1; fi
+done
+echo 'PASS Buildx versions: minimum 0.17 and distribution formats'
 
 reset_case; existing_service=1
 if ensure_deployment_docker offline "$test_root/runtime"; then echo 'Existing daemon without CLI was replaced'; exit 1; fi
@@ -147,9 +156,15 @@ for machine_arch in x86_64 aarch64; do
   grep -q "static/stable/$machine_arch/docker-28.5.2.tgz" "$calls"
   grep -q "docker-compose-linux-$machine_arch" "$calls"
   build_arch=amd64; [ "$machine_arch" != aarch64 ] || build_arch=arm64
-  grep -q "buildx-v0.14.1.linux-$build_arch" "$calls"
+  grep -q "buildx-v0.39.1.linux-$build_arch" "$calls"
 done
 echo 'PASS amd64 and arm64: native engine, Compose and Buildx download selection'
+reset_case; cli=1; daemon=1; compose_version=2.40.3; buildx_version='github.com/docker/buildx v0.14.1 old'
+ensure_deployment_docker online
+[ "$downloads" = 1 ]
+grep -q 'install -d -m 0755 /usr/local/lib/docker /usr/local/lib/docker/cli-plugins' "$calls"
+grep -q 'cli-plugins/docker-buildx' "$calls"
+echo 'PASS old Buildx: upgrade plugin to 0.39.1 with 0755 plugin directory permissions'
 echo 'Docker bootstrap smoke tests PASS (host writes mocked).'
 )
 

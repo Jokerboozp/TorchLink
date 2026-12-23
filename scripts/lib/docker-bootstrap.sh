@@ -23,6 +23,24 @@ docker_compose_ready() {
   [ "$major" -gt 2 ] || { [ "$major" -eq 2 ] && { [ "$minor" -gt 24 ] || { [ "$minor" -eq 24 ] && [ "$patch" -ge 4 ]; }; }; }
 }
 
+docker_buildx_ready() {
+  local output token value major minor
+  output="$(docker buildx version 2>/dev/null)" || return 1
+  value=''
+  for token in $output; do
+    case "$token" in
+      v[0-9]*.[0-9]*|[0-9]*.[0-9]*)
+        value="${token#v}"
+        break
+        ;;
+    esac
+  done
+  [ -n "$value" ] || return 1
+  IFS=. read -r major minor _ <<< "$value"
+  [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || return 1
+  [ "$major" -gt 0 ] || [ "$minor" -ge 17 ]
+}
+
 docker_runtime_hash() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
   else shasum -a 256 "$1" | awk '{print $1}'; fi
@@ -56,8 +74,8 @@ docker_runtime_pinned_hash() {
     docker-28.5.2.tgz/aarch64) printf 9e4f82996ab790724094475ebed33a736434bfe5d45231b676fef22ffb80044d;;
     docker-compose/x86_64) printf a0d30a63ddb6bc77ccb68bf0eb9adebba2f8b1d8615dc8c986b924e80b9a7aed;;
     docker-compose/aarch64) printf 100f474cd86417310b3037847ff089da2103789a649be6564d169bc280d3a494;;
-    docker-buildx/x86_64) printf 68e4f8895331ade982de8085a8c137b8af65f3ef95040b6c6113552243638508;;
-    docker-buildx/aarch64) printf 82e776e50a84293c160e8c89c125b7a86295c7aa7f30751d6a7c051c171762c1;;
+    docker-buildx/x86_64) printf 903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4;;
+    docker-buildx/aarch64) printf 05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8;;
     *) return 1;;
   esac
 }
@@ -293,7 +311,7 @@ ensure_deployment_docker() {
   local mode="${1:-online}" directory="${2:-}" need_engine=0 need_compose=0 need_buildx=0 arch version stage unit name attempt build_arch
   # Keep working installations completely untouched, including remote contexts.
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && docker_compose_ready; then
-    if [ "$mode" = offline ] || docker buildx version >/dev/null 2>&1; then
+    if [ "$mode" = offline ] || docker_buildx_ready; then
       if docker_runtime_is_managed_local; then docker_runtime_selinux "$mode" "$directory" || return 1; fi
       return 0
     fi
@@ -304,7 +322,7 @@ ensure_deployment_docker() {
   [ "$(uname -s)" = Linux ] || { echo '当前自动安装适用于 Linux；Windows/macOS 请安装并启动 Docker Desktop 后重试。' >&2; return 1; }
   command -v docker >/dev/null 2>&1 || need_engine=1
   if [ "$need_engine" -eq 1 ] || ! docker_compose_ready; then need_compose=1; fi
-  if [ "$mode" = online ] && { [ "$need_engine" -eq 1 ] || ! docker buildx version >/dev/null 2>&1; }; then need_buildx=1; fi
+  if [ "$mode" = online ] && { [ "$need_engine" -eq 1 ] || ! docker_buildx_ready; }; then need_buildx=1; fi
   arch="$(docker_runtime_arch)" || return 1
   version=28.5.2
   # Legacy kernel compatibility; never downgrade an existing installation.
@@ -321,7 +339,7 @@ ensure_deployment_docker() {
       fi
       if [ "$need_buildx" -eq 1 ]; then
         build_arch=amd64; [ "$arch" != aarch64 ] || build_arch=arm64
-        docker_runtime_fetch_pinned "https://github.com/docker/buildx/releases/download/v0.14.1/buildx-v0.14.1.linux-$build_arch" "$directory" docker-buildx "$arch" || return 1
+        docker_runtime_fetch_pinned "https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-$build_arch" "$directory" docker-buildx "$arch" || return 1
       fi
     fi
     [ -f "$directory/architecture" ] && [ "$(tr -d '\r\n' < "$directory/architecture")" = "$arch" ] || { echo 'Docker 离线安装包架构与目标系统不一致或安装包缺失。' >&2; return 1; }
@@ -359,7 +377,7 @@ ensure_deployment_docker() {
     for name in docker dockerd containerd containerd-shim-runc-v2 ctr runc docker-init docker-proxy; do
       [ -f "$stage/docker/$name" ] || { echo "Docker 归档缺少 $name" >&2; return 1; }
     done
-    docker_runtime_root install -d /usr/local/lib/iot-docker /usr/local/bin || return 1
+    docker_runtime_root install -d -m 0755 /usr/local/lib/iot-docker /usr/local/bin || return 1
     # Private daemon tools avoid overwriting a separately installed containerd.
     docker_runtime_root install -m 0755 "$stage"/docker/* /usr/local/lib/iot-docker/ || return 1
     docker_runtime_root ln -s /usr/local/lib/iot-docker/docker /usr/local/bin/docker || return 1
@@ -391,11 +409,11 @@ UNIT
     echo "Docker $version 已安装。"
   fi
   if [ "$need_compose" -eq 1 ]; then
-    docker_runtime_root install -d /usr/local/lib/docker/cli-plugins || return 1
+    docker_runtime_root install -d -m 0755 /usr/local/lib/docker /usr/local/lib/docker/cli-plugins || return 1
     docker_runtime_root install -m 0755 "$directory/docker-compose" /usr/local/lib/docker/cli-plugins/docker-compose || return 1
   fi
   if [ "$need_buildx" -eq 1 ]; then
-    docker_runtime_root install -d /usr/local/lib/docker/cli-plugins || return 1
+    docker_runtime_root install -d -m 0755 /usr/local/lib/docker /usr/local/lib/docker/cli-plugins || return 1
     docker_runtime_root install -m 0755 "$directory/docker-buildx" /usr/local/lib/docker/cli-plugins/docker-buildx || return 1
   fi
   if ! docker info >/dev/null 2>&1; then
@@ -410,7 +428,7 @@ UNIT
     docker_runtime_selinux "$mode" "$directory" || return 1
   fi
   docker_compose_ready || { echo '需要 Docker Compose 2.24.4+，请检查已有用户级插件是否覆盖了系统插件。' >&2; return 1; }
-  if [ "$mode" = online ]; then docker buildx version >/dev/null 2>&1 || { echo 'Docker Buildx 插件不可用。' >&2; return 1; }; fi
+  if [ "$mode" = online ]; then docker_buildx_ready || { echo '需要 Docker Buildx 0.17+，请检查已有用户级插件是否覆盖了系统插件。' >&2; return 1; }; fi
 }
 
 # Packaging is performed on the connected host, never on the offline target.

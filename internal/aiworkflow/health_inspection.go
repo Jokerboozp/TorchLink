@@ -8,6 +8,7 @@ import (
 	"iot-platform/internal/aiprompt"
 	"iot-platform/internal/core"
 	"iot-platform/internal/devicescope"
+	"log/slog"
 	"reflect"
 	"slices"
 	"sort"
@@ -310,16 +311,14 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 func (e *Service) inspectHealthAdvice(ctx context.Context, tenantID string, report model.DeviceHealthReport) (model.DeviceHealthReport, error) {
 	now, counts, items := report.GeneratedAt, report.Counts, report.Items
 	if e.AIWorkflowsReady() {
-		summary := inspectionPromptSnapshot(now, counts, items)
-		summary["checks"], summary["scope"], summary["warnings"] = report.Checks, report.Scope, report.Warnings
-		payload, _ := json.Marshal(summary)
-		prompt := aiprompt.HealthInspection(payload)
+		prompt := buildInspectionPrompt(now, report)
 		tools := []string{"query_knowledge_base"}
 		if report.Scope.SiteID == "" && report.Scope.BuildingID == "" && report.Scope.DeviceCategory == "" && len(report.Scope.Checkers) == 0 {
 			tools = append(tools, "query_system_overview", "query_device_latest", "query_alarm_list", "query_property_history")
 		}
 		result, adviceErr := e.runBusinessWorkflow(ctx, tenantID, WorkflowHealthInspection, aiprompt.HealthInspectionVersion, prompt, inspectionRetrievalQuery(items), tools, 4096)
 		if adviceErr != nil {
+			slog.WarnContext(ctx, "health inspection AI advice failed", "tenantId", tenantID, "error", adviceErr)
 			report.Warnings = append(report.Warnings, "AI 巡检建议生成失败："+ports.PublicAIError(adviceErr))
 		} else {
 			report.AIAdvice = result.Answer
@@ -406,6 +405,10 @@ func inspectionRetrievalQuery(items []model.DeviceHealthItem) string {
 }
 
 func inspectionPromptSnapshot(now int64, counts map[string]int, items []model.DeviceHealthItem) map[string]any {
+	return inspectionPromptSnapshotWithLimit(now, counts, items, inspectionPromptLimit)
+}
+
+func inspectionPromptSnapshotWithLimit(now int64, counts map[string]int, items []model.DeviceHealthItem, limit int) map[string]any {
 	selected := []model.DeviceHealthItem{}
 	omitted := 0
 	byBuilding, byCategory := map[string]int{}, map[string]int{}
@@ -433,7 +436,7 @@ func inspectionPromptSnapshot(now int64, counts map[string]int, items []model.De
 				}
 			}
 		}
-		if len(selected) >= inspectionPromptLimit {
+		if len(selected) >= limit {
 			omitted++
 			continue
 		}
@@ -450,7 +453,29 @@ func inspectionPromptSnapshot(now int64, counts map[string]int, items []model.De
 	}
 	if omitted > 0 {
 		snapshot["omittedAttentionDevices"] = omitted
-		snapshot["note"] = fmt.Sprintf("全量统计（fullFleetBySeverity/attentionByProduct/attentionByChecker）已覆盖全部设备；devicesNeedingAttention 按严重度列出前 %d 台代表性设备，另有 %d 台需关注设备已纳入全量分组统计。", inspectionPromptLimit, omitted)
+		snapshot["note"] = fmt.Sprintf("全量统计（fullFleetBySeverity/attentionByProduct/attentionByChecker）已覆盖全部设备；devicesNeedingAttention 按严重度列出前 %d 台代表性设备，另有 %d 台需关注设备已纳入全量分组统计。", limit, omitted)
 	}
 	return snapshot
+}
+
+// buildInspectionPrompt fits the health snapshot within the AI input budget
+// (leaving room for retrieved knowledge evidence) by shrinking the detailed
+// device list while preserving full-fleet aggregate counts.
+func buildInspectionPrompt(now int64, report model.DeviceHealthReport) string {
+	const maxPromptBytes = 22 << 10
+	const maxPromptUnits = 15000
+	for limit := inspectionPromptLimit; ; {
+		summary := inspectionPromptSnapshotWithLimit(now, report.Counts, report.Items, limit)
+		summary["checks"], summary["scope"], summary["warnings"] = report.Checks, report.Scope, report.Warnings
+		payload, _ := json.Marshal(summary)
+		prompt := aiprompt.HealthInspection(payload)
+		if limit == 0 || core.WithinAIInputBudget(prompt, maxPromptBytes, maxPromptUnits) {
+			return prompt
+		}
+		next := limit / 2
+		if next == limit {
+			next = limit - 1
+		}
+		limit = next
+	}
 }
