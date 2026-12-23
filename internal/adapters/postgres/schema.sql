@@ -151,8 +151,13 @@ CREATE TABLE IF NOT EXISTS event_outbox (
 
 -- Only created during initial bootstrap before migration 0032 drops it (0001 and 0026 index it).
 DO $$
+DECLARE
+  migrated boolean := false;
 BEGIN
-  IF to_regclass('schema_migration') IS NULL OR NOT EXISTS (SELECT 1 FROM schema_migration WHERE version = 32) THEN
+  IF to_regclass('schema_migration') IS NOT NULL THEN
+    EXECUTE 'SELECT EXISTS (SELECT 1 FROM schema_migration WHERE version = 32)' INTO migrated;
+  END IF;
+  IF NOT migrated THEN
     CREATE TABLE IF NOT EXISTS video_alarm_event (
       tenant_id text NOT NULL, event_id text NOT NULL, camera_id text NOT NULL,
       alarm_type text NOT NULL, event_time bigint NOT NULL, body jsonb NOT NULL,
