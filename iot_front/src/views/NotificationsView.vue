@@ -40,6 +40,7 @@ const policyPage = ref(1),
   channelPageSize = ref(20),
   keyword = ref('')
 const togglingPolicies = reactive(new Set())
+const togglingChannels = reactive(new Set())
 usePageState('notifications', { tab, policyPage, policyPageSize, channelPage, channelPageSize })
 watch(keyword, () => {
   policyPage.value = 1
@@ -158,6 +159,27 @@ async function togglePolicyEnabled(row, nextEnabled) {
     notifyError(e)
   } finally {
     togglingPolicies.delete(row.id)
+  }
+}
+
+async function toggleChannelEnabled(row, nextEnabled) {
+  if (!can('PUT /api/v1/notifications/channels/:id') || togglingChannels.has(row.id)) return
+  const previous = row.enabled
+  togglingChannels.add(row.id)
+  row.enabled = nextEnabled
+  try {
+    const payload = channelPayload({ ...channelForm(row), enabled: nextEnabled })
+    const updated = await api(`/api/v1/notifications/channels/${encodeURIComponent(row.id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    })
+    if (updated?.version != null) row.version = updated.version
+    UiMessage.success(nextEnabled ? '通知渠道已启用' : '通知渠道已停用')
+  } catch (e) {
+    row.enabled = previous
+    notifyError(e)
+  } finally {
+    togglingChannels.delete(row.id)
   }
 }
 
@@ -345,12 +367,12 @@ onMounted(load)
         <ui-table-column label="状态" width="130"
           ><template #default="{ row }"
             ><ui-switch
-              v-if="can('PUT /api/v1/notifications/policies/:id')"
+              v-if="can('PUT /api/v1/notifications/channels/:id')"
               :model-value="Boolean(row.enabled)"
-              :disabled="togglingPolicies.has(row.id)"
+              :disabled="togglingChannels.has(row.id)"
               :active-text="row.enabled ? '启用' : ''"
               :inactive-text="row.enabled ? '' : '停用'"
-              @update:model-value="val => togglePolicyEnabled(row, val)"
+              @update:model-value="val => toggleChannelEnabled(row, val)"
             />
             <StatusDot v-else :tone="row.enabled ? 'success' : 'neutral'" :label="row.enabled ? '启用' : '停用'" /></template
         ></ui-table-column>
