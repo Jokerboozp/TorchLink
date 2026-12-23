@@ -710,7 +710,7 @@ function selectCluster(cluster) {
           >
         </summary>
         <div class="alarm-cluster-body">
-          <div v-for="row in cluster.items" :key="row.alarmId" class="alarm-cluster-row" @click="openDetail(row)">
+          <div v-for="row in cluster.items" :key="row.alarmId" class="alarm-cluster-row" @click="show(row.alarmId)">
             <span><b>{{ row.deviceName || row.deviceId }}</b>{{ row.componentName ? ` · ${row.componentName}` : '' }}</span>
             <span class="subline">{{ row.content || alarmType(row.alarmType) }}</span>
             <ui-tag :type="tagType(row.status)" size="small">{{ label(alarmStatuses, row.status, row.status) }}</ui-tag>
