@@ -3,6 +3,7 @@
 package aioutput
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -120,6 +121,14 @@ func DecodeAlarmAnalysis(content, alarmID, modelName string) (model.AIAnalysis, 
 	if confidence, ok := raw["confidence"]; ok {
 		raw["confidence"] = normalizeAIConfidence(confidence)
 	}
+	// Only the platform may supply identity, provenance and evidence.
+	for key := range raw {
+		switch key {
+		case "summary", "riskLevel", "confidence", "possibleReasons", "suggestions", "causes", "suspectedFalseAlarm", "falseAlarmBasis", "uncertainty":
+		default:
+			delete(raw, key)
+		}
+	}
 	normalized, err := json.Marshal(raw)
 	if err != nil {
 		return model.AIAnalysis{}, fmt.Errorf("decode model json: %w", err)
@@ -137,6 +146,32 @@ func DecodeAlarmAnalysis(content, alarmID, modelName string) (model.AIAnalysis, 
 	}
 	out.Summary = truncateRunes(out.Summary, MaxAnalysisSummary)
 	out.PossibleReasons = boundItems(out.PossibleReasons)
+	out.FalseAlarmBasis = truncateRunes(strings.TrimSpace(out.FalseAlarmBasis), MaxAnalysisItemRune)
+	out.Uncertainty = truncateRunes(strings.TrimSpace(out.Uncertainty), MaxAnalysisItemRune)
+	causes := out.Causes[:0]
+	for _, c := range out.Causes {
+		c.Reason = truncateRunes(strings.TrimSpace(c.Reason), MaxAnalysisItemRune)
+		if c.Reason == "" {
+			continue
+		}
+		c.Confidence = min(max(c.Confidence, 0), 1)
+		c.Category = strings.ToUpper(strings.TrimSpace(c.Category))
+		switch c.Category {
+		case "CONSTRUCTION_DUST", "SENSOR_POLLUTION", "PIPE_MICRO_LEAK", "POWER_FAULT", "EQUIPMENT_AGING", "REAL_FIRE", "OTHER":
+		default:
+			c.Category = ""
+		}
+		c.EvidenceKeys = boundItems(c.EvidenceKeys)
+		causes = append(causes, c)
+	}
+	slices.SortStableFunc(causes, func(a, b model.AlarmCause) int { return cmp.Compare(b.Confidence, a.Confidence) })
+	out.Causes = causes[:min(len(causes), MaxAnalysisItems)]
+	if len(out.Causes) > 0 {
+		out.PossibleReasons = nil
+		for _, c := range out.Causes {
+			out.PossibleReasons = append(out.PossibleReasons, c.Reason)
+		}
+	}
 	out.Suggestions = boundItems(out.Suggestions)
 	out.Confidence = min(max(out.Confidence, 0), 1)
 	out.AlarmID, out.Model, out.CreatedAt = alarmID, modelName, time.Now().UnixMilli()

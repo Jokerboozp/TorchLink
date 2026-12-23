@@ -618,7 +618,7 @@ func TestModbusOnboardingRuntimeChain(t *testing.T) {
 
 // Real uploaded Go functions, authenticated APIs, TCP sockets, archive, parser,
 // registration and command routing. Bytes below are a teaching test protocol.
-func TestTCPParentChildSourceChain(t *testing.T) {
+func TestTCPParentChildPackageChain(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	root := t.TempDir()
@@ -667,14 +667,29 @@ func TestTCPParentChildSourceChain(t *testing.T) {
 	upload := func(id, source string) {
 		t.Helper()
 		var body bytes.Buffer
+		dir := t.TempDir()
+		rootPath, _ := filepath.Abs("../..")
+		for file, contents := range map[string]string{"go.mod": "module fixture\ngo 1.26.0\nrequire iot-platform v0.0.0\nreplace iot-platform => " + filepath.ToSlash(rootPath) + "\n", "main.go": source} {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(contents), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		zipPath := filepath.Join(dir, "pkg.zip")
+		cmd := exec.Command("go", "run", "../../cmd/proto-pack", "-dir", dir, "-out", zipPath)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v", out, err)
+		}
+		data, err := os.ReadFile(zipPath)
+		if err != nil {
+			t.Fatal(err)
+		}
 		form := multipart.NewWriter(&body)
-		f, _ := form.CreateFormFile("file", "protocol.go")
-		f.Write([]byte(source))
+		f, _ := form.CreateFormFile("package", "pkg.zip")
+		f.Write(data)
 		form.WriteField("productId", id)
 		form.WriteField("publish", "true")
-		form.WriteField("version", "1")
 		form.Close()
-		req := httptest.NewRequest("POST", "/api/v2/protocols/"+id+"/source-releases", &body)
+		req := httptest.NewRequest("POST", "/api/v2/protocols/packages", &body)
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", form.FormDataContentType())
 		w := httptest.NewRecorder()
@@ -892,35 +907,34 @@ func TestTCPParentChildSourceChain(t *testing.T) {
 
 const tcpChildSource = `package main
 import "errors"
-func Protocol() Definition{return Definition{
- Decode:func(b []byte,c Context)(Message,error){if len(b)!=3||b[0]!=0xaa{return Message{},errors.New("invalid sensor data")};return properties(map[string]any{"temperature":int(b[2])}),nil},
- Encode:func(q Command,c Context)(Frame,error){if q.Type!="read"{return Frame{},errors.New("unsupported command")};return Frame{Reply:[]byte{0x44},CorrelationID:"read"},nil},
- Samples:[]Sample{{Data:[]byte{0xaa,1,42},Want:properties(map[string]any{"temperature":42})}},
- Operations:[]OperationSample{{Operation:"encode",Command:Command{Type:"read"},Want:Frame{Reply:[]byte{0x44},CorrelationID:"read"}}},
-}}
+import . "iot-platform/pkg/protocolsdk"
+type proto struct{}
+func main(){Serve(proto{})}
+func(proto) Meta()Metadata{return Metadata{ID:"sensor",Name:"sensor",Version:"1",Transport:"TCP",PayloadFormat:"hex"}}
+func(proto) Samples()[]Sample{return []Sample{{Name:"decode",Payload:"aa012a",ExpectedType:"PROPERTY_REPORT"}}}
+func (proto) Decode(b []byte,c Context)(Message,error){if len(b)!=3||b[0]!=0xaa{return Message{},errors.New("invalid sensor data")};return Message{MessageType:"PROPERTY_REPORT",Properties:map[string]any{"temperature":int(b[2])}},nil}
+func (proto) Encode(q Command,c Context)(Frame,error){if q.Name!="read"{return Frame{},errors.New("unsupported command")};return Frame{Reply:[]byte{0x44},CorrelationID:"read"},nil}
 `
 
 const tcpParentSource = `package main
 import("fmt";"errors";"strconv")
-func Protocol() Definition{return Definition{
- Transport:"TCP",
- Decode:func(b []byte,c Context)(Message,error){if len(b)<3{return Message{},errors.New("short frame")};return Message{MessageType:"EVENT_REPORT",Event:map[string]any{"type":"gatewayFrame"}},nil},
- Ingress:func(b []byte,c Context)(Frame,error){
+import . "iot-platform/pkg/protocolsdk"
+import "encoding/json"
+func stateID(raw json.RawMessage)(float64,bool){var v float64;err:=json.Unmarshal(raw,&v);return v,err==nil}
+type proto struct{}
+func main(){Serve(proto{})}
+func(proto) Meta()Metadata{return Metadata{ID:"parent",Name:"parent",Version:"1",Transport:"TCP",PayloadFormat:"hex"}}
+func(proto) Samples()[]Sample{return []Sample{{Name:"decode",Payload:"015a01",ExpectedType:"EVENT_REPORT"}}}
+func (proto) Decode(b []byte,c Context)(Message,error){if len(b)<3{return Message{},errors.New("short frame")};return Message{MessageType:"EVENT_REPORT",Event:map[string]any{"type":"gatewayFrame"}},nil}
+func (proto) Ingress(b []byte,c Context)(Frame,error){
   if len(b)<3{return Frame{NeedMore:true},nil}
-  if b[0]==1{if b[1]!=0x5a{return Frame{},errors.New("invalid registration credential")};id:=fmt.Sprintf("main-%d",b[2]);return Frame{Consumed:3,DeviceID:id,Reply:[]byte{0x81},State:map[string]any{"id":int(b[2])}},nil}
-  id,ok:=c.State["id"].(float64);if !ok||byte(id)!=b[1]{return Frame{},errors.New("registration required")}
+  if b[0]==1{if b[1]!=0x5a{return Frame{},errors.New("invalid registration credential")};id:=fmt.Sprintf("main-%d",b[2]);return Frame{Consumed:3,DeviceID:id,Reply:[]byte{0x81},State:json.RawMessage(fmt.Sprint(b[2]))},nil}
+  id,ok:=stateID(c.State);if !ok||byte(id)!=b[1]{return Frame{},errors.New("registration required")}
   if b[0]==4{return Frame{Consumed:3,DeviceID:fmt.Sprintf("main-%d",int(id)),State:c.State,CorrelationID:"read-main"},nil}
   if len(b)<4{return Frame{NeedMore:true},nil}
   if b[0]!=2 && b[0]!=6{return Frame{},errors.New("unexpected frame")}
-  f:=Frame{Consumed:4,DeviceID:fmt.Sprintf("main-%d",int(id)),State:c.State,Children:[]Child{{Address:strconv.Itoa(int(b[2])),Type:"smoke",Name:"烟感探测器",Data:[]byte{0xaa,1,b[3]}}}}
+  f:=Frame{Consumed:4,DeviceID:fmt.Sprintf("main-%d",int(id)),State:c.State,Children:[]Child{{Address:strconv.Itoa(int(b[2])),Type:"smoke",Name:"烟感探测器",Payload:[]byte{0xaa,1,b[3]}}}}
   if b[0]==2{f.Reply=[]byte{0x82}}else{f.CorrelationID="child-"+strconv.Itoa(int(b[2]))};return f,nil
- },
- Encode:func(q Command,c Context)(Frame,error){id,ok:=c.State["id"].(float64);if !ok{return Frame{},errors.New("registration required")};if q.Type=="read-main"{return Frame{Reply:[]byte{3,byte(id)},State:c.State,CorrelationID:"read-main"},nil};if q.Type!="child"{return Frame{},errors.New("unsupported command")};address,_:=q.Params["address"].(string);n,e:=strconv.Atoi(address);if e!=nil||q.Params["payload"]!="44"{return Frame{},errors.New("invalid child envelope")};return Frame{Reply:[]byte{5,byte(id),byte(n),0x44},State:c.State,CorrelationID:"child-"+address},nil},
- Samples:[]Sample{{Data:[]byte{1,0x5a,1},Want:Message{MessageType:"EVENT_REPORT",Event:map[string]any{"type":"gatewayFrame"}}}},
- Operations:[]OperationSample{
- {Operation:"ingress",Data:[]byte{1,0x5a,1},Want:Frame{Consumed:3,DeviceID:"main-1",Reply:[]byte{0x81},State:map[string]any{"id":1}}},
- {Operation:"ingress",Data:[]byte{2,1,7,42},Context:Context{State:map[string]any{"id":1}},Want:Frame{Consumed:4,DeviceID:"main-1",Reply:[]byte{0x82},State:map[string]any{"id":1},Children:[]Child{{Address:"7",Type:"smoke",Name:"烟感探测器",Data:[]byte{0xaa,1,42}}}}},
- {Operation:"encode",Command:Command{Type:"child",Params:map[string]any{"address":"7","payload":"44"}},Context:Context{State:map[string]any{"id":1}},Want:Frame{Reply:[]byte{5,1,7,0x44},State:map[string]any{"id":1},CorrelationID:"child-7"}},
- },
-}}
+ }
+func (proto) Encode(q Command,c Context)(Frame,error){id,ok:=stateID(c.State);if !ok{return Frame{},errors.New("registration required")};if q.Name=="read-main"{return Frame{Reply:[]byte{3,byte(id)},State:c.State,CorrelationID:"read-main"},nil};if q.Name!="child"{return Frame{},errors.New("unsupported command")};address,_:=q.Params["address"].(string);n,e:=strconv.Atoi(address);if e!=nil||q.Params["payload"]!="44"{return Frame{},errors.New("invalid child envelope")};return Frame{Reply:[]byte{5,byte(id),byte(n),0x44},State:c.State,CorrelationID:"child-"+address},nil}
 `

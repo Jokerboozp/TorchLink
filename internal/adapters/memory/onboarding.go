@@ -23,7 +23,7 @@ func (r *Repository) SaveOnboarding(_ context.Context, b model.OnboardingBundle)
 			}
 		}
 		rec, found := r.onboardingRecords[key(d.TenantID, "template:"+d.ProductID)]
-		if !found || rec.Revision != prepared.RecordRevision || rec.Status != "READY" || !model.SameTemplateSnapshot(r.products[pk], prepared.Product, profiles, prepared.Profiles) {
+		if found != (prepared.RecordRevision > 0) || found && (rec.Revision != prepared.RecordRevision || rec.Status != "READY") || !model.SameTemplateSnapshot(r.products[pk], prepared.Product, profiles, prepared.Profiles) {
 			return model.ErrOnboardingChanged
 		}
 	}

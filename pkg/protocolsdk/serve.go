@@ -324,6 +324,9 @@ func handleEncode(p Protocol, req workerRequest) workerResponse {
 	if name == "" {
 		name, _ = req.Command["command"].(string)
 	}
+	if name == "" {
+		name, _ = req.Command["type"].(string)
+	}
 	frame, err := enc.Encode(Command{
 		DeviceID: req.DeviceID,
 		Name:     name,

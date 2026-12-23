@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/jackc/pgx/v5"
 	"iot-platform/internal/model"
 )
 
@@ -78,7 +79,7 @@ func (r *Repository) SaveOnboarding(ctx context.Context, b model.OnboardingBundl
 			return e
 		}
 		rec, e := scanOnboardingRecord(tx.QueryRow(ctx, `SELECT `+onboardingColumns+` FROM onboarding_record WHERE tenant_id=$1 AND id=$2 FOR SHARE`, b.Device.TenantID, "template:"+b.Device.ProductID))
-		if e != nil || rec.Revision != prepared.RecordRevision || rec.Status != "READY" || !model.SameTemplateSnapshot(product, prepared.Product, profiles, prepared.Profiles) {
+		if (prepared.RecordRevision == 0 && !errors.Is(e, pgx.ErrNoRows)) || (prepared.RecordRevision > 0 && (e != nil || rec.Revision != prepared.RecordRevision || rec.Status != "READY")) || !model.SameTemplateSnapshot(product, prepared.Product, profiles, prepared.Profiles) {
 			return model.ErrOnboardingChanged
 		}
 	}

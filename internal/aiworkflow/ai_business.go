@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"iot-platform/internal/aiprompt"
 	"iot-platform/internal/core"
+	"iot-platform/internal/devicescope"
+	"slices"
 	"strings"
 	"time"
 
@@ -262,12 +264,31 @@ func (e *Service) runAlarmAnalysisWorkflow(ctx context.Context, alarm model.Alar
 		return analysis, fmt.Errorf("AI 告警研判结果格式无效：%w", err)
 	}
 	analysis.PromptVersion = aiprompt.AlarmAnalysisVersion
+	analysis.Providers = analysisContext.providers
 	if rawBlocks, ok := analysisContext.blocks["domainEvidence"].([]plugin.EvidenceBlock); ok && len(rawBlocks) > 0 {
 		ev := make([]map[string]any, 0, len(rawBlocks))
 		for _, b := range rawBlocks {
 			ev = append(ev, map[string]any{"key": b.Key, "title": b.Title, "data": b.Data})
 		}
 		analysis.Evidence = ev
+	}
+	titles := map[string]string{"alarm": "当前告警", "device": "设备与模板", "rule": "触发规则", "location": "安装位置", "propertyHistory": "属性历史", "siteAlarms": "相邻告警", "dispositionHistory": "现场核实记录", "similarAlarms": "同类告警", "deviceSignals": "健康信号"}
+	known := map[string]bool{}
+	for _, ev := range analysis.Evidence {
+		known[ev["key"].(string)] = true
+	}
+	for i, cause := range analysis.Causes {
+		keys := cause.EvidenceKeys[:0]
+		for _, key := range cause.EvidenceKeys {
+			if block, ok := analysisContext.blocks[key]; ok && titles[key] != "" && !known[key] {
+				analysis.Evidence = append(analysis.Evidence, map[string]any{"key": key, "title": titles[key], "data": block})
+				known[key] = true
+			}
+			if known[key] && !slices.Contains(keys, key) {
+				keys = append(keys, key)
+			}
+		}
+		analysis.Causes[i].EvidenceKeys = keys
 	}
 	return analysis, nil
 }
@@ -402,14 +423,15 @@ func (e *Service) AnalyzeAlarm(ctx context.Context, tenantID, alarmID string, wi
 	analysis.TenantID = alarm.TenantID
 	analysis.AlarmID = alarm.ID
 	analysis.KnowledgeScope = scope
+	analysis.DeviceAudience = devicescope.Audience(ctx)
 	analysis.KnowledgeDocuments = documents
 	saveCtx, saveCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer saveCancel()
 	if saveErr := e.engine.Repo.SaveAIAnalysis(saveCtx, analysis); saveErr != nil {
 		return analysis, saveErr
 	}
-	if scope != model.AIAnalysisScopeNone {
-		// 引用知识库的结果只返回给发起人，不广播到告警实时主题。
+	if scope != model.AIAnalysisScopeNone || analysis.DeviceAudience != "" {
+		// 受知识库或设备范围约束的结果不能广播到租户实时主题。
 		return analysis, nil
 	}
 	payload := mustJSON(analysis)

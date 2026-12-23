@@ -243,39 +243,14 @@ func (r *Listeners) reconcile(ctx context.Context) {
 		r.warn("list protocol listeners", err)
 		return
 	}
-	if products, pErr := r.repo.ListProducts(ctx, ""); pErr == nil {
-		for _, prod := range products {
-			if prod.Status == "DISABLED" || prod.Listener == nil || !prod.Listener.Enabled || prod.Listener.Port < 1 || prod.Listener.Port > 65535 {
-				continue
-			}
-			network := strings.ToLower(strings.TrimSpace(prod.Listener.Network))
-			if network == "" {
-				switch strings.ToUpper(strings.TrimSpace(prod.Transport)) {
-				case "UDP":
-					network = "udp"
-				default:
-					network = "tcp"
-				}
-			}
-			host := strings.TrimSpace(prod.Listener.Host)
-			if host == "" {
-				host = "0.0.0.0"
-			}
-			timeoutMs := prod.Listener.IdleTimeoutSec * 1000
-			if timeoutMs <= 0 {
-				timeoutMs = 30000
-			}
-			profiles = append(profiles, model.DeviceAccessProfile{
-				ID:        "product-listener-" + prod.ID,
-				TenantID:  prod.TenantID,
-				ProductID: prod.ID,
-				Mode:      "listener",
-				Network:   network,
-				Host:      host,
-				Port:      prod.Listener.Port,
-				TimeoutMs: timeoutMs,
-				Enabled:   true,
-			})
+	products, err := r.repo.ListListenerProducts(ctx)
+	if err != nil {
+		r.warn("list product listeners", err)
+		return
+	}
+	for _, prod := range products {
+		if profile, ok := prod.ListenerProfile(); ok {
+			profiles = append(profiles, profile)
 		}
 	}
 	r.mu.Lock()
@@ -893,7 +868,15 @@ func (r *Listeners) device(ctx context.Context, p model.DeviceAccessProfile, id,
 	profileKey := p.TenantID + "\x00" + p.ID
 	profile, cached := r.checks.get(r.checks.profiles, profileKey)
 	if !cached || profile.config != p.Configuration() {
-		current, e := r.repo.GetDeviceAccessProfile(ctx, p.TenantID, p.ID)
+		var current model.DeviceAccessProfile
+		var e error
+		if p.ID == model.ProductListenerID(p.ProductID) {
+			var prod model.Product
+			prod, e = r.repo.GetProduct(ctx, p.TenantID, p.ProductID)
+			current, _ = prod.ListenerProfile()
+		} else {
+			current, e = r.repo.GetDeviceAccessProfile(ctx, p.TenantID, p.ID)
+		}
 		profile = cachedAdmission{ok: e == nil && current.Enabled, config: current.Configuration()}
 		if e == nil {
 			r.checks.put(&r.checks.profiles, profileKey, profile)

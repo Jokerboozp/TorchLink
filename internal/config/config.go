@@ -143,7 +143,7 @@ func load() Config {
 		AccessNodeURL:               strings.TrimRight(os.Getenv("IOT_ACCESS_NODE_URL"), "/"),
 		ProcessRole:                 strings.ToLower(get("IOT_PROCESS_ROLE", "combined")),
 		AccessGatewayURL:            strings.TrimRight(os.Getenv("IOT_ACCESS_GATEWAY_URL"), "/"),
-		HTTPAddr:                    get("IOT_HTTP_ADDR", ":8080"),
+		HTTPAddr:                    get("IOT_HTTP_ADDR", ":8081"),
 		CORSAllowedOrigins:          split(os.Getenv("IOT_CORS_ALLOWED_ORIGINS")),
 		DataDir:                     get("IOT_DATA_DIR", "./data"),
 		JWTSecret:                   get("IOT_JWT_SECRET", defaultJWTSecret),
@@ -152,11 +152,11 @@ func load() Config {
 		AdminUser:                   get("IOT_ADMIN_USER", "admin"),
 		AdminPassword:               get("IOT_ADMIN_PASSWORD", defaultAdminPassword),
 		AdminTenants:                split(get("IOT_ADMIN_TENANTS", "tenant_001")),
-		PostgresDSN:                 withPassword(os.Getenv("IOT_POSTGRES_DSN"), os.Getenv("IOT_POSTGRES_PASSWORD")),
+		PostgresDSN:                 postgresDSN(os.Getenv("IOT_POSTGRES_DSN")),
 		PostgresMaxConnLifetime:     duration("IOT_POSTGRES_MAX_CONN_LIFETIME", 30*time.Minute),
 		PostgresHealthCheckPeriod:   duration("IOT_POSTGRES_HEALTH_CHECK_PERIOD", 15*time.Second),
 		PostgresConnectTimeout:      duration("IOT_POSTGRES_CONNECT_TIMEOUT", 5*time.Second),
-		PostgresReadDSN:             withPassword(os.Getenv("IOT_POSTGRES_READ_DSN"), os.Getenv("IOT_POSTGRES_PASSWORD")),
+		PostgresReadDSN:             postgresDSN(os.Getenv("IOT_POSTGRES_READ_DSN")),
 		PostgresMaxReplicaLag:       duration("IOT_POSTGRES_MAX_REPLICA_LAG", 5*time.Second),
 		RawHighFrequencyIntervalSec: int64Value("IOT_RAW_HIGH_FREQUENCY_INTERVAL_SEC", 60),
 		ConsumerConcurrency:         int64Value("IOT_CONSUMER_CONCURRENCY", 16),
@@ -187,7 +187,7 @@ func load() Config {
 		AIRunsPerMinute:             int64ValueOrZero("IOT_AI_RUNS_PER_MINUTE", 0),
 		EmbeddingDimensions:         int(int64Value("IOT_EMBEDDING_DIMENSIONS", 1024)),
 		EmbeddingBatchSize:          int(int64Value("IOT_EMBEDDING_BATCH_SIZE", 10)),
-		EmbeddingURL:                strings.TrimRight(strings.TrimSpace(get("IOT_EMBEDDING_URL", "http://embedding/v1")), "/"),
+		EmbeddingURL:                strings.TrimRight(strings.TrimSpace(get("IOT_EMBEDDING_URL", "http://embedding:8080/v1")), "/"),
 		EmbeddingModel:              get("IOT_EMBEDDING_MODEL", "bge-m3"),
 		LocalAIHosts:                get("IOT_LOCAL_AI_HOSTS", ports.DefaultLocalAIHosts),
 		RerankURL:                   strings.TrimRight(strings.TrimSpace(os.Getenv("IOT_RERANK_URL")), "/"),
@@ -447,6 +447,9 @@ func duration(name string, fallback time.Duration) time.Duration {
 			invalidValue(name, raw, "must be a duration such as 90s or 5m")
 		}
 		return fallback
+	}
+	if v == 0 && name == "IOT_INSPECTION_SCHEDULE_INTERVAL" {
+		return 0
 	}
 	if v <= 0 {
 		invalidValue(name, raw, "must be a positive duration such as 90s or 5m")

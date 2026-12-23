@@ -7,7 +7,6 @@ import { api, apiAll, notifyError } from '../api'
 import { createClientId } from '../clientId'
 import { confirmDelete } from '../deleteAction'
 import { categories, label } from '../labels'
-import { can } from '../permissions'
 import { UiMessage } from '../ui/feedback'
 import { Plus, RefreshCw, RotateCcw } from '@lucide/vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
@@ -91,7 +90,7 @@ const form = reactive({
   description: '',
   reportIntervalSec: null,
   offlineToleranceSec: null,
-  thingModel: { properties: [], events: [], services: [] },
+  thingModel: { properties: [], events: [], commands: [] },
   metadata: {},
   listener: {
     enabled: false,
@@ -103,7 +102,9 @@ const form = reactive({
 })
 
 const selectedRelease = computed(() => protocolReleases.value.find(r => r.key === selectedReleaseKey.value) || null)
-const needsListener = computed(() => ['TCP', 'UDP', 'TCP_UDP'].includes(String(selectedRelease.value?.transport || form.transport).toUpperCase()))
+const needsListener = computed(() =>
+  ['TCP', 'UDP', 'TCP_UDP'].includes(String(selectedRelease.value?.transport || form.transport).toUpperCase())
+)
 
 function onReleaseChange(key) {
   const rel = protocolReleases.value.find(r => r.key === key)
@@ -137,6 +138,7 @@ function onReleaseChange(key) {
 function resetForm(product = null) {
   const base = product ? JSON.parse(JSON.stringify(product)) : {}
   form.id = base.id || `product_${createClientId().replaceAll('-', '').slice(0, 12)}`
+  form.updatedAt = base.updatedAt
   form.name = base.name || ''
   form.category = base.category || 'smoke_detector'
   form.transport = base.transport || 'MQTT'
@@ -145,7 +147,7 @@ function resetForm(product = null) {
   form.description = base.description || ''
   form.reportIntervalSec = base.reportIntervalSec || null
   form.offlineToleranceSec = base.offlineToleranceSec || null
-  form.thingModel = base.thingModel || { properties: [], events: [], services: [] }
+  form.thingModel = base.thingModel || { properties: [], events: [], commands: [] }
   form.metadata = base.metadata || {}
   form.listener = {
     enabled: Boolean(base.listener?.enabled),
@@ -168,13 +170,14 @@ async function openEdit(product) {
   isEditing.value = true
   currentBinding.value = null
   resetForm(product)
-  selectedReleaseKey.value = 'iot-standard@1.0.0'
+  selectedReleaseKey.value = product.protocolPackageId || ''
   editorOpen.value = true
   try {
     const binding = await api(`/api/v2/products/${encodeURIComponent(product.id)}/protocol-binding`)
+    if (!editorOpen.value || form.id !== product.id || !isEditing.value) return
     if (binding?.protocolId && binding?.version) {
       currentBinding.value = binding
-      selectedReleaseKey.value = `${binding.protocolId}@${binding.version}`
+      if (!selectedReleaseKey.value) selectedReleaseKey.value = `${binding.protocolId}@${binding.version}`
     }
   } catch {
     /* 未绑定过 v2 协议时默认选中内置标准协议 */
@@ -182,6 +185,7 @@ async function openEdit(product) {
 }
 
 async function saveProduct() {
+  if (saving.value || rollingBack.value) return
   if (!form.name.trim()) {
     UiMessage.warning('请填写产品名称')
     return
@@ -190,6 +194,8 @@ async function saveProduct() {
   try {
     const payload = {
       id: form.id,
+      updatedAt: form.updatedAt,
+      protocolPackageId: selectedReleaseKey.value,
       name: form.name.trim(),
       category: form.category,
       transport: form.transport,
@@ -207,19 +213,6 @@ async function saveProduct() {
     } else {
       await api('/api/v1/products', { method: 'POST', body: JSON.stringify(payload) })
     }
-    const rel = selectedRelease.value
-    if (rel && can('POST /api/v2/products/:id/protocol-binding')) {
-      const needBind =
-        !currentBinding.value ||
-        currentBinding.value.protocolId !== rel.protocolId ||
-        currentBinding.value.version !== rel.version
-      if (needBind) {
-        await api(`/api/v2/products/${encodeURIComponent(form.id)}/protocol-binding`, {
-          method: 'POST',
-          body: JSON.stringify({ protocolId: rel.protocolId, version: rel.version })
-        })
-      }
-    }
     UiMessage.success(isEditing.value ? '产品配置已保存' : '产品已创建并绑定协议包')
     editorOpen.value = false
     await load()
@@ -231,7 +224,7 @@ async function saveProduct() {
 }
 
 async function rollbackBinding() {
-  if (!isEditing.value || !currentBinding.value?.previousVersion) return
+  if (saving.value || rollingBack.value || !isEditing.value || !currentBinding.value?.previousVersion) return
   rollingBack.value = true
   try {
     const next = await api(`/api/v2/products/${encodeURIComponent(form.id)}/protocol-binding/rollback`, {
@@ -239,6 +232,7 @@ async function rollbackBinding() {
       body: '{}'
     })
     currentBinding.value = next
+    editorOpen.value = false
     selectedReleaseKey.value = `${next.protocolId}@${next.version}`
     UiMessage.success(`已回滚至 ${next.protocolId} @ ${next.version}`)
     await load()
@@ -335,7 +329,9 @@ onMounted(async () => {
         >
         <ui-table-column label="状态" width="100"
           ><template #default="{ row }"
-            ><StatusDot :tone="row.status === 'DISABLED' ? 'neutral' : 'success'" :label="row.status === 'DISABLED' ? '停用' : '启用'" /></template
+            ><StatusDot
+              :tone="row.status === 'DISABLED' ? 'neutral' : 'success'"
+              :label="row.status === 'DISABLED' ? '停用' : '启用'" /></template
         ></ui-table-column>
         <ui-table-column label="操作" fixed="right" width="200" align="right"
           ><template #default="{ row }"><RowActions :actions="productActions(row)" /></template
@@ -343,7 +339,12 @@ onMounted(async () => {
       </ui-table>
     </DataTableCard>
 
-    <ui-dialog v-model="editorOpen" :title="isEditing ? '编辑产品与协议包绑定' : '新建产品并绑定协议包'" width="min(780px, 95vw)" destroy-on-close>
+    <ui-dialog
+      v-model="editorOpen"
+      :title="isEditing ? '编辑产品与协议包绑定' : '新建产品并绑定协议包'"
+      width="min(780px, 95vw)"
+      destroy-on-close
+    >
       <ui-form label-position="top">
         <div class="form-grid">
           <ui-form-item label="产品名称" required>
@@ -368,7 +369,11 @@ onMounted(async () => {
         </div>
 
         <div v-if="isEditing && currentBinding?.previousVersion" class="rollback-bar">
-          <span>当前绑定：{{ currentBinding.protocolId }} @ {{ currentBinding.version }}（上一版本：{{ currentBinding.previousVersion }}）</span>
+          <span
+            >当前绑定：{{ currentBinding.protocolId }} @ {{ currentBinding.version }}（上一版本：{{
+              currentBinding.previousVersion
+            }}）</span
+          >
           <ui-button size="small" :loading="rollingBack" @click="rollbackBinding"><RotateCcw />一键回滚</ui-button>
         </div>
 

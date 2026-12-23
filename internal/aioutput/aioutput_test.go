@@ -78,3 +78,10 @@ func TestDecodeAlarmAnalysisRejectsAndBoundsBadOutput(t *testing.T) {
 		t.Fatalf("lists were not bounded: %d reasons, first %d runes", len(analysis.PossibleReasons), len([]rune(analysis.PossibleReasons[0])))
 	}
 }
+
+func TestCausesAndProvenance(t *testing.T) {
+	got, err := DecodeAlarmAnalysis(`{"summary":"排查","riskLevel":"medium","causes":[{"reason":"污染","confidence":-1},{"reason":"扬尘","category":"construction_dust","confidence":1.2}],"suspectedFalseAlarm":false,"evidence":[{"key":"invented"}],"tenantId":"other","knowledgeScope":"other"}`, "a", "m")
+	if err != nil || len(got.Causes) != 2 || got.Causes[0].Confidence != 1 || got.PossibleReasons[0] != "扬尘" || got.Causes[0].Category != "CONSTRUCTION_DUST" || got.SuspectedFalseAlarm == nil || *got.SuspectedFalseAlarm || len(got.Evidence) > 0 || got.TenantID != "" || got.KnowledgeScope != "" {
+		t.Fatalf("result %+v, err %v", got, err)
+	}
+}

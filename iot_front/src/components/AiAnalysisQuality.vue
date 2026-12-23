@@ -61,6 +61,17 @@ onUnmounted(() => request?.abort())
     <ui-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <template v-else-if="stats">
       <div class="quality-figures">
+        <div
+          v-for="metric in [
+            { title: '首选根因分类命中率', hits: stats.topHits, n: stats.topComparable },
+            { title: '误报判断准确率', hits: stats.falseCorrect, n: stats.falseComparable }
+          ]"
+          :key="metric.title"
+        >
+          <span>{{ metric.title }}</span
+          ><strong>{{ metric.n ? ((100 * metric.hits) / metric.n).toFixed(1) + '%' : '—' }}</strong>
+          <small>{{ metric.hits || 0 }} / {{ metric.n || 0 }} 次可比较核实</small>
+        </div>
         <div>
           <span>研判与核实一致率</span><strong>{{ rate }}</strong
           ><small>{{ stats.agreement }} / {{ stats.comparable }} 条可比较</small>
@@ -74,7 +85,9 @@ onUnmounted(() => request?.abort())
           ><small>研判为低或提示但核实为真实火警</small>
         </div>
       </div>
-      <p class="quality-note">一致：紧急或高风险对应真实火警，低或提示对应非火警；中风险不计入一致率。</p>
+      <p class="quality-note">
+        首选根因仅比较双方均有分类的记录。误报判断排除未判断、测试和维护记录。风险一致率中，紧急或高风险对应真实火警，低或提示对应非火警；中风险不计入一致率。
+      </p>
       <div v-if="rows.length" class="quality-matrix">
         <table>
           <thead>

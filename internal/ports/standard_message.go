@@ -10,6 +10,7 @@ import (
 // StandardMessageStore keeps parsed standard messages, their processing claims
 // and property history.
 type StandardMessageStore interface {
+	InspectionSamples(ctx context.Context, tenant string, ids []string, now int64, telemetry, communication bool) (map[string]model.InspectionSamples, error)
 	ListDeviceMessages(context.Context, string, string, model.MessageType, int, int) ([]model.StandardMessage, int, error)
 	ListRecentDeviceMessages(context.Context, string, []string, int) (map[string][]model.StandardMessage, error)
 	SaveStandardMessage(context.Context, model.StandardMessage) error

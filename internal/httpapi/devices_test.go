@@ -725,14 +725,13 @@ func TestNewTemplateOnVersionedReleaseIsBound(t *testing.T) {
 	if err := repo.CreateProtocolRelease(ctx, model.ProtocolRelease{TenantID: "tenant", ProtocolID: "meter", Version: "1", Transport: "MODBUS_TCP", PayloadFormat: "hex", ParserType: parser.ModbusTCPParserName, Status: "PUBLISHED"}); err != nil {
 		t.Fatal(err)
 	}
-	requestJSON(t, server.Client(), "POST", server.URL+"/api/v1/products", token, map[string]any{"id": "meter-product", "name": "电表", "protocolPackageId": "meter@1"}, 201)
-	binding, err := repo.GetProductProtocolBinding(ctx, "tenant", "meter-product")
-	if err != nil || binding.ProtocolID != "meter" || binding.Version != "1" {
-		t.Fatalf("versioned template not bound: %+v %v", binding, err)
+	requestJSON(t, server.Client(), "POST", server.URL+"/api/v1/products", token, map[string]any{"id": "meter-product", "name": "电表", "protocolPackageId": "meter@1"}, 422)
+	if _, err := repo.GetProduct(ctx, "tenant", "meter-product"); err == nil {
+		t.Fatal("unsupported product saved")
 	}
-	requestJSON(t, server.Client(), "POST", server.URL+"/api/v1/products", token, map[string]any{"id": "standard-product", "name": "标准", "protocolPackageId": "iot-standard@1.0.0"}, 201)
-	if _, err = repo.GetProductProtocolBinding(ctx, "tenant", "standard-product"); err == nil {
-		t.Fatal("the built-in standard protocol needs no binding")
+	requestJSON(t, server.Client(), "POST", server.URL+"/api/v1/products", token, map[string]any{"id": "standard-product", "name": "标准", "protocolPackageId": "iot-standard@1.0.0", "thingModel": map[string]any{"commands": []any{}}}, 201)
+	if b, err := repo.GetProductProtocolBinding(ctx, "tenant", "standard-product"); err != nil || b.ProtocolID != "iot-standard" {
+		t.Fatal(b, err)
 	}
 }
 

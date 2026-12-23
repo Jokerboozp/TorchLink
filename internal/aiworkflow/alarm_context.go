@@ -46,7 +46,8 @@ var alarmContextOrder = []string{"alarm", "device", "propertyHistory", "location
 
 // alarmContext is the verified data an alarm analysis is given.
 type alarmContext struct {
-	blocks map[string]any
+	blocks    map[string]any
+	providers []model.PluginResult
 	// omitted names blocks dropped or shortened to fit their budget.
 	omitted []string
 	// symptoms are short facts, such as "温度 85℃ 持续上升", used to search
@@ -120,14 +121,16 @@ func (e *Service) buildAlarmContext(ctx context.Context, alarm model.Alarm) alar
 	if signals := e.deviceSignalsContext(ctx, alarm.TenantID, alarm.DeviceID); signals != nil {
 		c.blocks["deviceSignals"] = signals
 	}
-	if domainEvidence := e.collectDomainEvidence(ctx, alarm, product); len(domainEvidence) > 0 {
+	domainEvidence, providers := e.collectDomainEvidence(ctx, alarm, product)
+	c.providers = providers
+	if len(domainEvidence) > 0 {
 		c.blocks["domainEvidence"] = domainEvidence
 	}
 	c.fitBudgets()
 	return c
 }
 
-func (e *Service) collectDomainEvidence(ctx context.Context, alarm model.Alarm, product *model.Product) []plugin.EvidenceBlock {
+func (e *Service) collectDomainEvidence(ctx context.Context, alarm model.Alarm, product *model.Product) ([]plugin.EvidenceBlock, []model.PluginResult) {
 	var providers []plugin.DiagnosisProvider
 	if e.Plugins != nil {
 		providers = e.Plugins.ActiveDiagnosisProviders()
@@ -165,9 +168,7 @@ func (e *Service) collectDomainEvidence(ctx context.Context, alarm model.Alarm, 
 			matched = append(matched, provider)
 		}
 	}
-	if len(matched) == 0 {
-		return nil
-	}
+	statuses := make([]model.PluginResult, len(matched))
 	results := make([]plugin.EvidenceBlock, len(matched))
 	var wg sync.WaitGroup
 	for i, provider := range matched {
@@ -177,9 +178,20 @@ func (e *Service) collectDomainEvidence(ctx context.Context, alarm model.Alarm, 
 			pCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			defer cancel()
 			block, err := p.Collect(pCtx, req)
-			if err != nil || block.Key == "" || block.Data == nil {
+			statuses[idx] = model.PluginResult{ID: p.ID(), Name: p.Name(), Status: "empty"}
+			if err != nil {
+				statuses[idx].Status = "failed"
+				statuses[idx].Error = "读取证据失败"
+				if errors.Is(err, context.DeadlineExceeded) {
+					statuses[idx].Error = "读取证据超时"
+				}
 				return
 			}
+			if block.Key == "" || block.Data == nil {
+				return
+			}
+			statuses[idx].Status = "ok"
+			statuses[idx].Count = 1
 			results[idx] = block
 		}(i, provider)
 	}
@@ -190,7 +202,7 @@ func (e *Service) collectDomainEvidence(ctx context.Context, alarm model.Alarm, 
 			out = append(out, block)
 		}
 	}
-	return out
+	return out, statuses
 }
 
 // payload returns the context blocks in prompt order.
@@ -222,11 +234,28 @@ func (c *alarmContext) fitBudgets() {
 		c.omitted = append(c.omitted, name)
 		switch list := block.(type) {
 		case []plugin.EvidenceBlock:
-			for len(list) > 0 && jsonSize(list) > budget {
-				list = list[:len(list)-1]
+			// Trim long case lists before dropping any independent evidence source.
+			kept := list[:0]
+			for _, b := range list {
+				if data, ok := b.Data.(map[string]any); ok {
+					for _, key := range []string{"thingModelProperties", "recentCases", "peers", "points"} {
+						entries, _ := data[key].([]map[string]any)
+						for len(entries) > 0 && jsonSize(b) > budget/len(list) {
+							if key == "points" && len(entries) > 2 {
+								entries = append(entries[:len(entries)/2], entries[len(entries)-1])
+							} else {
+								entries = entries[:len(entries)-1]
+							}
+							data[key] = entries
+						}
+					}
+				}
+				if jsonSize(b) <= budget/len(list) {
+					kept = append(kept, b)
+				}
 			}
-			if len(list) > 0 {
-				c.blocks[name] = list
+			if len(kept) > 0 {
+				c.blocks[name] = kept
 			} else {
 				delete(c.blocks, name)
 			}

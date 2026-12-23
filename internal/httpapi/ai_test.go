@@ -1253,28 +1253,56 @@ func TestInspectionDownloadReadsMetadataBeforePDFCache(t *testing.T) {
 }
 
 func TestInspectionReportPagesUseImmutableIDAndTenant(t *testing.T) {
-	repo := memory.NewRepository()
-	now := time.Now().UnixMilli()
-	for _, id := range []string{"report-a", "report-b"} {
-		items := make([]model.DeviceHealthItem, 205)
-		for i := range items {
-			items[i].DeviceID = fmt.Sprintf("%s-%d", id, i)
+	forEachStore(t, func(t *testing.T, repo ports.Repository) {
+		now := time.Now().UnixMilli()
+		for _, id := range []string{"report-a", "report-b"} {
+			items := make([]model.DeviceHealthItem, 205)
+			for i := range items {
+				items[i].DeviceID = fmt.Sprintf("%s-%d", id, i)
+				items[i].Severity = "HIGH"
+			}
+			_, _ = repo.CreateHealthInspectionJob(context.Background(), model.HealthInspectionJob{ID: id, TenantID: "t", Status: "succeeded", StartedAt: now, Report: model.DeviceHealthReport{GeneratedAt: now, Items: items}})
 		}
-		_, _ = repo.CreateHealthInspectionJob(context.Background(), model.HealthInspectionJob{ID: id, TenantID: "t", Status: "succeeded", StartedAt: now, Report: model.DeviceHealthReport{GeneratedAt: now, Items: items}})
-	}
-	api := New(config.Config{DevMode: true}, &core.Engine{Repo: devicescope.Wrap(repo), Clock: ports.RealClock{}}, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	srv := httptest.NewServer(api.Handler())
-	defer srv.Close()
-	token, _ := api.auth.IssueWithVersion("admin", "t", "admin", api.adminSessionVersion(), time.Hour)
-	for _, id := range []string{"report-a", "report-b"} {
-		got := requestJSON(t, srv.Client(), "GET", srv.URL+"/api/v1/ai/health-inspection/reports/"+id+"?limit=50&offset=200", token, nil, 200)
-		items := got["items"].([]any)
-		if len(items) != 5 || got["reportId"] != id || got["totalItems"] != float64(205) || items[0].(map[string]any)["deviceId"] != id+"-200" {
-			t.Fatal(got)
+		api := New(config.Config{DevMode: true}, &core.Engine{Repo: devicescope.Wrap(repo), Clock: ports.RealClock{}}, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		srv := httptest.NewServer(api.Handler())
+		defer srv.Close()
+		token, _ := api.auth.IssueWithVersion("admin", "t", "admin", api.adminSessionVersion(), time.Hour)
+		for _, id := range []string{"report-a", "report-b"} {
+			got := requestJSON(t, srv.Client(), "GET", srv.URL+"/api/v1/ai/health-inspection/reports/"+id+"?limit=50&offset=200", token, nil, 200)
+			items := got["items"].([]any)
+			if len(items) != 5 || got["reportId"] != id || got["totalItems"] != float64(205) || items[0].(map[string]any)["deviceId"] != id+"-200" {
+				t.Fatal(got)
+			}
 		}
-	}
-	other, _ := api.auth.IssueWithVersion("admin", "other", "admin", api.adminSessionVersion(), time.Hour)
-	requestJSON(t, srv.Client(), "GET", srv.URL+"/api/v1/ai/health-inspection/reports/report-a", other, nil, 404)
+		other, _ := api.auth.IssueWithVersion("admin", "other", "admin", api.adminSessionVersion(), time.Hour)
+		requestJSON(t, srv.Client(), "GET", srv.URL+"/api/v1/ai/health-inspection/reports/report-a", other, nil, 404)
+		base := srv.URL + "/api/v1/ai/health-inspection/reports"
+		requestJSON(t, srv.Client(), "POST", srv.URL+"/api/v1/ai/health-inspection/run", token, map[string]any{"checkers": []string{"unknown"}}, 422)
+		history := requestJSON(t, srv.Client(), "GET", base, token, nil, 200)
+		if len(history["items"].([]any)) != 2 {
+			t.Fatal(history)
+		}
+		data := map[string]any{"position": 200, "deviceId": "report-a-200", "revision": 0, "status": "resolved", "note": "现场核实"}
+		requestJSON(t, srv.Client(), "POST", base+"/report-a/actions", token, data, 422)
+		for i, status := range []string{"processing", "rechecked", "resolved"} {
+			data["status"] = status
+			data["revision"] = i
+			requestJSON(t, srv.Client(), "POST", base+"/report-a/actions", token, data, 200)
+			requestJSON(t, srv.Client(), "POST", base+"/report-a/actions", token, data, 409)
+		}
+		requestJSON(t, srv.Client(), "POST", base+"/report-a/actions", other, data, 404)
+		ctx := context.Background()
+		for i := range 31 {
+			key := fmt.Sprint(i)
+			if err := repo.SaveStandardMessage(ctx, model.StandardMessage{TenantID: "t", DeviceID: "d", ProductID: "p", Timestamp: now - 6*86400000 + int64(i)*10000000, MessageID: key, RawMessageID: key, MessageType: "PROPERTY_REPORT", Properties: map[string]any{"battery_pct": 100 - i}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		samples, err := repo.InspectionSamples(ctx, "t", []string{"d"}, now, true, true)
+		if err != nil || len(samples["d"].Messages) <= 20 || samples["d"].Messages[0].Timestamp != now-6*86400000 {
+			t.Fatalf("daily baseline missing: %v %v", samples, err)
+		}
+	})
 }
 
 // Another replica saved a new key; this replica's memory is stale. A save
@@ -1403,6 +1431,11 @@ func TestAlarmAnalysisNearbyAlarmsFollowDeviceScope(t *testing.T) {
 	scoped := devicescope.With(localAIContext(ctx), devicescope.Scope{Tenant: "t1", IDs: map[string]bool{"mine": true, "visible": true}})
 	if _, err := aiworkflow.New(engine, nil).AnalyzeAlarm(scoped, "t1", "alarm-mine", false); err != nil {
 		t.Fatal(err)
+	}
+	saved, err := repo.GetAIAnalysis(ctx, "t1", "alarm-mine", model.AIAnalysisScopeNone)
+	narrowed := devicescope.With(ctx, devicescope.Scope{Tenant: "t1", IDs: map[string]bool{"mine": true}})
+	if err != nil || !devicescope.CanViewEvidence(scoped, saved.DeviceAudience) || devicescope.CanViewEvidence(narrowed, saved.DeviceAudience) || devicescope.CanViewEvidence(narrowed, "") {
+		t.Fatalf("scope change did not invalidate saved evidence: %v", err)
 	}
 	question := workflows.Last().Question
 	if !strings.Contains(question, "alarm-visible") || strings.Contains(question, "alarm-hidden") || strings.Contains(question, `"hidden"`) {
@@ -1745,4 +1778,59 @@ func localAIContext(ctx context.Context) context.Context {
 
 func localAIClaims(req ports.AIWorkflowRequest) (auth.Claims, error) {
 	return localAITokens().Parse(req.MCPToken)
+}
+
+func TestScheduledInspectionConfiguredTenants(t *testing.T) {
+	repo := memory.NewRepository()
+	api := newTestAPI(t, repo, nil).Server
+	api.engine.Clock = ports.RealClock{}
+	api.cfg.AdminTenants = []string{"a", "b"}
+	ctx := context.Background()
+	for _, ten := range api.cfg.AdminTenants {
+		if err := repo.SaveManagedDevice(ctx, model.ManagedDevice{ID: ten, AccessKey: ten, TenantID: ten, ProductID: "p", Status: "ENABLED"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := api.RunScheduledInspectionOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, ten := range api.cfg.AdminTenants {
+		job, err := repo.LatestHealthInspectionJob(ctx, ten, "succeeded")
+		if err != nil || len(job.Report.Items) != 1 || job.Report.Items[0].DeviceID != ten {
+			t.Fatalf("tenant %s report %v err %v", ten, job.Report.Items, err)
+		}
+	}
+}
+
+func TestOptionalRoutesFollowPluginConfiguration(t *testing.T) {
+	base := newTestAPI(t, memory.NewRepository(), nil).Server
+	for _, tc := range []struct {
+		id              string
+		present, absent []string
+	}{
+		{"knowledge", []string{"/api/v1/ai/workflows", "/api/v1/ai/embedding-config", "/api/v1/knowledge/documents"}, []string{"/api/v1/alarms/:id/notifications", "/api/v1/ai/alarm-analysis/:alarmId", "/api/v1/ai/chat", "/api/v1/raw-messages"}},
+		{"sensor_stuck", []string{"/api/v1/ai/health-inspection/run", "/api/v1/ai/providers"}, []string{"/api/v1/ai/embedding-config", "/api/v1/ai/workflows", "/api/v1/ai/chat"}},
+	} {
+		cfg := base.cfg
+		cfg.EnabledPlugins = []string{tc.id}
+		api := New(cfg, base.engine, base.metrics, base.log)
+		paths := map[string]bool{}
+		for _, entry := range api.router.Routes() {
+			paths[entry.Path] = true
+		}
+		for _, path := range append(tc.present, tc.absent...) {
+			if paths[path] != slices.Contains(tc.present, path) {
+				t.Errorf("%s: unexpected registration %s", tc.id, path)
+			}
+		}
+		if tc.id == "knowledge" {
+			for _, suffix := range []string{"", "?purpose=knowledge"} {
+				w := httptest.NewRecorder()
+				api.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/ai/workflows"+suffix, nil))
+				if (w.Code == 404) != (suffix == "") {
+					t.Fatalf("workflow discovery %s returned %d", suffix, w.Code)
+				}
+			}
+		}
+	}
 }

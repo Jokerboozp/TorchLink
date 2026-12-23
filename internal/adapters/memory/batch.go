@@ -94,3 +94,59 @@ func (r *Repository) ListRecentDeviceMessages(_ context.Context, tenant string, 
 	}
 	return out, nil
 }
+
+func (r *Repository) InspectionSamples(ctx context.Context, tenant string, ids []string, now int64, telemetry, communication bool) (map[string]model.InspectionSamples, error) {
+	out := map[string]model.InspectionSamples{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	const day = 86400000
+	wanted := idSet(ids)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if telemetry {
+		for _, m := range r.standard {
+			if m.TenantID != tenant || !wanted[m.DeviceID] || m.Timestamp < now-7*day || m.Timestamp > now || len(m.Properties) == 0 {
+				continue
+			}
+			v := out[m.DeviceID]
+			v.Messages = append(v.Messages, m)
+			out[m.DeviceID] = v
+		}
+		for id, v := range out {
+			ms := v.Messages
+			sort.Slice(ms, func(i, j int) bool {
+				if ms[i].Timestamp == ms[j].Timestamp {
+					return ms[i].MessageID < ms[j].MessageID
+				}
+				return ms[i].Timestamp < ms[j].Timestamp
+			})
+			v.Messages = nil
+			prior := int64(-1)
+			for i, m := range ms {
+				bucket := (m.Timestamp - now + 7*day) / day
+				if bucket != prior || i >= len(ms)-20 {
+					v.Messages = append(v.Messages, clone(m))
+				}
+				prior = bucket
+			}
+			out[id] = v
+		}
+	}
+	if communication {
+		last := map[string]string{}
+		for _, event := range r.stateEvents {
+			st := event.State
+			if st.TenantID != tenant || !wanted[st.DeviceID] || event.RecordedAt < now-day || event.RecordedAt > now || (st.BusinessStatus != "ONLINE" && st.BusinessStatus != "OFFLINE") {
+				continue
+			}
+			if prev := last[st.DeviceID]; prev != "" && prev != st.BusinessStatus {
+				v := out[st.DeviceID]
+				v.Switches++
+				out[st.DeviceID] = v
+			}
+			last[st.DeviceID] = st.BusinessStatus
+		}
+	}
+	return out, ctx.Err()
+}

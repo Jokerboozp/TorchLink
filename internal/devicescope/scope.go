@@ -7,6 +7,9 @@ package devicescope
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"slices"
 
@@ -99,3 +102,18 @@ func Limited(ctx context.Context) bool { v, ok := FromContext(ctx); return ok &&
 
 // ErrDenied hides devices outside the scope as if they did not exist.
 var ErrDenied = errors.New("设备不存在或无访问权限")
+
+// Audience identifies the effective device grant used to collect cross-device
+// evidence. Empty denotes a tenant-wide result, including historical records.
+func Audience(ctx context.Context) string {
+	scope, ok := FromContext(ctx)
+	if !ok || scope.All {
+		return ""
+	}
+	data, _ := json.Marshal(scope.DeviceIDs())
+	digest := sha256.Sum256(data)
+	return hex.EncodeToString(digest[:])
+}
+func CanViewEvidence(ctx context.Context, audience string) bool {
+	return !Limited(ctx) || audience == Audience(ctx)
+}

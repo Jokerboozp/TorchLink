@@ -381,8 +381,7 @@ func TestOnboardingFollowsDevicePermissions(t *testing.T) {
 	token := login("installer", "installer-password")
 
 	// Adding a device uses the ordinary add-device permission.
-	// An unverified template is unavailable even with registration permission.
-	req("POST", "/api/v1/onboarding", token, enroll("device-1", false), 409)
+	req("POST", "/api/v1/onboarding", token, enroll("published-1", false), 201)
 	readyTemplateFixture(t, api.Server, "tenant_a", "product")
 	req("GET", "/api/v1/onboarding/preflight?productId=product", token, nil, 200)
 	req("POST", "/api/v1/onboarding", token, enroll("device-1", false), 201)
@@ -771,17 +770,18 @@ func TestAlarmAnalysisKnowledgeVariantFollowsRole(t *testing.T) {
 	callTool(draftToken, 403)
 
 	// A knowledge-based result alone is invisible to a role without knowledge access.
-	must(repo.SaveAIAnalysis(ctx, model.AIAnalysis{TenantID: "tenant-a", AlarmID: "alarm-a", Summary: "引用知识", KnowledgeScope: model.AlarmAnalysisWorkflowID, CreatedAt: 2000}))
+	deviceAudience := devicescope.Audience(devicescope.With(ctx, devicescope.Scope{Tenant: "tenant-a", IDs: map[string]bool{"device-a": true}}))
+	must(repo.SaveAIAnalysis(ctx, model.AIAnalysis{TenantID: "tenant-a", AlarmID: "alarm-a", Summary: "引用知识", KnowledgeScope: model.AlarmAnalysisWorkflowID, DeviceAudience: deviceAudience, CreatedAt: 2000}))
 	req("GET", "/api/v1/ai/alarm-analysis/alarm-a", plain, nil, 404)
 	if got := req("GET", "/api/v1/ai/alarm-analysis/alarm-a", expert, nil, 200)["summary"]; got != "引用知识" {
 		t.Fatalf("knowledge role must read the knowledge variant, got %v", got)
 	}
-	must(repo.SaveAIAnalysis(ctx, model.AIAnalysis{TenantID: "tenant-a", AlarmID: "alarm-a", Summary: "未引用知识", CreatedAt: 1000}))
+	must(repo.SaveAIAnalysis(ctx, model.AIAnalysis{TenantID: "tenant-a", AlarmID: "alarm-a", Summary: "未引用知识", DeviceAudience: deviceAudience, CreatedAt: 1000}))
 	if got := req("GET", "/api/v1/ai/alarm-analysis/alarm-a", plain, nil, 200)["summary"]; got != "未引用知识" {
 		t.Fatalf("plain role must read the knowledge-free variant, got %v", got)
 	}
 	// Results stored before scoped retrieval may hold tenant-wide knowledge.
-	must(repo.SaveAIAnalysis(ctx, model.AIAnalysis{TenantID: "tenant-a", AlarmID: "alarm-a", Summary: "历史结果", KnowledgeScope: model.AIAnalysisScopeLegacyTenant, CreatedAt: 3000}))
+	must(repo.SaveAIAnalysis(ctx, model.AIAnalysis{TenantID: "tenant-a", AlarmID: "alarm-a", Summary: "历史结果", KnowledgeScope: model.AIAnalysisScopeLegacyTenant, DeviceAudience: deviceAudience, CreatedAt: 3000}))
 	if got := req("GET", "/api/v1/ai/alarm-analysis/alarm-a", plain, nil, 200)["summary"]; got != "未引用知识" {
 		t.Fatalf("legacy tenant-knowledge results must stay hidden from plain roles, got %v", got)
 	}

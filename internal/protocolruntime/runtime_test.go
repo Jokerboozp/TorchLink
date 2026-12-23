@@ -703,3 +703,83 @@ func TestListenerCommandPanicDoesNotDeadlockAndCloseDoesNotBlockOnWorker(t *test
 	// Session must remain lockable (not self-deadlocked) and reject or handle subsequent calls.
 	r2.stop()
 }
+
+func TestProductListenerAdmission(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	_ = repo.SaveProduct(ctx, model.Product{TenantID: "tenant", ID: "product", Status: "ENABLED"})
+	release := model.ProtocolRelease{TenantID: "tenant", ProtocolID: "package", Version: "1", Transport: "TCP_UDP", ParserType: parser.GoProtocolParserName, Status: "PUBLISHED", Artifact: map[string]any{"runtime": protocolworker.Runtime}, Capabilities: []string{"decode", "ingress", "encode"}}
+	_ = repo.CreateProtocolRelease(ctx, release)
+	release.Version = "2"
+	_ = repo.CreateProtocolRelease(ctx, release)
+	_ = repo.SaveProductProtocolBinding(ctx, model.ProductProtocolBinding{TenantID: "tenant", ProductID: "product", ProtocolID: "package", Version: "1"})
+	socket, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := socket.Addr().(*net.TCPAddr).Port
+
+	_ = socket.Close()
+	p := model.DeviceAccessProfile{TenantID: "tenant", ID: "access", ProductID: "product", Mode: "listener", Network: "tcp", Host: "127.0.0.1", Port: port, Enabled: true, AutoRegister: true, TimeoutMs: 1000}
+
+	p.ID = "product-listener-product"
+	p.AutoRegister = false
+	if err := repo.SaveProduct(ctx, model.Product{TenantID: p.TenantID, ID: p.ProductID, Status: "ENABLED", Transport: "TCP", Listener: &model.ProductListenerConfig{Enabled: true, Host: p.Host, Network: p.Network, Port: p.Port, IdleTimeoutSec: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SaveManagedDevice(ctx, model.ManagedDevice{ID: "d1", TenantID: p.TenantID, ProductID: p.ProductID, Status: "ENABLED"}); err != nil {
+		t.Fatal(err)
+	}
+	received := make(chan model.RawMessage, 1)
+	r := NewListeners(repo, "", func(ctx context.Context, m model.RawMessage) error { received <- m; return nil }, nil)
+	r.call = func(_ context.Context, _ string, _ model.ProtocolRelease, in protocolworker.Request) (protocolworker.Response, error) {
+		return protocolworker.Response{Consumed: len(in.Data) / 2, DeviceID: "d1", Reply: "11"}, nil
+	}
+	defer r.stop()
+	r.reconcile(ctx)
+	if status, reason, _ := r.Status(p.TenantID, p.ID); status == "PENDING" || status == "ERROR" {
+		t.Fatalf("%s %s", status, reason)
+	}
+	if _, err := r.device(ctx, p, "d1", ""); err != nil {
+		t.Fatal(err)
+	}
+	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := udp.LocalAddr().String()
+	p.Port = udp.LocalAddr().(*net.UDPAddr).Port
+	p.Network = "udp"
+	udp.Close()
+	product, err := repo.GetProduct(ctx, p.TenantID, p.ProductID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	product.Transport = "UDP"
+	product.Listener.Network = "udp"
+	product.Listener.Port = p.Port
+	if err = repo.SaveProduct(ctx, product); err != nil {
+		t.Fatal(err)
+	}
+	r.reconcile(ctx)
+	conn, err := net.Dial("udp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err = conn.Write([]byte{1, 2}); err != nil {
+		t.Fatal(err)
+	}
+	reply := make([]byte, 1)
+	if _, err = conn.Read(reply); err != nil || reply[0] != 0x11 {
+		t.Fatalf("UDP reply %x: %v", reply, err)
+	}
+	if raw := <-received; raw.DeviceID != "d1" || raw.TenantID != "tenant" {
+		t.Fatal(raw)
+	}
+	p.Port++
+	if _, err := r.device(ctx, p, "d1", ""); err == nil {
+		t.Fatal("changed listener admitted")
+	}
+}

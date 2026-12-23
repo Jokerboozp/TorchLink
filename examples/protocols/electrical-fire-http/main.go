@@ -2,7 +2,7 @@
 //
 // 打包命令：
 //
-//	go run ./cmd/proto-pack -src ./examples/protocols/electrical-fire-http -out ./electrical-fire-http.zip
+//	go run ./cmd/proto-pack -dir ./examples/protocols/electrical-fire-http -out ./electrical-fire-http.zip
 package main
 
 import (

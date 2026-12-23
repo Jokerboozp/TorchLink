@@ -297,3 +297,39 @@ func TestStopResidentWorkersRemovesGroupEntries(t *testing.T) {
 	}
 	residentWorkers.mu.Unlock()
 }
+
+func TestResidentBudgetEvictsIdleArtifact(t *testing.T) {
+	p, cfg := residentConfig(t, residentTestWorker, true)
+	path := filepath.Join(p.Root, cfg["artifact"].(map[string]any)["path"].(string))
+	pool := &residentPool{groups: map[string]*residentGroup{}, limit: 1, changed: make(chan struct{})}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	first := pool.group("a", path)
+	proc, err := pool.acquire(ctx, "a", first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proc.kill()
+	second := pool.group("b", path)
+	blocked, stop := context.WithTimeout(ctx, 10*time.Millisecond)
+	defer stop()
+	if _, err = pool.acquire(blocked, "b", second); err != context.DeadlineExceeded {
+		t.Fatalf("active process should retain its slot: %v", err)
+	}
+	first.put(proc)
+	next, err := pool.acquire(ctx, "b", second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.kill()
+	<-next.exited
+	select {
+	case <-proc.exited:
+	default:
+		t.Fatal("worker replaced before process exit")
+	}
+	pool.mu.Lock()
+	delete(pool.groups, "a")
+	delete(pool.groups, "b")
+	pool.mu.Unlock()
+}

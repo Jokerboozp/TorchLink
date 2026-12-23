@@ -23,6 +23,8 @@ type AIStore interface {
 	LatestHealthInspectionJob(ctx context.Context, tenantID, status string) (model.HealthInspectionJob, error)
 	// Summary never loads device detail rows. Pages address an immutable report ID.
 	LatestHealthInspectionSummary(context.Context, string, string) (model.HealthInspectionJob, error)
+	InspectionHistory(ctx context.Context, tenant string, limit, offset int) ([]model.DeviceHealthReport, error)
+	AppendInspectionAction(ctx context.Context, tenant, jobID string, position int, deviceID string, revision int, action model.InspectionAction) (bool, error)
 	HealthInspectionPage(context.Context, string, string, int, int) (model.HealthInspectionJob, error)
 	// CreateAlarmAnalysisJob returns false while a job for the same alarm and
 	// knowledge scope is running; finished jobs of that alarm and scope are

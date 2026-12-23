@@ -15,7 +15,7 @@ func (r *Repository) SwitchProductProtocol(ctx context.Context, v model.Protocol
 	}
 	pk := key(v.Product.TenantID, v.Product.ID)
 	product, exists := r.products[pk]
-	create := v.Preparation != nil && v.Preparation.CreateProduct
+	create := v.Create || v.Preparation != nil && v.Preparation.CreateProduct
 	if create && exists {
 		return model.ErrOnboardingChanged
 	}
@@ -26,6 +26,21 @@ func (r *Repository) SwitchProductProtocol(ctx context.Context, v model.Protocol
 		// Validate against the proposed new identity without persisting anything
 		// until all snapshot, listener and record checks have succeeded.
 		product = v.Product
+	}
+	if v.ExpectedProduct != nil && !model.SameTemplateSnapshot(product, *v.ExpectedProduct, nil, nil) {
+		return model.ErrBindingChanged
+	}
+	if next, ok := v.Product.ListenerProfile(); ok {
+		for k, other := range r.products {
+			if prev, on := other.ListenerProfile(); on && k != pk && prev.Network == next.Network && prev.Port == next.Port {
+				return model.Conflict("监听端口已占用")
+			}
+		}
+		for _, other := range r.accessProfiles {
+			if other.Enabled && other.Mode == "listener" && other.ConnectionMode != "dial" && other.Network == next.Network && other.Port == next.Port {
+				return model.Conflict("监听端口已占用")
+			}
+		}
 	}
 	if v.RequireUnused {
 		for _, device := range r.devices {

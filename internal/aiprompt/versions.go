@@ -5,10 +5,10 @@
 package aiprompt
 
 const (
-	AlarmAnalysisVersion    = "alarm-analysis-v3"
+	AlarmAnalysisVersion    = "alarm-analysis-v4"
 	AlarmFallbackVersion    = "fallback-v2"
 	ChatVersion             = "chat-v1"
-	HealthInspectionVersion = "health-inspection-v1"
+	HealthInspectionVersion = "health-inspection-v2"
 	OpsReportVersion        = "ops-report-v1"
 	ProtocolAssistVersion   = "protocol-assistant-v1"
 	RuleDraftVersion        = "rule-draft-v1"

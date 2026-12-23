@@ -59,7 +59,9 @@
 | `POST` | `/api/v1/ai/health-inspection/pdf` | 智能巡检 | 下载报告 |
 | `GET` | `/api/v1/ai/health-inspection/progress/:jobId` | 智能巡检 | — |
 | `GET` | `/api/v1/ai/health-inspection/progress` | 智能巡检 | — |
+| `POST` | `/api/v1/ai/health-inspection/reports/:jobId/actions` | 智能巡检 | 登记隐患整改与复查 |
 | `GET` | `/api/v1/ai/health-inspection/reports/:jobId` | 智能巡检 | — |
+| `GET` | `/api/v1/ai/health-inspection/reports` | 智能巡检 | — |
 | `POST` | `/api/v1/ai/health-inspection/run` | 智能巡检 | 执行巡检 |
 | `POST` | `/api/v1/ai/health-inspection` | 智能巡检 | 同步执行巡检 |
 | `GET` | `/api/v1/ai/providers/config` | 模型管理 | — |
@@ -252,15 +254,6 @@
 | `GET` | `/api/v1/products` | 设备模板 | — |
 | `POST` | `/api/v1/products` | 设备模板 | 新增 / 执行设备模板 |
 
-## `/api/v1/protocol-packages`
-
-| 方法 | 路径 | 菜单 | 单独授权的操作 |
-| --- | --- | --- | --- |
-| `POST` | `/api/v1/protocol-packages/:id/test` | 协议开发 | 连接测试 |
-| `PUT` | `/api/v1/protocol-packages/:id` | 协议开发 | 编辑协议开发 |
-| `GET` | `/api/v1/protocol-packages` | 协议开发 | — |
-| `POST` | `/api/v1/protocol-packages` | 协议开发 | 新增 / 执行协议开发 |
-
 ## `/api/v1/raw-messages`
 
 | 方法 | 路径 | 菜单 | 单独授权的操作 |
@@ -342,12 +335,6 @@
 | `GET` | `/api/v2/products/:id/protocol-binding` | 设备模板 | — |
 | `POST` | `/api/v2/products/:id/protocol-binding` | 设备模板 | 绑定协议 |
 
-## `/api/v2/protocol-source-template`
-
-| 方法 | 路径 | 菜单 | 单独授权的操作 |
-| --- | --- | --- | --- |
-| `GET` | `/api/v2/protocol-source-template` | 协议开发 | — |
-
 ## `/api/v2/protocols`
 
 | 方法 | 路径 | 菜单 | 单独授权的操作 |
@@ -359,12 +346,9 @@
 | `GET` | `/api/v2/protocols/:id/releases/:version/source` | 协议开发 | 下载源码 |
 | `DELETE` | `/api/v2/protocols/:id/releases/:version` | 协议开发 | 删除协议版本 |
 | `GET` | `/api/v2/protocols/:id/releases` | 协议开发 | — |
-| `POST` | `/api/v2/protocols/:id/releases` | 协议开发 | 新增 / 执行协议开发 |
-| `POST` | `/api/v2/protocols/:id/source-releases` | 协议开发 | 上传源码 |
 | `DELETE` | `/api/v2/protocols/:id` | 协议开发 | 删除协议开发 |
 | `POST` | `/api/v2/protocols/packages` | 协议开发 | 上传协议包 |
 | `GET` | `/api/v2/protocols` | 协议开发 | — |
-| `POST` | `/api/v2/protocols` | 协议开发 | 新增 / 执行协议开发 |
 
 ## `/health`
 

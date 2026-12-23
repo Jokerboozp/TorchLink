@@ -487,3 +487,15 @@ func TestReadDSNInheritsPassword(t *testing.T) {
 		t.Fatalf("PostgresReadDSN missing password: %q", cfg.PostgresReadDSN)
 	}
 }
+
+func TestInspectionScheduleOff(t *testing.T) {
+	t.Setenv("IOT_DEV_MODE", "true")
+	t.Setenv("IOT_INSPECTION_SCHEDULE_INTERVAL", "0s")
+	if err := Load().Validate(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("IOT_INSPECTION_SCHEDULE_INTERVAL", "-1s")
+	if Load().Validate() == nil {
+		t.Fatal("negative schedule accepted")
+	}
+}

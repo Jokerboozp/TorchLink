@@ -138,6 +138,7 @@ func (s *Server) authorizeHarness() routerHandler {
 			claimsValue.Permissions = permissionList(permissions)
 			c.Request = c.Request.WithContext(ctx)
 		}
+		claimsValue.Scopes = intersectScopes(claimsValue.Scopes, workflowScopes(c.Request.Context()))
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
 		ctx := auth.ContextWithClaims(context.WithValue(c.Request.Context(), claimsKey, claimsValue), claimsValue)
 		c.Request = c.Request.WithContext(ctx)
@@ -277,38 +278,23 @@ func (s *Server) metricsAuthorized(r *http.Request) bool {
 	return ok && subtle.ConstantTimeCompare([]byte(strings.TrimSpace(got)), []byte(s.cfg.MetricsToken)) == 1
 }
 
-// pluginGate enforces IOT_ENABLED_PLUGINS on optional module routes so disabled
-// plugins do not expose HTTP endpoints even when called directly.
+type pluginContextKey struct{}
+
+// Workflow discovery is shared by the assistant and knowledge management.
 func (s *Server) pluginGate() routerHandler {
 	return func(c *routerContext) {
-		if s.plugins != nil {
-			if mod := moduleForPath(c.Request.URL.Path); mod != "" && !s.plugins.Enabled(mod) {
-				ginProblem(c, http.StatusNotFound, "module "+mod+" is disabled")
+		if c.FullPath() == "/api/v1/ai/workflows" && c.Request.Method == http.MethodGet {
+			module := "ai-diagnosis"
+			if c.Request.URL.Query().Get("purpose") == "knowledge" {
+				module = "knowledge"
+			}
+			if !s.plugins.Enabled(module) {
+				ginProblem(c, http.StatusNotFound, "route not found")
 				c.Abort()
 				return
 			}
 		}
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), pluginContextKey{}, s.plugins))
 		c.Next()
-	}
-}
-
-func moduleForPath(path string) string {
-	switch {
-	case strings.HasPrefix(path, "/api/v1/sites"):
-		return "sites"
-	case strings.HasPrefix(path, "/api/v1/notifications"):
-		return "notifications"
-	case strings.HasPrefix(path, "/api/v1/knowledge"):
-		return "knowledge"
-	case strings.HasPrefix(path, "/api/v1/raw-messages"),
-		strings.HasPrefix(path, "/api/v1/replays"),
-		strings.HasPrefix(path, "/api/v1/test-devices"):
-		return "raw-ingest"
-	case strings.HasPrefix(path, "/api/v1/ai/health-inspection"):
-		return "ai-inspection"
-	case strings.HasPrefix(path, "/api/v1/ai/"):
-		return "ai-diagnosis"
-	default:
-		return ""
 	}
 }

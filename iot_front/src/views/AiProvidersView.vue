@@ -12,7 +12,8 @@ import EmbeddingConfig from '../components/EmbeddingConfig.vue'
 
 const emit = defineEmits(['navigate'])
 // 对话模型、向量服务和运行监控分页显示，避免一页堆叠全部配置与记录。
-const tab = ref('chat')
+const hasChat = computed(() => can('menu:ai') || can('menu:inspection'))
+const tab = ref(hasChat.value ? 'chat' : 'embedding')
 
 const runtime = ref({
   items: [],
@@ -191,12 +192,14 @@ watch(candidateFingerprint, () => {
   }
 })
 
-onMounted(loadRuntime)
+onMounted(() => {
+  if (hasChat.value) void loadRuntime()
+})
 </script>
 
 <template>
   <div class="ai-management-page">
-    <div class="ai-active-provider" v-loading="loading">
+    <div v-if="hasChat" class="ai-active-provider" v-loading="loading">
       <div class="ai-active-provider-heading">
         <span>当前生效配置</span><ui-tag :type="activeStatusType" effect="light">{{ activeStatusLabel }}</ui-tag>
       </div>
@@ -216,7 +219,7 @@ onMounted(loadRuntime)
     >
 
     <ui-tabs v-model="tab">
-      <ui-tab-pane name="chat" label="对话模型">
+      <ui-tab-pane v-if="hasChat" name="chat" label="对话模型">
         <div class="ai-management-grid">
           <ui-card shadow="never" class="surface-card ai-provider-config">
             <template #header
@@ -369,10 +372,10 @@ onMounted(loadRuntime)
           ></ui-card
         >
       </ui-tab-pane>
-      <ui-tab-pane v-if="can('GET /api/v1/ai/embedding-config')" name="embedding" label="向量服务">
+      <ui-tab-pane v-if="can('menu:knowledge') && can('GET /api/v1/ai/embedding-config')" name="embedding" label="向量服务">
         <EmbeddingConfig />
       </ui-tab-pane>
-      <ui-tab-pane v-if="can('GET /api/v1/ai/runs') || can('GET /api/v1/ai/runs/history')" name="runs" label="运行监控">
+      <ui-tab-pane v-if="hasChat && (can('GET /api/v1/ai/runs') || can('GET /api/v1/ai/runs/history'))" name="runs" label="运行监控">
         <div class="ai-runs-pane">
           <AiWorkflowRuns v-if="can('GET /api/v1/ai/runs')" />
           <AiRunHistory v-if="can('GET /api/v1/ai/runs/history')" />

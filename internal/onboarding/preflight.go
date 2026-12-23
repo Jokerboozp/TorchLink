@@ -38,6 +38,14 @@ func (s *Service) SharedListeners(ctx context.Context, tenant, productID string)
 		return nil, err
 	}
 	out := []model.DeviceAccessProfile{}
+	product, err := s.Repo.GetProduct(ctx, tenant, productID)
+	if err != nil {
+		return nil, err
+	}
+	if p, ok := product.ListenerProfile(); ok {
+		p.RuntimeStatus = s.listenerStatus(p)
+		out = append(out, p)
+	}
 	for _, p := range profiles {
 		if p.TenantID != tenant || p.ProductID != productID || p.Mode != "listener" || p.ConnectionMode == "dial" || p.DeviceID != "" || p.EdgeNodeID != "" {
 			continue

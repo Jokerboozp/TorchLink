@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"iot-platform/internal/adapters/local"
-	"iot-platform/internal/adapters/memory"
 	"iot-platform/internal/config"
 	"iot-platform/internal/core"
 	"iot-platform/internal/devicescope"
@@ -24,123 +23,177 @@ import (
 	"iot-platform/internal/model"
 	"iot-platform/internal/parser"
 	"iot-platform/internal/ports"
+	"iot-platform/internal/protocolruntime"
+	"net"
 )
 
 // TestPlanAProtocolSDKPackUploadInheritAndIngest proves the 3-step JetLinks-style
 // flow end-to-end: proto-pack -> upload .zip -> product binds & inherits thing
 // model/category/faultCodes -> live raw message decode via resident worker.
 func TestPlanAProtocolSDKPackUploadInheritAndIngest(t *testing.T) {
-	tmpDir := t.TempDir()
-	zipPath := filepath.Join(tmpDir, "smoke-mqtt.zip")
-	packCmd := exec.Command("go", "run", "./cmd/proto-pack", "-skip-test", "-dir", "./examples/protocols/smoke-mqtt", "-out", zipPath)
-	packCmd.Dir = filepath.Join("..", "..")
-	if out, err := packCmd.CombinedOutput(); err != nil {
-		t.Fatalf("proto-pack failed: %v\n%s", err, string(out))
-	}
-	zipData, err := os.ReadFile(zipPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	pack := func(example string) []byte {
+		t.Helper()
+		tmpDir := t.TempDir()
+		zipPath := filepath.Join(tmpDir, example+".zip")
+		packCmd := exec.Command("go", "run", "./cmd/proto-pack", "-skip-test", "-dir", "./examples/protocols/"+example, "-out", zipPath)
+		packCmd.Dir = filepath.Join("..", "..")
+		if out, err := packCmd.CombinedOutput(); err != nil {
+			t.Fatalf("proto-pack failed: %v\n%s", err, string(out))
+		}
+		zipData, err := os.ReadFile(zipPath)
+		if err != nil {
+			t.Fatal(err)
+		}
 
-	repo := memory.NewRepository()
-	dataDir := t.TempDir()
-	t.Cleanup(func() { parser.StopResidentWorkers(dataDir) })
-	archive, err := local.NewArchive(filepath.Join(dataDir, "objects"))
-	if err != nil {
-		t.Fatal(err)
+		return zipData
 	}
-	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewPlatformRegistry(dataDir), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := engine.Start(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	cfg := config.Load()
-	cfg.DevMode = true
-	cfg.DataDir = dataDir
-	cfg.JWTSecret = "plan-a-protocol-sdk-e2e-test-secret-0123456789"
-	api := New(cfg, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	srv := httptest.NewServer(api.Handler())
-	defer srv.Close()
+	smoke, water := pack("smoke-mqtt"), pack("water-pressure-tcp")
+	forEachStore(t, func(t *testing.T, repo ports.Repository) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		dataDir := t.TempDir()
+		t.Cleanup(func() { parser.StopResidentWorkers(dataDir) })
+		archive, err := local.NewArchive(filepath.Join(dataDir, "objects"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewPlatformRegistry(dataDir), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		if err := engine.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		cfg := config.Load()
+		cfg.DevMode = true
+		cfg.DataDir = dataDir
+		cfg.JWTSecret = "plan-a-protocol-sdk-e2e-test-secret-0123456789"
+		api := New(cfg, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		srv := httptest.NewServer(api.Handler())
+		defer srv.Close()
 
-	adminToken, err := api.auth.IssueWithVersion("admin", "t1", "admin", api.adminSessionVersion(), time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
+		adminToken, err := api.auth.IssueWithVersion("admin", "t1", "admin", api.adminSessionVersion(), time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
 
-	// Step 1: Upload precompiled Go SDK protocol package via one-step endpoint.
-	var body bytes.Buffer
-	mw := multipart.NewWriter(&body)
-	fw, err := mw.CreateFormFile("package", "fire-smoke-mqtt-1.0.0.zip")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = fw.Write(zipData)
-	_ = mw.WriteField("publish", "true")
-	_ = mw.Close()
+		// Step 1: Upload precompiled Go SDK protocol package via one-step endpoint.
+		upload := func(zipData []byte) map[string]any {
+			t.Helper()
+			var body bytes.Buffer
+			mw := multipart.NewWriter(&body)
+			fw, err := mw.CreateFormFile("package", "protocol.zip")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = fw.Write(zipData)
+			_ = mw.WriteField("publish", "true")
+			_ = mw.Close()
 
-	uploadReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/protocols/packages", &body)
-	uploadReq.Header.Set("Authorization", "Bearer "+adminToken)
-	uploadReq.Header.Set("Content-Type", mw.FormDataContentType())
-	resp, err := srv.Client().Do(uploadReq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		b, _ := io.ReadAll(resp.Body)
-		t.Fatalf("upload status=%d body=%s", resp.StatusCode, string(b))
-	}
-	var uploaded map[string]any
-	_ = json.NewDecoder(resp.Body).Decode(&uploaded)
-	if uploaded["testCases"] != float64(2) {
-		t.Fatalf("expected 2 passing SDK samples, got %v", uploaded["testCases"])
-	}
+			uploadReq, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/v2/protocols/packages", &body)
+			uploadReq.Header.Set("Authorization", "Bearer "+adminToken)
+			uploadReq.Header.Set("Content-Type", mw.FormDataContentType())
+			resp, err := srv.Client().Do(uploadReq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusCreated {
+				b, _ := io.ReadAll(resp.Body)
+				t.Fatalf("upload status=%d body=%s", resp.StatusCode, string(b))
+			}
+			var uploaded map[string]any
+			_ = json.NewDecoder(resp.Body).Decode(&uploaded)
+			return uploaded
+		}
+		uploaded := upload(smoke)
+		if uploaded["testCases"] != float64(2) {
+			t.Fatalf("expected 2 passing SDK samples, got %v", uploaded["testCases"])
+		}
 
-	// Step 2: Create product and bind to uploaded protocol release; verify auto-inheritance.
-	if err := repo.SaveProduct(context.Background(), model.Product{
-		ID: "prod-smoke-1", TenantID: "t1", Name: "智慧烟感", Status: "ENABLED",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	requestJSON(t, srv.Client(), http.MethodPost, srv.URL+"/api/v2/products/prod-smoke-1/protocol-binding", adminToken, map[string]any{
-		"protocolId": "fire-smoke-mqtt",
-		"version":    "1.0.0",
-	}, http.StatusOK)
+		// Step 2: Create product and bind to uploaded protocol release; verify auto-inheritance.
+		requestJSON(t, srv.Client(), http.MethodPost, srv.URL+"/api/v1/products", adminToken, map[string]any{"id": "prod-smoke-1", "name": "智慧烟感", "protocolPackageId": "fire-smoke-mqtt@1.0.0"}, 201)
+		product, err := repo.GetProduct(context.Background(), "t1", "prod-smoke-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if product.Category != "smoke_detector" {
+			t.Fatalf("product.Category=%q, want smoke_detector", product.Category)
+		}
+		if product.ThingModel == nil || len(product.ThingModel.Properties) < 3 {
+			t.Fatalf("product.ThingModel not inherited: %+v", product.ThingModel)
+		}
+		if product.Metadata == nil || product.Metadata["faultCodes"] == nil {
+			t.Fatalf("product.Metadata faultCodes not inherited: %+v", product.Metadata)
+		}
 
-	product, err := repo.GetProduct(context.Background(), "t1", "prod-smoke-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if product.Category != "smoke_detector" {
-		t.Fatalf("product.Category=%q, want smoke_detector", product.Category)
-	}
-	if product.ThingModel == nil || len(product.ThingModel.Properties) < 3 {
-		t.Fatalf("product.ThingModel not inherited: %+v", product.ThingModel)
-	}
-	if product.Metadata == nil || product.Metadata["faultCodes"] == nil {
-		t.Fatalf("product.Metadata faultCodes not inherited: %+v", product.Metadata)
-	}
+		// Step 3: Register device and ingest raw alarm payload -> verify ALARM_REPORT & alarm created.
+		requestJSON(t, srv.Client(), http.MethodPost, srv.URL+"/api/v1/device-registry", adminToken, map[string]any{"id": "smoke-dev-01", "productId": "prod-smoke-1", "name": "3楼走廊烟感"}, 201)
+		raw := model.RawMessage{
+			MessageID:     "raw_sdk_alarm_1",
+			TenantID:      "t1",
+			ProductID:     "prod-smoke-1",
+			DeviceID:      "smoke-dev-01",
+			Protocol:      "fire-smoke-mqtt",
+			PayloadFormat: "json",
+			ReceivedAt:    time.Now().UnixMilli(),
+			Payload:       json.RawMessage(`{"smoke_ppm":480,"temperature":65.5,"battery_pct":94,"alarm":true,"fault_code":"E01"}`),
+		}
+		if _, _, err := engine.IngestRaw(context.Background(), raw); err != nil {
+			t.Fatalf("IngestRaw failed: %v", err)
+		}
+		alarms, err := repo.ListAlarms(context.Background(), ports.AlarmFilter{TenantID: "t1", DeviceID: "smoke-dev-01"})
+		if err != nil || len(alarms) != 1 || alarms[0].AlarmType != "SMOKE_DETECTED" {
+			t.Fatalf("expected SMOKE_DETECTED alarm from Go SDK protocol package, got alarms=%+v err=%v", alarms, err)
+		}
 
-	// Step 3: Register device and ingest raw alarm payload -> verify ALARM_REPORT & alarm created.
-	if err := repo.SaveManagedDevice(context.Background(), model.ManagedDevice{
-		ID: "smoke-dev-01", TenantID: "t1", ProductID: "prod-smoke-1", Name: "3楼走廊烟感", Status: "ENABLED", AccessKey: "smoke-dev-01",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	raw := model.RawMessage{
-		MessageID:     "raw_sdk_alarm_1",
-		TenantID:      "t1",
-		ProductID:     "prod-smoke-1",
-		DeviceID:      "smoke-dev-01",
-		Protocol:      "fire-smoke-mqtt",
-		PayloadFormat: "json",
-		ReceivedAt:    time.Now().UnixMilli(),
-		Payload:       json.RawMessage(`{"smoke_ppm":480,"temperature":65.5,"battery_pct":94,"alarm":true,"fault_code":"E01"}`),
-	}
-	if _, _, err := engine.IngestRaw(context.Background(), raw); err != nil {
-		t.Fatalf("IngestRaw failed: %v", err)
-	}
-	alarms, err := repo.ListAlarms(context.Background(), ports.AlarmFilter{TenantID: "t1", DeviceID: "smoke-dev-01"})
-	if err != nil || len(alarms) != 1 || alarms[0].AlarmType != "SMOKE_DETECTED" {
-		t.Fatalf("expected SMOKE_DETECTED alarm from Go SDK protocol package, got alarms=%+v err=%v", alarms, err)
-	}
+		upload(water)
+		socket, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		address := socket.Addr().String()
+		port := socket.Addr().(*net.TCPAddr).Port
+		socket.Close()
+		input := map[string]any{"id": "pressure", "name": "水压", "protocolPackageId": "fire-water-pressure-tcp@1.0.0", "listener": model.ProductListenerConfig{Enabled: true, Network: "tcp", Host: "127.0.0.1", Port: port}}
+		requestJSON(t, srv.Client(), "POST", srv.URL+"/api/v1/products", adminToken, input, 201)
+		listing := requestJSON(t, srv.Client(), "GET", srv.URL+"/api/v1/products", adminToken, nil, 200)
+		for _, item := range listing["items"].([]any) {
+			if item.(map[string]any)["reusable"] != true {
+				t.Fatal("published template not ready")
+			}
+		}
+		input["id"] = "conflict"
+		requestJSON(t, srv.Client(), "POST", srv.URL+"/api/v1/products", adminToken, input, 409)
+		if _, err := repo.GetProduct(ctx, "t1", "conflict"); err == nil {
+			t.Fatal("conflicting product persisted")
+		}
+		requestJSON(t, srv.Client(), "POST", srv.URL+"/api/v1/device-registry", adminToken, map[string]any{"id": "hydrant-42", "productId": "pressure", "name": "消防栓"}, 201)
+		listeners := protocolruntime.NewListeners(repo, dataDir, func(ctx context.Context, raw model.RawMessage) error {
+			_, _, err := engine.IngestRaw(ctx, raw)
+			return err
+		}, api.log)
+		listeners.Start(ctx)
+		var conn net.Conn
+		for until := time.Now().Add(6 * time.Second); time.Now().Before(until); {
+			conn, err = net.DialTimeout("tcp", address, 300*time.Millisecond)
+			if err == nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(6 * time.Second))
+		if _, err = conn.Write([]byte{0xaa, 0x55, 0, 0, 0, 42, 0, 100, 90, 2}); err != nil {
+			t.Fatal(err)
+		}
+		reply := make([]byte, 3)
+		if _, err = io.ReadFull(conn, reply); err != nil || !bytes.Equal(reply, []byte{0xaa, 0x55, 6}) {
+			t.Fatalf("water TCP reply %x: %v", reply, err)
+		}
+		alarms, err = repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t1", DeviceID: "hydrant-42"})
+		if err != nil || len(alarms) != 1 || alarms[0].AlarmType != "LOW_WATER_PRESSURE" {
+			t.Fatalf("water alarm %v: %v", alarms, err)
+		}
+	})
 }

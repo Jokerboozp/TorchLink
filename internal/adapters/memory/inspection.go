@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"iot-platform/internal/model"
+	"sort"
 )
 
 func (r *Repository) LatestHealthInspectionSummary(ctx context.Context, tenant, status string) (model.HealthInspectionJob, error) {
@@ -56,6 +57,50 @@ func (r *Repository) SaveInspectionCheckpoint(_ context.Context, tenant, id stri
 			r.inspectionJobs[tenant][i].Report = report
 			return true, nil
 		}
+	}
+	return false, nil
+}
+
+func (r *Repository) InspectionHistory(ctx context.Context, tenant string, limit, offset int) ([]model.DeviceHealthReport, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	jobs := []model.HealthInspectionJob{}
+	for _, job := range r.inspectionJobs[tenant] {
+		if job.Status == "succeeded" {
+			jobs = append(jobs, job)
+		}
+	}
+	sort.Slice(jobs, func(i, j int) bool {
+		a, b := jobs[i], jobs[j]
+		if a.StartedAt != b.StartedAt {
+			return a.StartedAt > b.StartedAt
+		}
+		if a.UpdatedAt != b.UpdatedAt {
+			return a.UpdatedAt > b.UpdatedAt
+		}
+		return a.ID > b.ID
+	})
+	out := []model.DeviceHealthReport{}
+	for _, job := range jobs[min(offset, len(jobs)):min(offset+limit, len(jobs))] {
+		v := job.Report
+		v.ReportID, v.TotalItems, v.Items, v.AIAdvice = job.ID, len(v.Items), nil, ""
+		out = append(out, v)
+	}
+	return out, nil
+}
+func (r *Repository) AppendInspectionAction(ctx context.Context, tenant, id string, position int, device string, revision int, action model.InspectionAction) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, job := range r.inspectionJobs[tenant] {
+		if job.ID != id || job.Status != "succeeded" || position < 0 || position >= len(job.Report.Items) {
+			continue
+		}
+		item := &job.Report.Items[position]
+		if item.DeviceID != device || len(item.Actions) != revision {
+			return false, nil
+		}
+		item.Actions = append(item.Actions, action)
+		return true, nil
 	}
 	return false, nil
 }

@@ -11,15 +11,14 @@ import (
 
 	"iot-platform/internal/auth"
 	"iot-platform/internal/model"
+	"iot-platform/internal/plugin"
 	"iot-platform/internal/ports"
 )
 
 // Tool permissions are derived from the same routes used by the browser.
 func workflowScopes(ctx context.Context) []string {
 	p, managed := ctx.Value(permissionsKey{}).(map[string]bool)
-	if !managed {
-		return auth.HarnessReadScopes()
-	}
+	reg, _ := ctx.Value(pluginContextKey{}).(*plugin.Registry)
 	required := map[string]bool{
 		auth.ScopeQuerySystemOverview:  p["menu:dashboard"],
 		auth.ScopeQueryDeviceLatest:    p["menu:devices"],
@@ -32,7 +31,10 @@ func workflowScopes(ctx context.Context) []string {
 	}
 	out := []string{}
 	for _, scope := range auth.HarnessReadScopes() {
-		if required[scope] {
+		if scope == auth.ScopeQueryKnowledgeBase && !reg.Enabled("knowledge") || scope == auth.ScopeCreateRuleDraft && !reg.Enabled("ai-diagnosis") {
+			continue
+		}
+		if !managed || required[scope] {
 			out = append(out, scope)
 		}
 	}

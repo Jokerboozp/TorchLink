@@ -140,7 +140,7 @@ func diagnosisChecks(in DiagnosisInput) []DiagnosisCheck {
 	case ingest.ParseError != "":
 		parsed.State, parsed.Detail = "failed", "解析失败"
 	case ingest.Parsed:
-		parsed.State, parsed.Detail = "passed", "本次解析成功"
+		parsed.State, parsed.Detail, parsed.At = "passed", "本次解析成功", ingest.ReceivedAt
 	}
 	continuous := DiagnosisCheck{Key: "continuous", Label: "持续上报", State: "waiting", Detail: "等待后续上报"}
 	switch {

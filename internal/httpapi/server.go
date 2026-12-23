@@ -68,6 +68,12 @@ type Server struct {
 }
 
 func New(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.Logger) *Server {
+	reg := plugin.NewRegistry(cfg.EnabledPlugins)
+	aiworkflow.RegisterDefaultPlugins(reg, engine)
+	return NewWithPlugins(cfg, engine, m, log, reg)
+}
+
+func NewWithPlugins(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.Logger, reg *plugin.Registry) *Server {
 	if log != nil {
 		if _, ok := log.Handler().(*logctx.Handler); !ok {
 			log = slog.New(logctx.NewHandler(log.Handler()))
@@ -98,6 +104,8 @@ func New(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.
 		events:         newEventSnapshots(),
 	}
 	s.ai = aiworkflow.New(engine, s)
+	s.plugins = reg
+	s.ai.Plugins = reg
 	s.ai.Quota = &aiQuota{server: s, now: time.Now}
 	router.Use(requestID(), s.cors(), s.security(), s.accessLog(), s.recovery(), s.pluginGate())
 	s.routes()

@@ -62,6 +62,8 @@ export const backupComponents = {
 }
 export const backupStatuses = { RUNNING: '执行中', COMPLETED: '已完成', FAILED: '失败' }
 export const categories = {
+  smoke_detector: '烟感探测器',
+  electrical_fire: '电气火灾探测器',
   smoke: '烟雾探测器',
   fire: '火灾探测器',
   water_pressure: '水压传感器',

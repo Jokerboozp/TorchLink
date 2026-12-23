@@ -34,14 +34,34 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        IOT_VERSION: "${IOT_VERSION:-dev}"
+        IOT_REVISION: "${IOT_REVISION:-}"
     depends_on:
       postgres:
         condition: service_healthy
     ports:
       - "${IOT_HTTP_PORT:-8081}:8081"
+      - "${IOT_LISTENER_PORTS:-26875}:${IOT_LISTENER_PORTS:-26875}/tcp"
+      - "${IOT_LISTENER_PORTS:-26875}:${IOT_LISTENER_PORTS:-26875}/udp"
     environment:
       IOT_HTTP_ADDR: ":8081"
-      IOT_POSTGRES_DSN: "postgres://iot:${POSTGRES_PASSWORD:-admin123}@postgres:5432/iot?sslmode=disable"
+      IOT_POSTGRES_DSN: "postgres://iot@postgres:5432/iot?sslmode=disable"
+      IOT_POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?请设置数据库密码}"
+      IOT_ADMIN_TENANTS: "${IOT_ADMIN_TENANTS:-}"
+      IOT_NOTIFY_ENABLED: "${IOT_NOTIFY_ENABLED:-}"
+      IOT_NOTIFY_ALLOWED_CIDRS: "${IOT_NOTIFY_ALLOWED_CIDRS:-}"
+      IOT_PUBLIC_WEB_URL: "${IOT_PUBLIC_WEB_URL:-}"
+      IOT_PROTOCOL_SANDBOX: "${IOT_PROTOCOL_SANDBOX:-}"
+      IOT_CONSUMER_CONCURRENCY: "${IOT_CONSUMER_CONCURRENCY:-}"
+      IOT_MQTT_USERNAME: "${IOT_MQTT_USERNAME:-}"
+      IOT_MQTT_PASSWORD: "${IOT_MQTT_PASSWORD:-}"
+      IOT_MQTT_WEBSOCKET_PUBLIC_URL: "${IOT_MQTT_WEBSOCKET_PUBLIC_URL:-}"
+      IOT_DEVICE_MQTT_PUBLIC_URL: "${IOT_DEVICE_MQTT_PUBLIC_URL:-}"
+      IOT_DEVICE_HTTP_PUBLIC_URL: "${IOT_DEVICE_HTTP_PUBLIC_URL:-}"
+      IOT_RERANK_URL: "${IOT_RERANK_URL:-}"
+      IOT_AI_RUNS_PER_MINUTE: "${IOT_AI_RUNS_PER_MINUTE:-}"
+      IOT_AI_DAILY_TOKEN_BUDGET: "${IOT_AI_DAILY_TOKEN_BUDGET:-}"
       IOT_DATA_DIR: "/app/data"
       IOT_DEV_MODE: "${IOT_DEV_MODE:-false}"
       IOT_JWT_SECRET: "${IOT_JWT_SECRET}"
@@ -51,6 +71,7 @@ services:
       IOT_AI_BASE_URL: "${IOT_AI_BASE_URL:-https://api.deepseek.com}"
       IOT_AI_MODEL: "${IOT_AI_MODEL:-deepseek-chat}"
       IOT_AI_API_KEY: "${IOT_AI_API_KEY:-}"
+      IOT_LOCAL_AI_HOSTS: "${IOT_LOCAL_AI_HOSTS:-embedding,reranker}"
       IOT_EMBEDDING_URL: "${IOT_EMBEDDING_URL:-}"
       IOT_EMBEDDING_API_KEY: "${IOT_EMBEDDING_API_KEY:-}"
       IOT_EMBEDDING_MODEL: "${IOT_EMBEDDING_MODEL:-}"
@@ -96,7 +117,14 @@ services:
       retries: 10
 
   protocol-runner:
-    <<: *service-defaults
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 256
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=512m,mode=1777
     profiles: [protocol-runner]
     image: ${IOT_API_IMAGE:-iot-platform-api:latest}
     environment:

@@ -33,17 +33,21 @@ var (
 	residentReapEvery   = 30 * time.Second
 )
 
-var residentWorkers = &residentPool{groups: map[string]*residentGroup{}}
+// The process budget is shared across tenants and artifact versions.
+var residentWorkers = &residentPool{groups: map[string]*residentGroup{}, limit: 32, changed: make(chan struct{})}
 
 type residentPool struct {
-	mu      sync.Mutex
-	groups  map[string]*residentGroup
-	reaping bool
+	mu          sync.Mutex
+	groups      map[string]*residentGroup
+	reaping     bool
+	limit, live int
+	changed     chan struct{}
 }
 
 // residentGroup holds the processes of one artifact. Processes are never shared
 // between artifacts, so tenants and release versions stay separated.
 type residentGroup struct {
+	refs  int // includes callers waiting for a per-artifact slot, guarded by pool.mu
 	path  string
 	slots chan struct{}
 	mu    sync.Mutex
@@ -75,6 +79,7 @@ func (p *residentPool) group(key, path string) *residentGroup {
 		g = &residentGroup{path: path, slots: make(chan struct{}, residentPerArtifact)}
 		p.groups[key] = g
 	}
+	g.refs++
 	if !p.reaping {
 		p.reaping = true
 		go p.reap()
@@ -87,6 +92,7 @@ func (p *residentPool) group(key, path string) *residentGroup {
 // killed and replaced on a later call.
 func (p *residentPool) invoke(ctx context.Context, key, path string, timeout time.Duration, input []byte) ([]byte, error) {
 	g := p.group(key, path)
+	defer func() { p.mu.Lock(); g.refs--; p.mu.Unlock() }()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	select {
@@ -96,12 +102,9 @@ func (p *residentPool) invoke(ctx context.Context, key, path string, timeout tim
 	}
 	defer func() { <-g.slots }()
 
-	proc := g.take()
-	if proc == nil {
-		var err error
-		if proc, err = startResident(path); err != nil {
-			return nil, err
-		}
+	proc, err := p.acquire(ctx, key, g)
+	if err != nil {
+		return nil, err
 	}
 	output, err := proc.call(ctx, input)
 	if err != nil {
@@ -111,8 +114,70 @@ func (p *residentPool) invoke(ctx context.Context, key, path string, timeout tim
 		}
 		return nil, err
 	}
+	p.mu.Lock()
 	g.put(proc)
+	p.signal()
+	p.mu.Unlock()
 	return output, nil
+}
+
+// signal wakes callers that may now reuse or evict an idle worker.
+func (p *residentPool) signal()  { close(p.changed); p.changed = make(chan struct{}) }
+func (p *residentPool) release() { p.mu.Lock(); p.live--; p.signal(); p.mu.Unlock() }
+
+func (p *residentPool) acquire(ctx context.Context, key string, g *residentGroup) (*residentProcess, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		p.mu.Lock()
+		if p.groups[key] != g {
+			p.mu.Unlock()
+			return nil, errors.New("worker group stopped")
+		}
+		if proc := g.take(); proc != nil {
+			p.mu.Unlock()
+			return proc, nil
+		}
+		if p.live < p.limit {
+			p.live++
+			p.mu.Unlock()
+			proc, err := startResident(g.path)
+			if err != nil {
+				p.release()
+				return nil, err
+			}
+			go func() { <-proc.exited; p.release() }()
+			return proc, nil
+		}
+		// Retire the least recently used idle process, keeping its slot until Wait.
+		var oldest *residentGroup
+		var last time.Time
+		for _, other := range p.groups {
+			other.mu.Lock()
+			if len(other.idle) > 0 && (oldest == nil || other.idle[0].lastUsed.Before(last)) {
+				oldest = other
+				last = other.idle[0].lastUsed
+			}
+			other.mu.Unlock()
+		}
+		if oldest != nil {
+			oldest.mu.Lock()
+			if len(oldest.idle) > 0 {
+				victim := oldest.idle[0]
+				oldest.idle = oldest.idle[1:]
+				victim.kill()
+			}
+			oldest.mu.Unlock()
+		}
+		changed := p.changed
+		p.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-changed:
+		}
+	}
 }
 
 func (g *residentGroup) take() *residentProcess {
@@ -169,7 +234,7 @@ func (p *residentPool) reap() {
 			if emptyIdle {
 				p.mu.Lock()
 				g.mu.Lock()
-				if p.groups[item.key] == g && len(g.idle) == 0 && len(g.slots) == 0 {
+				if p.groups[item.key] == g && len(g.idle) == 0 && g.refs == 0 {
 					delete(p.groups, item.key)
 				}
 				g.mu.Unlock()
@@ -205,6 +270,7 @@ func StopResidentWorkers(root string) {
 			delete(residentWorkers.groups, key)
 		}
 	}
+	residentWorkers.signal()
 	residentWorkers.mu.Unlock()
 	for _, g := range groups {
 		g.stopIdle()

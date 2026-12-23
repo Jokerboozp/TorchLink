@@ -17,15 +17,14 @@ TorchLink 默认采用**单机最小运行栈**，所有核心能力在 `Postgre
 ## 2. 在线一键部署
 
 ```bash
-# 1. 准备环境变量（设置 POSTGRES_PASSWORD、IOT_JWT_SECRET、IOT_ADMIN_PASSWORD 等）
-cp .env.example .env.online
+# 首次启动会生成 .env.online，已有文件保留。Windows 使用 scripts/deploy-online.ps1
+bash scripts/deploy-online.sh
 
-# 2. 启动最小运行栈
-docker compose --env-file .env.online up -d --build
-
-# 3. 按需叠加可选组件（例如同时启用 MQTT 与本地向量服务）
-docker compose --env-file .env.online --profile emqx --profile embedding up -d --build
+# 可选组件
+bash scripts/deploy-online.sh --profile emqx --profile embedding
 ```
+
+在配置文件中设置所需服务的连接参数。启用 EMQX 时设置 `IOT_MQTT_BROKER=tcp://emqx:1883`，配置对应的 MQTT 账号。使用隔离执行时同时设置 `IOT_PROTOCOL_RUNNER_SOCKET=/run/torchlink/runner.sock` 并启用 `protocol-runner`。产品监听端口由 `IOT_LISTENER_PORTS` 同时映射 TCP 和 UDP，默认 26875，可设连续范围如 `26875-26880`，仅开放实际需要的端口。变更后重跑相同部署命令。定时巡检按 `IOT_ADMIN_TENANTS` 指定的租户执行，默认 `tenant_001`，间隔 `0s` 关闭。
 
 ## 3. 插件裁剪与数据保留
 - **交付裁剪**：通过 `IOT_ENABLED_PLUGINS` 启停可选模块，详见 [插件扩展与能力裁剪指南](PLUGINS.md)。

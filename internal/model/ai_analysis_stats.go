@@ -5,10 +5,13 @@ import "slices"
 // AIAnalysisOutcome counts verified alarms with one AI risk level, one
 // verification result and one prompt version.
 type AIAnalysisOutcome struct {
-	RiskLevel     string `json:"riskLevel"`
-	Result        string `json:"result"`
-	PromptVersion string `json:"promptVersion"`
-	Count         int    `json:"count"`
+	TopCategory      string `json:"topCategory,omitempty"`
+	VerifiedCategory string `json:"verifiedCategory,omitempty"`
+	FalsePrediction  string `json:"falsePrediction,omitempty"`
+	RiskLevel        string `json:"riskLevel"`
+	Result           string `json:"result"`
+	PromptVersion    string `json:"promptVersion"`
+	Count            int    `json:"count"`
 }
 
 // AIAnalysisStats compares AI risk levels with on-site verification results.
@@ -18,6 +21,10 @@ type AIAnalysisOutcome struct {
 // answer and is left out of the agreement rate. MissedFires are real fires
 // the analysis rated LOW or INFO, the most costly disagreement.
 type AIAnalysisStats struct {
+	TopComparable   int                       `json:"topComparable"`
+	TopHits         int                       `json:"topHits"`
+	FalseComparable int                       `json:"falseComparable"`
+	FalseCorrect    int                       `json:"falseCorrect"`
 	Verified        int                       `json:"verified"`
 	Analyzed        int                       `json:"analyzed"`
 	Matrix          map[string]map[string]int `json:"matrix"`
@@ -43,6 +50,18 @@ func SummarizeAIAnalysis(outcomes []AIAnalysisOutcome) AIAnalysisStats {
 			continue
 		}
 		out.Analyzed += o.Count
+		if o.TopCategory != "" && o.VerifiedCategory != "" {
+			out.TopComparable += o.Count
+			if o.TopCategory == o.VerifiedCategory {
+				out.TopHits += o.Count
+			}
+		}
+		if (o.FalsePrediction == "yes" || o.FalsePrediction == "no") && o.Result != DispositionTest && o.Result != DispositionMaintenance {
+			out.FalseComparable += o.Count
+			if (o.FalsePrediction == "yes") == (o.Result == DispositionFalseAlarm) {
+				out.FalseCorrect += o.Count
+			}
+		}
 		if out.Matrix[o.RiskLevel] == nil {
 			out.Matrix[o.RiskLevel] = map[string]int{}
 		}

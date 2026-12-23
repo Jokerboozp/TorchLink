@@ -507,3 +507,20 @@ func (r *Repository) TransitionHealthInspectionJob(ctx context.Context, job mode
 	}
 	return r.Repository.TransitionHealthInspectionJob(ctx, job, status, observed)
 }
+
+func (r *Repository) InspectionSamples(ctx context.Context, tenant string, ids []string, now int64, telemetry, communication bool) (map[string]model.InspectionSamples, error) {
+	return r.Repository.InspectionSamples(ctx, tenant, r.scopedIDs(ctx, tenant, ids), now, telemetry, communication)
+}
+
+func (r *Repository) InspectionHistory(ctx context.Context, tenant string, limit, offset int) ([]model.DeviceHealthReport, error) {
+	if scope, ok := FromContext(ctx); ok && (!scope.All || scope.Tenant != tenant) {
+		return nil, ErrDenied
+	}
+	return r.Repository.InspectionHistory(ctx, tenant, limit, offset)
+}
+func (r *Repository) AppendInspectionAction(ctx context.Context, tenant, id string, position int, device string, revision int, action model.InspectionAction) (bool, error) {
+	if scope, ok := FromContext(ctx); ok && (!scope.All || scope.Tenant != tenant) {
+		return false, ErrDenied
+	}
+	return r.Repository.AppendInspectionAction(ctx, tenant, id, position, device, revision, action)
+}

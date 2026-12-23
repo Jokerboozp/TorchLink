@@ -327,3 +327,39 @@ func (r *Repository) ListDeviceAccessProfiles(ctx context.Context, tenant string
 	}
 	return out, rows.Err()
 }
+
+func (r *Repository) ListListenerProducts(ctx context.Context) ([]model.Product, error) {
+	rows, err := r.pool.Query(ctx, `SELECT body FROM iot_product WHERE status='ENABLED' AND body->'listener'->>'enabled'='true' ORDER BY tenant_id,id`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[model.Product])
+}
+
+func (r *Repository) DirectProductReleases(ctx context.Context, tenant string, ids []string) (map[string]model.ProtocolRelease, error) {
+	out := make(map[string]model.ProtocolRelease, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := r.pool.Query(ctx, `SELECT b.product_id, r.body-'config'-'samples'
+ FROM product_protocol_binding b JOIN protocol_release r USING(tenant_id,protocol_id,version)
+ WHERE b.tenant_id=$1 AND b.product_id=ANY($2)
+ AND NOT EXISTS (SELECT 1 FROM onboarding_record o WHERE o.tenant_id=b.tenant_id AND o.id='template:'||b.product_id)`, tenant, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var data []byte
+		var release model.ProtocolRelease
+		if err = rows.Scan(&id, &data); err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(data, &release); err != nil {
+			return nil, err
+		}
+		out[id] = release
+	}
+	return out, rows.Err()
+}

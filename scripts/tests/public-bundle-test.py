@@ -34,7 +34,7 @@ class PublicBundleTest(unittest.TestCase):
     def test_publication_and_independent_repeatable_installations(self):
         secrets = [line.split('=', 1)[1] for line in self.original.splitlines()
                    if '=' in line and line.split('=', 1)[0].endswith(('_PASSWORD', '_TOKEN', '_SECRET'))
-                   and line.split('=', 1)[0] not in module.ADMIN_PASSWORD_KEYS]
+                   and line.split('=', 1)[0] not in module.ADMIN_PASSWORD_KEYS and line.split('=',1)[1]]
         with self.env.open('a') as stream:
             stream.write('LITERAL=$(touch should-never-exist)\n')
         module.prepare(self.bundle)
@@ -61,10 +61,9 @@ class PublicBundleTest(unittest.TestCase):
             self.assertEqual(values[key], 'admin', key)
         other_values = dict(line.split('=', 1) for line in (other / '.env.offline').read_text().splitlines()
                             if '=' in line and not line.startswith('#'))
-        for key in ('IOT_JWT_SECRET', 'IOT_BACKUP_ADMIN_TOKEN'):
+        for key in ('IOT_JWT_SECRET',):
             self.assertRegex(values[key], r'^[a-f0-9]{64}$')
             self.assertNotEqual(values[key], other_values[key], key)
-        self.assertNotEqual(values['IOT_JWT_SECRET'], values['IOT_BACKUP_ADMIN_TOKEN'])
         self.assertEqual(values['IOT_EMBEDDING_API_KEY'], '')
         self.initialize(self.bundle)
         self.assertEqual(first, self.env.read_text())
@@ -110,7 +109,7 @@ class PublicBundleTest(unittest.TestCase):
     def test_api_key_is_rejected_without_removing_config(self):
         for key in ('DEEPSEEK_API_KEY', 'IOT_AI_API_KEY', 'IOT_EMBEDDING_API_KEY'):
             with self.subTest(key=key):
-                self.env.write_text(self.original.replace(key + '=', key + '=test-only-key'))
+                self.env.write_text(self.original + '\n' + key + '=test-only-key\n')
                 with self.assertRaises(ValueError):
                     module.prepare(self.bundle)
                 self.assertTrue(self.env.exists())

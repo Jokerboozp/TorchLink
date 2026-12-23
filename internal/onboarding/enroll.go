@@ -176,7 +176,7 @@ func (s *Service) enroll(ctx context.Context, tenant string, q EnrollRequest, ex
 			return EnrollResult{}, e
 		}
 		fingerprint := s.CandidateFingerprint(current)
-		if !model.SameTemplateSnapshot(current.Product, product, nil, nil) || fingerprint != prep.Fingerprint || expectedTemplateFingerprint != "" && fingerprint != expectedTemplateFingerprint {
+		if !model.SameTemplateSnapshot(current.Product, product, nil, nil) || rec.Revision > 0 && fingerprint != prep.Fingerprint || expectedTemplateFingerprint != "" && fingerprint != expectedTemplateFingerprint {
 			return EnrollResult{}, conflict("模板配置刚刚发生变化，请重新预检")
 		}
 		b.Prepared = &model.PreparedEnrollment{Product: current.Product, Profiles: current.Profiles, RecordRevision: rec.Revision}
@@ -349,6 +349,14 @@ func (s *Service) planEnroll(ctx context.Context, tenant string, q EnrollRequest
 			b.Device.Connector = connector
 		}
 	case ModeListener:
+		if p, ok := product.ListenerProfile(); ok && c.Mode == ModeListener && (c.ProfileID == p.ID || c.ProfileID == "" && c.Listener == nil) {
+			if !hasNetwork(plan.Networks, p.Network) {
+				return b, result, invalid("监听网络与协议不匹配")
+			}
+			b.Device.Connector = strings.ToUpper(p.Network)
+			result.Profile = &p
+			break
+		}
 		profile, reuse, err := s.listenerProfile(ctx, tenant, product, plan, release, b.Device.ID, c, now)
 		if err != nil {
 			return b, result, err

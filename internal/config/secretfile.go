@@ -72,6 +72,20 @@ func readSecretFile(path string) (string, error) {
 	return strings.TrimRight(string(b), "\r\n"), nil
 }
 
+// An explicit service password takes precedence. The Compose password is
+// only a local-development fallback for a URL without an embedded password.
+func postgresDSN(dsn string) string {
+	if value := os.Getenv("IOT_POSTGRES_PASSWORD"); value != "" {
+		return withPassword(dsn, value)
+	}
+	if u, err := url.Parse(dsn); err == nil && u.User != nil {
+		if _, ok := u.User.Password(); ok {
+			return dsn
+		}
+	}
+	return withPassword(dsn, os.Getenv("POSTGRES_PASSWORD"))
+}
+
 // withPassword puts password into a postgres:// DSN; an empty password or a
 // DSN in key=value form is returned unchanged.
 func withPassword(dsn, password string) string {

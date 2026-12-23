@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iot-platform/internal/devicescope"
 	"net/http"
 	"strings"
 	"sync"
@@ -31,6 +32,9 @@ func (s *Server) aiAnalysis(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			s.fail(w, r, err, "")
 			return
+		}
+		if !devicescope.CanViewEvidence(r.Context(), v.DeviceAudience) {
+			continue
 		}
 		if !found || v.CreatedAt > latest.CreatedAt {
 			latest, found = v, true

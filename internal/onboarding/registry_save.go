@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"iot-platform/internal/model"
-	"iot-platform/internal/ports"
 )
 
 // newID returns prefix followed by 12 random hex digits.
@@ -163,6 +162,7 @@ func (s *Service) SaveDevice(ctx context.Context, v model.ManagedDevice) (Device
 
 // ProductSave is the outcome of SaveProduct.
 type ProductSave struct {
+	Previous *model.Product
 	Product  model.Product
 	Protocol model.ProtocolPackage
 	Created  bool
@@ -171,12 +171,8 @@ type ProductSave struct {
 	TimingChanged bool
 }
 
-// SaveProduct validates and stores a template edited directly. resolve
-// returns the protocol package the template names; it runs after the
-// template itself is valid. Transport and payload format default to the
-// protocol's. A template's protocol, and the configuration of a template that
-// already has devices, change only through the template preparation flow.
-func (s *Service) SaveProduct(ctx context.Context, v model.Product, resolve func(context.Context, string, string) (model.ProtocolPackage, error)) (ProductSave, error) {
+// PrepareProduct validates the edit before the caller commits product and binding together.
+func (s *Service) PrepareProduct(ctx context.Context, v model.Product, resolve func(context.Context, string, string) (model.ProtocolPackage, error)) (ProductSave, error) {
 	v.PreparationStatus = ""
 	v.Reusable = false
 	if v.ID == "" {
@@ -216,22 +212,12 @@ func (s *Service) SaveProduct(ctx context.Context, v model.Product, resolve func
 	if old, err := s.Repo.GetProduct(ctx, v.TenantID, v.ID); err == nil {
 		v.CreatedAt = old.CreatedAt
 		result.TimingChanged = old.ReportIntervalSec != v.ReportIntervalSec || old.OfflineToleranceSec != v.OfflineToleranceSec
-		if v.ProtocolPackageID != old.ProtocolPackageID {
-			return ProductSave{}, model.Conflict("协议版本变更请在模板准备流程中保存候选配置并明确应用")
+		if v.UpdatedAt != 0 && v.UpdatedAt != old.UpdatedAt {
+			return ProductSave{}, model.ErrBindingChanged
 		}
+		result.Previous = &old
 		if v.VerificationRules == nil {
 			v.VerificationRules = old.VerificationRules
-		}
-		before := model.TemplateCandidate{Product: old, VerificationRules: ProductVerificationRules(old)}
-		after := model.TemplateCandidate{Product: v, VerificationRules: ProductVerificationRules(v)}
-		if CandidateFingerprint(before) != CandidateFingerprint(after) {
-			_, count, err := s.Repo.ListManagedDevicesFiltered(ctx, ports.DeviceFilter{TenantID: v.TenantID, RestrictProducts: true, ProductIDs: []string{v.ID}}, 1, 0)
-			if err != nil {
-				return ProductSave{}, err
-			}
-			if count > 0 {
-				return ProductSave{}, model.Conflict("运行中的模板配置请通过模板准备流程联调后应用")
-			}
 		}
 	} else if errors.Is(err, model.ErrNotFound) {
 		result.Created = true
@@ -242,9 +228,6 @@ func (s *Service) SaveProduct(ctx context.Context, v model.Product, resolve func
 		v.CreatedAt = now
 	}
 	v.UpdatedAt = now
-	if err := s.Repo.SaveProduct(ctx, v); err != nil {
-		return ProductSave{}, err
-	}
 	result.Product = v
 	return result, nil
 }

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"iot-platform/internal/devicescope"
 	"iot-platform/internal/logkey"
 	"log/slog"
 	"net/http"
@@ -32,7 +33,7 @@ func (s *Server) startAIAnalysisJob(ctx context.Context, tenantID, alarmID, acto
 		return existing, err
 	}
 	now := time.Now().UnixMilli()
-	job := model.AlarmAnalysisJob{
+	job := model.AlarmAnalysisJob{DeviceAudience: devicescope.Audience(ctx),
 		ID:                   "ai_job_" + randomHex(10),
 		TenantID:             tenantID,
 		AlarmID:              alarmID,
@@ -237,7 +238,7 @@ func (s *Server) aiAlarmAnalysisProgress(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	requestedJobID := strings.TrimSpace(r.PathValue("jobId"))
-	if !found || requestedJobID != "" && job.ID != requestedJobID {
+	if !found || !devicescope.CanViewEvidence(r.Context(), job.DeviceAudience) || requestedJobID != "" && job.ID != requestedJobID {
 		problem(w, http.StatusNotFound, "AI 研判任务不存在或已过期")
 		return
 	}

@@ -17,7 +17,6 @@ var routeModules = []routeModule{
 	(*Server).accessRoutes,
 	(*Server).openAPIRoutes,
 	(*Server).deletionRoutes,
-	(*Server).notificationRoutes,
 	(*Server).connectorRoutes,
 	(*Server).deviceOperationsRoutes,
 	(*Server).deviceRegistryRoutes,
@@ -28,23 +27,36 @@ var routeModules = []routeModule{
 	(*Server).platformRoutes,
 	(*Server).productRoutes,
 	(*Server).protocolRoutes,
-	(*Server).rawMessageRoutes,
 	(*Server).dashboardRoutes,
 	(*Server).ruleRoutes,
 	(*Server).alarmDispositionRoutes,
 	(*Server).alarmAttachmentRoutes,
-	(*Server).siteRoutes,
 	(*Server).alarmRoutes,
 	(*Server).aiRoutes,
-	(*Server).knowledgeRoutes,
-	(*Server).conversationRoutes,
-	(*Server).mcpRoutes,
 }
 
 // routes registers every route module and the fallback handlers.
 func (s *Server) routes() {
 	for _, register := range routeModules {
 		register(s)
+	}
+	if s.plugins.Enabled("notifications") {
+		s.notificationRoutes()
+	}
+	if s.plugins.Enabled("sites") {
+		s.siteRoutes()
+	}
+	if s.plugins.Enabled("knowledge") {
+		s.knowledgeRoutes()
+	}
+	if s.plugins.Enabled("raw-ingest") {
+		s.rawMessageRoutes()
+	}
+	if s.plugins.Enabled("ai-diagnosis") {
+		s.conversationRoutes()
+	}
+	if s.plugins.Enabled("ai-diagnosis") || s.plugins.Enabled("ai-inspection") {
+		s.mcpRoutes()
 	}
 	s.buildRouteMeta()
 	s.router.NoRoute(func(c *routerContext) { ginProblem(c, http.StatusNotFound, "route not found") })
@@ -66,7 +78,9 @@ func (s *Server) deviceRegistryRoutes() {
 	s.router.POST("/api/v1/device-registry", s.authorize("operator"), s.endpoint(s.saveManagedDevice))
 	s.router.POST("/api/v1/device-registry/:id/children", s.authorize("operator"), s.endpoint(s.registerConfiguredChild, "id"))
 	s.router.PUT("/api/v1/device-registry/:id", s.authorize("operator"), s.endpoint(s.saveManagedDevice, "id"))
-	s.router.POST("/api/v1/test-devices/provision", s.authorize("operator"), s.endpoint(s.provisionTestDevice))
+	if s.plugins.Enabled("raw-ingest") {
+		s.router.POST("/api/v1/test-devices/provision", s.authorize("operator"), s.endpoint(s.provisionTestDevice))
+	}
 	s.router.POST("/api/v1/discovered-devices/:id/register", s.authorize("operator"), s.endpoint(s.registerDiscoveredDevice, "id"))
 	s.router.POST("/api/v1/device-registry/:id/credentials", s.authorize("admin"), s.endpoint(s.rotateDeviceCredential, "id"))
 	s.router.POST("/api/v1/device-registry/:id/debug", s.authorize("operator"), s.endpoint(s.debugDeviceIngest, "id"))
@@ -125,21 +139,13 @@ func (s *Server) productRoutes() {
 	s.router.PUT("/api/v1/products/:id", s.authorize("operator"), s.endpoint(s.saveProduct, "id"))
 }
 
-// protocolRoutes registers protocol packages, releases, template bindings and access profiles.
+// protocolRoutes registers precompiled packages, version bindings and device connections.
 func (s *Server) protocolRoutes() {
-	s.router.GET("/api/v1/protocol-packages", s.authorize("viewer"), s.endpoint(s.protocolPackages))
-	s.router.POST("/api/v1/protocol-packages", s.authorize("operator"), s.endpoint(s.saveProtocolPackage))
-	s.router.PUT("/api/v1/protocol-packages/:id", s.authorize("operator"), s.endpoint(s.saveProtocolPackage, "id"))
-	s.router.POST("/api/v1/protocol-packages/:id/test", s.authorize("operator"), s.endpoint(s.testProtocolPackage, "id"))
 	s.router.GET("/api/v2/protocols", s.authorize("viewer"), s.endpoint(s.protocolDefinitionsV2))
-	s.router.GET("/api/v2/protocol-source-template", s.authorize("viewer"), s.endpoint(s.protocolSourceTemplate))
-	s.router.POST("/api/v2/protocols/:id/source-releases", s.authorize("operator"), s.endpoint(s.uploadProtocolSource, "id"))
-	s.router.POST("/api/v2/protocols", s.authorize("operator"), s.endpoint(s.saveProtocolDefinitionV2))
 	s.router.POST("/api/v2/protocols/:id/releases/:version/preview", s.authorize("operator"), s.endpoint(s.previewGeneratedRelease, "id", "version"))
 	s.router.GET("/api/v2/protocols/:id/releases", s.authorize("viewer"), s.endpoint(s.protocolReleasesV2, "id"))
 	s.router.GET("/api/v2/protocols/:id/releases/:version/source", s.authorize("operator"), s.endpoint(s.downloadProtocolSourceV2, "id", "version"))
 	s.router.GET("/api/v2/protocols/:id/releases/:version/package", s.authorize("operator"), s.endpoint(s.downloadProtocolPackageV2, "id", "version"))
-	s.router.POST("/api/v2/protocols/:id/releases", s.authorize("operator"), s.endpoint(s.createProtocolReleaseV2, "id"))
 	s.router.POST("/api/v2/protocols/packages", s.authorize("operator"), s.endpoint(s.uploadProtocolPackageV2))
 	s.router.POST("/api/v2/protocols/:id/package-releases", s.authorize("operator"), s.endpoint(s.uploadProtocolPackageV2, "id"))
 	s.router.POST("/api/v2/protocols/:id/releases/:version/publish", s.authorize("operator"), s.endpoint(s.publishProtocolReleaseV2, "id", "version"))
@@ -193,39 +199,53 @@ func (s *Server) alarmRoutes() {
 
 // aiRoutes registers AI analysis, inspection, providers, workflows and chat.
 func (s *Server) aiRoutes() {
-	s.router.GET("/api/v1/ai/alarm-analysis/:alarmId", s.authorize("viewer"), s.endpoint(s.aiAnalysis, "alarmId"))
-	s.router.POST("/api/v1/ai/alarm-analysis/:alarmId/run", s.authorize("operator"), s.endpoint(s.runAIAlarmAnalysis, "alarmId"))
-	s.router.GET("/api/v1/ai/alarm-analysis/:alarmId/progress", s.authorize("viewer"), s.endpoint(s.aiAlarmAnalysisProgress, "alarmId"))
-	s.router.GET("/api/v1/ai/alarm-analysis/:alarmId/progress/:jobId", s.authorize("viewer"), s.endpoint(s.aiAlarmAnalysisProgress, "alarmId", "jobId"))
-	s.router.POST("/api/v1/ai/health-inspection", s.authorize("viewer"), s.endpoint(s.healthInspection))
-	s.router.POST("/api/v1/ai/health-inspection/run", s.authorize("viewer"), s.endpoint(s.runHealthInspection))
-	s.router.GET("/api/v1/ai/health-inspection/progress", s.authorize("viewer"), s.endpoint(s.healthInspectionProgress))
-	s.router.GET("/api/v1/ai/health-inspection/reports/:jobId", s.authorize("viewer"), s.endpoint(s.healthInspectionPage, "jobId"))
-	s.router.GET("/api/v1/ai/health-inspection/progress/:jobId", s.authorize("viewer"), s.endpoint(s.healthInspectionProgress, "jobId"))
-	s.router.POST("/api/v1/ai/health-inspection/pdf", s.authorize("viewer"), s.endpoint(s.healthInspectionPDF))
-	s.router.GET("/api/v1/ai/providers", s.authorize("viewer"), s.endpoint(s.aiProviders))
-	s.router.GET("/api/v1/ai/providers/config", s.authorize("viewer"), s.endpoint(s.aiProviderConfig))
-	s.router.PUT("/api/v1/ai/providers/config", s.authorize("admin"), s.endpoint(s.updateAIProviderConfig))
-	s.router.POST("/api/v1/ai/providers/test", s.authorize("admin"), s.endpoint(s.testAIProvider))
-	s.router.GET("/api/v1/ai/embedding-config", s.authorize("admin"), s.endpoint(s.embeddingConfig))
-	s.router.PUT("/api/v1/ai/embedding-config", s.authorize("admin"), s.endpoint(s.updateEmbeddingConfig))
-	s.router.POST("/api/v1/ai/embedding-test", s.authorize("admin"), s.endpoint(s.testEmbeddingConfig))
-	s.router.GET("/api/v1/ai/workflows", s.authorize("viewer"), s.endpoint(s.aiWorkflows))
-	s.router.GET("/api/v1/ai/runs", s.authorize("admin"), s.endpoint(s.aiWorkflowRuns))
-	s.router.GET("/api/v1/ai/runs/history", s.authorize("admin"), s.endpoint(s.aiRunHistory))
-	s.router.GET("/api/v1/ai/runs/usage", s.authorize("admin"), s.endpoint(s.aiRunUsage))
-	s.router.POST("/api/v1/ai/runs/:id/stop", s.authorize("admin"), s.endpoint(s.stopAIWorkflowRun, "id"))
-	s.router.GET("/api/v1/ai/workflows/admin", s.authorize("admin"), s.endpoint(s.aiWorkflowManifests))
-	s.router.POST("/api/v1/ai/workflows", s.authorize("admin"), s.endpoint(s.saveAIWorkflow))
-	s.router.PUT("/api/v1/ai/workflows/:id", s.authorize("admin"), s.endpoint(s.updateAIWorkflow, "id"))
-	s.router.DELETE("/api/v1/ai/workflows/:id", s.authorize("admin"), s.endpoint(s.deleteAIWorkflow, "id"))
-	s.router.GET("/api/v1/ai/workflows/:id/knowledge-binding", s.authorize("viewer"), s.endpoint(s.workflowKnowledgeBinding, "id"))
-	s.router.PUT("/api/v1/ai/workflows/:id/knowledge-binding", s.authorize("operator"), s.endpoint(s.workflowKnowledgeBinding, "id"))
-	s.router.POST("/api/v1/ai/workflows/:id/knowledge-binding/test", s.authorize("viewer"), s.endpoint(s.testWorkflowKnowledge, "id"))
-	s.router.POST("/api/v1/ai/chat", s.authorize("viewer"), s.endpoint(s.aiChat))
-	s.router.POST("/api/v1/ai/chat/stream", s.authorize("viewer"), s.endpoint(s.aiChatStream))
-	s.router.POST("/api/v1/ai/rule-draft", s.authorize("operator"), s.endpoint(s.aiRuleDraft))
-	s.router.POST("/api/v1/ai/reports", s.authorize("viewer"), s.endpoint(s.aiReport))
+	diagnosis, inspection, knowledge := s.plugins.Enabled("ai-diagnosis"), s.plugins.Enabled("ai-inspection"), s.plugins.Enabled("knowledge")
+	if diagnosis {
+		s.router.GET("/api/v1/ai/alarm-analysis/:alarmId", s.authorize("viewer"), s.endpoint(s.aiAnalysis, "alarmId"))
+		s.router.POST("/api/v1/ai/alarm-analysis/:alarmId/run", s.authorize("operator"), s.endpoint(s.runAIAlarmAnalysis, "alarmId"))
+		s.router.GET("/api/v1/ai/alarm-analysis/:alarmId/progress", s.authorize("viewer"), s.endpoint(s.aiAlarmAnalysisProgress, "alarmId"))
+		s.router.GET("/api/v1/ai/alarm-analysis/:alarmId/progress/:jobId", s.authorize("viewer"), s.endpoint(s.aiAlarmAnalysisProgress, "alarmId", "jobId"))
+		s.router.GET("/api/v1/ai/workflows/admin", s.authorize("admin"), s.endpoint(s.aiWorkflowManifests))
+		s.router.POST("/api/v1/ai/workflows", s.authorize("admin"), s.endpoint(s.saveAIWorkflow))
+		s.router.PUT("/api/v1/ai/workflows/:id", s.authorize("admin"), s.endpoint(s.updateAIWorkflow, "id"))
+		s.router.DELETE("/api/v1/ai/workflows/:id", s.authorize("admin"), s.endpoint(s.deleteAIWorkflow, "id"))
+		s.router.POST("/api/v1/ai/chat", s.authorize("viewer"), s.endpoint(s.aiChat))
+		s.router.POST("/api/v1/ai/chat/stream", s.authorize("viewer"), s.endpoint(s.aiChatStream))
+		s.router.POST("/api/v1/ai/rule-draft", s.authorize("operator"), s.endpoint(s.aiRuleDraft))
+		s.router.POST("/api/v1/ai/reports", s.authorize("viewer"), s.endpoint(s.aiReport))
+	}
+	if inspection {
+		s.router.POST("/api/v1/ai/health-inspection", s.authorize("viewer"), s.endpoint(s.healthInspection))
+		s.router.POST("/api/v1/ai/health-inspection/run", s.authorize("viewer"), s.endpoint(s.runHealthInspection))
+		s.router.GET("/api/v1/ai/health-inspection/progress", s.authorize("viewer"), s.endpoint(s.healthInspectionProgress))
+		s.router.GET("/api/v1/ai/health-inspection/reports", s.authorize("viewer"), s.endpoint(s.inspectionHistory))
+		s.router.POST("/api/v1/ai/health-inspection/reports/:jobId/actions", s.authorize("operator"), s.endpoint(s.inspectionAction, "jobId"))
+		s.router.GET("/api/v1/ai/health-inspection/reports/:jobId", s.authorize("viewer"), s.endpoint(s.healthInspectionPage, "jobId"))
+		s.router.GET("/api/v1/ai/health-inspection/progress/:jobId", s.authorize("viewer"), s.endpoint(s.healthInspectionProgress, "jobId"))
+		s.router.POST("/api/v1/ai/health-inspection/pdf", s.authorize("viewer"), s.endpoint(s.healthInspectionPDF))
+	}
+	if diagnosis || inspection {
+		s.router.GET("/api/v1/ai/providers", s.authorize("viewer"), s.endpoint(s.aiProviders))
+		s.router.GET("/api/v1/ai/providers/config", s.authorize("viewer"), s.endpoint(s.aiProviderConfig))
+		s.router.PUT("/api/v1/ai/providers/config", s.authorize("admin"), s.endpoint(s.updateAIProviderConfig))
+		s.router.POST("/api/v1/ai/providers/test", s.authorize("admin"), s.endpoint(s.testAIProvider))
+		s.router.GET("/api/v1/ai/runs", s.authorize("admin"), s.endpoint(s.aiWorkflowRuns))
+		s.router.GET("/api/v1/ai/runs/history", s.authorize("admin"), s.endpoint(s.aiRunHistory))
+		s.router.GET("/api/v1/ai/runs/usage", s.authorize("admin"), s.endpoint(s.aiRunUsage))
+		s.router.POST("/api/v1/ai/runs/:id/stop", s.authorize("admin"), s.endpoint(s.stopAIWorkflowRun, "id"))
+	}
+	if knowledge {
+		s.router.GET("/api/v1/ai/embedding-config", s.authorize("admin"), s.endpoint(s.embeddingConfig))
+		s.router.PUT("/api/v1/ai/embedding-config", s.authorize("admin"), s.endpoint(s.updateEmbeddingConfig))
+		s.router.POST("/api/v1/ai/embedding-test", s.authorize("admin"), s.endpoint(s.testEmbeddingConfig))
+		s.router.GET("/api/v1/ai/workflows/:id/knowledge-binding", s.authorize("viewer"), s.endpoint(s.workflowKnowledgeBinding, "id"))
+		s.router.PUT("/api/v1/ai/workflows/:id/knowledge-binding", s.authorize("operator"), s.endpoint(s.workflowKnowledgeBinding, "id"))
+		s.router.POST("/api/v1/ai/workflows/:id/knowledge-binding/test", s.authorize("viewer"), s.endpoint(s.testWorkflowKnowledge, "id"))
+	}
+	if diagnosis || knowledge {
+		s.router.GET("/api/v1/ai/workflows", s.authorize("viewer"), s.endpoint(s.aiWorkflows))
+	}
+
 }
 
 // knowledgeRoutes registers knowledge documents.

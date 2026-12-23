@@ -3,7 +3,7 @@ package aiworkflow
 import (
 	"context"
 	"fmt"
-	"slices"
+	"math"
 	"strings"
 	"time"
 
@@ -13,71 +13,23 @@ import (
 	"iot-platform/internal/ports"
 )
 
-// RunDeterministicCheckers executes Stage 1 of two-stage smart inspection:
-// all active InspectionCheckers scan the full matching device fleet without
-// any arbitrary 40-device cap.
+// RunDeterministicCheckers scans the same paged snapshot as an interactive report.
 func (e *Service) RunDeterministicCheckers(ctx context.Context, req plugin.InspectionRequest) ([]plugin.InspectionFinding, error) {
-	if req.Now == 0 {
-		req.Now = time.Now().UnixMilli()
+	var findings []plugin.InspectionFinding
+	report, err := e.scanHealth(ctx, req, &findings)
+	if err == nil && len(report.Warnings) > 0 {
+		err = fmt.Errorf("%s", strings.Join(report.Warnings, "、"))
 	}
-	var checkers []plugin.InspectionChecker
-	if e.Plugins != nil {
-		checkers = e.Plugins.ActiveInspectionCheckers()
-	} else {
-		checkers = []plugin.InspectionChecker{
-			&offlineCommChecker{engine: e.engine},
-			&sensorStuckChecker{engine: e.engine},
-			&degradationTrendChecker{engine: e.engine},
-			&alarmNoiseChecker{engine: e.engine},
-		}
-	}
-	var all []plugin.InspectionFinding
-	for _, c := range checkers {
-		if len(req.Checkers) > 0 && !slices.Contains(req.Checkers, c.ID()) {
-			continue
-		}
-		findings, err := c.Check(ctx, req)
-		if err != nil {
-			continue
-		}
-		all = append(all, findings...)
-	}
-	return all, nil
+	return findings, err
 }
-
-type fleetDevice struct {
-	Device   model.ManagedDevice
-	Product  model.Product
-	State    model.DeviceState
-	HasState bool
-}
-
-func loadScopedFleet(ctx context.Context, engine *core.Engine, req plugin.InspectionRequest) ([]fleetDevice, error) {
-	devices, err := engine.Repo.ListManagedDevices(ctx, req.TenantID)
-	if err != nil {
-		return nil, err
-	}
-	products, _ := engine.Repo.ListProducts(ctx, req.TenantID)
-	prodByID := make(map[string]model.Product, len(products))
-	for _, p := range products {
-		prodByID[p.ID] = p
-	}
-	states, _ := engine.Repo.ListDeviceStates(ctx, req.TenantID)
-	stateByID := make(map[string]model.DeviceState, len(states))
-	for _, st := range states {
-		stateByID[st.DeviceID] = st
-	}
-	out := make([]fleetDevice, 0, len(devices))
-	catFilter := strings.ToLower(strings.TrimSpace(req.DeviceCategory))
-	for _, d := range devices {
-		p := prodByID[d.ProductID]
-		if catFilter != "" && !strings.EqualFold(p.Category, catFilter) {
-			continue
+func readings(item plugin.InspectionDevice, key string, since int64, limit int) []map[string]any {
+	var out []map[string]any
+	for _, m := range item.Samples.Messages {
+		if val, ok := m.Properties[key]; ok && m.Timestamp >= since {
+			out = append(out, map[string]any{"value": val, "ts": m.Timestamp})
 		}
-		st, hasState := stateByID[d.ID]
-		out = append(out, fleetDevice{Device: d, Product: p, State: st, HasState: hasState})
 	}
-	return out, nil
+	return out[max(0, len(out)-limit):]
 }
 
 // 1. offline_comm: full-fleet offline, suspected offline, and >24h silent detector.
@@ -86,13 +38,13 @@ type offlineCommChecker struct{ engine *core.Engine }
 func (c *offlineCommChecker) ID() string   { return "offline_comm" }
 func (c *offlineCommChecker) Name() string { return "离线与通信静默巡检" }
 func (c *offlineCommChecker) Check(ctx context.Context, req plugin.InspectionRequest) ([]plugin.InspectionFinding, error) {
-	fleet, err := loadScopedFleet(ctx, c.engine, req)
-	if err != nil {
-		return nil, err
-	}
+	fleet := req.Page
 	var findings []plugin.InspectionFinding
 	silentCutoff := req.Now - int64(24*time.Hour/time.Millisecond)
 	for _, item := range fleet {
+		if item.Samples.Switches >= 6 {
+			findings = append(findings, plugin.InspectionFinding{CheckerID: c.ID(), DeviceID: item.Device.ID, Severity: "MEDIUM", Category: "communication_jitter", Summary: fmt.Sprintf("近 24 小时在线与离线状态切换 %d 次，请核查供电与网络", item.Samples.Switches), Evidence: map[string]any{"switches": item.Samples.Switches}})
+		}
 		status := "NEVER_SEEN"
 		if item.HasState && item.State.BusinessStatus != "" {
 			status = item.State.BusinessStatus
@@ -146,21 +98,19 @@ type sensorStuckChecker struct{ engine *core.Engine }
 func (c *sensorStuckChecker) ID() string   { return "sensor_stuck" }
 func (c *sensorStuckChecker) Name() string { return "传感器死值与越界巡检" }
 func (c *sensorStuckChecker) Check(ctx context.Context, req plugin.InspectionRequest) ([]plugin.InspectionFinding, error) {
-	fleet, err := loadScopedFleet(ctx, c.engine, req)
-	if err != nil {
-		return nil, err
-	}
+	fleet := req.Page
 	var findings []plugin.InspectionFinding
 	since24h := req.Now - int64(24*time.Hour/time.Millisecond)
 	for _, item := range fleet {
 		if item.Product.ThingModel == nil || len(item.Product.ThingModel.Properties) == 0 {
 			continue
 		}
-		msg, err := c.engine.Repo.GetLatestMessage(ctx, req.TenantID, item.Device.ID)
-		if err != nil || len(msg.Properties) == 0 {
-			continue
+		latest := map[string]any{}
+		for _, m := range item.Samples.Messages {
+			for k, v := range m.Properties {
+				latest[k] = v
+			}
 		}
-		latest := msg.Properties
 		for _, field := range item.Product.ThingModel.Properties {
 			val, ok := toFloat(latest[field.Identifier])
 			if !ok {
@@ -180,9 +130,21 @@ func (c *sensorStuckChecker) Check(ctx context.Context, req plugin.InspectionReq
 				})
 				continue
 			}
-			if pts, hErr := c.engine.Repo.PropertyHistory(ctx, req.TenantID, item.Device.ID, field.Identifier, since24h, req.Now, 8); hErr == nil && len(pts) >= 5 {
+			pts := readings(item, field.Identifier, since24h, 8)
+			if field.Min != nil && field.Max != nil && *field.Max > *field.Min {
+				for i := len(pts) - 1; i > 0; i-- {
+					prev, a := toFloat(pts[i-1]["value"])
+					next, b := toFloat(pts[i]["value"])
+					gap := pts[i]["ts"].(int64) - pts[i-1]["ts"].(int64)
+					if a && b && gap > 0 && gap <= 300000 && math.Abs(next-prev) >= 0.3*(*field.Max-*field.Min) {
+						findings = append(findings, plugin.InspectionFinding{CheckerID: c.ID(), DeviceID: item.Device.ID, Severity: "MEDIUM", Category: "sensor_jump", Summary: fmt.Sprintf("测点 %s 在 %d 秒内由 %.2f 跳变至 %.2f，请核实现场工况", field.Identifier, gap/1000, prev, next), Evidence: map[string]any{"property": field.Identifier, "from": prev, "to": next, "intervalMs": gap}})
+						break
+					}
+				}
+			}
+			if len(pts) >= 5 {
 				firstVal, okFirst := toFloat(pts[0]["value"])
-				if okFirst && firstVal != 0 {
+				if okFirst {
 					allSame := true
 					for _, pt := range pts[1:] {
 						v, okV := toFloat(pt["value"])
@@ -218,18 +180,16 @@ type degradationTrendChecker struct{ engine *core.Engine }
 func (c *degradationTrendChecker) ID() string   { return "degradation_trend" }
 func (c *degradationTrendChecker) Name() string { return "电池/水压/漏电劣化趋势巡检" }
 func (c *degradationTrendChecker) Check(ctx context.Context, req plugin.InspectionRequest) ([]plugin.InspectionFinding, error) {
-	fleet, err := loadScopedFleet(ctx, c.engine, req)
-	if err != nil {
-		return nil, err
-	}
+	fleet := req.Page
 	var findings []plugin.InspectionFinding
 	since7d := req.Now - int64(7*24*time.Hour/time.Millisecond)
 	for _, item := range fleet {
-		msg, err := c.engine.Repo.GetLatestMessage(ctx, req.TenantID, item.Device.ID)
-		if err != nil || len(msg.Properties) == 0 {
-			continue
+		latest := map[string]any{}
+		for _, m := range item.Samples.Messages {
+			for k, v := range m.Properties {
+				latest[k] = v
+			}
 		}
-		latest := msg.Properties
 		for _, key := range []string{"battery_pct", "battery"} {
 			if v, ok := toFloat(latest[key]); ok && v > 0 {
 				if v < 20 {
@@ -244,8 +204,8 @@ func (c *degradationTrendChecker) Check(ctx context.Context, req plugin.Inspecti
 						Summary:        fmt.Sprintf("电池电量偏低（%.1f%%），建议安排现场更换", v),
 						Evidence:       map[string]any{"property": key, "value": v},
 					})
-				} else if pts, hErr := c.engine.Repo.PropertyHistory(ctx, req.TenantID, item.Device.ID, key, since7d, req.Now, 20); hErr == nil && len(pts) >= 3 {
-					if oldest, okO := toFloat(pts[len(pts)-1]["value"]); okO && oldest-v >= 15 {
+				} else if pts := readings(item, key, since7d, 27); len(pts) >= 3 && pts[len(pts)-1]["ts"].(int64)-pts[0]["ts"].(int64) >= 86400000 {
+					if oldest, okO := toFloat(pts[0]["value"]); okO && oldest-v >= 15 {
 						findings = append(findings, plugin.InspectionFinding{
 							CheckerID:      c.ID(),
 							Severity:       "MEDIUM",
@@ -275,8 +235,8 @@ func (c *degradationTrendChecker) Check(ctx context.Context, req plugin.Inspecti
 					Summary:        fmt.Sprintf("消防管网静压偏低（%.1f kPa），存在管网微漏或稳压不足风险", v),
 					Evidence:       map[string]any{"property": "pressure_kpa", "value": v},
 				})
-			} else if pts, hErr := c.engine.Repo.PropertyHistory(ctx, req.TenantID, item.Device.ID, "pressure_kpa", since7d, req.Now, 20); hErr == nil && len(pts) >= 3 {
-				if oldest, okO := toFloat(pts[len(pts)-1]["value"]); okO && oldest > 0 && (oldest-v)/oldest >= 0.15 {
+			} else if pts := readings(item, "pressure_kpa", since7d, 27); len(pts) >= 3 && pts[len(pts)-1]["ts"].(int64)-pts[0]["ts"].(int64) >= 86400000 {
+				if oldest, okO := toFloat(pts[0]["value"]); okO && oldest > 0 && (oldest-v)/oldest >= 0.15 {
 					findings = append(findings, plugin.InspectionFinding{
 						CheckerID:      c.ID(),
 						Severity:       "MEDIUM",
@@ -304,8 +264,8 @@ func (c *degradationTrendChecker) Check(ctx context.Context, req plugin.Inspecti
 					Summary:        fmt.Sprintf("剩余电流偏高（%.1f mA），存在电气绝缘劣化风险", v),
 					Evidence:       map[string]any{"property": "residual_current", "value": v},
 				})
-			} else if pts, hErr := c.engine.Repo.PropertyHistory(ctx, req.TenantID, item.Device.ID, "residual_current", since7d, req.Now, 20); hErr == nil && len(pts) >= 3 {
-				if oldest, okO := toFloat(pts[len(pts)-1]["value"]); okO && v-oldest >= 80 {
+			} else if pts := readings(item, "residual_current", since7d, 27); len(pts) >= 3 && pts[len(pts)-1]["ts"].(int64)-pts[0]["ts"].(int64) >= 86400000 {
+				if oldest, okO := toFloat(pts[0]["value"]); okO && v-oldest >= 80 {
 					findings = append(findings, plugin.InspectionFinding{
 						CheckerID:      c.ID(),
 						Severity:       "MEDIUM",
@@ -340,7 +300,11 @@ func (c *alarmNoiseChecker) Check(ctx context.Context, req plugin.InspectionRequ
 		staleActive int
 	}
 	byDevice := map[string]*stats{}
-	_ = c.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, Start: since30d}, func(a model.Alarm) error {
+	ids := make([]string, 0, len(req.Page))
+	for _, item := range req.Page {
+		ids = append(ids, item.Device.ID)
+	}
+	err := c.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, DeviceIDs: ids, Start: since30d, End: req.Now}, func(a model.Alarm) error {
 		st := byDevice[a.DeviceID]
 		if st == nil {
 			st = &stats{name: a.DeviceName}
@@ -358,6 +322,9 @@ func (c *alarmNoiseChecker) Check(ctx context.Context, req plugin.InspectionRequ
 		return nil
 	})
 	var findings []plugin.InspectionFinding
+	if err != nil {
+		return nil, err
+	}
 	for devID, st := range byDevice {
 		if st.falseCount >= 3 {
 			findings = append(findings, plugin.InspectionFinding{

@@ -1,4 +1,5 @@
 <script setup>
+import { can } from '../permissions'
 import { takeNavigation } from '../router/paths'
 // 页面统一接收父级导航事件，避免多根节点透传监听器警告。
 defineEmits(['navigate'])
@@ -186,6 +187,93 @@ function handleDetailClosed() {
 }
 
 // 研判结果按知识范围分开保存，这里说明当前显示的结果依据了哪些知识。
+const evidenceLabels = {
+  deviceCategory: '设备品类',
+  faultCodes: '故障码',
+  thingModelProperties: '物模型',
+  code: '编码',
+  name: '名称',
+  type: '类型',
+  unit: '单位',
+  min: '下限',
+  max: '上限',
+  categoryCounts: '根因次数',
+  windowDays: '天数',
+  windowMinutes: '分钟数',
+  windowHours: '小时数',
+  recentCases: '核实记录',
+  alarmId: '告警编号',
+  deviceId: '设备编号',
+  deviceName: '设备',
+  alarmType: '告警类型',
+  rootCauseCategory: '根因分类',
+  rootCauseDetail: '核实详情',
+  result: '核实结论',
+  verifiedAt: '核实时间',
+  notes: '备注',
+  matchScope: '关联范围',
+  triggeredLocalHour: '触发小时',
+  timePeriodHint: '时段',
+  last30dAlarms: '近30天告警',
+  last30dFalseAlarms: '已核实误报',
+  last30dRealFires: '已核实火警',
+  samples: '样本数',
+  firstValue: '起始值',
+  lastValue: '最近值',
+  minValue: '最低值',
+  maxValue: '最高值',
+  delta: '变化量',
+  property: '测点',
+  value: '数值',
+  ts: '时间',
+  concurrentPeerAlarms: '关联告警数',
+  sameBuildingPeers: '同楼告警数',
+  peers: '关联设备',
+  sameBuilding: '同楼',
+  lastTriggeredAt: '最近触发',
+  hint: '提示',
+  status: '状态',
+  REAL_FIRE: '真实火情',
+  FALSE_ALARM: '误报',
+  CONSTRUCTION_DUST: '施工扬尘或油烟',
+  SENSOR_POLLUTION: '传感器污染',
+  PIPE_MICRO_LEAK: '管网微漏或稳压异常',
+  POWER_FAULT: '供电或线路故障',
+  EQUIPMENT_AGING: '设备老化或硬件故障',
+  OTHER: '其他',
+  same_device: '同一设备',
+  same_alarm_type: '同类告警'
+}
+function evidenceRows(data, prefix = '') {
+  return Object.entries(data || {}).flatMap(([key, value]) => {
+    const label = prefix + (Array.isArray(data) ? String(Number(key) + 1) : evidenceLabels[key] || key)
+    if (value && typeof value === 'object') return evidenceRows(value, label + ' · ')
+    const display =
+      typeof value === 'boolean'
+        ? value
+          ? '是'
+          : '否'
+        : typeof value === 'number' && (key.endsWith('At') || key === 'ts')
+          ? formatTime(value)
+          : evidenceLabels[value] || value
+    return [{ label, display }]
+  })
+}
+function trendPoints(data) {
+  const values = (data?.points || []).map(p => Number(p.value)).filter(Number.isFinite)
+  if (values.length < 2) return ''
+  const min = Math.min(...values)
+  const range = Math.max(...values) - min || 1
+  return values.map((v, i) => `${4 + (312 * i) / (values.length - 1)},${73 - (66 * (v - min)) / range}`).join(' ')
+}
+function showEvidence(key) {
+  const el = document.getElementById('analysis-evidence-' + key)
+  if (el) {
+    el.open = true
+    el.scrollIntoView({ block: 'nearest' })
+  }
+}
+
 function analysisKnowledgeText(item) {
   if (item?.knowledgeScope === 'alarm-handler') {
     const count = item.knowledgeDocuments?.length || 0
@@ -251,6 +339,7 @@ async function openDetail(id) {
     detail.value = loaded
     analysis.value = null
     detailVisible.value = true
+    if (!can('menu:ai')) return
     const [savedResult, progressResult] = await Promise.allSettled([
       api(`/api/v1/ai/alarm-analysis/${encodeURIComponent(id)}`),
       api(`/api/v1/ai/alarm-analysis/${encodeURIComponent(id)}/progress`)
@@ -528,7 +617,7 @@ function rowActions(row) {
     </ul>
   </DataTableCard>
   <!-- 研判质量按需展开后才读取统计。 -->
-  <ui-collapse class="alarm-ai-quality"
+  <ui-collapse v-if="can('menu:ai')" class="alarm-ai-quality"
     ><ui-collapse-item title="AI 研判质量统计" name="quality"><AiAnalysisQuality /></ui-collapse-item
   ></ui-collapse>
 
@@ -592,11 +681,34 @@ function rowActions(row) {
           <strong>风险等级：</strong>{{ alarmLevel(analysis.riskLevel) }}
           <span class="subline">置信度 {{ analysis.confidence == null ? '—' : Number(analysis.confidence).toFixed(2) }}</span>
         </div>
-        <div v-if="analysis.possibleReasons?.length">
+        <div v-if="analysis.causes?.length">
+          <strong>可能原因 · 按置信度排序</strong>
+          <ol>
+            <li v-for="(cause, index) in analysis.causes" :key="index">
+              {{ cause.reason }}（{{ Math.round(cause.confidence * 100) }}%）
+              <ui-button v-for="key in cause.evidenceKeys" :key="key" size="small" text type="primary" @click="showEvidence(key)">
+                {{ analysis.evidence?.find(ev => ev.key === key)?.title || key }}
+              </ui-button>
+            </li>
+          </ol>
+        </div>
+        <div v-else-if="analysis.possibleReasons?.length">
           <strong>可能原因</strong>
           <ul>
             <li v-for="item in analysis.possibleReasons" :key="item">{{ item }}</li>
           </ul>
+        </div>
+        <div v-if="analysis.suspectedFalseAlarm != null || analysis.uncertainty || analysis.falseAlarmBasis">
+          <strong>{{
+            analysis.suspectedFalseAlarm == null ? '误报证据不足' : analysis.suspectedFalseAlarm ? '疑似误报，仍须现场核实' : '未判为误报'
+          }}</strong>
+          <p>{{ analysis.falseAlarmBasis }}</p>
+          <small v-if="analysis.uncertainty">待核实 · {{ analysis.uncertainty }}</small>
+        </div>
+        <div v-if="analysis.providers?.length">
+          <small v-for="p in analysis.providers" :key="p.id" class="subline"
+            >{{ p.name }} · {{ p.error || (p.status === 'ok' ? '已采集' : '暂无证据') }}
+          </small>
         </div>
         <div v-if="analysis.suggestions?.length">
           <strong>建议处置</strong>
@@ -605,10 +717,27 @@ function rowActions(row) {
           </ul>
         </div>
         <div v-if="analysis.evidence?.length" class="evidence-section">
-          <strong>归因核实证据（{{ analysis.evidence.length }} 项插件）</strong>
-          <details v-for="ev in analysis.evidence" :key="ev.key" class="evidence-item">
+          <strong>归因证据（{{ analysis.evidence.length }} 项）</strong>
+          <details :id="'analysis-evidence-' + ev.key" v-for="ev in analysis.evidence" :key="ev.key" class="evidence-item">
             <summary>{{ ev.title || ev.key }}</summary>
-            <pre>{{ pretty(ev.data) }}</pre>
+            <svg
+              v-if="trendPoints(ev.data)"
+              viewBox="0 0 320 80"
+              width="100%"
+              height="96"
+              role="img"
+              aria-label="按时间先后排列的测点采样趋势"
+            >
+              <polyline :points="trendPoints(ev.data)" fill="none" stroke="currentColor" stroke-width="2" />
+            </svg>
+            <table class="evidence-table">
+              <tbody>
+                <tr v-for="(row, i) in evidenceRows(ev.data)" :key="i">
+                  <th>{{ row.label }}</th>
+                  <td>{{ row.display }}</td>
+                </tr>
+              </tbody>
+            </table>
           </details>
         </div>
         <small class="subline">{{ analysisKnowledgeText(analysis) }}</small
@@ -778,5 +907,17 @@ function rowActions(row) {
   margin-top: 7px;
   color: var(--text);
   font-size: 12px;
+}
+.evidence-table {
+  width: 100%;
+  table-layout: fixed;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.evidence-table th,
+.evidence-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
 }
 </style>

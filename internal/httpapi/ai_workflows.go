@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"iot-platform/internal/core"
+	"iot-platform/internal/devicescope"
 	"iot-platform/internal/model"
 )
 
@@ -28,13 +29,21 @@ func (s *Server) runAIAlarmAnalysis(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
+	if !devicescope.CanViewEvidence(r.Context(), job.DeviceAudience) {
+		problem(w, 409, "已有其他范围的研判正在运行，请稍后重试")
+		return
+	}
 	write(w, http.StatusAccepted, aiAnalysisJobView(job))
 }
 
 func (s *Server) healthInspection(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := responseContext(w, r, s.ai.BusinessRunBudget()+30*time.Second)
 	defer cancel()
-	report, err := s.ai.InspectDeviceHealth(aiRunContext(ctx, claims(r)), claims(r).TenantID)
+	scope, ok := s.inspectionScope(w, r)
+	if !ok {
+		return
+	}
+	report, err := s.ai.InspectDeviceHealthFromCheckpoint(aiRunContext(ctx, claims(r)), claims(r).TenantID, scope, nil, nil)
 	if err != nil {
 		s.aiProblem(w, r, err)
 		return
@@ -109,7 +118,11 @@ func (s *Server) rememberHealthInspection(ctx context.Context, tenantID, actor s
 	now := time.Now().UnixMilli()
 	job := model.HealthInspectionJob{ID: "inspection_job_" + randomHex(10), TenantID: tenantID, Actor: actor, Status: "succeeded", Stage: "completed", Message: "智能巡检已完成", Progress: 100, StartedAt: now, UpdatedAt: now, FinishedAt: now, Report: report}
 	job.Report.ReportID, job.Report.TotalItems = job.ID, len(report.Items)
-	_, err := s.engine.Repo.CreateHealthInspectionJob(ctx, job)
+	job.Scope = report.Scope
+	created, err := s.engine.Repo.CreateHealthInspectionJob(ctx, job)
+	if err == nil && !created {
+		err = errInspectionChanged
+	}
 	return job, err
 }
 
@@ -162,4 +175,72 @@ func assistantPayloadText(raw json.RawMessage, format string) (string, error) {
 		return "", errors.New("JSON sample payload is invalid")
 	}
 	return string(raw), nil
+}
+
+func (s *Server) inspectionHistory(w http.ResponseWriter, r *http.Request) {
+	page := parseListPagination(r)
+	items, err := s.engine.Repo.InspectionHistory(r.Context(), claims(r).TenantID, page.PageSize+1, page.Offset)
+	if err != nil {
+		s.fail(w, r, err, "读取巡检历史失败")
+		return
+	}
+	write(w, 200, map[string]any{"items": items[:min(page.PageSize, len(items))], "hasMore": len(items) > page.PageSize})
+}
+
+func (s *Server) inspectionAction(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Position int    `json:"position"`
+		DeviceID string `json:"deviceId"`
+		Revision int    `json:"revision"`
+		Status   string `json:"status"`
+		Note     string `json:"note"`
+	}
+	if decode(w, r, &in) != nil {
+		return
+	}
+	in.Note = strings.TrimSpace(in.Note)
+	if in.Position < 0 || in.Position > 1<<30 || in.DeviceID == "" || in.Note == "" || len([]rune(in.Note)) > 500 {
+		problem(w, 422, "请指定巡检设备并填写 1 到 500 字的处理记录")
+		return
+	}
+	tenant, id := claims(r).TenantID, r.PathValue("jobId")
+	job, err := s.engine.Repo.HealthInspectionPage(r.Context(), tenant, id, 1, in.Position)
+	if errors.Is(err, model.ErrNotFound) {
+		problem(w, 404, "巡检报告不存在")
+		return
+	}
+	if err != nil {
+		s.fail(w, r, err, "读取巡检设备失败")
+		return
+	}
+	if job.Status != "succeeded" || len(job.Report.Items) != 1 || job.Report.Items[0].DeviceID != in.DeviceID {
+		problem(w, 404, "巡检设备不存在")
+		return
+	}
+	item := job.Report.Items[0]
+	if len(item.Actions) != in.Revision {
+		problem(w, 409, "整改记录已变化，请刷新后重试")
+		return
+	}
+	status := "pending"
+	if in.Revision > 0 {
+		status = item.Actions[in.Revision-1].Status
+	}
+	allowed := status == "pending" && in.Status == "processing" || status == "processing" && in.Status == "rechecked" || status == "rechecked" && (in.Status == "resolved" || in.Status == "processing")
+	if item.Severity == "INFO" || !allowed {
+		problem(w, 422, "当前状态不支持该整改操作")
+		return
+	}
+	action := model.InspectionAction{Status: in.Status, Note: in.Note, Actor: claims(r).Username, At: time.Now().UnixMilli()}
+	ok, err := s.engine.Repo.AppendInspectionAction(r.Context(), tenant, id, in.Position, item.DeviceID, in.Revision, action)
+	if err != nil {
+		s.fail(w, r, err, "保存整改失败")
+		return
+	}
+	if !ok {
+		problem(w, 409, "整改记录已变化，请刷新后重试")
+		return
+	}
+	s.audit(r, "ai.health-inspection.action", "device-health", id, map[string]any{"deviceId": item.DeviceID, "status": action.Status, "revision": in.Revision + 1})
+	write(w, 200, action)
 }

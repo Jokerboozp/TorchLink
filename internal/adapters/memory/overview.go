@@ -65,7 +65,7 @@ func (r *Repository) AIAnalysisOutcomes(_ context.Context, f ports.AlarmFilter, 
 		if !matchesAlarmFilter(a, f) || d == nil || promptVersion != "" && d.AIPromptVersion != promptVersion {
 			continue
 		}
-		counts[model.AIAnalysisOutcome{RiskLevel: d.AIRiskLevel, Result: d.Result, PromptVersion: d.AIPromptVersion}]++
+		counts[model.AIAnalysisOutcome{RiskLevel: d.AIRiskLevel, Result: d.Result, PromptVersion: d.AIPromptVersion, TopCategory: d.AITopCategory, VerifiedCategory: d.RootCauseCategory, FalsePrediction: d.AIFalsePrediction}]++
 	}
 	out := make([]model.AIAnalysisOutcome, 0, len(counts))
 	for key, n := range counts {

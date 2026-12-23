@@ -8,7 +8,7 @@ TorchLink 是一套面向消防与园区场景的**独立、轻底座、可插�
 |---|---|
 | **类 JetLinks Go 协议包接入（方案 A）** | 基于零依赖 [`pkg/protocolsdk`](pkg/protocolsdk) 编写协议、[`cmd/proto-pack`](cmd/proto-pack) 本地打包预编译 `.zip` 上传，自动校验 SHA256 与内置样例，支持常驻 Worker 池、自描述物模型/消防品类/故障码词典自动继承与版本一键回滚，内置标准 JSON 协议包与产品级 TCP/UDP 监听 |
 | **云端 AI 告警原因归因** | 基于 CloudWeGo Eino 进程内运行；可插拔 `DiagnosisProvider` 并发采集协议故障码、历史人工核实真实根因记忆、烟感误报特征、消防水系统跨设备联动与电气火灾基线漂移证据，结合消防知识库 RAG 输出带证据的归因与处置建议，并将人工核实的真实根因沉淀复用 |
-| **两段式智能巡检** | 第一段由可插拔 `InspectionChecker` 对全量设备执行确定性扫描（离线静默、传感器死值/越界、电池/水压/漏电 7 天劣化趋势、高频误报与滞留告警）；第二段将全量分组聚合结果交由云端 AI 归纳共性根因与整改清单，支持定时自动巡检（`IOT_INSPECTION_SCHEDULE_INTERVAL`） |
+| **两段式智能巡检** | 第一段由可插拔 `InspectionChecker` 对全量设备执行确定性扫描（离线静默、传感器死值/越界、电池/水压/漏电 7 天劣化趋势、高频误报与滞留告警）；第二段将全量分组聚合结果交由云端 AI 归纳共性根因与整改清单，支持定时巡检、按单位/建筑/品类筛选、历史对比和隐患整改复查 |
 | **双重可插拔与最小运行栈** | 默认只需 `PostgreSQL (pgvector + pg_bigm + PG Bus) + 单二进制 (+ 可选 EMQX / Embedding / protocol-runner)`；通过 `IOT_ENABLED_PLUGINS` 裁剪可选模块（前后端路由、后台任务与菜单按 `/api/v1/capabilities` 同步裁剪） |
 | **安全与运维排障** | 租户与用户级设备范围（`devicescope`）隔离、只读受控 AI 工具与 `/mcp` 端点、保留独立**原始报文**（含回放与批量导出）与**模拟测试**菜单 |
 
@@ -16,13 +16,13 @@ TorchLink 是一套面向消防与园区场景的**独立、轻底座、可插�
 
 ```bash
 # 1. 启动最小依赖（PostgreSQL + pgvector + pg_bigm）
-docker compose -f compose.local.yaml up -d
+bash scripts/setup-local.sh
 
-# 2. 启动后端 API（需先复制 .env.example 为 .env.local 并按需修改）
+# 2. 启动后端 API（在仓库根目录使用上一步生成的配置）
 go run ./cmd/iot-platform --env-file .env.local
 
 # 3. 启动前端开发服务（默认 http://localhost:5173，代理 API 至 8081）
-cd iot_front && npm ci && npm run dev
+cd iot_front && npm run dev
 ```
 
 常用本地检查命令：

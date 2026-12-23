@@ -13,7 +13,9 @@ import (
 )
 
 func TestFireSafetyDiagnosisProvidersAndRootCauseFeedbackLoop(t *testing.T) {
-	e, repo, _ := newBusinessEngine(t, nil)
+	e, repo, _ := newBusinessEngine(t, func(req ports.AIWorkflowRequest) (string, error) {
+		return `{"summary":"核实粉尘","riskLevel":"high","causes":[{"reason":"施工","category":"CONSTRUCTION_DUST","confidence":0.9,"evidenceKeys":["verifiedRootCauseMemory","alarm","invented"]}],"suspectedFalseAlarm":true,"falseAlarmBasis":"历史记录"}`, nil
+	})
 	reg := plugin.NewRegistry(nil)
 	RegisterDefaultPlugins(reg, e.Engine)
 	e.Plugins = reg
@@ -50,6 +52,10 @@ func TestFireSafetyDiagnosisProvidersAndRootCauseFeedbackLoop(t *testing.T) {
 		FirstTriggeredAt: now, LastTriggeredAt: now,
 	}
 	c := e.buildAlarmContext(ctx, current)
+	analysis, err := e.runAlarmAnalysisWorkflow(localAIContext(ctx), current, c, nil, false)
+	if err != nil || len(analysis.Causes) != 1 || len(analysis.Causes[0].EvidenceKeys) != 2 || len(analysis.Providers) < 3 || analysis.SuspectedFalseAlarm == nil || !*analysis.SuspectedFalseAlarm {
+		t.Fatalf("unexpected evidence: %+v, %v", analysis, err)
+	}
 	raw, _ := json.Marshal(c.payload())
 	text := string(raw)
 	for _, want := range []string{"domainEvidence", "protocolSemantics", "烟室污染", "verifiedRootCauseMemory", "CONSTRUCTION_DUST", "smokeFalseAlarmPattern"} {
@@ -113,5 +119,85 @@ func TestTwoStageInspectionCheckersScanFullFleet(t *testing.T) {
 	}
 	if report.Counts["attention"] < 2 || report.AIAdvice == "" {
 		t.Fatalf("unexpected two-stage inspection report: counts=%+v advice=%q", report.Counts, report.AIAdvice)
+	}
+}
+
+func TestInspectionTrendUsesChronologicalHistory(t *testing.T) {
+	e, repo, _ := newBusinessEngine(t, nil)
+	ctx := context.Background()
+	now := time.Now().UnixMilli()
+	if err := repo.SaveManagedDevice(ctx, model.ManagedDevice{ID: "d", TenantID: "t1", ProductID: "p", Name: "压力表", Status: "ENABLED"}); err != nil {
+		t.Fatal(err)
+	}
+	for i, v := range []float64{100, 90, 80, 70} {
+		id := string(rune('a' + i))
+		if err := repo.SaveStandardMessage(ctx, model.StandardMessage{MessageID: id, RawMessageID: id, TenantID: "t1", DeviceID: "d", ProductID: "p", Timestamp: now - int64(3-i)*2*86400000, MessageType: "PROPERTY_REPORT", Properties: map[string]any{"battery_pct": v, "pressure_kpa": v * 4, "residual_current": (110 - v) * 4}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := e.RunDeterministicCheckers(ctx, plugin.InspectionRequest{TenantID: "t1", Now: now, Checkers: []string{"degradation_trend"}})
+	if err != nil || len(f) != 3 {
+		t.Fatalf("expected three trends, got %v, %v", f, err)
+	}
+}
+
+type failedInspection struct{}
+
+func (failedInspection) ID() string   { return "failed" }
+func (failedInspection) Name() string { return "测试巡检" }
+func (failedInspection) Check(context.Context, plugin.InspectionRequest) ([]plugin.InspectionFinding, error) {
+	return nil, context.DeadlineExceeded
+}
+
+func TestInspectionTargetsAndPartialFailures(t *testing.T) {
+	e, repo, _ := newBusinessEngine(t, nil)
+	ctx := context.Background()
+	reg := plugin.NewRegistry(nil)
+	RegisterDefaultPlugins(reg, e.Engine)
+	reg.RegisterInspection(failedInspection{})
+	e.Plugins = reg
+	now := time.Now().UnixMilli() + 5000
+	low, high := 0.0, 100.0
+	if err := repo.SaveProduct(ctx, model.Product{TenantID: "t", ID: "p", Category: "water_pressure", ThingModel: &model.ThingModel{Properties: []model.ThingField{{Identifier: "pressure", Min: &low, Max: &high}}}}); err != nil {
+		t.Fatal(err)
+	}
+	points := []model.SitePoint{}
+	for i, id := range []string{"selected", "elsewhere"} {
+		if err := repo.SaveManagedDevice(ctx, model.ManagedDevice{TenantID: "t", ID: id, ProductID: "p", Status: "ENABLED", AccessKey: id}); err != nil {
+			t.Fatal(err)
+		}
+		points = append(points, model.SitePoint{SiteRecord: model.SiteRecord{ID: id}, DeviceID: id, UnitID: "unit", BuildingID: []string{"one", "two"}[i]})
+		if err := repo.UpsertDeviceState(ctx, model.DeviceState{TenantID: "t", DeviceID: id, ProductID: "p", BusinessStatus: "ONLINE", LastSeenAt: now - 100}); err != nil {
+			t.Fatal(err)
+		}
+		for j := range 7 {
+			if err := repo.SaveDeviceStateEvent(ctx, model.DeviceState{TenantID: "t", DeviceID: id, BusinessStatus: []string{"ONLINE", "OFFLINE"}[j%2]}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for j, value := range []int{10, 70} {
+			key := id + string(rune('a'+j))
+			if err := repo.SaveStandardMessage(ctx, model.StandardMessage{TenantID: "t", DeviceID: id, ProductID: "p", MessageID: key, RawMessageID: key, Timestamp: now - int64(2-j)*60000, Properties: map[string]any{"pressure": value}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if ok, err := repo.SaveSiteState(ctx, "t", model.SiteState{}, model.SiteState{Revision: 1, Points: points}); !ok || err != nil {
+		t.Fatal(err)
+	}
+	req := plugin.InspectionRequest{TenantID: "t", SiteID: "unit", BuildingID: "one", DeviceCategory: "water_pressure", Now: now, Checkers: []string{"offline_comm", "sensor_stuck"}}
+	got, err := e.scanHealth(ctx, req, nil)
+	if err != nil || len(got.Items) != 1 || got.Items[0].DeviceID != "selected" || len(got.Items[0].Evidence) != 2 {
+		t.Fatalf("targeted report %+v, %v", got, err)
+	}
+	req.Checkers = []string{"failed"}
+	got, err = e.scanHealth(ctx, req, nil)
+	if err != nil || got.Counts["healthy"] != 0 || got.Counts["unchecked"] != 1 || len(got.Warnings) == 0 || got.Checks[0].Status != "failed" {
+		t.Fatalf("failure hidden: %+v, %v", got, err)
+	}
+	req.DeviceCategory = "other"
+	got, err = e.scanHealth(ctx, req, nil)
+	if err != nil || len(got.Items) != 0 {
+		t.Fatal("category filter widened the report")
 	}
 }

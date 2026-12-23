@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"iot-platform/internal/model"
-	"iot-platform/internal/parser"
 )
 
 func (s *Server) products(w http.ResponseWriter, r *http.Request) {
@@ -17,13 +16,9 @@ func (s *Server) products(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err, "")
 		return
 	}
-	for i := range items {
-		status, ready, e := s.onboarding.TemplateReadiness(r.Context(), claims(r).TenantID, items[i].ID)
-		if e != nil {
-			s.fail(w, r, e, "读取模板准备状态失败")
-			return
-		}
-		items[i].PreparationStatus, items[i].Reusable = status, ready
+	if err = s.onboarding.PopulateReadiness(r.Context(), claims(r).TenantID, items); err != nil {
+		s.fail(w, r, err, "读取模板准备状态失败")
+		return
 	}
 	writeList(w, 200, items, total, pagination, nil)
 }
@@ -49,26 +44,24 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 	if id := r.PathValue("id"); id != "" {
 		v.ID = id
 	}
-	saved, err := s.onboarding.SaveProduct(r.Context(), v, s.productProtocol)
+	saved, err := s.onboarding.PrepareProduct(r.Context(), v, s.productProtocol)
 	if err != nil {
 		s.fail(w, r, err, "保存设备模板失败")
 		return
 	}
-	v, pkg, newProduct := saved.Product, saved.Protocol, saved.Created
-	s.engine.ProtocolsChanged(c.TenantID)
-	// Versioned protocols are parsed by the bound release; the binding is their single source.
-	_, releaseErr := s.engine.Repo.GetProtocolRelease(r.Context(), c.TenantID, pkg.Protocol, pkg.Version)
-	if newProduct && v.ProtocolPackageID != parser.StandardProtocolID+"@1.0.0" && releaseErr == nil {
-		if _, err := s.bindProtocolRelease(r, pkg.Protocol, pkg.Version, v.ID); err != nil {
-			s.fail(w, r, err, "绑定协议版本失败")
-			return
-		}
-		v, err = s.engine.Repo.GetProduct(r.Context(), c.TenantID, v.ID)
-		if err != nil {
-			s.fail(w, r, err, "")
-			return
-		}
+	if r.Method == "POST" && !saved.Created || r.Method == "PUT" && saved.Created {
+		problem(w, 409, "产品已存在或已被删除，请刷新后重试")
+		return
 	}
+	if saved.Previous != nil && saved.Previous.ProtocolPackageID != v.ProtocolPackageID && !requestAllows(r, "POST", "/api/v2/products/:id/protocol-binding") {
+		problem(w, 403, "没有切换协议的权限")
+		return
+	}
+	if _, err = s.switchProduct(r, saved.Protocol.Protocol, saved.Protocol.Version, saved.Product.ID, &saved, nil); err != nil {
+		s.fail(w, r, err, "保存产品及协议失败")
+		return
+	}
+	v = saved.Product
 	if saved.TimingChanged {
 		s.applyTemplateTiming(c.TenantID, v.ID)
 	}

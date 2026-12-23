@@ -81,15 +81,3 @@ func TestContainerRunnerIsolatesHostileWorkers(t *testing.T) {
 		t.Fatal("worker wrote to the image file system")
 	}
 }
-
-func TestContainerRunnerCompilesTemplates(t *testing.T) {
-	socket := os.Getenv("IOT_TEST_PROTOCOL_RUNNER_SOCKET")
-	if socket == "" {
-		t.Skip("IOT_TEST_PROTOCOL_RUNNER_SOCKET is not configured")
-	}
-	client := NewClient(socket)
-	worker, log, err := client.Build(context.Background(), templateFiles(t), ".", "linux-"+runtime.GOARCH)
-	if err != nil || len(worker) == 0 {
-		t.Fatalf("build in runner container: %v\n%s", err, log)
-	}
-}

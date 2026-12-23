@@ -36,14 +36,7 @@ type Registry struct{ parsers, automatic []Parser }
 
 func NewRegistry(parsers ...Parser) *Registry { return &Registry{parsers: parsers, automatic: parsers} }
 
-// NewPlatformRegistry admits new protocols through configurable formats or Go
-// artifacts. Older named parsers remain callable only by an explicit binding
-// or historical replay, so existing devices can migrate without losing history.
-// NewPlatformRegistry registers every platform parser. Only the platform's
-// standard message format is matched automatically; every other parser runs
-// only when a published protocol release or the template's protocol package
-// names it, so a template without a protocol binding is reported as a parse
-// failure instead of being guessed from its payload format.
+// Only the standard envelope is autodetected. Legacy decoders are for stored bindings and replay.
 func NewPlatformRegistry(root string) *Registry {
 	r := NewRegistry(StandardParser{})
 	r.parsers = append(r.parsers, ConfigurableJSONParser{}, ConfigurableHexParser{}, ExternalParser{Root: root}, JSONParser{}, PollResponseParser{}, ModbusTCPParser{}, ModbusRTUParser{}, ModbusCoilParser{})
@@ -55,16 +48,8 @@ func NewPlatformRegistry(root string) *Registry {
 // platform's standard format.
 var ErrNoProtocolBinding = errors.New("设备模板未绑定可用的协议版本，且报文不是平台标准格式；请在设备模板中绑定已发布的协议")
 
-func ManagedParserTypes() []string {
-	return []string{"custom_json_parser", "configurable_json_parser", "configurable_hex_parser", GoProtocolParserName}
-}
 func ManagedParserType(name string) bool {
-	for _, candidate := range ManagedParserTypes() {
-		if name == candidate {
-			return true
-		}
-	}
-	return false
+	return name == GoProtocolParserName || name == StandardParserName
 }
 func (r *Registry) ParseWith(name string, raw model.RawMessage) (*model.StandardMessage, error) {
 	return r.ParseVersionWithConfig(name, "", nil, raw)

@@ -118,9 +118,10 @@ func (r *Repository) AIAnalysisOutcomes(ctx context.Context, f ports.AlarmFilter
 		where = " WHERE true"
 	}
 	args = append(args, promptVersion)
-	rows, err := r.reader().Query(ctx, fmt.Sprintf(`SELECT coalesce(body->'disposition'->>'aiRiskLevel',''), body->'disposition'->>'result', coalesce(body->'disposition'->>'aiPromptVersion',''), count(*)
+	rows, err := r.reader().Query(ctx, fmt.Sprintf(`SELECT coalesce(body->'disposition'->>'aiRiskLevel',''), body->'disposition'->>'result', coalesce(body->'disposition'->>'aiPromptVersion',''),
+ coalesce(body->'disposition'->>'aiTopCategory',''), coalesce(body->'disposition'->>'rootCauseCategory',''), coalesce(body->'disposition'->>'aiFalsePrediction',''), count(*)
  FROM alarm_record%s AND body ? 'disposition' AND ($%d = '' OR body->'disposition'->>'aiPromptVersion' = $%d)
- GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, where, len(args), len(args)), args...)
+ GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 1, 2, 3, 4, 5, 6`, where, len(args), len(args)), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +129,7 @@ func (r *Repository) AIAnalysisOutcomes(ctx context.Context, f ports.AlarmFilter
 	out := []model.AIAnalysisOutcome{}
 	for rows.Next() {
 		var v model.AIAnalysisOutcome
-		if err := rows.Scan(&v.RiskLevel, &v.Result, &v.PromptVersion, &v.Count); err != nil {
+		if err := rows.Scan(&v.RiskLevel, &v.Result, &v.PromptVersion, &v.TopCategory, &v.VerifiedCategory, &v.FalsePrediction, &v.Count); err != nil {
 			return nil, err
 		}
 		out = append(out, v)

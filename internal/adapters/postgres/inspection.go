@@ -146,3 +146,39 @@ func (r *Repository) SaveInspectionCheckpoint(ctx context.Context, tenant, id st
 	tag, err := r.pool.Exec(ctx, `UPDATE health_inspection_job SET checkpoint=$4 WHERE tenant_id=$1 AND id=$2 AND status='running' AND COALESCE((body->>'attempt')::int,0)=$3 AND checkpoint IS NULL`, tenant, id, attempt, body)
 	return tag.RowsAffected() == 1, err
 }
+
+func (r *Repository) InspectionHistory(ctx context.Context, tenant string, limit, offset int) ([]model.DeviceHealthReport, error) {
+	rows, err := r.pool.Query(ctx, `SELECT (body->'report')-'items'-'aiAdvice' FROM health_inspection_job WHERE tenant_id=$1 AND status='succeeded' ORDER BY started_at DESC,updated_at DESC,id DESC LIMIT $2 OFFSET $3`, tenant, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.DeviceHealthReport{}
+	for rows.Next() {
+		var v model.DeviceHealthReport
+		var b []byte
+		if err = rows.Scan(&b); err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(b, &v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// The findings stay immutable. Appending to the action log uses the observed
+// number of entries to reject concurrent updates to the same report item.
+func (r *Repository) AppendInspectionAction(ctx context.Context, tenant, id string, position int, device string, revision int, action model.InspectionAction) (bool, error) {
+	b, err := json.Marshal(action)
+	if err != nil {
+		return false, err
+	}
+	tag, err := r.pool.Exec(ctx, `UPDATE health_inspection_item i
+ SET body=jsonb_set(body,'{actions}',COALESCE(body->'actions','[]'::jsonb)||jsonb_build_array($6::jsonb))
+ WHERE tenant_id=$1 AND job_id=$2 AND position=$3 AND body->>'deviceId'=$4
+ AND jsonb_array_length(COALESCE(body->'actions','[]'::jsonb))=$5
+ AND EXISTS(SELECT 1 FROM health_inspection_job j WHERE j.tenant_id=i.tenant_id AND j.id=i.job_id AND j.status='succeeded')`, tenant, id, position, device, revision, b)
+	return tag.RowsAffected() == 1, err
+}

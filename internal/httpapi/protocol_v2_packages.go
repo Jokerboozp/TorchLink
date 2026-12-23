@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"debug/buildinfo"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,27 +22,25 @@ import (
 	"iot-platform/internal/parser"
 	"iot-platform/internal/protocolworker"
 	"iot-platform/pkg/protocolsdk"
-
-	"go.yaml.in/yaml/v3"
 )
 
 type protocolPackageManifestV2 struct {
-	SchemaVersion    int                           `yaml:"schemaVersion" json:"schemaVersion"`
-	ID               string                        `yaml:"id" json:"id"`
-	Name             string                        `yaml:"name" json:"name"`
-	Version          string                        `yaml:"version" json:"version"`
-	Transport        string                        `yaml:"transport" json:"transport"`
-	PayloadFormat    string                        `yaml:"payloadFormat" json:"payloadFormat"`
-	Runtime          string                        `yaml:"runtime" json:"runtime"`
-	DeviceCategory   string                        `yaml:"deviceCategory" json:"deviceCategory,omitempty"`
-	Entrypoints      map[string]string             `yaml:"entrypoints" json:"entrypoints"`
-	Checksums        map[string]string             `yaml:"checksums" json:"checksums,omitempty"`
-	Capabilities     []string                      `yaml:"capabilities" json:"capabilities"`
-	Description      string                        `yaml:"description" json:"description"`
-	Properties       []protocolsdk.PropertyDef     `yaml:"properties" json:"properties,omitempty"`
-	FaultCodes       map[string]string             `yaml:"faultCodes" json:"faultCodes,omitempty"`
-	Samples          []protocolsdk.Sample          `yaml:"samples" json:"samples,omitempty"`
-	OperationSamples []protocolsdk.OperationSample `yaml:"operationSamples" json:"operationSamples,omitempty"`
+	SchemaVersion    int                           `json:"schemaVersion"`
+	ID               string                        `json:"id"`
+	Name             string                        `json:"name"`
+	Version          string                        `json:"version"`
+	Transport        string                        `json:"transport"`
+	PayloadFormat    string                        `json:"payloadFormat"`
+	Runtime          string                        `json:"runtime"`
+	DeviceCategory   string                        `json:"deviceCategory,omitempty"`
+	Entrypoints      map[string]string             `json:"entrypoints"`
+	Checksums        map[string]string             `json:"checksums,omitempty"`
+	Capabilities     []string                      `json:"capabilities"`
+	Description      string                        `json:"description"`
+	Properties       []protocolsdk.PropertyDef     `json:"properties,omitempty"`
+	FaultCodes       map[string]string             `json:"faultCodes,omitempty"`
+	Samples          []protocolsdk.Sample          `json:"samples,omitempty"`
+	OperationSamples []protocolsdk.OperationSample `json:"operationSamples,omitempty"`
 }
 
 const maxProtocolPackageV2 = int64(64 << 20)
@@ -49,7 +48,7 @@ const maxProtocolPackageExpandedV2 = int64(128 << 20)
 
 func (s *Server) uploadProtocolPackageV2(w http.ResponseWriter, r *http.Request) {
 	if !s.protocolCodeAllowed(r) {
-		problem(w, 403, "Go 协议源码与制品仅限平台管理员上传；业务租户请使用已发布协议")
+		problem(w, 403, "预编译 Go 协议包仅限平台管理员上传，业务租户请使用已发布协议")
 		return
 	}
 	ctx, cancel := responseContext(w, r, 15*time.Minute)
@@ -110,18 +109,8 @@ func (s *Server) uploadProtocolPackageV2(w http.ResponseWriter, r *http.Request)
 			manifest.Checksums = normalized
 		}
 	} else {
-		manifestData, ok := entries["manifest.yaml"]
-		if !ok {
-			manifestData = entries["manifest.yml"]
-		}
-		if len(manifestData) == 0 {
-			problem(w, 422, "manifest.json or manifest.yaml is required at the package root")
-			return
-		}
-		if err = yaml.Unmarshal(manifestData, &manifest); err != nil {
-			problem(w, 422, "manifest.yaml is invalid: "+err.Error())
-			return
-		}
+		problem(w, 422, "协议包根目录缺少 manifest.json")
+		return
 	}
 	protocolID := strings.TrimSpace(r.PathValue("id"))
 	if protocolID == "" {
@@ -131,11 +120,10 @@ func (s *Server) uploadProtocolPackageV2(w http.ResponseWriter, r *http.Request)
 		problem(w, 422, err.Error())
 		return
 	}
-	s.installProtocolPackageV2(w, r, data, entries, manifest, header.Filename, nil)
+	s.installProtocolPackageV2(w, r, data, entries, manifest, header.Filename)
 }
 
-// Source and prebuilt uploads share validation, immutable storage and binding.
-func (s *Server) installProtocolPackageV2(w http.ResponseWriter, r *http.Request, data []byte, entries map[string][]byte, manifest protocolPackageManifestV2, filename string, buildInfo map[string]any) {
+func (s *Server) installProtocolPackageV2(w http.ResponseWriter, r *http.Request, data []byte, entries map[string][]byte, manifest protocolPackageManifestV2, filename string) {
 	protocolID := manifest.ID
 	publish, err := formBoolStrict(r, "publish", false)
 	if err != nil {
@@ -144,6 +132,10 @@ func (s *Server) installProtocolPackageV2(w http.ResponseWriter, r *http.Request
 	}
 	productID := strings.TrimSpace(r.FormValue("productId"))
 	if productID != "" {
+		if !requestAllows(r, "POST", "/api/v2/products/:id/protocol-binding") {
+			problem(w, 403, "没有绑定协议的权限")
+			return
+		}
 		if !publish {
 			problem(w, 422, "a product can only be bound when publish=true")
 			return
@@ -161,24 +153,31 @@ func (s *Server) installProtocolPackageV2(w http.ResponseWriter, r *http.Request
 		return
 	}
 	workerDigest := sha256.Sum256(worker)
-	expectedSum := strings.TrimSpace(manifest.Checksums[targetPlatform])
-	if len(manifest.Checksums) > 0 && expectedSum == "" {
-		problem(w, 422, "missing binary sha256 checksum for "+targetPlatform)
-		return
-	}
-	if expectedSum != "" && !strings.EqualFold(expectedSum, hex.EncodeToString(workerDigest[:])) {
-		problem(w, 422, "binary sha256 checksum mismatch for "+targetPlatform)
-		return
-	}
-	for plat, ep := range manifest.Entrypoints {
-		if want := strings.TrimSpace(manifest.Checksums[plat]); want != "" {
-			if bin, exists := entries[filepath.ToSlash(strings.TrimSpace(ep))]; exists {
-				sum := sha256.Sum256(bin)
-				if !strings.EqualFold(want, hex.EncodeToString(sum[:])) {
-					problem(w, 422, "binary sha256 checksum mismatch for "+plat)
-					return
-				}
+	for platform, entry := range manifest.Entrypoints {
+		bin := entries[entry]
+		info, readErr := buildinfo.Read(bytes.NewReader(bin))
+		if readErr != nil {
+			problem(w, 422, "入口不是可识别的 Go 可执行文件")
+			return
+		}
+		var goos, arch string
+		for _, setting := range info.Settings {
+			switch setting.Key {
+			case "GOOS":
+				goos = setting.Value
+			case "GOARCH":
+				arch = setting.Value
 			}
+		}
+		if goos+"-"+arch != platform {
+			problem(w, 422, "协议包二进制与目标架构不一致")
+			return
+		}
+		expected := strings.TrimSpace(manifest.Checksums[platform])
+		digest := sha256.Sum256(bin)
+		if len(bin) == 0 || !strings.EqualFold(expected, hex.EncodeToString(digest[:])) {
+			problem(w, 422, "协议包二进制文件缺失或 SHA256 不匹配 "+platform)
+			return
 		}
 	}
 	tenant, now := claims(r).TenantID, time.Now().UnixMilli()
@@ -242,12 +241,9 @@ func (s *Server) installProtocolPackageV2(w http.ResponseWriter, r *http.Request
 	if len(manifest.FaultCodes) > 0 {
 		artifact["faultCodes"] = manifest.FaultCodes
 	}
-	if buildInfo != nil {
-		artifact["build"] = buildInfo
-	}
 	// Every custom release carries executable regression cases, even when it
 	// is uploaded as VALIDATED and published in a later operation.
-	testCount, testErr := validateProtocolPackageCasesContextV2(r.Context(), root, artifact, entries, manifest, true)
+	testCount, testErr := validateSDKSamples(r.Context(), root, artifact, manifest)
 	if testErr != nil {
 		_ = os.Remove(workerPath)
 		_ = os.Remove(packagePath)
@@ -255,11 +251,6 @@ func (s *Server) installProtocolPackageV2(w http.ResponseWriter, r *http.Request
 		return
 	}
 	artifact["testCases"] = testCount
-	if buildInfo != nil {
-		if targets, ok := buildInfo["targets"].(map[string]string); ok {
-			targets[targetPlatform] = "PASSED"
-		}
-	}
 	created, variantErr := storeProtocolVariants(root, directory, artifact, entries, manifest)
 	if variantErr != nil {
 		_ = os.Remove(workerPath)
@@ -302,15 +293,6 @@ func (s *Server) installProtocolPackageV2(w http.ResponseWriter, r *http.Request
 	}
 	s.audit(r, "protocol.v2.package.upload", "protocolRelease", protocolID+"@"+manifest.Version, map[string]any{"sha256": artifact["packageSha256"], "published": publish, "platform": targetPlatform, "bindingApplied": binding != nil})
 	write(w, 201, map[string]any{"definition": definition, "release": release, "manifest": manifest, "binding": binding, "bindingWarning": bindingWarning, "stepResults": steps, "testCases": testCount})
-}
-
-type protocolPackageCaseV2 = protocolworker.SampleCase
-
-func validateProtocolPackageCasesContextV2(parent context.Context, root string, artifact map[string]any, entries map[string][]byte, manifest protocolPackageManifestV2, required bool) (int, error) {
-	if len(manifest.Samples) > 0 || len(manifest.OperationSamples) > 0 {
-		return validateSDKSamples(parent, root, artifact, manifest)
-	}
-	return protocolworker.ValidateSamples(parent, root, artifact, entries, protocolworker.SampleManifest{ID: manifest.ID, Runtime: manifest.Runtime, Transport: manifest.Transport, PayloadFormat: manifest.PayloadFormat, Capabilities: manifest.Capabilities}, required)
 }
 
 func validateSDKSamples(ctx context.Context, root string, artifact map[string]any, manifest protocolPackageManifestV2) (int, error) {
@@ -439,6 +421,9 @@ func inspectProtocolPackageV2(reader *zip.Reader) (map[string][]byte, error) {
 }
 
 func validateProtocolManifestV2(protocolID string, manifest protocolPackageManifestV2) error {
+	if manifest.ID == parser.StandardProtocolID || len(manifest.Samples) == 0 {
+		return errors.New("协议标识不可占用内置协议，且必须提供解码样例")
+	}
 	if manifest.SchemaVersion != 1 {
 		return errors.New("manifest schemaVersion must be 1")
 	}

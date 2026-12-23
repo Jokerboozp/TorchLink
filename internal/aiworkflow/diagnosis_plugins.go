@@ -2,6 +2,8 @@ package aiworkflow
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -52,7 +54,24 @@ func (p *protocolFaultCodesProvider) Collect(ctx context.Context, req plugin.Dia
 	}
 	if product.Metadata != nil {
 		if fc, ok := product.Metadata["faultCodes"]; ok && fc != nil {
-			data["faultCodes"] = fc
+			raw, _ := json.Marshal(fc)
+			var codes map[string]string
+			if json.Unmarshal(raw, &codes) == nil {
+				matches := map[string]string{}
+				for _, k := range []string{"code", "faultCode", "fault_code", "alarmCode"} {
+					if value, ok := req.Details[k]; ok {
+						code := fmt.Sprint(value)
+						if name, ok := codes[code]; ok {
+							matches[code] = name
+						}
+					}
+				}
+				if len(matches) > 0 {
+					data["faultCodes"] = matches
+				} else if len(raw) < 640 {
+					data["faultCodes"] = codes
+				}
+			}
 		}
 	}
 	if product.ThingModel != nil && len(product.ThingModel.Properties) > 0 {
@@ -96,9 +115,9 @@ func (p *verifiedRootCauseMemoryProvider) Collect(ctx context.Context, req plugi
 	var cases []map[string]any
 	categoryCounts := map[string]int{}
 	seen := map[string]bool{}
-	collect := func(filter ports.AlarmFilter, scope string) {
-		_ = p.engine.Repo.EachAlarm(ctx, filter, func(a model.Alarm) error {
-			if a.ID == req.AlarmID || seen[a.ID] || a.Disposition == nil || a.LastTriggeredAt < since {
+	collect := func(filter ports.AlarmFilter, scope string) error {
+		return p.engine.Repo.EachAlarm(ctx, filter, func(a model.Alarm) error {
+			if a.ID == req.AlarmID || seen[a.ID] || a.Disposition == nil || a.LastTriggeredAt < since || a.LastTriggeredAt > now {
 				return nil
 			}
 			d := a.Disposition
@@ -132,9 +151,13 @@ func (p *verifiedRootCauseMemoryProvider) Collect(ctx context.Context, req plugi
 			return nil
 		})
 	}
-	collect(ports.AlarmFilter{TenantID: req.TenantID, DeviceID: req.DeviceID, Start: since}, "same_device")
+	if err := collect(ports.AlarmFilter{TenantID: req.TenantID, DeviceID: req.DeviceID, Start: since}, "same_device"); err != nil {
+		return plugin.EvidenceBlock{}, err
+	}
 	if len(cases) < 8 && req.AlarmType != "" {
-		collect(ports.AlarmFilter{TenantID: req.TenantID, AlarmType: req.AlarmType, Start: since}, "same_alarm_type")
+		if err := collect(ports.AlarmFilter{TenantID: req.TenantID, AlarmType: req.AlarmType, Start: since}, "same_alarm_type"); err != nil {
+			return plugin.EvidenceBlock{}, err
+		}
 	}
 	if len(cases) == 0 {
 		return plugin.EvidenceBlock{}, nil
@@ -167,8 +190,8 @@ func (p *smokeFalseAlarmProvider) Collect(ctx context.Context, req plugin.Diagno
 	}
 	since30d := now - int64(30*24*time.Hour/time.Millisecond)
 	total30d, false30d, real30d := 0, 0, 0
-	_ = p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, DeviceID: req.DeviceID, Start: since30d}, func(a model.Alarm) error {
-		if a.ID == req.AlarmID || a.LastTriggeredAt < since30d {
+	err := p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, DeviceID: req.DeviceID, Start: since30d}, func(a model.Alarm) error {
+		if a.ID == req.AlarmID || a.LastTriggeredAt < since30d || a.LastTriggeredAt > now {
 			return nil
 		}
 		total30d++
@@ -182,6 +205,9 @@ func (p *smokeFalseAlarmProvider) Collect(ctx context.Context, req plugin.Diagno
 		}
 		return nil
 	})
+	if err != nil {
+		return plugin.EvidenceBlock{}, err
+	}
 	hour := time.UnixMilli(now).In(model.ReportZone).Hour()
 	period := "夜间时段(22:00-06:00)"
 	if hour >= 6 && hour < 19 {
@@ -219,14 +245,21 @@ func (p *waterSystemCorrelationProvider) Collect(ctx context.Context, req plugin
 	}
 	since2h := now - 2*60*60*1000
 	var peerAlarms []map[string]any
-	sameBuildingCount := 0
-	_ = p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, Start: since2h}, func(a model.Alarm) error {
-		if a.ID == req.AlarmID || a.DeviceID == req.DeviceID || a.LastTriggeredAt < since2h {
+	sameBuildingCount, peerCount := 0, 0
+	err := p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, Start: since2h}, func(a model.Alarm) error {
+		if a.ID == req.AlarmID || a.DeviceID == req.DeviceID || a.LastTriggeredAt < since2h || a.LastTriggeredAt > now {
 			return nil
 		}
 		at := strings.ToUpper(a.AlarmType)
 		if strings.Contains(at, "PRESSURE") || strings.Contains(at, "WATER") || strings.Contains(at, "PUMP") {
 			sameBuilding := req.BuildingID != "" && a.Location != nil && a.Location.BuildingID == req.BuildingID
+			if req.BuildingID != "" && !sameBuilding {
+				return nil
+			}
+			if req.SiteID != "" && (a.Location == nil || a.Location.UnitID != req.SiteID) {
+				return nil
+			}
+			peerCount++
 			if sameBuilding {
 				sameBuildingCount++
 			}
@@ -244,12 +277,15 @@ func (p *waterSystemCorrelationProvider) Collect(ctx context.Context, req plugin
 		}
 		return nil
 	})
+	if err != nil {
+		return plugin.EvidenceBlock{}, err
+	}
 	return plugin.EvidenceBlock{
 		Key:   "waterSystemCorrelation",
 		Title: p.Name(),
 		Data: map[string]any{
 			"windowMinutes":        120,
-			"concurrentPeerAlarms": len(peerAlarms),
+			"concurrentPeerAlarms": peerCount,
 			"sameBuildingPeers":    sameBuildingCount,
 			"peers":                peerAlarms,
 			"hint":                 "若同建筑/同管网多台水压或液位设备同步失压，优先排查稳压泵、主阀门或干管爆漏；仅单台异常优先核查传感器接线与表计本身。",
@@ -273,9 +309,18 @@ func (p *electricalFireTrendProvider) Collect(ctx context.Context, req plugin.Di
 		now = time.Now().UnixMilli()
 	}
 	since24h := now - int64(24*time.Hour/time.Millisecond)
-	points, err := p.engine.Repo.PropertyHistory(ctx, req.TenantID, req.DeviceID, "residual_current", since24h, now, 50)
-	if err != nil || len(points) == 0 {
-		points, _ = p.engine.Repo.PropertyHistory(ctx, req.TenantID, req.DeviceID, "temperature", since24h, now, 50)
+	var points []map[string]any
+	var property string
+	for _, key := range []string{"residual_current", "residual_current_ma", "temperature", "temperature_c"} {
+		values, err := p.engine.Repo.PropertyHistory(ctx, req.TenantID, req.DeviceID, key, since24h, now, 50)
+		if err != nil {
+			return plugin.EvidenceBlock{}, err
+		}
+		if len(values) > 0 {
+			points = values
+			property = key
+			break
+		}
 	}
 	if len(points) == 0 {
 		return plugin.EvidenceBlock{}, nil
@@ -307,13 +352,13 @@ func (p *electricalFireTrendProvider) Collect(ctx context.Context, req plugin.Di
 		Key:   "electricalFireTrend",
 		Title: p.Name(),
 		Data: map[string]any{
-			"windowHours": 24,
-			"samples":     count,
-			"firstValue":  first,
-			"lastValue":   last,
-			"minValue":    minVal,
-			"maxValue":    maxVal,
-			"delta":       last - first,
+			"windowHours": 24, "property": property, "points": points,
+			"samples":    count,
+			"firstValue": first,
+			"lastValue":  last,
+			"minValue":   minVal,
+			"maxValue":   maxVal,
+			"delta":      last - first,
 		},
 	}, nil
 }

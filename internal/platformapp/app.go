@@ -41,7 +41,7 @@ import (
 	"iot-platform/internal/parser"
 	"iot-platform/internal/plugin"
 	"iot-platform/internal/ports"
-	"iot-platform/internal/protocolbuild"
+
 	"iot-platform/internal/protocolrunner"
 	"iot-platform/internal/protocolruntime"
 	"iot-platform/internal/ratelimit"
@@ -72,7 +72,7 @@ func useProtocolRunner(cfg config.Config, log *slog.Logger) {
 	}
 	client := protocolrunner.NewClient(cfg.ProtocolRunnerSocket)
 	parser.SetExecutor(client)
-	protocolbuild.SetBuilder(client)
+
 	healthCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := client.Health(healthCtx); err != nil {
@@ -127,7 +127,9 @@ func Run(forcedRole string) {
 	aiworkflow.RegisterDefaultPlugins(a.plugins, a.engine)
 	embedding.SetLocalHosts(cfg.LocalAIHosts)
 	aiadapter.SetLocalHosts(cfg.LocalAIHosts)
-	a.startAI()
+	if a.plugins.Enabled("ai-diagnosis") || a.plugins.Enabled("ai-inspection") {
+		a.startAI()
+	}
 	if a.plugins.Enabled("knowledge") {
 		a.startKnowledge()
 	} else {
@@ -537,8 +539,7 @@ func (a *app) startAPI() {
 		DeviceSignals: cfg.DeviceSignalInterval,
 	}
 	fatal(log, "install engine dependencies", a.engine.Install(a.deps))
-	a.api = httpapi.New(cfg, a.engine, a.registry, log)
-	a.api.SetPlugins(a.plugins)
+	a.api = httpapi.NewWithPlugins(cfg, a.engine, a.registry, log, a.plugins)
 	a.api.SetRateLimiter(a.limits)
 	if cfg.Notify.Enabled && a.plugins.Enabled("notifications") && (cfg.Runs(config.ComponentManagement) || cfg.Runs(config.ComponentJobs)) {
 		var store notify.Store = notify.NewMemoryStore()
@@ -673,7 +674,7 @@ func (a *app) wireAPI() {
 	if a.knowledgeRuntime != nil {
 		api.SetEmbeddingRuntime(a.knowledgeRuntime)
 	}
-	if a.postgresRepo != nil {
+	if a.postgresRepo != nil && a.plugins.Enabled("knowledge") {
 		api.SetKnowledgeJobs(a.postgresRepo)
 	}
 	api.SetAIProviderStore(a.stores.aiProviderStore)

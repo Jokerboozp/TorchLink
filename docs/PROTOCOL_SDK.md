@@ -36,13 +36,13 @@ type Protocol interface {
 - `examples/protocols/water-pressure-tcp`：消防水压 TCP HEX + Ingress 拆帧协议包
 - `examples/protocols/electrical-fire-http`：电气火灾 HTTP JSON + 下行指令编码协议包
 
-一键打包（默认编译当前架构；生产部署可通过 `-targets` 同时打包 `linux/amd64,linux/arm64`）：
+一键打包（默认编译当前架构；生产部署可通过 `-platforms` 同时打包 `linux/amd64,linux/arm64`）：
 
 ```bash
 go run ./cmd/proto-pack \
-  -src ./examples/protocols/smoke-mqtt \
+  -dir ./examples/protocols/smoke-mqtt \
   -out ./fire-smoke-mqtt-1.0.0.zip \
-  -targets linux/amd64
+  -platforms linux/amd64
 ```
 
 打包产物 `.zip` 包含：

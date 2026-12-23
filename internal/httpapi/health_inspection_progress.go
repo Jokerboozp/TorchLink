@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
-	"iot-platform/internal/auth"
 	"iot-platform/internal/model"
 	"iot-platform/internal/ports"
 )
@@ -26,7 +26,11 @@ const (
 var errInspectionChanged = errors.New("巡检任务已变化，请刷新进度")
 
 func (s *Server) runHealthInspection(w http.ResponseWriter, r *http.Request) {
-	job, err := s.startHealthInspectionJob(r.Context(), claims(r).TenantID, claims(r).Username, aiRunIdentity(r.Context(), claims(r)), r.URL.Query().Get("resumeJobId"))
+	scope, ok := s.inspectionScope(w, r)
+	if !ok {
+		return
+	}
+	job, err := s.startHealthInspectionJob(r.Context(), claims(r).TenantID, claims(r).Username, aiRunIdentity(r.Context(), claims(r)), r.URL.Query().Get("resumeJobId"), scope)
 	if errors.Is(err, errInspectionChanged) {
 		problem(w, 409, err.Error())
 		return
@@ -39,12 +43,16 @@ func (s *Server) runHealthInspection(w http.ResponseWriter, r *http.Request) {
 }
 
 // identity is the caller; the job keeps it for its AI advice run.
-func (s *Server) startHealthInspectionJob(ctx context.Context, tenantID, actor string, identity ports.AIRunIdentity, resumeID string) (model.HealthInspectionJob, error) {
+func (s *Server) startHealthInspectionJob(ctx context.Context, tenantID, actor string, identity ports.AIRunIdentity, resumeID string, scope model.InspectionScope) (model.HealthInspectionJob, error) {
 	existing, found, err := s.loadHealthInspectionJob(ctx, tenantID)
 	if err != nil {
 		return existing, err
 	}
-	if resumeID == "" && found && existing.Status == "interrupted" {
+	same := existing.Scope.SiteID == scope.SiteID && existing.Scope.BuildingID == scope.BuildingID && existing.Scope.DeviceCategory == scope.DeviceCategory && slices.Equal(existing.Scope.Checkers, scope.Checkers)
+	if resumeID == "" && found && existing.Status == "running" && !same {
+		return existing, errInspectionChanged
+	}
+	if resumeID == "" && found && existing.Status == "interrupted" && same {
 		resumeID = existing.ID
 	}
 	if resumeID != "" && (!found || existing.ID != resumeID) {
@@ -81,7 +89,7 @@ func (s *Server) startHealthInspectionJob(ctx context.Context, tenantID, actor s
 	}
 	now := time.Now()
 	estimate := s.inspectionRuns.get()
-	job := model.HealthInspectionJob{
+	job := model.HealthInspectionJob{Scope: scope,
 		ID:                   "inspection_job_" + randomHex(10),
 		TenantID:             tenantID,
 		Actor:                actor,
@@ -148,7 +156,7 @@ func (s *Server) runHealthInspectionJob(job model.HealthInspectionJob, identity 
 		"正在准备设备健康快照",
 		"正在生成 AI 巡检建议",
 		func(ctx context.Context) (model.DeviceHealthReport, error) {
-			return s.ai.InspectDeviceHealthFromCheckpoint(ctx, tenant, snapshot, func(report model.DeviceHealthReport) error {
+			return s.ai.InspectDeviceHealthFromCheckpoint(ctx, tenant, job.Scope, snapshot, func(report model.DeviceHealthReport) error {
 				saved, err := s.engine.Repo.SaveInspectionCheckpoint(ctx, tenant, id, attempt, report)
 				if err != nil {
 					return err
@@ -211,7 +219,7 @@ func (s *Server) healthInspectionProgress(w http.ResponseWriter, r *http.Request
 
 func healthInspectionJobView(job model.HealthInspectionJob) map[string]any {
 	view := map[string]any{
-		"jobId":                job.ID,
+		"jobId": job.ID, "scope": job.Scope,
 		"status":               job.Status,
 		"stage":                job.Stage,
 		"message":              job.Message,
@@ -230,14 +238,34 @@ func healthInspectionJobView(job model.HealthInspectionJob) map[string]any {
 	return view
 }
 
-// RunScheduledInspectionOnce runs a periodic full-fleet inspection for the
-// default tenant when IOT_INSPECTION_SCHEDULE_INTERVAL is configured.
+// Scheduled runs use the explicitly configured tenant list and separate reports.
 func (s *Server) RunScheduledInspectionOnce(ctx context.Context) error {
-	const tenant = "default"
+	tenants := s.cfg.AdminTenants
+	if len(tenants) == 0 {
+		tenants = []string{defaultTenant(nil)}
+	}
+	seen := map[string]bool{}
+	var failures []error
+	for _, id := range tenants {
+		tenant := strings.TrimSpace(id)
+		if tenant == "" || seen[tenant] {
+			continue
+		}
+		seen[tenant] = true
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := s.runScheduledTenant(ctx, tenant); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+func (s *Server) runScheduledTenant(ctx context.Context, tenant string) error {
 	identity := ports.AIRunIdentity{
 		TenantID: tenant,
 		Username: "scheduled-inspection",
-		Scopes:   auth.HarnessReadScopes(),
+		Scopes:   workflowScopes(context.WithValue(ctx, pluginContextKey{}, s.plugins)),
 	}
 	runCtx := ports.WithAIRunIdentity(ctx, identity)
 	report, err := s.ai.InspectDeviceHealth(runCtx, tenant)
@@ -246,4 +274,35 @@ func (s *Server) RunScheduledInspectionOnce(ctx context.Context) error {
 	}
 	_, err = s.rememberHealthInspection(ctx, tenant, "scheduled-inspection", report)
 	return err
+}
+
+func (s *Server) inspectionScope(w http.ResponseWriter, r *http.Request) (model.InspectionScope, bool) {
+	var scope model.InspectionScope
+	if r.ContentLength != 0 && decode(w, r, &scope) != nil {
+		return scope, false
+	}
+	scope.SiteID = strings.TrimSpace(scope.SiteID)
+	scope.BuildingID = strings.TrimSpace(scope.BuildingID)
+	scope.DeviceCategory = strings.TrimSpace(scope.DeviceCategory)
+	if (scope.SiteID != "" || scope.BuildingID != "") && !s.plugins.Enabled("sites") {
+		problem(w, 422, "单位建筑模块已停用")
+		return scope, false
+	}
+	if len(scope.SiteID) > 128 || len(scope.BuildingID) > 128 || len(scope.DeviceCategory) > 128 {
+		problem(w, 422, "巡检范围参数过长")
+		return scope, false
+	}
+	allowed := map[string]bool{}
+	for _, c := range s.plugins.ActiveInspectionCheckers() {
+		allowed[c.ID()] = true
+	}
+	for _, id := range scope.Checkers {
+		if !allowed[id] {
+			problem(w, 422, "检查项不存在、重复或已停用")
+			return scope, false
+		}
+		delete(allowed, id)
+	}
+	slices.Sort(scope.Checkers)
+	return scope, true
 }

@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
+	"iot-platform/internal/core"
 	"iot-platform/internal/devicescope"
 	"iot-platform/internal/model"
 	"iot-platform/internal/onboarding"
@@ -28,7 +30,7 @@ func deviceUsesProfile(d model.ManagedDevice, p model.DeviceAccessProfile, sessi
 	if d.TenantID != p.TenantID || d.ProductID != p.ProductID {
 		return false
 	}
-	if d.ConnectorProfileID == p.ID || p.DeviceID == d.ID {
+	if d.ConnectorProfileID == p.ID || p.DeviceID == d.ID || d.ConnectorProfileID == "" && p.ID == model.ProductListenerID(d.ProductID) {
 		return true
 	}
 	for _, session := range sessions {
@@ -125,6 +127,9 @@ func (s *Server) deviceConnection(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.fail(w, r, err, "")
 		return
+	}
+	if listener, ok := p.ListenerProfile(); ok {
+		all = append(all, listener)
 	}
 	if devicescope.Limited(r.Context()) {
 		all = nil
@@ -412,5 +417,36 @@ func (s *Server) connectionDiagnosis(ctx context.Context, tenant string, d model
 	if at, ok := ingest["previousParsedAt"].(int64); ok {
 		in.Ingest.PreviousParsedAt = at
 	}
-	return onboarding.Diagnose(in)
+	diagnosis := onboarding.Diagnose(in)
+	permissions, managed := ctx.Value(permissionsKey{}).(map[string]bool)
+	if managed && !allowsRoute(permissions, "GET", "/api/v1/rules") {
+		return diagnosis
+	}
+	check := onboarding.DiagnosisCheck{Key: "rules", Label: "规则条件核对", State: "waiting", Detail: "等待本次现场报文解析成功"}
+	if msg, ok := ingest["standardMessage"].(model.StandardMessage); ok && msg.DeviceID == d.ID && msg.TenantID == tenant && msg.ProductID == d.ProductID {
+		check.At = msg.Timestamp
+		rules, err := s.engine.Repo.ListRules(ctx, tenant)
+		if err != nil {
+			check.State, check.Detail = "failed", "规则读取失败，请稍后重试"
+		} else {
+			applicable, matched := 0, 0
+			for _, rule := range rules {
+				if !rule.Enabled || rule.ProductID != "" && rule.ProductID != msg.ProductID {
+					continue
+				}
+				applicable++
+				if core.MatchRule(rule, msg) {
+					matched++
+				}
+			}
+			if applicable == 0 {
+				check.Detail = "没有适用的启用规则，设备主动告警仍可入库"
+			} else {
+				check.State = "passed"
+				check.Detail = fmt.Sprintf("按当前 %d 条适用规则复核，%d 条满足条件。持续时间与实际触发结果请查看告警记录", applicable, matched)
+			}
+		}
+	}
+	diagnosis.Checks = append(diagnosis.Checks, check)
+	return diagnosis
 }

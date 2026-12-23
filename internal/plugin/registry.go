@@ -8,6 +8,7 @@ package plugin
 
 import (
 	"context"
+	"iot-platform/internal/model"
 	"strings"
 )
 
@@ -53,7 +54,18 @@ type DiagnosisProvider interface {
 }
 
 // InspectionRequest scopes a deterministic smart-inspection scan.
+type InspectionDevice struct {
+	Device     model.ManagedDevice
+	Product    model.Product
+	State      model.DeviceState
+	HasState   bool
+	BuildingID string
+	Samples    model.InspectionSamples
+}
+
 type InspectionRequest struct {
+	Page []InspectionDevice // read-only page already filtered by tenant and target
+
 	TenantID       string
 	SiteID         string
 	BuildingID     string
@@ -146,7 +158,22 @@ func (r *Registry) Enabled(id string) bool {
 		return false
 	}
 	if len(r.allowOnly) > 0 {
-		return r.allowOnly[id]
+		if r.allowOnly[id] {
+			return true
+		}
+		var subIDs []string
+		switch id {
+		case "ai-diagnosis":
+			subIDs = r.diagnosisIDs()
+		case "ai-inspection":
+			subIDs = r.inspectionIDs()
+		}
+		for _, sub := range subIDs {
+			if r.allowOnly[sub] && !r.disabled[sub] {
+				return true
+			}
+		}
+		return false
 	}
 	return true
 }
@@ -257,8 +284,8 @@ func DefaultModules() []ModulePlugin {
 		StaticModule{ModuleID: "sites", ModuleName: "单位建筑与楼层点位", Menus: []string{"sites"}},
 		StaticModule{ModuleID: "notifications", ModuleName: "告警通知与升级", Menus: []string{"notifications"}},
 		StaticModule{ModuleID: "ai-diagnosis", ModuleName: "云端 AI 告警归因与助手", Menus: []string{"ai", "aiProviders"}},
-		StaticModule{ModuleID: "ai-inspection", ModuleName: "两段式智能巡检", Menus: []string{"inspection"}},
-		StaticModule{ModuleID: "knowledge", ModuleName: "消防知识库 RAG", Menus: []string{"knowledge"}},
+		StaticModule{ModuleID: "ai-inspection", ModuleName: "两段式智能巡检", Menus: []string{"inspection", "aiProviders"}},
+		StaticModule{ModuleID: "knowledge", ModuleName: "消防知识库 RAG", Menus: []string{"knowledge", "aiProviders"}},
 	}
 }
 

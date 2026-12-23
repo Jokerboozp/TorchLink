@@ -6,7 +6,7 @@ import { UiMessage } from '../ui/feedback.js'
 import { api, download, formatTime, isAbort, notifyError, session } from '../api'
 import { useListLoader } from '../composables/useListLoader'
 import DataTableCard from '../components/layout/DataTableCard.vue'
-import { businessStatuses, inspectionSeverities, label, tagType } from '../labels'
+import { categories, businessStatuses, inspectionSeverities, label, tagType } from '../labels'
 import MarkdownContent from '../components/MarkdownContent.vue'
 import { permissionState } from '../permissions'
 import { useSessionStore } from '../stores/session'
@@ -27,6 +27,73 @@ const loading = ref(false)
 const downloading = ref(false)
 const page = ref(1)
 const pageSize = 50
+const scope = ref({ siteId: '', buildingId: '', deviceCategory: '', checkers: [] })
+const sites = ref({ units: [], buildings: [] })
+const buildings = computed(() => (sites.value.buildings || []).filter(b => !scope.value.siteId || b.unitId === scope.value.siteId))
+const checkers = computed(() => (sessionStore.capabilities?.inspectionCheckers || []).filter(c => c.enabled))
+const history = ref([])
+const historyPage = ref(1)
+const hasMore = ref(false)
+const historyLoading = ref(false)
+const compareId = ref('')
+const comparison = computed(() => history.value.find(r => r.reportId === compareId.value))
+const actionLabels = { pending: '待处理', processing: '处理中', rechecked: '已复查', resolved: '已消除' }
+const actionRow = ref(null)
+const actionNote = ref('')
+const actionTarget = ref('')
+const saving = ref(false)
+const statusOf = row => row.actions?.at(-1)?.status || 'pending'
+function scopeLabel(s) {
+  const unit = (sites.value.units || []).find(u => u.id === s?.siteId)?.name || s?.siteId
+  const building = (sites.value.buildings || []).find(b => b.id === s?.buildingId)?.name || s?.buildingId
+  return [unit, building, categories[s?.deviceCategory] || s?.deviceCategory].filter(Boolean).join(' / ') || '全部设备'
+}
+async function loadHistory(n = 1) {
+  if (historyLoading.value) return
+  historyLoading.value = true
+  try {
+    const res = await api(`/api/v1/ai/health-inspection/reports?page=${n}&pageSize=30`)
+    history.value = res.items || []
+    hasMore.value = !!res.hasMore
+    historyPage.value = n
+    compareId.value = ''
+  } catch (e) {
+    notifyError(e)
+  } finally {
+    historyLoading.value = false
+  }
+}
+function startAction(row, status) {
+  actionRow.value = row
+  actionNote.value = ''
+  actionTarget.value = status
+}
+async function submitAction() {
+  if (saving.value || !actionRow.value || !actionNote.value.trim()) return
+  const row = actionRow.value
+  const index = report.value.items.findIndex(r => r.deviceId === row.deviceId)
+  if (index < 0) return
+  saving.value = true
+  try {
+    await api(`/api/v1/ai/health-inspection/reports/${encodeURIComponent(report.value.reportId)}/actions`, {
+      method: 'POST',
+      body: JSON.stringify({
+        position: (page.value - 1) * pageSize + index,
+        deviceId: row.deviceId,
+        revision: row.actions?.length || 0,
+        status: actionTarget.value,
+        note: actionNote.value
+      })
+    })
+    actionRow.value = null
+    await loadReportPage()
+    UiMessage.success('整改记录已保存')
+  } catch (e) {
+    notifyError(e)
+  } finally {
+    saving.value = false
+  }
+}
 const pageError = ref('')
 const pageLoading = ref(false)
 const pageLoader = useListLoader(pageLoading)
@@ -78,6 +145,7 @@ function handleProgress(value, token, announce = false) {
     pageError.value = ''
     saveHealthInspection(inspectionStorage, inspectionIdentity(), value.report)
     void loadReportPage(1)
+    void loadHistory()
     if (announce && previous?.status === 'running') UiMessage.success('设备健康巡检已完成')
   }
   if (value.status === 'failed') {
@@ -122,7 +190,7 @@ async function run() {
   try {
     const job = await api('/api/v1/ai/health-inspection/run' + (resume ? '?resumeJobId=' + encodeURIComponent(resume) : ''), {
       method: 'POST',
-      body: '{}'
+      body: JSON.stringify(resume ? {} : scope.value)
     })
     handleProgress(job, token)
   } catch (exception) {
@@ -133,8 +201,7 @@ async function run() {
   }
 }
 
-async function loadReportPage(nextPage = page.value) {
-  const id = report.value?.reportId || progress.value?.jobId
+async function loadReportPage(nextPage = page.value, id = report.value?.reportId || progress.value?.jobId) {
   if (!id) return
   const view = viewToken
   try {
@@ -146,6 +213,7 @@ async function loadReportPage(nextPage = page.value) {
     if (view !== viewToken) return
     page.value = nextPage
     report.value = value
+    if (compareId.value === id) compareId.value = ''
     pageError.value = ''
     saveHealthInspection(inspectionStorage, inspectionIdentity(), { ...value, items: [] })
   } catch (exception) {
@@ -171,7 +239,17 @@ async function downloadPDF() {
   }
 }
 
-onMounted(loadProgress)
+onMounted(async () => {
+  await loadProgress()
+  if (!history.value.length) void loadHistory()
+  if (sessionStore.can('menu:sites')) {
+    try {
+      sites.value = await api('/api/v1/sites')
+    } catch (e) {
+      notifyError(e)
+    }
+  }
+})
 onBeforeUnmount(() => {
   viewToken += 1
   stopProgressPolling()
@@ -208,6 +286,50 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
+    <div class="inspection-filters top-gap">
+      <template v-if="sessionStore.can('menu:sites')">
+        <ui-select v-model="scope.siteId" clearable filterable placeholder="全部单位" @change="scope.buildingId = ''">
+          <ui-option v-for="u in sites.units" :key="u.id" :label="u.name" :value="u.id" />
+        </ui-select>
+        <ui-select v-model="scope.buildingId" clearable filterable placeholder="全部建筑">
+          <ui-option v-for="b in buildings" :key="b.id" :label="b.name" :value="b.id" />
+        </ui-select>
+      </template>
+      <ui-select v-model="scope.deviceCategory" clearable filterable allow-create placeholder="全部品类或输入品类代码">
+        <ui-option v-for="(name, id) in categories" :key="id" :label="name" :value="id" />
+      </ui-select>
+      <ui-select v-model="scope.checkers" multiple clearable placeholder="全部已启用检查项">
+        <ui-option v-for="c in checkers" :key="c.id" :value="c.id" :label="c.name" />
+      </ui-select>
+    </div>
+    <div v-if="history.length" class="inspection-filters top-gap">
+      <ui-select
+        :model-value="report?.reportId"
+        filterable
+        placeholder="选择历史报告"
+        :disabled="inspectionRunning"
+        @change="id => loadReportPage(1, id)"
+      >
+        <ui-option
+          v-for="h in history"
+          :key="h.reportId"
+          :value="h.reportId"
+          :label="formatTime(h.generatedAt) + ' · ' + scopeLabel(h.scope)"
+        />
+      </ui-select>
+      <ui-select v-model="compareId" clearable placeholder="选择对比报告">
+        <ui-option
+          v-for="h in history.filter(h => h.reportId !== report?.reportId)"
+          :key="h.reportId"
+          :value="h.reportId"
+          :label="formatTime(h.generatedAt) + ' · ' + scopeLabel(h.scope)"
+        />
+      </ui-select>
+      <div>
+        <ui-button size="small" :disabled="historyPage === 1 || historyLoading" @click="loadHistory(historyPage - 1)">上一页</ui-button>
+        <ui-button size="small" :disabled="!hasMore || historyLoading" @click="loadHistory(historyPage + 1)">下一页</ui-button>
+      </div>
+    </div>
     <ui-alert v-if="error" class="top-gap" :title="error" type="error" :closable="false" show-icon />
 
     <ui-card v-if="progress" shadow="never" class="surface-card inspection-progress top-gap">
@@ -217,7 +339,7 @@ onBeforeUnmount(() => {
           ><small v-if="progress.status === 'running'">任务在后台继续执行，切换页面后会自动恢复</small
           ><small v-else-if="progress.status === 'succeeded'">本次巡检结果已保存，可下载文档</small>
         </div>
-        <strong>{{ progressPercentage }}%</strong>
+        <strong>{{ progress.status === 'running' ? '预计 ' : '' }}{{ progressPercentage }}%</strong>
       </div>
       <ui-progress :percentage="progressPercentage" :status="progressStatus" :stroke-width="10" :show-text="false" />
       <div class="inspection-progress-meta">
@@ -231,6 +353,17 @@ onBeforeUnmount(() => {
     <ui-card shadow="never" class="surface-card top-gap">
       <ui-skeleton v-if="loading && !report" :rows="5" animated />
       <template v-else-if="report">
+        <p>{{ formatTime(report.generatedAt) }} · {{ scopeLabel(report.scope) }}</p>
+        <div v-if="comparison" class="inspection-scope">
+          <span>对比 {{ formatTime(comparison.generatedAt) }} · {{ scopeLabel(comparison.scope) }}</span>
+          <span v-for="(name, key) in { total: '设备', attention: '需关注', offline: '离线', activeAlarms: '活动告警' }" :key="key"
+            >{{ name }} {{ comparison.counts?.[key] || 0 }} → {{ counts[key] || 0 }}</span
+          >
+          <small v-if="JSON.stringify(report.scope) !== JSON.stringify(comparison.scope)">两份报告巡检范围或检查项不同</small>
+        </div>
+        <div class="inspection-scope">
+          <span v-for="c in report.checks" :key="c.id">{{ c.name }} · {{ c.status === 'failed' ? c.error : c.count + ' 项发现' }}</span>
+        </div>
         <ui-alert :title="report.summary" type="info" :closable="false" show-icon />
         <div class="inspection-counts top-gap">
           <div>
@@ -306,13 +439,60 @@ onBeforeUnmount(() => {
             }}</ui-tag
             ><span class="inspection-findings">{{ (row.findings || []).join('；') }}</span></template
           ></ui-table-column
-        ></ui-table
+        ><ui-table-column label="隐患整改" min-width="220">
+          <template #default="{ row }">
+            <template v-if="row.severity !== 'INFO'">
+              <strong>{{ actionLabels[statusOf(row)] }}</strong>
+              <details v-if="row.actions?.length">
+                <summary>处理记录</summary>
+                <p v-for="(a, i) in row.actions" :key="i">
+                  {{ formatTime(a.at) }} · {{ a.actor }} · {{ actionLabels[a.status] }} · {{ a.note }}
+                </p>
+              </details>
+              <div v-permission="'POST /api/v1/ai/health-inspection/reports/:jobId/actions'">
+                <ui-button v-if="statusOf(row) === 'pending'" size="small" @click="startAction(row, 'processing')">开始处理</ui-button>
+                <ui-button v-if="statusOf(row) === 'processing'" size="small" @click="startAction(row, 'rechecked')">登记复查</ui-button>
+                <template v-if="statusOf(row) === 'rechecked'"
+                  ><ui-button size="small" @click="startAction(row, 'resolved')">确认消除</ui-button>
+                  <ui-button size="small" @click="startAction(row, 'processing')">继续处理</ui-button></template
+                >
+              </div> </template
+            ><span v-else>—</span>
+          </template>
+        </ui-table-column></ui-table
       >
     </DataTableCard>
+    <ui-dialog
+      :model-value="!!actionRow"
+      :title="'隐患整改 · ' + (actionLabels[actionTarget] || '')"
+      width="440px"
+      @update:model-value="
+        v => {
+          if (!v) actionRow = null
+        }
+      "
+    >
+      <p>{{ actionRow?.deviceName || actionRow?.deviceId }}</p>
+      <ui-input v-model="actionNote" type="textarea" :rows="4" maxlength="500" placeholder="填写处理措施、复查结果或消除依据" />
+      <template #footer
+        ><ui-button size="small" @click="actionRow = null">取消</ui-button>
+        <ui-button size="small" type="primary" :loading="saving" :disabled="!actionNote.trim()" @click="submitAction"
+          >保存</ui-button
+        ></template
+      >
+    </ui-dialog>
   </div>
 </template>
 
 <style scoped>
+.inspection-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 10px;
+}
+.inspection-filters > * {
+  min-width: 0;
+}
 .inspection-counts {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));

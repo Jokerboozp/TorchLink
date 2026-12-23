@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"iot-platform/internal/model"
-	"iot-platform/internal/protocolbuild"
 )
 
 func (s *Server) downloadProtocolPackageV2(w http.ResponseWriter, r *http.Request) {
@@ -60,7 +59,7 @@ func (s *Server) readProtocolSourceForTenantV2(w http.ResponseWriter, r *http.Re
 		if file.Name != "source/upload.go" && file.Name != "source/upload.zip" {
 			continue
 		}
-		if source != nil || !file.Mode().IsRegular() || file.UncompressedSize64 == 0 || file.UncompressedSize64 > protocolbuild.MaxSource {
+		if source != nil || !file.Mode().IsRegular() || file.UncompressedSize64 == 0 || file.UncompressedSize64 > 32<<20 {
 			problem(w, 409, "协议制品中的原始源码无效")
 			return model.ProtocolRelease{}, nil, "", false
 		}
@@ -75,9 +74,9 @@ func (s *Server) readProtocolSourceForTenantV2(w http.ResponseWriter, r *http.Re
 		problem(w, 409, "无法读取协议版本的原始源码")
 		return model.ProtocolRelease{}, nil, "", false
 	}
-	content, readErr := io.ReadAll(io.LimitReader(reader, protocolbuild.MaxSource+1))
+	content, readErr := io.ReadAll(io.LimitReader(reader, 32<<20+1))
 	closeErr := reader.Close()
-	if readErr != nil || closeErr != nil || len(content) == 0 || len(content) > protocolbuild.MaxSource {
+	if readErr != nil || closeErr != nil || len(content) == 0 || len(content) > 32<<20 {
 		problem(w, 409, "协议版本的原始源码已损坏或超过大小限制")
 		return model.ProtocolRelease{}, nil, "", false
 	}

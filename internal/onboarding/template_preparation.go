@@ -134,11 +134,12 @@ func CandidateFingerprint(v model.TemplateCandidate) string {
 	sort.Slice(profiles, func(i, j int) bool { return profiles[i].ID < profiles[j].ID })
 	data, _ := json.Marshal(struct {
 		ProtocolID, Version, Transport, PayloadFormat string
+		Listener                                      *model.ProductListenerConfig
 		Model                                         *model.ThingModel
 		Metadata                                      map[string]any
 		Profiles                                      []model.DeviceAccessProfile
 		Rules                                         model.VerificationRules
-	}{v.ProtocolID, v.Version, p.Transport, p.PayloadFormat, p.ThingModel, metadata, profiles, v.VerificationRules})
+	}{v.ProtocolID, v.Version, p.Transport, p.PayloadFormat, p.Listener, p.ThingModel, metadata, profiles, v.VerificationRules})
 	return Hash(string(data))
 }
 
@@ -178,7 +179,12 @@ func (s *Service) TemplateReadiness(ctx context.Context, tenant, productID strin
 		return "", false, err
 	}
 	if rec.Revision == 0 {
-		return "UNVERIFIED", false, nil
+		plan, e := s.Plan(ctx, tenant, p)
+		if e != nil {
+			return "", false, e
+		}
+		status, ready := directReadiness(p, plan)
+		return status, ready, nil
 	}
 	fp, err := s.TemplateFingerprint(ctx, tenant, productID)
 	if err != nil {
@@ -429,6 +435,38 @@ func ValidatePreparationDraft(v model.TemplateCandidate) error {
 	}
 	if containsCredential(content) {
 		return invalid("模板草稿不得保存明文密码、令牌或密钥，请使用已有凭据引用")
+	}
+	return nil
+}
+
+func directReadiness(p model.Product, plan AccessPlan) (string, bool) {
+	if p.Status == "ENABLED" && plan.Protocol.Published && (plan.Protocol.ParserType == parser.GoProtocolParserName || plan.Mode == ModeStandard) && plan.Mode != ModeUnsupported {
+		return "PUBLISHED", true
+	}
+	return "UNVERIFIED", false
+}
+
+// Most products are directly bound. Only prepared templates require a fresh
+// verification fingerprint including connection profiles.
+func (s *Service) PopulateReadiness(ctx context.Context, tenant string, items []model.Product) error {
+	ids := make([]string, 0, len(items))
+	for _, p := range items {
+		ids = append(ids, p.ID)
+	}
+	releases, err := s.Repo.DirectProductReleases(ctx, tenant, ids)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		p := &items[i]
+		if release, ok := releases[p.ID]; ok {
+			p.PreparationStatus, p.Reusable = directReadiness(*p, planFor(*p, release))
+		} else {
+			p.PreparationStatus, p.Reusable, err = s.TemplateReadiness(ctx, tenant, p.ID)
+			if err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

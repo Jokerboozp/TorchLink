@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 	"iot-platform/internal/model"
@@ -21,11 +22,11 @@ func (r *Repository) SwitchProductProtocol(ctx context.Context, v model.Protocol
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if v.Preparation != nil {
+	if v.Create || v.Product.Listener != nil || v.Preparation != nil {
 		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(728194601)`); err != nil {
 			return err
 		}
-		if v.Preparation.CreateProduct {
+		if v.Create || v.Preparation != nil && v.Preparation.CreateProduct {
 			body, e := json.Marshal(v.Product)
 			if e != nil {
 				return e
@@ -40,11 +41,29 @@ func (r *Repository) SwitchProductProtocol(ctx context.Context, v model.Protocol
 		}
 	}
 	// Lock the template so concurrent switches compare against the same binding.
-	var exists int
-	if err = tx.QueryRow(ctx, `SELECT 1 FROM iot_product WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, v.Product.TenantID, v.Product.ID).Scan(&exists); errors.Is(err, pgx.ErrNoRows) {
+	var exists []byte
+	if err = tx.QueryRow(ctx, `SELECT body FROM iot_product WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, v.Product.TenantID, v.Product.ID).Scan(&exists); errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	} else if err != nil {
 		return err
+	}
+	if v.ExpectedProduct != nil {
+		var old model.Product
+		if err = json.Unmarshal(exists, &old); err != nil {
+			return err
+		}
+		if !model.SameTemplateSnapshot(old, *v.ExpectedProduct, nil, nil) {
+			return model.ErrBindingChanged
+		}
+	}
+	if next, ok := v.Product.ListenerProfile(); ok {
+		var used bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM iot_product WHERE (tenant_id,id)<>($1,$2) AND status='ENABLED' AND body->'listener'->>'enabled'='true' AND body->'listener'->>'network'=$3 AND body->'listener'->>'port'=$4 UNION ALL SELECT 1 FROM device_access_profile WHERE enabled AND body->>'mode'='listener' AND COALESCE(body->>'connectionMode','')!='dial' AND body->>'network'=$3 AND body->>'port'=$4)`, next.TenantID, next.ProductID, next.Network, strconv.Itoa(next.Port)).Scan(&used); err != nil {
+			return err
+		}
+		if used {
+			return model.Conflict("监听端口已占用")
+		}
 	}
 	if v.RequireUnused {
 		var used bool

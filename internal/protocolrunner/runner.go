@@ -1,4 +1,4 @@
-// Package protocolrunner compiles and executes uploaded Go protocol code in
+// Package protocolrunner executes precompiled Go protocol packages in
 // a separate process — in deployments a separate container without network,
 // secrets or platform data — and serves it to the platform over a Unix
 // socket. Workers are cached by content hash, so the runner never needs the
@@ -24,12 +24,11 @@ import (
 	"time"
 
 	"iot-platform/internal/parser"
-	"iot-platform/internal/protocolbuild"
 )
 
 const (
-	maxWorker      = 64 << 20
-	maxBuildSource = 160 << 20
+	maxWorker = 64 << 20
+
 	maxInvokeInput = 4 << 20
 )
 
@@ -43,19 +42,6 @@ type InvokeRequest struct {
 	Input      json.RawMessage `json:"input"`
 }
 
-// BuildRequest compiles uploaded sources for a platform.
-type BuildRequest struct {
-	Files    map[string][]byte `json:"files"`
-	Entry    string            `json:"entry"`
-	Platform string            `json:"platform"`
-}
-
-type buildResponse struct {
-	Worker []byte `json:"worker,omitempty"`
-	Log    string `json:"log"`
-	Error  string `json:"error,omitempty"`
-}
-
 type errorResponse struct {
 	Error   string `json:"error"`
 	Unknown bool   `json:"unknownArtifact,omitempty"`
@@ -63,20 +49,20 @@ type errorResponse struct {
 
 // Server is the runner side.
 type Server struct {
-	// Dir holds the worker cache and build workspace.
+	// Dir holds the worker cache.
 	Dir string
 	Log *slog.Logger
 }
 
 func (s *Server) workerPath(sha string) string { return filepath.Join(s.Dir, "workers", sha) }
 
-// Handler serves /health, /build, /artifacts/{sha256} and /invoke.
+// Handler serves /health, /artifacts/{sha256} and /invoke.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"status":"ok"}`)) })
 	mux.HandleFunc("PUT /artifacts/{sha}", s.putArtifact)
 	mux.HandleFunc("POST /invoke", s.invoke)
-	mux.HandleFunc("POST /build", s.build)
+
 	return mux
 }
 
@@ -150,21 +136,6 @@ func (s *Server) invoke(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(output)
 }
 
-func (s *Server) build(w http.ResponseWriter, r *http.Request) {
-	var in BuildRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, maxBuildSource)).Decode(&in); err != nil {
-		writeJSON(w, 400, buildResponse{Error: "invalid build request"})
-		return
-	}
-	worker, log, err := protocolbuild.BuildLocal(r.Context(), s.Dir, in.Files, in.Entry, in.Platform)
-	if err != nil {
-		writeJSON(w, 422, buildResponse{Log: log, Error: err.Error()})
-		return
-	}
-	writeJSON(w, 200, buildResponse{Worker: worker, Log: log})
-}
-
-// Serve listens on the Unix socket until ctx ends.
 func (s *Server) Serve(ctx context.Context, socket string) error {
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return err
@@ -283,27 +254,6 @@ func (c *Client) upload(ctx context.Context, sha string, binary []byte) error {
 }
 
 // Build implements the remote builder.
-func (c *Client) Build(ctx context.Context, files map[string][]byte, entry, platform string) ([]byte, string, error) {
-	body, err := json.Marshal(BuildRequest{Files: files, Entry: entry, Platform: platform})
-	if err != nil {
-		return nil, "", err
-	}
-	resp, err := c.post(ctx, "/build", "application/json", body)
-	if err != nil {
-		return nil, "", err
-	}
-	defer resp.Body.Close()
-	var out buildResponse
-	if err = json.NewDecoder(io.LimitReader(resp.Body, maxWorker*2)).Decode(&out); err != nil {
-		return nil, "", fmt.Errorf("read protocol runner build result: %w", err)
-	}
-	if out.Error != "" {
-		return nil, out.Log, errors.New(out.Error)
-	}
-	return out.Worker, out.Log, nil
-}
-
-// Health checks the runner.
 func (c *Client) Health(ctx context.Context) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://runner/health", nil)
 	if err != nil {

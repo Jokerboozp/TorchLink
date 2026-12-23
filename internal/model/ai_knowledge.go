@@ -1,24 +1,43 @@
 package model
 
+type AlarmCause struct {
+	Reason       string   `json:"reason"`
+	Category     string   `json:"category,omitempty"`
+	Confidence   float64  `json:"confidence"`
+	EvidenceKeys []string `json:"evidenceKeys,omitempty"`
+}
+type PluginResult struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Count  int    `json:"count"`
+	Error  string `json:"error,omitempty"`
+}
+
 type AIAnalysis struct {
-	Status          string   `json:"status,omitempty"`
-	TenantID        string   `json:"tenantId,omitempty"`
-	AlarmID         string   `json:"alarmId"`
-	Summary         string   `json:"summary"`
-	PossibleReasons []string `json:"possibleReasons"`
-	Suggestions     []string `json:"suggestions"`
-	RiskLevel       string   `json:"riskLevel"`
-	Confidence      float64  `json:"confidence"`
-	Model           string   `json:"model"`
-	PromptVersion   string   `json:"promptVersion"`
-	CreatedAt       int64    `json:"createdAt"`
-	Error           string   `json:"error,omitempty"`
+	DeviceAudience  string         `json:"deviceAudience,omitempty"`
+	Causes          []AlarmCause   `json:"causes,omitempty"`
+	FalseAlarmBasis string         `json:"falseAlarmBasis,omitempty"`
+	Uncertainty     string         `json:"uncertainty,omitempty"`
+	Providers       []PluginResult `json:"providers,omitempty"`
+	Status          string         `json:"status,omitempty"`
+	TenantID        string         `json:"tenantId,omitempty"`
+	AlarmID         string         `json:"alarmId"`
+	Summary         string         `json:"summary"`
+	PossibleReasons []string       `json:"possibleReasons"`
+	Suggestions     []string       `json:"suggestions"`
+	RiskLevel       string         `json:"riskLevel"`
+	Confidence      float64        `json:"confidence"`
+	Model           string         `json:"model"`
+	PromptVersion   string         `json:"promptVersion"`
+	CreatedAt       int64          `json:"createdAt"`
+	Error           string         `json:"error,omitempty"`
 	// KnowledgeScope separates the analysis variants of one alarm: "" was produced
 	// without knowledge and is visible to every alarm viewer; other values used
 	// knowledge and are visible only to roles allowed to query the knowledge base.
 	KnowledgeScope      string           `json:"knowledgeScope,omitempty"`
 	KnowledgeDocuments  []string         `json:"knowledgeDocuments,omitempty"`
-	SuspectedFalseAlarm bool             `json:"suspectedFalseAlarm,omitempty"`
+	SuspectedFalseAlarm *bool            `json:"suspectedFalseAlarm,omitempty"`
 	Evidence            []map[string]any `json:"evidence,omitempty"`
 }
 

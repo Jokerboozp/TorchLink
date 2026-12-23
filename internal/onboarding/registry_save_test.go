@@ -67,20 +67,19 @@ func TestSaveProductResolvesTheProtocolAfterValidating(t *testing.T) {
 		resolved++
 		return model.ProtocolPackage{Transport: "MQTT", PayloadFormat: "json"}, nil
 	}
-	if _, err := s.SaveProduct(ctx, model.Product{TenantID: "t", Name: "烟感"}, resolve); !errors.Is(err, model.ErrInvalid) || resolved != 0 {
+	if _, err := s.PrepareProduct(ctx, model.Product{TenantID: "t", Name: "烟感"}, resolve); !errors.Is(err, model.ErrInvalid) || resolved != 0 {
 		t.Fatalf("an invalid template must be rejected before resolving its protocol: %v (resolved %d)", err, resolved)
 	}
-	saved, err := s.SaveProduct(ctx, model.Product{TenantID: "t", ID: "p", Name: "烟感", ProtocolPackageID: "std@1"}, resolve)
+	saved, err := s.PrepareProduct(ctx, model.Product{TenantID: "t", ID: "p", Name: "烟感", ProtocolPackageID: "std@1"}, resolve)
 	if err != nil || !saved.Created || saved.Product.Transport != "MQTT" || saved.Product.Status != "ENABLED" {
 		t.Fatalf("save = %+v, %v", saved, err)
 	}
-	if _, err := s.SaveProduct(ctx, model.Product{TenantID: "t", ID: "p", Name: "烟感", ProtocolPackageID: "other@1"}, resolve); !errors.Is(err, model.ErrConflict) {
-		t.Fatalf("changing the protocol directly = %v, want a conflict", err)
-	}
-	if err := repo.SaveManagedDevice(ctx, model.ManagedDevice{TenantID: "t", ID: "d", ProductID: "p", Name: "设备", Status: "ENABLED", AccessKey: "k"}); err != nil {
+	if err := repo.SaveProduct(ctx, saved.Product); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SaveProduct(ctx, model.Product{TenantID: "t", ID: "p", Name: "烟感", ProtocolPackageID: "std@1", Transport: "HTTP"}, resolve); !errors.Is(err, model.ErrConflict) {
-		t.Fatalf("reconfiguring a template in use = %v, want a conflict", err)
+	stale := saved.Product
+	stale.UpdatedAt++
+	if _, err := s.PrepareProduct(ctx, stale, resolve); !errors.Is(err, model.ErrConflict) {
+		t.Fatalf("stale product: %v", err)
 	}
 }

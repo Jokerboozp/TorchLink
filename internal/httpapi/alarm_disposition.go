@@ -27,7 +27,9 @@ const (
 func (s *Server) alarmDispositionRoutes() {
 	s.router.POST("/api/v1/alarms/:id/disposition", s.authorize("operator"), s.endpoint(s.verifyAlarm, "id"))
 	s.router.GET(alarmStatisticsPath, s.authorize("viewer"), s.endpoint(s.alarmStatistics))
-	s.router.GET(alarmAIQualityPath, s.authorize("viewer"), s.endpoint(s.alarmAIQuality))
+	if s.plugins.Enabled("ai-diagnosis") {
+		s.router.GET(alarmAIQualityPath, s.authorize("viewer"), s.endpoint(s.alarmAIQuality))
+	}
 	s.router.GET(alarmExportPath, s.authorize("viewer"), s.endpoint(s.exportAlarms))
 	s.router.GET(alarmMonthlyPath, s.authorize("viewer"), s.endpoint(s.alarmMonthlyReport))
 }

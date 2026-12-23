@@ -247,3 +247,34 @@ func (r *Repository) ListDeviceAccessProfiles(_ context.Context, tenant string) 
 	sort.Slice(out, func(i, j int) bool { return newerFirst(out[i].UpdatedAt, out[j].UpdatedAt, out[i].ID, out[j].ID) })
 	return out, nil
 }
+
+func (r *Repository) ListListenerProducts(ctx context.Context) ([]model.Product, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var out []model.Product
+	for _, p := range r.products {
+		if p.Listener != nil && p.Listener.Enabled && p.Status == "ENABLED" {
+			out = append(out, clone(p))
+		}
+	}
+	return out, ctx.Err()
+}
+
+func (r *Repository) DirectProductReleases(ctx context.Context, tenant string, ids []string) (map[string]model.ProtocolRelease, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make(map[string]model.ProtocolRelease, len(ids))
+	for _, id := range ids {
+		if _, ok := r.onboardingRecords[key(tenant, "template:"+id)]; ok {
+			continue
+		}
+		b, ok := r.protocolBindings[key(tenant, id)]
+		if !ok {
+			continue
+		}
+		if v, ok := r.protocolReleases[key(tenant, b.ProtocolID, b.Version)]; ok {
+			out[id] = clone(v)
+		}
+	}
+	return out, ctx.Err()
+}

@@ -42,7 +42,7 @@ func TestHTTPWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.StandardParser{}, parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	installEndpointWorkflows(engine)
 	engine.AIPlugins = aiadapter.NewProviderRegistry()
 	engine.KB = knowledge.NewLocal()
@@ -135,13 +135,13 @@ func TestHTTPWorkflow(t *testing.T) {
 		t.Fatalf("keyless private vLLM provider test failed %#v", privateTest)
 	}
 	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/ai/providers/test", token, map[string]any{"provider": "ollama", "baseUrl": "http://localhost:11434", "model": "qwen3:1.7b"}, http.StatusUnprocessableEntity)
-	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/protocol-packages", token, map[string]any{"id": "protocol_json", "name": "JSON 通用协议", "version": "1.0.0", "protocol": "json", "transport": "HTTP", "payloadFormat": "json", "parserType": "custom_json_parser", "status": "PUBLISHED"}, 201)
-	protocolTest := requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/protocol-packages/protocol_json/test", token, map[string]any{"payload": map[string]any{"properties": map[string]any{"temperature": 22.5}}}, 200)
-	if protocolTest["success"] != true {
-		t.Fatalf("protocol test failed: %#v", protocolTest)
+	// Historical managed devices must remain readable after removing the mapping editor.
+	if err := repo.SaveProtocolPackage(ctx, model.ProtocolPackage{TenantID: "tenant_001", ID: "protocol_json", Version: "1.0.0", Protocol: "json", Transport: "HTTP", PayloadFormat: "json", ParserType: "custom_json_parser", Status: "PUBLISHED"}); err != nil {
+		t.Fatal(err)
 	}
-	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/protocol-packages", token, map[string]any{"id": "protocol_javascript", "name": "JavaScript 解析协议", "version": "1.0.0", "protocol": "javascript", "transport": "HTTP", "payloadFormat": "hex", "parserType": "javascript_sandbox_parser", "status": "PUBLISHED", "config": map[string]any{"source": "function parse(raw) { const b = hexToBytes(raw.payload); return {properties: {temperature: b[0] / 10}} }"}}, 422)
-	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/products", token, map[string]any{"id": "product_json", "name": "JSON 传感器", "category": "sensor", "protocolPackageId": "protocol_json", "status": "ENABLED"}, 201)
+	if err := repo.SaveProduct(ctx, model.Product{TenantID: "tenant_001", ID: "product_json", Name: "JSON 传感器", Transport: "HTTP", ProtocolPackageID: "protocol_json", Status: "ENABLED"}); err != nil {
+		t.Fatal(err)
+	}
 	managed := requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/device-registry", token, map[string]any{"id": "device_managed", "name": "受管测试设备", "productId": "product_json", "status": "ENABLED", "trial": true}, 201)
 	credential := managed["credential"].(map[string]any)
 	publicBody, _ := json.Marshal(map[string]any{"messageId": "raw_managed", "payload": map[string]any{"properties": map[string]any{"temperature": 22.5}}})

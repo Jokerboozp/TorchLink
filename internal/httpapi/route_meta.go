@@ -87,7 +87,6 @@ func accessRoute(path string) bool {
 
 // Read-only lookups needed by related pages without granting mutation rights.
 var readLookupMenus = map[string][]string{
-	"/api/v1/protocol-packages":              {"products"},
 	"/api/v1/alarms":                         {"dashboard", "integration"},
 	"/api/v1/alarms/:id":                     {"dashboard"},
 	"/api/v1/device-registry/:id/connection": {"integration"},
@@ -133,25 +132,26 @@ var routeMenuContains = [][2]string{
 }
 
 var exactRouteActions = map[string]string{
-	"POST " + notificationRetryPath:                    "补发失败通知",
-	"POST /api/v1/alarms/:id/disposition":              "填写告警核实结论",
-	"POST /api/v1/ai/reports":                          "生成运维报告",
-	"GET " + alarmExportPath:                           "导出告警",
-	"GET " + alarmMonthlyPath:                          "下载告警月报",
-	"POST " + alarmAttachmentPath:                      "上传告警附件",
-	"DELETE " + alarmAttachmentPath + "/:attachmentId": "删除告警附件",
-	"POST /api/v1/access/api-keys/:id/rotate":          "轮换开放接口密钥",
-	"GET /api/v1/access/audits":                        "查看审计日志",
-	"GET /api/v1/ai/runs":                              "查看运行中的 AI 工作流",
-	"GET /api/v1/ai/runs/history":                      "查看 AI 运行记录",
-	"GET /api/v1/ai/runs/usage":                        "查看 AI 用量统计",
-	"POST /api/v1/ai/runs/:id/stop":                    "强制停止 AI 工作流",
+	"POST " + notificationRetryPath:                            "补发失败通知",
+	"POST /api/v1/alarms/:id/disposition":                      "填写告警核实结论",
+	"GET /api/v1/ai/health-inspection/reports":                 "查询历史巡检报告",
+	"POST /api/v1/ai/health-inspection/reports/:jobId/actions": "登记隐患整改与复查",
+	"POST /api/v1/ai/reports":                                  "生成运维报告",
+	"GET " + alarmExportPath:                                   "导出告警",
+	"GET " + alarmMonthlyPath:                                  "下载告警月报",
+	"POST " + alarmAttachmentPath:                              "上传告警附件",
+	"DELETE " + alarmAttachmentPath + "/:attachmentId":         "删除告警附件",
+	"POST /api/v1/access/api-keys/:id/rotate":                  "轮换开放接口密钥",
+	"GET /api/v1/access/audits":                                "查看审计日志",
+	"GET /api/v1/ai/runs":                                      "查看运行中的 AI 工作流",
+	"GET /api/v1/ai/runs/history":                              "查看 AI 运行记录",
+	"GET /api/v1/ai/runs/usage":                                "查看 AI 用量统计",
+	"POST /api/v1/ai/runs/:id/stop":                            "强制停止 AI 工作流",
 }
 
 var routeActionContains = [][2]string{
 	{"/credentials", "管理设备凭据"},
 	{"/commands", "设备控制"},
-	{"/source-releases", "上传源码"},
 	{"/package-releases", "上传制品"},
 	{"/protocols/packages", "上传协议包"},
 	{"/source", "下载源码"},

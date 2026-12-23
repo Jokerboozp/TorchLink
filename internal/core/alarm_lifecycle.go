@@ -90,8 +90,18 @@ func (e *Engine) VerifyAlarm(ctx context.Context, tenant, alarmID string, d mode
 	d.Handler, d.VerifiedAt = actor, now
 	// The AI snapshot is taken by the platform, never from the request.
 	d.AIAnalysisAt, d.AIRiskLevel, d.AIPromptVersion = 0, "", ""
+	d.AITopCategory, d.AIFalsePrediction = "", ""
 	if analysis, ok := e.latestAIAnalysis(ctx, tenant, alarmID); ok {
 		d.AIAnalysisAt, d.AIRiskLevel, d.AIPromptVersion = analysis.CreatedAt, analysis.RiskLevel, analysis.PromptVersion
+		if len(analysis.Causes) > 0 {
+			d.AITopCategory = analysis.Causes[0].Category
+		}
+		if analysis.SuspectedFalseAlarm != nil {
+			d.AIFalsePrediction = "no"
+			if *analysis.SuspectedFalseAlarm {
+				d.AIFalsePrediction = "yes"
+			}
+		}
 	}
 	a, _, err := e.mutateAlarm(ctx, tenant, alarmID, func(a *model.Alarm) (bool, error) {
 		if a.Status == "CLOSED" {
@@ -101,6 +111,11 @@ func (e *Engine) VerifyAlarm(ctx context.Context, tenant, alarmID string, d mode
 			return false, fmt.Errorf("arrival time must be between the alarm and now")
 		}
 		disposition := d
+		if prior := a.Disposition; prior != nil {
+			// Corrections must not score an analysis produced after the first verification.
+			disposition.AIAnalysisAt, disposition.AIRiskLevel, disposition.AIPromptVersion = prior.AIAnalysisAt, prior.AIRiskLevel, prior.AIPromptVersion
+			disposition.AITopCategory, disposition.AIFalsePrediction = prior.AITopCategory, prior.AIFalsePrediction
+		}
 		if dispatchID != nil {
 			disposition.DispatchID = *dispatchID
 		} else if a.Disposition != nil {

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // turn its raw payloads into standard platform messages.
@@ -270,19 +271,41 @@ type ProtocolAssistantDraft struct {
 	Preview        *StandardMessage         `json:"preview,omitempty"`
 }
 
+type InspectionScope struct {
+	SiteID         string   `json:"siteId,omitempty"`
+	BuildingID     string   `json:"buildingId,omitempty"`
+	DeviceCategory string   `json:"deviceCategory,omitempty"`
+	Checkers       []string `json:"checkers,omitempty"`
+}
+type InspectionSamples struct {
+	Messages []StandardMessage
+	Switches int
+}
+type InspectionAction struct {
+	Status string `json:"status"`
+	Note   string `json:"note"`
+	Actor  string `json:"actor"`
+	At     int64  `json:"at"`
+}
 type DeviceHealthItem struct {
-	DeviceID         string   `json:"deviceId"`
-	DeviceName       string   `json:"deviceName,omitempty"`
-	ProductID        string   `json:"productId"`
-	BusinessStatus   string   `json:"businessStatus"`
-	DataStatus       string   `json:"dataStatus"`
-	LastSeenAt       int64    `json:"lastSeenAt,omitempty"`
-	ActiveAlarmCount int      `json:"activeAlarmCount"`
-	Severity         string   `json:"severity"`
-	Findings         []string `json:"findings"`
+	BuildingID       string             `json:"buildingId,omitempty"`
+	DeviceCategory   string             `json:"deviceCategory,omitempty"`
+	Evidence         []map[string]any   `json:"evidence,omitempty"`
+	Actions          []InspectionAction `json:"actions,omitempty"`
+	DeviceID         string             `json:"deviceId"`
+	DeviceName       string             `json:"deviceName,omitempty"`
+	ProductID        string             `json:"productId"`
+	BusinessStatus   string             `json:"businessStatus"`
+	DataStatus       string             `json:"dataStatus"`
+	LastSeenAt       int64              `json:"lastSeenAt,omitempty"`
+	ActiveAlarmCount int                `json:"activeAlarmCount"`
+	Severity         string             `json:"severity"`
+	Findings         []string           `json:"findings"`
 }
 
 type DeviceHealthReport struct {
+	Scope       InspectionScope    `json:"scope"`
+	Checks      []PluginResult     `json:"checks,omitempty"`
 	ReportID    string             `json:"reportId,omitempty"`
 	TotalItems  int                `json:"totalItems"`
 	TenantID    string             `json:"tenantId,omitempty"`
@@ -298,7 +321,8 @@ type DeviceHealthReport struct {
 // It is stored so progress and the latest report survive restarts and are
 // visible from every API replica.
 type HealthInspectionJob struct {
-	Attempt int `json:"attempt,omitempty"`
+	Scope   InspectionScope `json:"scope"`
+	Attempt int             `json:"attempt,omitempty"`
 
 	CapacityRunID        string             `json:"capacityRunId,omitempty"`
 	ID                   string             `json:"jobId"`
@@ -320,6 +344,7 @@ type HealthInspectionJob struct {
 // analysis. One job per alarm and knowledge scope may run at a time; storing it
 // keeps progress readable after a restart and from every API replica.
 type AlarmAnalysisJob struct {
+	DeviceAudience       string     `json:"deviceAudience,omitempty"`
 	CapacityRunID        string     `json:"capacityRunId,omitempty"`
 	ID                   string     `json:"jobId"`
 	TenantID             string     `json:"tenantId"`
@@ -373,4 +398,28 @@ type ManagedDevice struct {
 type DeviceCredential struct {
 	AccessKey string `json:"accessKey"`
 	Secret    string `json:"secret"`
+}
+
+func ProductListenerID(product string) string { return "product-listener-" + product }
+func (p Product) ListenerProfile() (DeviceAccessProfile, bool) {
+	l := p.Listener
+	if p.Status != "ENABLED" || l == nil || !l.Enabled || l.Port < 1 || l.Port > 65535 {
+		return DeviceAccessProfile{}, false
+	}
+	network := strings.ToLower(strings.TrimSpace(l.Network))
+	if network == "" {
+		network = "tcp"
+		if strings.EqualFold(p.Transport, "udp") {
+			network = "udp"
+		}
+	}
+	host := strings.TrimSpace(l.Host)
+	if host == "" {
+		host = "0.0.0.0"
+	}
+	sec := l.IdleTimeoutSec
+	if sec <= 0 {
+		sec = 30
+	}
+	return DeviceAccessProfile{ID: ProductListenerID(p.ID), TenantID: p.TenantID, ProductID: p.ID, Mode: "listener", Network: network, Host: host, Port: l.Port, TimeoutMs: sec * 1000, Enabled: true}, true
 }
