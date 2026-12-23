@@ -336,3 +336,86 @@ func (s *Server) knowledgeUpload(w http.ResponseWriter, r *http.Request) {
 	s.wakeKnowledgeJobs()
 	write(w, 202, doc)
 }
+
+// seedFireSafetyKnowledge imports the built-in fire-safety SOP starter pack
+// idempotently for the caller's tenant and chosen workflow.
+func (s *Server) seedFireSafetyKnowledge(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		WorkflowID string `json:"workflowId"`
+	}
+	if r.ContentLength != 0 && decode(w, r, &in) != nil {
+		return
+	}
+	workflowID := strings.TrimSpace(in.WorkflowID)
+	if workflowID == "" {
+		workflowID = "alarm-analysis"
+	}
+	if known, err := s.knowledgeWorkflowExists(r.Context(), workflowID); err != nil {
+		problem(w, http.StatusServiceUnavailable, "AI 工作流引擎暂不可用，无法确认文档归属的智能体")
+		return
+	} else if !known {
+		problem(w, 422, "workflowId does not match any enabled Agent")
+		return
+	}
+	c := claims(r)
+	existing, err := s.engine.Repo.ListKnowledgeDocs(r.Context(), c.TenantID)
+	if err != nil {
+		s.fail(w, r, err, "查询已有知识文档失败")
+		return
+	}
+	present := map[string]bool{}
+	for _, d := range existing {
+		if d.WorkflowID == workflowID {
+			present[d.Filename] = true
+		}
+	}
+	seeds := core.BuiltinFireSafetyKnowledgeSeeds()
+	created := make([]model.KnowledgeDoc, 0, len(seeds))
+	skipped := 0
+	for _, seed := range seeds {
+		if present[seed.Filename] {
+			skipped++
+			continue
+		}
+		data := []byte(seed.Content)
+		docID := "doc_" + randomHex(8)
+		bucket := "iot-knowledge-docs"
+		objectKey := fmt.Sprintf("%s/agents/%s/%s/%s", c.TenantID, workflowID, docID, seed.Filename)
+		if _, err = s.engine.Archive.PutObject(r.Context(), bucket, objectKey, bytes.NewReader(data), int64(len(data)), "text/markdown; charset=utf-8"); err != nil {
+			s.log.ErrorContext(r.Context(), "store seed knowledge document failed", logkey.Tenant, c.TenantID, "object", objectKey, "error", err)
+			problem(w, http.StatusBadGateway, "内置知识文档保存失败，请检查存储后重试")
+			return
+		}
+		doc := model.KnowledgeDoc{
+			ID:           docID,
+			TenantID:     c.TenantID,
+			WorkflowID:   workflowID,
+			Category:     seed.Category,
+			Tags:         seed.Tags,
+			ObjectBucket: bucket,
+			ObjectKey:    objectKey,
+			Filename:     seed.Filename,
+			Status:       "UPLOADED",
+			CreatedAt:    time.Now().UnixMilli(),
+			Metadata:     map[string]any{"size": len(data), "contentType": "text/markdown", "seed": true, "indexStage": "pending", "indexProgress": map[string]int{"done": 0, "total": 0}, "chunking": core.KnowledgeChunkingMetadata()},
+		}
+		if err = s.engine.Repo.SaveKnowledgeDoc(r.Context(), doc); err != nil {
+			s.fail(w, r, err, "保存内置知识文档记录失败")
+			return
+		}
+		if _, durable := s.engine.KB.(ports.EmbeddingRuntime); !durable {
+			if result, indexErr := core.IndexKnowledgeDocument(r.Context(), s.engine.KB, doc, data); indexErr == nil {
+				doc.Status = "INDEXED"
+				doc.Metadata["chunks"] = result.Chunks
+				doc.Metadata["characters"] = result.Characters
+				_ = s.engine.Repo.SaveKnowledgeDoc(r.Context(), doc)
+			}
+		}
+		created = append(created, doc)
+	}
+	if len(created) > 0 {
+		s.audit(r, "knowledge.seed", "knowledge-document", workflowID, map[string]any{"created": len(created), "skipped": skipped})
+		s.wakeKnowledgeJobs()
+	}
+	write(w, http.StatusOK, map[string]any{"created": len(created), "skipped": skipped, "items": created})
+}

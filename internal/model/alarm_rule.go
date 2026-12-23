@@ -29,6 +29,7 @@ type AlarmRule struct {
 	Conditions      []RuleCondition `json:"conditions"`
 	Match           string          `json:"match"`
 	DurationSeconds int64           `json:"durationSeconds"`
+	CooldownSeconds int64           `json:"cooldownSeconds,omitempty"`
 	Recovery        []RuleCondition `json:"recovery,omitempty"`
 	Actions         []RuleAction    `json:"actions,omitempty"`
 	Expression      string          `json:"expression,omitempty"`

@@ -21,5 +21,6 @@ export function alarmQuery(filters, page, pageSize) {
     pageSize: String(pageSize)
   })
   if (filters.deviceId) query.set('deviceId', filters.deviceId)
+  if (filters.rootCauseCategory) query.set('rootCauseCategory', filters.rootCauseCategory)
   return query
 }

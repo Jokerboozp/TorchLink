@@ -200,6 +200,7 @@
 | `GET` | `/api/v1/knowledge/documents/:id` | 知识库 | — |
 | `GET` | `/api/v1/knowledge/documents` | 知识库 | — |
 | `POST` | `/api/v1/knowledge/documents` | 知识库 | 新增 / 执行知识库 |
+| `POST` | `/api/v1/knowledge/seeds/fire-safety` | 知识库 | 导入内置消防排查知识包 |
 
 ## `/api/v1/mqtt`
 
@@ -321,12 +322,6 @@
 | `GET` | `/api/v2/device-access-profiles` | 协议开发 | — |
 | `POST` | `/api/v2/device-access-profiles` | 协议开发 | 新增 / 执行协议开发 |
 
-## `/api/v2/modbus-tcp`
-
-| 方法 | 路径 | 菜单 | 单独授权的操作 |
-| --- | --- | --- | --- |
-| `POST` | `/api/v2/modbus-tcp/import` | — | — |
-
 ## `/api/v2/products`
 
 | 方法 | 路径 | 菜单 | 单独授权的操作 |
@@ -343,7 +338,6 @@
 | `GET` | `/api/v2/protocols/:id/releases/:version/package` | 协议开发 | 下载制品 |
 | `POST` | `/api/v2/protocols/:id/releases/:version/preview` | 协议开发 | 解析测试 |
 | `POST` | `/api/v2/protocols/:id/releases/:version/publish` | 协议开发 | 发布 |
-| `GET` | `/api/v2/protocols/:id/releases/:version/source` | 协议开发 | 下载源码 |
 | `DELETE` | `/api/v2/protocols/:id/releases/:version` | 协议开发 | 删除协议版本 |
 | `GET` | `/api/v2/protocols/:id/releases` | 协议开发 | — |
 | `DELETE` | `/api/v2/protocols/:id` | 协议开发 | 删除协议开发 |

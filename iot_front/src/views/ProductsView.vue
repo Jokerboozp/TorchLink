@@ -90,6 +90,8 @@ const form = reactive({
   description: '',
   reportIntervalSec: null,
   offlineToleranceSec: null,
+  offlineAlarmEnabled: false,
+  offlineAlarmLevel: 'MEDIUM',
   thingModel: { properties: [], events: [], commands: [] },
   metadata: {},
   listener: {
@@ -147,6 +149,8 @@ function resetForm(product = null) {
   form.description = base.description || ''
   form.reportIntervalSec = base.reportIntervalSec || null
   form.offlineToleranceSec = base.offlineToleranceSec || null
+  form.offlineAlarmEnabled = Boolean(base.offlineAlarmEnabled)
+  form.offlineAlarmLevel = base.offlineAlarmLevel || 'MEDIUM'
   form.thingModel = base.thingModel || { properties: [], events: [], commands: [] }
   form.metadata = base.metadata || {}
   form.listener = {
@@ -204,6 +208,8 @@ async function saveProduct() {
       description: form.description,
       reportIntervalSec: Number(form.reportIntervalSec) || 0,
       offlineToleranceSec: Number(form.offlineToleranceSec) || 0,
+      offlineAlarmEnabled: Boolean(form.offlineAlarmEnabled),
+      offlineAlarmLevel: form.offlineAlarmEnabled ? form.offlineAlarmLevel || 'MEDIUM' : '',
       thingModel: form.thingModel,
       metadata: form.metadata,
       listener: needsListener.value ? { ...form.listener } : undefined
@@ -365,6 +371,17 @@ onMounted(async () => {
           </ui-form-item>
           <ui-form-item label="离线容差（秒）">
             <ui-input-number v-model="form.offlineToleranceSec" :min="0" :max="86400" clearable placeholder="默认 60" />
+          </ui-form-item>
+          <ui-form-item label="超时离线自动告警">
+            <ui-switch v-model="form.offlineAlarmEnabled" active-text="开启" inactive-text="关闭" />
+          </ui-form-item>
+          <ui-form-item v-if="form.offlineAlarmEnabled" label="离线告警等级">
+            <ui-select v-model="form.offlineAlarmLevel">
+              <ui-option value="CRITICAL" label="严重" />
+              <ui-option value="HIGH" label="高危" />
+              <ui-option value="MEDIUM" label="中危" />
+              <ui-option value="LOW" label="低危" />
+            </ui-select>
           </ui-form-item>
         </div>
 

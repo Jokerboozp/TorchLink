@@ -25,6 +25,9 @@ func (e *Engine) ValidateRuleDraft(ctx context.Context, rule model.AlarmRule) ([
 	if rule.DurationSeconds < 0 {
 		return nil, nil, fmt.Errorf("rule schema: durationSeconds cannot be negative")
 	}
+	if rule.CooldownSeconds < 0 || rule.CooldownSeconds > 7*24*3600 {
+		return nil, nil, fmt.Errorf("rule schema: cooldownSeconds must be between 0 and 604800")
+	}
 	if len(rule.Actions) > 4 {
 		return nil, nil, fmt.Errorf("rule actions cannot exceed 4")
 	}

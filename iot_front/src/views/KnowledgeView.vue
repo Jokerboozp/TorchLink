@@ -107,6 +107,25 @@ function openUpload() {
   if (!canUpload.value) return
   uploadDialog.value = true
 }
+const seeding = ref(false)
+async function importFireSeeds() {
+  if (seeding.value) return
+  seeding.value = true
+  try {
+    const workflowId = agents.value[0]?.id || 'alarm-analysis'
+    const res = await api('/api/v1/knowledge/seeds/fire-safety', {
+      method: 'POST',
+      body: JSON.stringify({ workflowId })
+    })
+    UiMessage.success(`已导入 ${res.created || 0} 篇消防排查知识文档${res.skipped ? `（跳过已存在 ${res.skipped} 篇）` : ''}`)
+    activeTab.value = 'documents'
+    await load()
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    seeding.value = false
+  }
+}
 async function uploaded() {
   activeTab.value = 'documents'
   await load()
@@ -286,7 +305,12 @@ function removeDocument(row) {
               <h2>已上传文档</h2>
               <p>查看文档的归属、索引状态和内容切片。</p>
             </div>
-            <ui-button :loading="loading" @click="load">刷新列表</ui-button>
+            <div class="documents-actions">
+              <ui-button v-permission="'POST /api/v1/knowledge/seeds/fire-safety'" :loading="seeding" @click="importFireSeeds"
+                >导入内置消防排查知识包</ui-button
+              >
+              <ui-button :loading="loading" @click="load">刷新列表</ui-button>
+            </div>
           </template>
 
           <ui-table v-loading="loading" :data="documents" class="knowledge-table">

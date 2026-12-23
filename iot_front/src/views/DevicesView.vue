@@ -229,7 +229,9 @@ const blank = () => ({
   tags: [{ key: '', value: '' }],
   description: '',
   reportIntervalSec: null,
-  offlineToleranceSec: null
+  offlineToleranceSec: null,
+  maintenanceUntil: 0,
+  maintenanceReason: ''
 })
 const form = reactive(blank())
 const selectedGateway = ref(null)

@@ -29,6 +29,8 @@ type Product struct {
 	// offline; zero uses DefaultReportIntervalSec / DefaultOfflineToleranceSec.
 	ReportIntervalSec   int64                  `json:"reportIntervalSec,omitempty"`
 	OfflineToleranceSec int64                  `json:"offlineToleranceSec,omitempty"`
+	OfflineAlarmEnabled bool                   `json:"offlineAlarmEnabled,omitempty"`
+	OfflineAlarmLevel   string                 `json:"offlineAlarmLevel,omitempty"`
 	Listener            *ProductListenerConfig `json:"listener,omitempty"`
 	CreatedAt           int64                  `json:"createdAt"`
 	UpdatedAt           int64                  `json:"updatedAt"`
@@ -393,6 +395,9 @@ type ManagedDevice struct {
 	// template's reporting timing for this device.
 	ReportIntervalSec   int64 `json:"reportIntervalSec,omitempty"`
 	OfflineToleranceSec int64 `json:"offlineToleranceSec,omitempty"`
+	// MaintenanceUntil silences new rule and offline alarms until this Unix-ms timestamp.
+	MaintenanceUntil  int64  `json:"maintenanceUntil,omitempty"`
+	MaintenanceReason string `json:"maintenanceReason,omitempty"`
 }
 
 type DeviceCredential struct {

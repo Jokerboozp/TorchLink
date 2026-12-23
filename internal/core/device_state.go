@@ -7,6 +7,7 @@ import (
 
 	"iot-platform/internal/model"
 	"iot-platform/internal/parser"
+	"iot-platform/internal/ports"
 )
 
 func (e *Engine) touchState(ctx context.Context, msg model.StandardMessage) error {
@@ -16,6 +17,9 @@ func (e *Engine) touchState(ctx context.Context, msg model.StandardMessage) erro
 // Reconcile after alarm processing so one message persists only its final
 // state. Raw archive/claim/alarm ordering and the processed marker are retained.
 func (e *Engine) applyMessageState(ctx context.Context, msg model.StandardMessage, reconcile bool) error {
+	if reconcile {
+		_ = e.recoverOfflineTimeoutAlarms(ctx, msg.TenantID, msg.DeviceID)
+	}
 	unlock := e.lockDeviceState(msg.TenantID, msg.DeviceID)
 	defer unlock()
 	before, after, written, err := e.mutateDeviceState(ctx, msg.TenantID, msg.DeviceID, func(state *model.DeviceState, found bool) (bool, error) {
@@ -187,6 +191,9 @@ func (e *Engine) ScanOffline(ctx context.Context) error {
 			unlock()
 			if err == nil && written {
 				e.publishStateChange(ctx, before, after)
+				if after.BusinessStatus == "OFFLINE" {
+					e.maybeRaiseOfflineAlarm(ctx, after, now)
+				}
 			}
 		}
 		if len(states) < offlineScanBatch {
@@ -197,3 +204,85 @@ func (e *Engine) ScanOffline(ctx context.Context) error {
 }
 
 const offlineScanBatch = 1000
+
+// OfflineTimeoutRuleID is the synthetic rule ID for product-configured offline alarms.
+const OfflineTimeoutRuleID = "system:offline-timeout"
+
+func (e *Engine) maybeRaiseOfflineAlarm(ctx context.Context, state model.DeviceState, now int64) {
+	if state.ProductID == "" || e.deviceInMaintenance(ctx, state.TenantID, state.DeviceID, now) {
+		return
+	}
+	product, err := e.Repo.GetProduct(ctx, state.TenantID, state.ProductID)
+	if err != nil || !product.OfflineAlarmEnabled {
+		return
+	}
+	level := strings.ToUpper(strings.TrimSpace(product.OfflineAlarmLevel))
+	switch level {
+	case "CRITICAL", "HIGH", "MEDIUM", "LOW":
+	default:
+		level = "MEDIUM"
+	}
+	a := model.Alarm{
+		ID:               id("alarm"),
+		TenantID:         state.TenantID,
+		RuleID:           OfflineTimeoutRuleID,
+		TriggerID:        "offline_" + state.DeviceID,
+		DeviceID:         state.DeviceID,
+		DeviceName:       e.alarmDeviceName(ctx, state.TenantID, state.DeviceID),
+		AlarmType:        "DEVICE_OFFLINE",
+		AlarmLevel:       level,
+		Status:           "ACTIVE",
+		Source:           "system",
+		DeviceType:       state.ProductID,
+		FirstTriggeredAt: now,
+		LastTriggeredAt:  now,
+		TriggerCount:     1,
+		Content:          "设备超过心跳周期未上报，判定为超时离线",
+		Details: map[string]any{
+			"lastSeenAt":          state.LastSeenAt,
+			"offlineAt":           state.OfflineAt,
+			"reportIntervalSec":   state.ReportIntervalSec,
+			"offlineToleranceSec": state.OfflineToleranceSec,
+		},
+	}
+	a.Location = e.alarmLocation(ctx, state.TenantID, state.DeviceID, "")
+	saved, created, err := e.Repo.UpsertAlarm(ctx, a)
+	if err != nil {
+		return
+	}
+	if created {
+		if e.Metrics != nil {
+			e.Metrics.Inc("alarm_trigger_total")
+		}
+		payload, _ := json.Marshal(saved)
+		e.publishEvent(ctx, model.TopicAlarmRaised, saved.ID, saved.MQTTTopic("raised"), payload)
+		e.flushOutbox(ctx)
+	}
+}
+
+func (e *Engine) recoverOfflineTimeoutAlarms(ctx context.Context, tenant, deviceID string) error {
+	recovered := false
+	defer func() {
+		if recovered {
+			e.flushOutbox(ctx)
+		}
+	}()
+	for _, status := range []string{"ACTIVE", "ACKED"} {
+		err := e.recoverMatchingAlarms(ctx, ports.AlarmFilter{
+			TenantID: tenant,
+			DeviceID: deviceID,
+			Status:   status,
+			RuleID:   OfflineTimeoutRuleID,
+			Summary:  true,
+			Limit:    alarmRecoveryBatchSize,
+		}, func(listed model.Alarm) bool {
+			return listed.RuleID == OfflineTimeoutRuleID
+		}, func(model.Alarm) {
+			recovered = true
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}

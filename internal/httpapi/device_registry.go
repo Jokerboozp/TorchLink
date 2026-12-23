@@ -1,18 +1,23 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"iot-platform/internal/logkey"
 	"net/http"
+	"strings"
 	"time"
 
 	"iot-platform/internal/metrics"
 	"iot-platform/internal/model"
 	"iot-platform/internal/onboarding"
+	"iot-platform/internal/parser"
 )
 
 func (s *Server) deviceRegistry(w http.ResponseWriter, r *http.Request) {
@@ -219,8 +224,14 @@ func (s *Server) deviceIngest(w http.ResponseWriter, r *http.Request) {
 		problem(w, 401, "invalid or disabled device credential")
 		return
 	}
-	var raw model.RawMessage
-	if decode(w, r, &raw) != nil {
+	body, readErr := io.ReadAll(io.LimitReader(r.Body, 1<<20+1))
+	if readErr != nil || len(body) == 0 || len(body) > 1<<20 {
+		problem(w, 400, "invalid request body")
+		return
+	}
+	raw, parseErr := decodeDeviceIngestBody(body, r.Header.Get("X-Message-ID"))
+	if parseErr != nil {
+		problem(w, 400, parseErr.Error())
 		return
 	}
 	if err = s.prepareManagedRaw(r.Context(), &raw, v); err != nil {
@@ -240,10 +251,37 @@ func (s *Server) deviceIngest(w http.ResponseWriter, r *http.Request) {
 	write(w, map[bool]int{true: 201, false: 200}[created], map[string]any{"created": created, "messageId": idx.MessageID, "receivedAt": idx.ReceivedAt})
 }
 
-func (s *Server) prepareManagedRaw(ctx context.Context, raw *model.RawMessage, device model.ManagedDevice) error {
-	if device.Connector == "HTTP" || device.Connector == "MQTT" {
-		return fmt.Errorf("standard devices must use the authenticated standard ingress endpoint")
+// decodeDeviceIngestBody accepts either a RawMessage JSON envelope (with a
+// top-level "payload" field) or a raw device business payload (JSON or text/hex)
+// for Plan A HTTP protocol packages.
+func decodeDeviceIngestBody(body []byte, headerMsgID string) (model.RawMessage, error) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return model.RawMessage{}, fmt.Errorf("empty body")
 	}
+	if trimmed[0] == '{' && json.Valid(trimmed) {
+		var probe map[string]json.RawMessage
+		if json.Unmarshal(trimmed, &probe) == nil {
+			if _, hasPayload := probe["payload"]; hasPayload {
+				var raw model.RawMessage
+				if err := json.Unmarshal(trimmed, &raw); err != nil {
+					return model.RawMessage{}, fmt.Errorf("invalid raw message json: %w", err)
+				}
+				return raw, nil
+			}
+		}
+	}
+	var raw model.RawMessage
+	raw.MessageID = strings.TrimSpace(headerMsgID)
+	if json.Valid(trimmed) {
+		raw.Payload = append(json.RawMessage(nil), trimmed...)
+	} else {
+		raw.Payload, _ = json.Marshal(string(body))
+	}
+	return raw, nil
+}
+
+func (s *Server) prepareManagedRaw(ctx context.Context, raw *model.RawMessage, device model.ManagedDevice) error {
 	targetProductID := device.ProductID
 	if raw.DeviceID != "" && raw.DeviceID != device.ID {
 		if raw.ProductID == "" {
@@ -261,12 +299,33 @@ func (s *Server) prepareManagedRaw(ctx context.Context, raw *model.RawMessage, d
 	if err != nil || product.Status != "ENABLED" {
 		return fmt.Errorf("product is not enabled")
 	}
-	pkg, err := s.engine.Repo.GetProtocolPackage(ctx, device.TenantID, product.ProtocolPackageID)
-	if err != nil || pkg.Status != "PUBLISHED" {
-		return fmt.Errorf("protocol package is not published")
+	var protocolID, transport, payloadFormat string
+	isGoProtocol := false
+	if binding, bindErr := s.engine.Repo.GetProductProtocolBinding(ctx, device.TenantID, product.ID); bindErr == nil && binding.ProtocolID != "" && binding.Version != "" {
+		if rel, relErr := s.engine.Repo.GetProtocolRelease(ctx, device.TenantID, binding.ProtocolID, binding.Version); relErr == nil && rel.Status == "PUBLISHED" {
+			protocolID, transport, payloadFormat = rel.ProtocolID, rel.Transport, rel.PayloadFormat
+			isGoProtocol = rel.ParserType == parser.GoProtocolParserName
+		}
+	}
+	if protocolID == "" {
+		pkg, pkgErr := s.engine.Repo.GetProtocolPackage(ctx, device.TenantID, product.ProtocolPackageID)
+		if pkgErr != nil || pkg.Status != "PUBLISHED" {
+			return fmt.Errorf("protocol package is not published")
+		}
+		protocolID, transport, payloadFormat = pkg.Protocol, pkg.Transport, pkg.PayloadFormat
+		isGoProtocol = pkg.ParserType == parser.GoProtocolParserName
+	}
+	if !isGoProtocol && (device.Connector == "HTTP" || device.Connector == "MQTT") {
+		return fmt.Errorf("standard devices must use the authenticated standard ingress endpoint")
 	}
 	raw.TenantID, raw.ProductID = device.TenantID, product.ID
-	raw.Protocol, raw.Transport, raw.PayloadFormat = pkg.Protocol, pkg.Transport, pkg.PayloadFormat
+	raw.Protocol, raw.Transport, raw.PayloadFormat = protocolID, transport, payloadFormat
+	if raw.Transport == "" {
+		raw.Transport = "HTTP"
+	}
+	if raw.PayloadFormat == "" {
+		raw.PayloadFormat = "json"
+	}
 	return nil
 }
 

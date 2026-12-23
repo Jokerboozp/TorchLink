@@ -65,6 +65,8 @@ type Server struct {
 	// optionalHealth lists dependencies that degrade but never fail readiness.
 	optionalHealth map[string]func(context.Context) error
 	plugins        *plugin.Registry
+	autoDiagMu     sync.Mutex
+	autoDiagStorm  map[string]int64
 }
 
 func New(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.Logger) *Server {

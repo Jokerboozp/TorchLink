@@ -1,8 +1,6 @@
 package httpapi
 
 import (
-	"archive/zip"
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -26,71 +24,6 @@ func (s *Server) downloadProtocolPackageV2(w http.ResponseWriter, r *http.Reques
 	filename := release.ProtocolID + "-" + release.Version + "-package.zip"
 	writeProtocolDownloadV2(w, data, filename, "application/zip")
 	s.audit(r, "protocol.v2.package.download", "protocolRelease", release.ProtocolID+"@"+release.Version, nil)
-}
-
-func (s *Server) downloadProtocolSourceV2(w http.ResponseWriter, r *http.Request) {
-	extendWriteDeadline(w, r, 15*time.Minute)
-	release, content, extension, ok := s.readProtocolSourceV2(w, r)
-	if !ok {
-		return
-	}
-	contentType := "text/plain; charset=utf-8"
-	if extension == ".zip" {
-		contentType = "application/zip"
-	}
-	writeProtocolDownloadV2(w, content, release.ProtocolID+"-"+release.Version+"-source"+extension, contentType)
-	s.audit(r, "protocol.v2.source.download", "protocolRelease", release.ProtocolID+"@"+release.Version, nil)
-}
-func (s *Server) readProtocolSourceV2(w http.ResponseWriter, r *http.Request) (model.ProtocolRelease, []byte, string, bool) {
-	return s.readProtocolSourceForTenantV2(w, r, claims(r).TenantID)
-}
-func (s *Server) readProtocolSourceForTenantV2(w http.ResponseWriter, r *http.Request, tenant string) (model.ProtocolRelease, []byte, string, bool) {
-	release, data, ok := s.readProtocolDownloadForTenantV2(w, r, tenant)
-	if !ok {
-		return model.ProtocolRelease{}, nil, "", false
-	}
-	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		problem(w, 409, "协议制品 ZIP 已损坏，无法提取源码")
-		return model.ProtocolRelease{}, nil, "", false
-	}
-	var source *zip.File
-	for _, file := range archive.File {
-		if file.Name != "source/upload.go" && file.Name != "source/upload.zip" {
-			continue
-		}
-		if source != nil || !file.Mode().IsRegular() || file.UncompressedSize64 == 0 || file.UncompressedSize64 > 32<<20 {
-			problem(w, 409, "协议制品中的原始源码无效")
-			return model.ProtocolRelease{}, nil, "", false
-		}
-		source = file
-	}
-	if source == nil {
-		problem(w, 404, "该协议版本未保存原始 Go 源码，可下载完整制品；后续请通过 Go 源码接入上传")
-		return model.ProtocolRelease{}, nil, "", false
-	}
-	reader, err := source.Open()
-	if err != nil {
-		problem(w, 409, "无法读取协议版本的原始源码")
-		return model.ProtocolRelease{}, nil, "", false
-	}
-	content, readErr := io.ReadAll(io.LimitReader(reader, 32<<20+1))
-	closeErr := reader.Close()
-	if readErr != nil || closeErr != nil || len(content) == 0 || len(content) > 32<<20 {
-		problem(w, 409, "协议版本的原始源码已损坏或超过大小限制")
-		return model.ProtocolRelease{}, nil, "", false
-	}
-	if build, ok := release.Artifact["build"].(map[string]any); ok {
-		if expected, ok := build["sourceSha256"].(string); ok && expected != "" && !protocolDownloadHashMatchesV2(content, expected) {
-			problem(w, 409, "协议原始源码 SHA-256 校验失败")
-			return model.ProtocolRelease{}, nil, "", false
-		}
-	}
-	extension := ".go"
-	if strings.HasSuffix(source.Name, ".zip") {
-		extension = ".zip"
-	}
-	return release, content, extension, true
 }
 
 // Downloads resolve the release in the authenticated tenant, then accept only

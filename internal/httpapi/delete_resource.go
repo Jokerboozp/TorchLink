@@ -20,7 +20,6 @@ func (s *Server) deletionRoutes() {
 	s.router.DELETE("/api/v2/protocols/:id", s.authorize("operator"), s.endpoint(s.deleteResource("protocol"), "id"))
 	s.router.DELETE("/api/v2/protocols/:id/releases/:version", s.authorize("operator"), s.endpoint(s.deleteProtocolRelease, "id", "version"))
 	s.router.DELETE("/api/v1/alarms/:id", s.authorize("admin"), s.endpoint(s.deleteResource("alarm"), "id"))
-	s.router.DELETE("/api/v1/knowledge/documents/:id", s.authorize("operator"), s.endpoint(s.deleteKnowledgeDocument, "id"))
 }
 
 func (s *Server) deleteProtocolRelease(w http.ResponseWriter, r *http.Request) {

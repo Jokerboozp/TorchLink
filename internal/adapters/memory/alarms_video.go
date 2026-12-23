@@ -194,7 +194,8 @@ func matchesAlarmFilter(v model.Alarm, f ports.AlarmFilter) bool {
 		(f.Start <= 0 || v.LastTriggeredAt >= f.Start) &&
 		(f.End <= 0 || v.LastTriggeredAt <= f.End) &&
 		(f.AlarmType == "" || v.AlarmType == f.AlarmType) &&
-		(len(f.AlarmTypes) == 0 || slices.Contains(f.AlarmTypes, v.AlarmType))
+		(len(f.AlarmTypes) == 0 || slices.Contains(f.AlarmTypes, v.AlarmType)) &&
+		(f.RootCauseCategory == "" || (v.Disposition != nil && v.Disposition.RootCauseCategory == f.RootCauseCategory))
 }
 func (r *Repository) UpdateAlarm(_ context.Context, v model.Alarm) error {
 	r.mu.Lock()

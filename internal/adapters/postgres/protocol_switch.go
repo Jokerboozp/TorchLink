@@ -58,7 +58,7 @@ func (r *Repository) SwitchProductProtocol(ctx context.Context, v model.Protocol
 	}
 	if next, ok := v.Product.ListenerProfile(); ok {
 		var used bool
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM iot_product WHERE (tenant_id,id)<>($1,$2) AND status='ENABLED' AND body->'listener'->>'enabled'='true' AND body->'listener'->>'network'=$3 AND body->'listener'->>'port'=$4 UNION ALL SELECT 1 FROM device_access_profile WHERE enabled AND body->>'mode'='listener' AND COALESCE(body->>'connectionMode','')!='dial' AND body->>'network'=$3 AND body->>'port'=$4)`, next.TenantID, next.ProductID, next.Network, strconv.Itoa(next.Port)).Scan(&used); err != nil {
+		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM iot_product WHERE (tenant_id,id)<>($1,$2) AND status='ENABLED' AND body->'listener'->>'enabled'='true' AND LOWER(COALESCE(NULLIF(BTRIM(body->'listener'->>'network'),''), CASE WHEN UPPER(COALESCE(body->>'transport',''))='UDP' THEN 'udp' ELSE 'tcp' END))=$3 AND body->'listener'->>'port'=$4 UNION ALL SELECT 1 FROM device_access_profile WHERE enabled AND body->>'mode'='listener' AND COALESCE(body->>'connectionMode','')!='dial' AND LOWER(COALESCE(body->>'network',''))=$3 AND body->>'port'=$4)`, next.TenantID, next.ProductID, next.Network, strconv.Itoa(next.Port)).Scan(&used); err != nil {
 			return err
 		}
 		if used {

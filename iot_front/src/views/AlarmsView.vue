@@ -23,6 +23,7 @@ import {
   dispositionResults,
   label,
   requiresVerification,
+  rootCauseCategories,
   tagType
 } from '../labels'
 import { Download, FileText, RefreshCw } from '@lucide/vue'
@@ -39,7 +40,7 @@ import AiAnalysisQuality from '../components/AiAnalysisQuality.vue'
 import { usePagedList } from '../composables/usePagedList'
 import { useRealtime } from '../composables/useRealtime'
 
-const filters = reactive({ status: '', level: '', deviceId: '' })
+const filters = reactive({ status: '', level: '', deviceId: '', rootCauseCategory: '' })
 const items = ref([])
 const loading = ref(false)
 const detail = ref(null)
@@ -463,11 +464,12 @@ onBeforeUnmount(() => {
   stopAnalysisPolling()
 })
 const statusTone = value => ({ danger: 'danger', warning: 'warning', success: 'success', info: 'info' })[tagType(value)] || 'neutral'
-const filtered = computed(() => Boolean(filters.status || filters.level || filters.deviceId))
+const filtered = computed(() => Boolean(filters.status || filters.level || filters.deviceId || filters.rootCauseCategory))
 function resetFilters() {
   filters.status = ''
   filters.level = ''
   filters.deviceId = ''
+  filters.rootCauseCategory = ''
   load(true)
 }
 function rowActions(row) {
@@ -506,6 +508,9 @@ function rowActions(row) {
     /></ui-select>
     <ui-select v-model="filters.level" clearable placeholder="全部等级" aria-label="告警等级" @change="load(true)"
       ><ui-option v-for="(text, key) in alarmLevels" :key="key" :label="text" :value="key"
+    /></ui-select>
+    <ui-select v-model="filters.rootCauseCategory" clearable placeholder="全部根因" aria-label="真实根因分类" @change="load(true)"
+      ><ui-option v-for="(text, key) in rootCauseCategories" :key="key" :label="text" :value="key"
     /></ui-select>
     <ui-button v-if="filtered" text @click="resetFilters">重置筛选</ui-button>
     <template #actions

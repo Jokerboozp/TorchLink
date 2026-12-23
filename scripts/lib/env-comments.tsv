@@ -71,7 +71,6 @@ IOT_MQTT_DEVICE_TOKEN_TTL	标准 MQTT / HTTP 设备令牌有效期；仅在配�
 IOT_INGEST_MAX_BACKLOG	解析与存储积压超过该条数时暂停接收新原始报文（HTTP 返回 429，MQTT 留在磁盘队列，TCP 不应答），降到 80% 以下恢复；0 关闭
 POSTGRES_MAX_CONNECTIONS	PostgreSQL 服务端最大连接数（Compose 部署的 postgres 容器）
 IOT_POSTGRES_SHM_SIZE	PostgreSQL 容器共享内存 /dev/shm 大小，默认 1g
-IOT_OPS_CAPACITY_URL	容量测试服务地址，由 capacity-module 自动设置（模块内为 http://capacity:7080）；为空表示模块未部署，页面隐藏
 IOT_OPS_CAPACITY_TOKEN	平台访问容量测试服务的令牌，启用模块时自动生成
 IOT_OPS_CAPACITY_LOCAL	本地源码调试随 combined API 启停容量控制器；仅监听本机，复用当前依赖配置，不自动开始测试
 IOT_CAPACITY_MODULE	容量测试模块部署开关：on 部署，off 关闭；正式部署新环境默认关闭，后续部署沿用上次选择
@@ -202,7 +201,6 @@ IOT_REDIS_CPUS	Redis 容器 CPU 上限，默认 0 表示不限制
 IOT_REDPANDA_CPUS	Redpanda 容器 CPU 上限，默认 0 表示不限制
 IOT_EMQX_CPUS	EMQX 容器 CPU 上限，默认 0 表示不限制
 IOT_PROTOCOL_RUNNER_PIDS	协议运行器容器进程数上限，默认 512
-IOT_CLICKHOUSE_MODULE	ClickHouse 高频原文与遥测存储开关（on/off，部署脚本 --clickhouse 管理）；off 时全部写 PostgreSQL
 IOT_AI_RUNS_PER_MINUTE	每个租户每分钟最多发起的 AI 任务数，0 为不限
 IOT_AI_DAILY_TOKEN_BUDGET	每个租户每日 AI 输入加输出词元上限，0 为不限
 IOT_AI_HARNESS_BUSINESS_TIMEOUT	单次业务 AI 运行（告警研判、巡检、报告、协议助手、规则草稿）的时限，默认 4m
@@ -265,3 +263,4 @@ IOT_BACKUP_RESTORE_OBJECTS_DIR	未配置独立灾备对象存储时，恢复演�
 IOT_CONSUMER_CONCURRENCY	PG Bus 每个消费组的并行通道数（默认 16）
 IOT_ENABLED_PLUGINS	启用的可插拔模块与插件 ID 列表（空为全部启用，-id 表示关闭指定插件）
 IOT_INSPECTION_SCHEDULE_INTERVAL	定时自动智能巡检周期（如 24h，0 表示关闭）
+IOT_AI_AUTO_DIAGNOSIS_LEVELS	高危新告警自动异步 AI 归因等级（逗号分隔，如 CRITICAL,HIGH；留空关闭，受配额与同建筑风暴去重保护）

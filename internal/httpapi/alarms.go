@@ -11,7 +11,7 @@ import (
 func (s *Server) alarms(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	pagination := parseListPagination(r)
-	filter := ports.AlarmFilter{TenantID: claims(r).TenantID, DeviceID: q.Get("deviceId"), Status: q.Get("status"), Level: q.Get("level"), Source: q.Get("source"), Start: i64(q.Get("start")), End: i64(q.Get("end")), Limit: pagination.PageSize, Offset: pagination.Offset}
+	filter := ports.AlarmFilter{TenantID: claims(r).TenantID, DeviceID: q.Get("deviceId"), Status: q.Get("status"), Level: q.Get("level"), Source: q.Get("source"), RootCauseCategory: strings.TrimSpace(q.Get("rootCauseCategory")), Start: i64(q.Get("start")), End: i64(q.Get("end")), Limit: pagination.PageSize, Offset: pagination.Offset}
 	items, err := s.engine.Repo.ListAlarms(r.Context(), filter)
 	if err != nil {
 		s.fail(w, r, err, "")

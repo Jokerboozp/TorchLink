@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -273,6 +274,18 @@ func (s *Server) runScheduledTenant(ctx context.Context, tenant string) error {
 		return err
 	}
 	_, err = s.rememberHealthInspection(ctx, tenant, "scheduled-inspection", report)
+	criticalCount, highCount, mediumCount := report.Counts["CRITICAL"], report.Counts["HIGH"], report.Counts["MEDIUM"]
+	if err == nil && s.notifications != nil && (criticalCount > 0 || highCount > 0) {
+		total := report.TotalItems
+		if total == 0 {
+			total = len(report.Items)
+		}
+		title := fmt.Sprintf("【智能巡检预警】发现 %d 项严重 / %d 项高危隐患", criticalCount, highCount)
+		text := fmt.Sprintf("租户：%s\n巡检设备总数：%d（严重 %d，高危 %d，中危 %d）\n请登录平台“智能巡检”页面查看详细隐患清单与 AI 整改建议。", tenant, total, criticalCount, highCount, mediumCount)
+		if sendErr := s.notifications.SendSummary(ctx, tenant, title, text); sendErr != nil && s.log != nil {
+			s.log.Warn("scheduled inspection summary notification failed", "tenant", tenant, "error", sendErr)
+		}
+	}
 	return err
 }
 

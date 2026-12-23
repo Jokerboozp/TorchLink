@@ -20,7 +20,7 @@ services:
     environment:
       POSTGRES_DB: iot
       POSTGRES_USER: iot
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-admin123}
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?请设置数据库密码}"
     volumes: ["postgres-data:/var/lib/postgresql/data"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U iot -d iot"]
@@ -78,6 +78,7 @@ services:
       IOT_MQTT_BROKER: "${IOT_MQTT_BROKER:-}"
       IOT_ENABLED_PLUGINS: "${IOT_ENABLED_PLUGINS:-}"
       IOT_INSPECTION_SCHEDULE_INTERVAL: "${IOT_INSPECTION_SCHEDULE_INTERVAL:-0s}"
+      IOT_AI_AUTO_DIAGNOSIS_LEVELS: "${IOT_AI_AUTO_DIAGNOSIS_LEVELS:-}"
       IOT_PROTOCOL_RUNNER_SOCKET: "${IOT_PROTOCOL_RUNNER_SOCKET:-}"
     volumes:
       - "platform-data:/app/data"

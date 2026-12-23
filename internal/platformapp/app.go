@@ -556,6 +556,9 @@ func (a *app) startAPI() {
 			go notifications.Run(a.ctx, 2*time.Second)
 		}
 	}
+	if a.plugins.Enabled("ai-diagnosis") && len(cfg.AIAutoDiagnosisLevels) > 0 && cfg.Runs(config.ComponentManagement) {
+		fatal(log, "subscribe auto alarm diagnosis", a.bus.Subscribe(a.ctx, model.TopicAlarmRaised, "ai-auto-diagnosis", a.api.StartAutoAlarmAnalysis))
+	}
 	fatal(log, "start engine", a.engine.StartWith(a.ctx, components))
 	log.Info("process role started", "role", cfg.ProcessRole, "instance", cfg.InstanceID, "parser", components.Parser, "processor", components.Processor, "jobs", components.Jobs, "access", cfg.Runs(config.ComponentAccess), "management", cfg.Runs(config.ComponentManagement))
 }

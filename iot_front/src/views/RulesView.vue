@@ -88,6 +88,7 @@ const blank = () => ({
   recovery: '[]',
   actions: '[]',
   durationSeconds: 0,
+  cooldownSeconds: 0,
   enabled: true
 })
 const form = reactive(blank())
@@ -205,7 +206,8 @@ async function save() {
       conditions: parseJSON(form.conditions || '[]', '触发条件'),
       recovery: parseJSON(form.recovery || '[]', '恢复条件'),
       actions: parseJSON(form.actions || '[]', '联动动作'),
-      durationSeconds: Number(form.durationSeconds) || 0
+      durationSeconds: Number(form.durationSeconds) || 0,
+      cooldownSeconds: Number(form.cooldownSeconds) || 0
     }
     if (!Array.isArray(value.conditions) || !Array.isArray(value.recovery) || !Array.isArray(value.actions))
       throw new Error('条件、恢复条件和联动动作必须是结构化数据数组')
@@ -480,13 +482,14 @@ function rowActions(row) {
               v-model="form.actions"
               type="textarea"
               :rows="4"
-              placeholder='[{"type":"OPEN_CAMERA","cameraId":"camera-001"}]'
-            /><small>支持定位已登记摄像头或打开平台页面，保存前会校验目标是否有效。</small>
+              placeholder='[{"type":"OPEN_PAGE","page":"alarms"}]'
+            /><small>支持打开指定平台页面（如 alarms、devices），保存前会校验目标是否有效。</small>
           </div></ui-form-item
         >
         <div class="form-grid">
-          <ui-form-item label="持续秒数"><ui-input-number v-model="form.durationSeconds" :min="0" /></ui-form-item
-          ><ui-form-item label="保存后状态"
+          <ui-form-item label="持续秒数"><ui-input-number v-model="form.durationSeconds" :min="0" /></ui-form-item>
+          <ui-form-item label="冷却秒数"><ui-input-number v-model="form.cooldownSeconds" :min="0" :max="604800" /></ui-form-item>
+          <ui-form-item label="保存后状态"
             ><ui-switch v-model="form.enabled" active-text="立即启用" inactive-text="保存为草稿"
           /></ui-form-item>
         </div>

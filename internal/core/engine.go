@@ -427,6 +427,9 @@ func (e *Engine) handleStandard(ctx context.Context, b []byte) error {
 	ruleAlarmHandled := false
 	checkedOpenAlarm := false
 	hasOpenAlarm := false
+	nowMs := e.Clock.Now().UnixMilli()
+	inMaintenance := false
+	checkedMaintenance := false
 	for _, rule := range rules {
 		// Rules of other products can neither raise nor recover this device's
 		// alarms; skip their per-message queries.
@@ -434,6 +437,13 @@ func (e *Engine) handleStandard(ctx context.Context, b []byte) error {
 			continue
 		}
 		if MatchRule(rule, msg) {
+			if !checkedMaintenance {
+				inMaintenance = e.deviceInMaintenance(ctx, msg.TenantID, msg.DeviceID, nowMs)
+				checkedMaintenance = true
+			}
+			if inMaintenance {
+				continue
+			}
 			if rule.DurationSeconds > 0 {
 				satisfied, durationErr := e.durationSatisfied(ctx, rule, msg)
 				if durationErr != nil {
@@ -442,6 +452,9 @@ func (e *Engine) handleStandard(ctx context.Context, b []byte) error {
 				if !satisfied {
 					continue
 				}
+			}
+			if e.ruleInCooldown(ctx, rule, msg.DeviceID, nowMs) {
+				continue
 			}
 			ruleAlarmHandled = true
 			if _, _, err := e.raiseRuleAlarm(ctx, rule, msg); err != nil {
@@ -498,11 +511,20 @@ func (e *Engine) handleStandard(ctx context.Context, b []byte) error {
 func (e *Engine) completeStandard(ctx context.Context, msg model.StandardMessage, token int64) error {
 	unlock := e.lockDeviceState(msg.TenantID, msg.DeviceID)
 	defer unlock()
+	recoveredOffline := false
 	for attempt := 0; attempt < casAttempts; attempt++ {
 		current, open, err := e.Repo.LoadDeviceStateWithAlarms(ctx, msg.TenantID, msg.DeviceID)
 		found := err == nil
 		if err != nil && !errors.Is(err, model.ErrNotFound) {
 			return err
+		}
+		if open && !recoveredOffline && msg.DeviceID != "" {
+			recoveredOffline = true
+			if rErr := e.recoverOfflineTimeoutAlarms(ctx, msg.TenantID, msg.DeviceID); rErr == nil {
+				if stillOpen, oErr := e.Repo.HasOpenAlarm(ctx, msg.TenantID, msg.DeviceID); oErr == nil {
+					open = stillOpen
+				}
+			}
 		}
 		if !found {
 			current = model.DeviceState{}

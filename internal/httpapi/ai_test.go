@@ -1808,8 +1808,8 @@ func TestOptionalRoutesFollowPluginConfiguration(t *testing.T) {
 		id              string
 		present, absent []string
 	}{
-		{"knowledge", []string{"/api/v1/ai/workflows", "/api/v1/ai/embedding-config", "/api/v1/knowledge/documents"}, []string{"/api/v1/alarms/:id/notifications", "/api/v1/ai/alarm-analysis/:alarmId", "/api/v1/ai/chat", "/api/v1/raw-messages"}},
-		{"sensor_stuck", []string{"/api/v1/ai/health-inspection/run", "/api/v1/ai/providers"}, []string{"/api/v1/ai/embedding-config", "/api/v1/ai/workflows", "/api/v1/ai/chat"}},
+		{"knowledge", []string{"/api/v1/ai/workflows", "/api/v1/ai/embedding-config", "/api/v1/knowledge/documents", "/api/v1/knowledge/documents/:id", "/api/v1/knowledge/seeds/fire-safety"}, []string{"/api/v1/alarms/:id/notifications", "/api/v1/ai/alarm-analysis/:alarmId", "/api/v1/ai/chat", "/api/v1/raw-messages"}},
+		{"sensor_stuck", []string{"/api/v1/ai/health-inspection/run", "/api/v1/ai/providers"}, []string{"/api/v1/ai/embedding-config", "/api/v1/ai/workflows", "/api/v1/ai/chat", "/api/v1/knowledge/documents/:id", "/api/v1/knowledge/seeds/fire-safety"}},
 	} {
 		cfg := base.cfg
 		cfg.EnabledPlugins = []string{tc.id}

@@ -27,6 +27,7 @@ func RegisterDefaultPlugins(reg *plugin.Registry, engine *core.Engine) {
 	reg.RegisterDiagnosis(&smokeFalseAlarmProvider{engine: engine})
 	reg.RegisterDiagnosis(&waterSystemCorrelationProvider{engine: engine})
 	reg.RegisterDiagnosis(&electricalFireTrendProvider{engine: engine})
+	reg.RegisterDiagnosis(&spatialStormCorrelationProvider{engine: engine})
 
 	reg.RegisterInspection(&offlineCommChecker{engine: engine})
 	reg.RegisterInspection(&sensorStuckChecker{engine: engine})
@@ -359,6 +360,85 @@ func (p *electricalFireTrendProvider) Collect(ctx context.Context, req plugin.Di
 			"minValue":   minVal,
 			"maxValue":   maxVal,
 			"delta":      last - first,
+		},
+	}, nil
+}
+
+// 6. spatial_storm_correlation: aggregates concurrent alarms in the same
+// building or floor within 10 minutes so cloud AI distinguishes localized single-
+// sensor faults from area-wide fire/smoke spread, construction dust, or power/bus outages.
+type spatialStormCorrelationProvider struct{ engine *core.Engine }
+
+func (p *spatialStormCorrelationProvider) ID() string { return "spatial_storm_correlation" }
+func (p *spatialStormCorrelationProvider) Name() string {
+	return "同建筑/同楼层并发告警风暴关联"
+}
+func (p *spatialStormCorrelationProvider) Match(req plugin.DiagnosisRequest) bool {
+	return req.BuildingID != "" || req.SiteID != ""
+}
+func (p *spatialStormCorrelationProvider) Collect(ctx context.Context, req plugin.DiagnosisRequest) (plugin.EvidenceBlock, error) {
+	now := req.TriggeredAt
+	if now <= 0 {
+		now = time.Now().UnixMilli()
+	}
+	since10m := now - 10*60*1000
+	var peers []map[string]any
+	deviceSeen := map[string]bool{req.DeviceID: true}
+	alarmTypes := map[string]int{}
+	sameFloorCount := 0
+	sameBuildingCount := 0
+	err := p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, Start: since10m}, func(a model.Alarm) error {
+		if a.ID == req.AlarmID || a.LastTriggeredAt < since10m || a.LastTriggeredAt > now {
+			return nil
+		}
+		if a.Location == nil {
+			return nil
+		}
+		if req.BuildingID != "" && a.Location.BuildingID != req.BuildingID {
+			return nil
+		}
+		if req.SiteID != "" && a.Location.UnitID != req.SiteID {
+			return nil
+		}
+		sameBuildingCount++
+		sameFloor := req.FloorID != "" && a.Location.FloorID == req.FloorID
+		if sameFloor {
+			sameFloorCount++
+		}
+		deviceSeen[a.DeviceID] = true
+		alarmTypes[a.AlarmType]++
+		if len(peers) < 10 {
+			peers = append(peers, map[string]any{
+				"alarmId":    a.ID,
+				"deviceId":   a.DeviceID,
+				"deviceName": a.DeviceName,
+				"alarmType":  a.AlarmType,
+				"level":      a.AlarmLevel,
+				"floor":      a.Location.FloorName,
+				"sameFloor":  sameFloor,
+				"at":         a.LastTriggeredAt,
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return plugin.EvidenceBlock{}, err
+	}
+	if sameBuildingCount == 0 {
+		return plugin.EvidenceBlock{}, nil
+	}
+	return plugin.EvidenceBlock{
+		Key:   "spatialStormCorrelation",
+		Title: p.Name(),
+		Data: map[string]any{
+			"windowMinutes":     10,
+			"isStorm":           sameBuildingCount >= 2,
+			"concurrentDevices": len(deviceSeen),
+			"sameBuildingPeers": sameBuildingCount,
+			"sameFloorPeers":    sameFloorCount,
+			"alarmTypeCounts":   alarmTypes,
+			"peers":             peers,
+			"hint":              "同楼层多台探测器短时并发告警高度疑似真实火情扩散、施工扬尘或供电/总线故障，应优先做区域级核查而非单点排查。",
 		},
 	}, nil
 }

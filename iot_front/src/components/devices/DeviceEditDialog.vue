@@ -67,6 +67,22 @@ defineEmits(['close', 'save', 'gateway-search'])
             /></ui-form-item>
           </div>
           <small class="device-timing-note">留空时使用设备模板设置；超过“上报周期 + 离线容差”未收到数据即判定离线。</small>
+          <div class="device-maintenance top-gap">
+            <ui-form-item label="检修屏蔽期（施工/维保静默新告警）">
+              <div class="maintenance-actions">
+                <ui-button size="small" @click="form.maintenanceUntil = Date.now() + 2 * 3600 * 1000">屏蔽 2 小时</ui-button>
+                <ui-button size="small" @click="form.maintenanceUntil = Date.now() + 8 * 3600 * 1000">屏蔽 8 小时</ui-button>
+                <ui-button size="small" @click="form.maintenanceUntil = Date.now() + 24 * 3600 * 1000">屏蔽 24 小时</ui-button>
+                <ui-button v-if="form.maintenanceUntil > Date.now()" size="small" text @click="form.maintenanceUntil = 0">解除屏蔽</ui-button>
+              </div>
+              <small v-if="form.maintenanceUntil > Date.now()" class="device-timing-note">
+                当前屏蔽至：{{ new Date(form.maintenanceUntil).toLocaleString() }}
+              </small>
+            </ui-form-item>
+            <ui-form-item v-if="form.maintenanceUntil > Date.now()" label="屏蔽原因">
+              <ui-input v-model="form.maintenanceReason" placeholder="例如：三楼装修电焊 / 探头维保测试" maxlength="120" />
+            </ui-form-item>
+          </div>
           <div class="device-tags">
             <p class="device-tags__title">设备标签<small>用名称和内容记录楼层、区域等检索线索</small></p>
             <div v-for="(row, index) in form.tags" :key="index" class="device-tag-row">

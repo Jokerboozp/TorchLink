@@ -255,6 +255,9 @@ func alarmFilterSQL(f ports.AlarmFilter) (string, []any) {
 	if len(f.AlarmTypes) > 0 {
 		add("body->>'alarmType'=ANY($%d)", f.AlarmTypes)
 	}
+	if f.RootCauseCategory != "" {
+		add("body->'disposition'->>'rootCauseCategory'=$%d", f.RootCauseCategory)
+	}
 	if len(conditions) == 0 {
 		return "", args
 	}

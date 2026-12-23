@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"iot-platform/internal/devicescope"
 	"iot-platform/internal/logkey"
@@ -243,6 +244,73 @@ func (s *Server) aiAlarmAnalysisProgress(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	write(w, http.StatusOK, aiAnalysisJobView(job))
+}
+
+const autoDiagnosisStormWindowMs = int64(120 * time.Second / time.Millisecond)
+
+// StartAutoAlarmAnalysis handles TopicAlarmRaised when IOT_AI_AUTO_DIAGNOSIS_LEVELS
+// is configured. It respects tenant AI quotas and deduplicates concurrent alarms
+// within the same building over a 2-minute storm window so alarm storms do not
+// trigger redundant LLM calls.
+func (s *Server) StartAutoAlarmAnalysis(ctx context.Context, payload []byte) error {
+	if len(s.cfg.AIAutoDiagnosisLevels) == 0 || !s.plugins.Enabled("ai-diagnosis") || s.ai == nil {
+		return nil
+	}
+	var alarm model.Alarm
+	if err := json.Unmarshal(payload, &alarm); err != nil || alarm.ID == "" || alarm.TenantID == "" {
+		return nil
+	}
+	matchedLevel := false
+	alarmLevel := strings.ToUpper(strings.TrimSpace(alarm.AlarmLevel))
+	for _, lv := range s.cfg.AIAutoDiagnosisLevels {
+		if strings.EqualFold(strings.TrimSpace(lv), alarmLevel) {
+			matchedLevel = true
+			break
+		}
+	}
+	if !matchedLevel {
+		return nil
+	}
+	if s.ai.Quota != nil {
+		if err := s.ai.Quota.AdmitAIRun(ctx, alarm.TenantID); err != nil {
+			return nil
+		}
+	}
+	stormKey := alarm.TenantID + "\x00" + alarm.DeviceID
+	if alarm.Location != nil && alarm.Location.BuildingID != "" {
+		stormKey = alarm.TenantID + "\x00b:" + alarm.Location.BuildingID
+	} else if alarm.BuildingID != "" && alarm.BuildingID != "unknown" {
+		stormKey = alarm.TenantID + "\x00b:" + alarm.BuildingID
+	}
+	now := time.Now().UnixMilli()
+	s.autoDiagMu.Lock()
+	if s.autoDiagStorm == nil {
+		s.autoDiagStorm = map[string]int64{}
+	}
+	if last, ok := s.autoDiagStorm[stormKey]; ok && now-last < autoDiagnosisStormWindowMs {
+		s.autoDiagMu.Unlock()
+		return nil
+	}
+	if len(s.autoDiagStorm) > 2048 {
+		for k, ts := range s.autoDiagStorm {
+			if now-ts >= autoDiagnosisStormWindowMs {
+				delete(s.autoDiagStorm, k)
+			}
+		}
+	}
+	s.autoDiagStorm[stormKey] = now
+	s.autoDiagMu.Unlock()
+
+	identity := ports.AIRunIdentity{
+		TenantID: alarm.TenantID,
+		Username: "auto-diagnosis",
+		Scopes:   workflowScopes(context.WithValue(ctx, pluginContextKey{}, s.plugins)),
+	}
+	_, err := s.startAIAnalysisJob(ctx, alarm.TenantID, alarm.ID, "auto-diagnosis", "default", identity)
+	if err != nil && s.log != nil {
+		s.log.Warn("auto alarm diagnosis skipped", logkey.Tenant, alarm.TenantID, "alarmId", alarm.ID, "error", err)
+	}
+	return nil
 }
 
 func aiAnalysisJobView(job model.AlarmAnalysisJob) map[string]any {

@@ -34,6 +34,7 @@ type RawCursor struct {
 type AlarmFilter struct {
 	Summary                                   bool // omit telemetry details for notifications and AI summaries
 	TenantID, DeviceID, Status, Level, Source string
+	RootCauseCategory                         string
 	// RuleID, when set, restricts results to one exact rule ID.
 	RuleID string
 	// RuleIDPrefix, when set, restricts results to rule IDs starting with this prefix.

@@ -39,10 +39,12 @@ try {
   assert.ok(token)
   pass('前端代理、登录与未登录访问隔离')
 
-  for (const path of ['products', 'device-registry', 'devices', 'protocol-packages', 'rules', 'alarms', 'raw-messages', 'integrations/video/cameras', 'knowledge/documents', 'ai/providers', 'ai/workflows', 'backups']) {
+  for (const path of ['capabilities', 'products', 'device-registry', 'devices', 'rules', 'alarms', 'raw-messages', 'knowledge/documents', 'ai/providers', 'ai/workflows']) {
     await request(`/api/v1/${path}?page=1&pageSize=5`)
     pass(`页面数据接口 ${path}`)
   }
+  await request('/api/v2/protocols')
+  pass('页面数据接口 v2/protocols')
 
   const payload = { id: `property-${stamp}`, timestamp: stamp, data: { temperature: 26.5 } }
   const protocolPackageId = 'iot-standard@1.0.0'

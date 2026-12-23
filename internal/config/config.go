@@ -106,11 +106,14 @@ type Config struct {
 	DeviceSignalAlarm    bool
 	// InspectionScheduleInterval runs scheduled automatic smart inspections when > 0.
 	InspectionScheduleInterval time.Duration
-	ModbusAllowedCIDRs         []string
-	DevMode                    bool
-	Retention                  RetentionConfig
-	Notify                     NotifyConfig
-	loadErr                    error
+	// AIAutoDiagnosisLevels enables opt-in automatic cloud AI alarm attribution
+	// for newly raised alarms matching listed levels (e.g. CRITICAL,HIGH).
+	AIAutoDiagnosisLevels []string
+	ModbusAllowedCIDRs    []string
+	DevMode               bool
+	Retention             RetentionConfig
+	Notify                NotifyConfig
+	loadErr               error
 }
 
 func Load() Config {
@@ -200,6 +203,7 @@ func load() Config {
 		DeviceSignalWindow:          duration("IOT_DEVICE_SIGNAL_WINDOW", 24*time.Hour),
 		DeviceSignalAlarm:           boolValue("IOT_DEVICE_SIGNAL_ALARM", false),
 		InspectionScheduleInterval:  duration("IOT_INSPECTION_SCHEDULE_INTERVAL", 0),
+		AIAutoDiagnosisLevels:       split(os.Getenv("IOT_AI_AUTO_DIAGNOSIS_LEVELS")),
 		ModbusAllowedCIDRs:          split(get("IOT_MODBUS_ALLOWED_CIDRS", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,fc00::/7,::1/128")),
 		DevMode:                     devMode,
 		Retention:                   loadRetention(),

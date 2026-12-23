@@ -32,6 +32,39 @@ func (e *Engine) durationSatisfied(ctx context.Context, rule model.AlarmRule, ms
 	return now-since >= rule.DurationSeconds, nil
 }
 
+// deviceInMaintenance reports whether the device is currently within a
+// configured maintenance/silence window.
+func (e *Engine) deviceInMaintenance(ctx context.Context, tenantID, deviceID string, nowMs int64) bool {
+	if deviceID == "" {
+		return false
+	}
+	device, err := e.Repo.GetManagedDevice(ctx, tenantID, deviceID)
+	return err == nil && device.MaintenanceUntil > nowMs
+}
+
+// ruleInCooldown reports whether a recently recovered or closed alarm for the
+// same rule and device is still within CooldownSeconds.
+func (e *Engine) ruleInCooldown(ctx context.Context, rule model.AlarmRule, deviceID string, nowMs int64) bool {
+	if rule.CooldownSeconds <= 0 {
+		return false
+	}
+	alarms, err := e.Repo.ListAlarms(ctx, ports.AlarmFilter{
+		TenantID: rule.TenantID,
+		DeviceID: deviceID,
+		RuleID:   rule.ID,
+		Summary:  true,
+		Limit:    1,
+	})
+	if err != nil || len(alarms) == 0 {
+		return false
+	}
+	latest := alarms[0]
+	if latest.Status == "ACTIVE" || latest.Status == "ACKED" {
+		return false
+	}
+	return nowMs-latest.LastTriggeredAt < rule.CooldownSeconds*1000
+}
+
 func (e *Engine) raiseRuleAlarm(ctx context.Context, rule model.AlarmRule, msg model.StandardMessage) (model.Alarm, bool, error) {
 	now := e.Clock.Now().UnixMilli()
 	a := model.Alarm{ID: id("alarm"), TenantID: msg.TenantID, RuleID: rule.ID, TriggerID: msg.MessageID, DeviceID: msg.DeviceID, DeviceName: e.alarmDeviceName(ctx, msg.TenantID, msg.DeviceID), AlarmType: rule.AlarmType, AlarmLevel: rule.Level, Status: "ACTIVE", Source: "device", CityCode: tag(msg, "cityCode", "unknown"), DistrictCode: tag(msg, "districtCode", "unknown"), BuildingID: tag(msg, "buildingId", "unknown"), DeviceType: tag(msg, "deviceType", msg.ProductID), AreaID: tag(msg, "areaId", ""), FirstTriggeredAt: now, LastTriggeredAt: now, TriggerCount: 1, Content: alarmContent(msg, rule.Description, rule.Name), Details: map[string]any{"message": msg, "ruleName": rule.Name}}

@@ -90,7 +90,7 @@ jobs:
           persist-credentials: false
       - name: Compose 配置解析校验
         run: |
-          IOT_JWT_SECRET=ci-placeholder-secret-at-least-32-chars docker compose -f compose.yaml config -q
+          IOT_JWT_SECRET=ci-placeholder-secret-at-least-32-chars POSTGRES_PASSWORD=ci-placeholder-password docker compose -f compose.yaml config -q
           docker compose -f compose.local.yaml config -q
       - name: PowerShell 脚本语法检查
         shell: pwsh

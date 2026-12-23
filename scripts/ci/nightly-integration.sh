@@ -1,66 +1,36 @@
 #!/usr/bin/env bash
-# Nightly integration tests against real brokers and the isolated protocol
-# runner. Everything runs in throwaway containers on alternate ports:
-#   - EMQX and Redpanda as defined in compose.yaml (JWT/ACL and SASL exactly as
-#     deployed), Redpanda's admin API published for the consumer admin test;
-#   - a plain Redpanda dev container for the split-process recovery test;
-#   - Mosquitto, started by the MQTT inbox test itself;
-#   - the protocol runner image, probed from a Go container sharing its socket.
-# Needs docker and go on the host. IOT_TEST_POSTGRES_DSN enables the
-# PostgreSQL + Kafka split-process test.
+# Nightly integration tests against optional EMQX and the isolated protocol
+# runner. Everything runs in throwaway containers on alternate ports.
+# Needs docker and go on the host.
 set -Eeuo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 project="${IOT_NIGHTLY_PROJECT:-torchlink-nightly}"
 random() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 
-export IOT_JWT_SECRET="$(random 32)" IOT_ADMIN_PASSWORD="$(random 12)" IOT_BACKUP_ADMIN_TOKEN="$(random 32)"
+export IOT_JWT_SECRET="$(random 32)" IOT_ADMIN_PASSWORD="$(random 12)" POSTGRES_PASSWORD="$(random 12)"
 export IOT_EMQX_API_KEY=nightly IOT_EMQX_API_SECRET="$(random 16)"
 export IOT_MQTT_TOOL_USERNAME=admin IOT_MQTT_TOOL_PASSWORD="$(random 16)"
-export IOT_KAFKA_ADMIN_USERNAME=nightly-admin IOT_KAFKA_ADMIN_PASSWORD="$(random 16)" IOT_KAFKA_SASL_MECHANISM=SCRAM-SHA-256
-export MQTT_PORT=21883 MQTT_WS_PORT=28083 MQTTS_PORT=28883 MQTT_WSS_PORT=28084 EMQX_DASHBOARD_PORT=28183 KAFKA_PORT=29092
-override="$(mktemp)"
-cat > "$override" <<'YAML'
-services:
-  redpanda:
-    ports: ["127.0.0.1:29644:9644"]
-YAML
-compose=(docker compose -p "$project" -f compose.yaml -f "$override")
+export MQTT_PORT=21883 MQTT_WS_PORT=28083 MQTTS_PORT=28883 MQTT_WSS_PORT=28084 EMQX_DASHBOARD_PORT=28183
+compose=(docker compose -p "$project" -f compose.yaml --profile emqx)
 runner_volume="$project-runner"
 cleanup() {
   "${compose[@]}" down -v -t 1 >/dev/null 2>&1 || true
-  docker rm -f "$project-kafka" "$project-runner" >/dev/null 2>&1 || true
+  docker rm -f "$project-runner" >/dev/null 2>&1 || true
   docker volume rm "$runner_volume" >/dev/null 2>&1 || true
-  rm -f "$override"
 }
 trap cleanup EXIT
 
-echo '::group::启动 EMQX、Redpanda（compose.yaml）与无认证 Redpanda'
-"${compose[@]}" up -d --wait --wait-timeout 240 emqx redpanda
-docker run -d --name "$project-kafka" -p 127.0.0.1:29192:29192 redpandadata/redpanda:v25.2.11 \
-  redpanda start --mode dev-container --smp 1 --kafka-addr PLAINTEXT://0.0.0.0:29192 --advertise-kafka-addr PLAINTEXT://127.0.0.1:29192 >/dev/null
-for i in $(seq 1 60); do docker exec "$project-kafka" rpk cluster health --exit-when-healthy >/dev/null 2>&1 && break; sleep 2; done
+echo '::group::启动 EMQX（compose.yaml）'
+"${compose[@]}" up -d --wait --wait-timeout 240 emqx
 echo '::endgroup::'
 
 echo '::group::MQTT（EMQX JWT/ACL 与 Mosquitto）'
 IOT_TEST_MQTT_BROKER=tcp://127.0.0.1:21883 IOT_TEST_MQTT_JWT_SECRET="$IOT_JWT_SECRET" IOT_TEST_MQTT_STRICT_IDENTITY=true \
 IOT_TEST_EMQX_API_URL=http://127.0.0.1:28183 IOT_TEST_EMQX_API_KEY="$IOT_EMQX_API_KEY" IOT_TEST_EMQX_API_SECRET="$IOT_EMQX_API_SECRET" \
-IOT_TEST_MESSAGE_TOPICS_MQTT_BROKER=tcp://127.0.0.1:21883 IOT_TEST_MESSAGE_TOPICS_JWT_SECRET="$IOT_JWT_SECRET" \
-IOT_TEST_MESSAGE_TOPICS_EMQX_URL=http://127.0.0.1:28183 IOT_TEST_MESSAGE_TOPICS_EMQX_KEY="$IOT_EMQX_API_KEY" IOT_TEST_MESSAGE_TOPICS_EMQX_SECRET="$IOT_EMQX_API_SECRET" \
 IOT_TEST_MQTT_TOOL_USERNAME="$IOT_MQTT_TOOL_USERNAME" IOT_TEST_MQTT_TOOL_PASSWORD="$IOT_MQTT_TOOL_PASSWORD" \
 IOT_TEST_MQTT_DOCKER=1 \
-  go test -count=1 -run 'MQTT|Broker' ./internal/httpapi ./internal/adapters/mqtt ./internal/messagetopics
-echo '::endgroup::'
-
-echo '::group::Kafka（SASL 与无认证 Redpanda）'
-IOT_TEST_SECURED_KAFKA_BROKERS=127.0.0.1:29092 IOT_TEST_SECURED_KAFKA_USERNAME="$IOT_KAFKA_ADMIN_USERNAME" IOT_TEST_SECURED_KAFKA_PASSWORD="$IOT_KAFKA_ADMIN_PASSWORD" \
-IOT_TEST_SECURED_KAFKA_MECHANISM="$IOT_KAFKA_SASL_MECHANISM" IOT_TEST_SECURED_KAFKA_ADMIN_URL=http://127.0.0.1:29644 \
-IOT_TEST_MESSAGE_TOPICS_KAFKA_BROKERS=127.0.0.1:29092 IOT_TEST_MESSAGE_TOPICS_KAFKA_USERNAME="$IOT_KAFKA_ADMIN_USERNAME" \
-IOT_TEST_MESSAGE_TOPICS_KAFKA_PASSWORD="$IOT_KAFKA_ADMIN_PASSWORD" IOT_TEST_MESSAGE_TOPICS_KAFKA_MECHANISM="$IOT_KAFKA_SASL_MECHANISM" \
-  go test -count=1 -run 'Secured|DeadLetters|Kafka' ./internal/adapters/kafka/... ./internal/messagetopics
-if [ -n "${IOT_TEST_POSTGRES_DSN:-}" ]; then
-  IOT_TEST_DISPOSABLE_KAFKA=127.0.0.1:29192 go test -count=1 -run TestSplitProcessesPostgresKafkaRecovery ./internal/platformapp
-fi
+  go test -count=1 -run 'MQTT|Broker' ./internal/httpapi ./internal/adapters/mqtt
 echo '::endgroup::'
 
 echo '::group::协议运行器隔离'

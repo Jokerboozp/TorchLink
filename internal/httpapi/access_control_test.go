@@ -69,7 +69,7 @@ func TestAccessControlLifecycleAndIsolation(t *testing.T) {
 	req("GET", "/api/v1/products", token, nil, 200) // Read-only lookup for device editor.
 	req("POST", "/api/v1/device-registry", token, map[string]string{}, 403)
 	req("GET", "/api/v1/access/users", token, nil, 403)
-	req("GET", "/api/v2/protocols/test/releases/v1/source", token, nil, 403)
+	req("GET", "/api/v2/protocols/test/releases/v1/package", token, nil, 403)
 	req("POST", "/mcp", token, map[string]string{}, 403)
 	state, err := repo.LoadAccessState(context.Background(), "tenant_a")
 	if err != nil || state.Users[0].PasswordHash == "initial-password-test" || state.Users[0].PasswordHash == "" {

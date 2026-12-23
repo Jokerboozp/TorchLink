@@ -207,6 +207,16 @@ func (s *Service) PrepareProduct(ctx context.Context, v model.Product, resolve f
 	if v.Status == "" {
 		v.Status = "ENABLED"
 	}
+	if v.Listener != nil && v.Listener.Enabled {
+		if v.Listener.Port < 1 || v.Listener.Port > 65535 {
+			return ProductSave{}, model.Invalid("监听端口必须在 1 到 65535 之间")
+		}
+		if profile, ok := v.ListenerProfile(); ok {
+			v.Listener.Network = profile.Network
+			v.Listener.Host = profile.Host
+			v.Listener.IdleTimeoutSec = profile.TimeoutMs / 1000
+		}
+	}
 	now := time.Now().UnixMilli()
 	result := ProductSave{Protocol: pkg}
 	if old, err := s.Repo.GetProduct(ctx, v.TenantID, v.ID); err == nil {

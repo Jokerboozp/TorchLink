@@ -559,3 +559,80 @@ func TestDurationRuleResetsAcrossReplicas(t *testing.T) {
 		t.Fatalf("false alarm: normal report at t=5 must reset duration; new high report at t=12 raised %d alarm(s)", len(alarms))
 	}
 }
+
+func TestOfflineAutoAlarmMaintenanceAndCooldown(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	if err := repo.SaveProduct(ctx, model.Product{
+		ID:                  "smoke-p",
+		TenantID:            "t1",
+		Name:                "烟感",
+		Status:              "ENABLED",
+		ReportIntervalSec:   60,
+		OfflineToleranceSec: 30,
+		OfflineAlarmEnabled: true,
+		OfflineAlarmLevel:   "HIGH",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SaveManagedDevice(ctx, model.ManagedDevice{ID: "d1", TenantID: "t1", ProductID: "smoke-p", Name: "一号烟感", Status: "ENABLED"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SaveRule(ctx, model.AlarmRule{
+		ID:              "r-cool",
+		TenantID:        "t1",
+		ProductID:       "smoke-p",
+		Name:            "高温冷却",
+		AlarmType:       "HIGH_TEMPERATURE",
+		Level:           "HIGH",
+		Enabled:         true,
+		CooldownSeconds: 300,
+		Conditions:      []model.RuleCondition{{Field: "temperature", Operator: ">", Value: 80}},
+		Recovery:        []model.RuleCondition{{Field: "temperature", Operator: "<", Value: 50}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	clock := &ruleTestClock{now: time.Unix(2000, 0)}
+	eng := newRuleTestEngine(t, repo, clock)
+	send := func(id string, sec int64, temp int) {
+		clock.now = time.Unix(2000+sec, 0)
+		data, _ := json.Marshal(model.StandardMessage{MessageID: id, RawMessageID: "raw-" + id, TenantID: "t1", ProductID: "smoke-p", DeviceID: "d1", MessageType: model.PropertyReport, Timestamp: clock.now.UnixMilli(), Properties: map[string]any{"temperature": temp}})
+		if err := eng.handleStandard(ctx, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 1. Online report -> timeout offline auto-alarm -> report again auto-recovers.
+	send("m1", 0, 25)
+	clock.now = time.Unix(2200, 0)
+	if err := eng.ScanOffline(ctx); err != nil {
+		t.Fatal(err)
+	}
+	alarms, _ := repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t1", DeviceID: "d1", RuleID: OfflineTimeoutRuleID})
+	if len(alarms) != 1 || alarms[0].Status != "ACTIVE" || alarms[0].AlarmLevel != "HIGH" {
+		t.Fatalf("expected active HIGH offline auto-alarm, got %+v", alarms)
+	}
+	send("m2", 250, 25)
+	alarms, _ = repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t1", DeviceID: "d1", RuleID: OfflineTimeoutRuleID})
+	if len(alarms) != 1 || alarms[0].Status != "RECOVERED" {
+		t.Fatalf("expected offline auto-alarm recovered on fresh message, got %+v", alarms)
+	}
+
+	// 2. Cooldown prevents immediate re-trigger after recovery.
+	send("m3", 300, 90)
+	send("m4", 310, 30)
+	send("m5", 350, 95)
+	ruleAlarms, _ := repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t1", DeviceID: "d1", RuleID: "r-cool"})
+	if len(ruleAlarms) != 1 || ruleAlarms[0].Status != "RECOVERED" {
+		t.Fatalf("expected cooldown to suppress re-trigger at t=350, got %+v", ruleAlarms)
+	}
+
+	// 3. Maintenance window silences new rule alarms after cooldown expires.
+	dev, _ := repo.GetManagedDevice(ctx, "t1", "d1")
+	dev.MaintenanceUntil = time.Unix(2000+1000, 0).UnixMilli()
+	_ = repo.SaveManagedDevice(ctx, dev)
+	send("m6", 700, 99)
+	ruleAlarms, _ = repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t1", DeviceID: "d1", RuleID: "r-cool"})
+	if len(ruleAlarms) != 1 {
+		t.Fatalf("expected maintenance window to silence alarm at t=700, got %+v", ruleAlarms)
+	}
+}

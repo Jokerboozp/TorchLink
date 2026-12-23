@@ -12,11 +12,6 @@ import (
 	"iot-platform/internal/protocolruntime"
 )
 
-// Existing Modbus releases remain readable; new specialized protocols use Go packages.
-func (s *Server) importModbusTCPV2(w http.ResponseWriter, r *http.Request) {
-	problem(w, 422, "新增 Modbus 协议请将点表和解析逻辑放入 Go 源码包上传；旧采集实例继续运行")
-}
-
 func (s *Server) deviceAccessProfilesV2(w http.ResponseWriter, r *http.Request) {
 	tenant := claims(r).TenantID
 	items, err := s.engine.Repo.ListDeviceAccessProfiles(r.Context(), tenant)
