@@ -359,7 +359,7 @@ type AIWorkflowAdminManager interface {
 }
 
 // BuiltinAIWorkflowIDs are the read-only Agents shipped with the runtime.
-var BuiltinAIWorkflowIDs = []string{"alarm-handler", "ops-assistant", "system-observer", "device-health-inspector", "protocol-assistant", "rule-drafter"}
+var BuiltinAIWorkflowIDs = []string{"alarm-handler", "ops-assistant", "system-observer", "device-health-inspector", "rule-drafter"}
 
 // IsBuiltinAIWorkflow reports whether id names a shipped, read-only Agent.
 func IsBuiltinAIWorkflow(id string) bool {

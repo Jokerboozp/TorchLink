@@ -2,7 +2,6 @@ package einoruntime
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -25,7 +24,7 @@ type structuredGraphState struct {
 // isStructuredWorkflow reports whether workflowID uses the single-turn
 // JSON-constrained Eino compose.Graph with validation-feedback retry.
 func isStructuredWorkflow(workflowID string) bool {
-	return workflowID == "rule-drafter" || workflowID == "protocol-assistant"
+	return workflowID == "rule-drafter"
 }
 
 // runStructuredGraph executes a 3-node Eino compose.Graph:
@@ -171,13 +170,6 @@ func validateStructuredOutput(ctx context.Context, engine *core.Engine, tenantID
 			if _, _, err := engine.ValidateRuleDraft(ctx, rule); err != nil {
 				return err
 			}
-		}
-		return nil
-	case "protocol-assistant":
-		extracted := aioutput.ExtractJSON(content)
-		var obj map[string]any
-		if err := json.Unmarshal([]byte(extracted), &obj); err != nil || len(obj) == 0 {
-			return errors.New("协议草稿必须是一个非空 JSON 对象")
 		}
 		return nil
 	default:

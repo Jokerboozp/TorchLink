@@ -48,8 +48,7 @@ const capabilities = [
   { title: '智能告警研判', description: '告警详情中的风险分析、原因判断和人工处置建议。', page: 'alarms', label: '告警中心' },
   { title: '智能助手对话', description: '通过受控工具查询设备、告警、趋势和运维知识。', page: 'ai', label: '智能助手' },
   { title: '智能巡检', description: '生成设备健康巡检结论，并标记数据局限和优先处理设备。', page: 'inspection', label: '智能巡检' },
-  { title: '告警规则草稿', description: '根据自然语言生成待人工复核的自动化规则草稿。', page: 'rules', label: '告警规则' },
-  { title: '协议助手', description: '由报文或点表生成协议映射草稿，经样例校验后发布。', page: 'protocols', label: '协议开发' }
+  { title: '告警规则草稿', description: '根据自然语言生成待人工复核的自动化规则草稿。', page: 'rules', label: '告警规则' }
 ]
 
 const isAdmin = computed(() => can(['PUT /api/v1/ai/providers/config', 'POST /api/v1/ai/providers/test']))

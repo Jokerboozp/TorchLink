@@ -22,8 +22,8 @@ func (r *Repository) DevicePropertyStats(ctx context.Context, tenant string, sta
  WITH r AS (SELECT * FROM unnest($4::text[], $5::text[], $6::float8[], $7::float8[]) AS r(product_id, property, lo, hi)),
  v AS (
   SELECT m.device_id, m.product_id, p.key AS property, (p.value #>> '{}')::float8 AS v
-  FROM standard_message m CROSS JOIN LATERAL jsonb_each(m.properties) p
-  WHERE m.tenant_id=$1 AND m.ts >= $2 AND m.ts <= $3 AND jsonb_typeof(p.value)='number'
+  FROM standard_message m CROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(m.properties) = 'object' THEN m.properties ELSE '{}'::jsonb END) p
+  WHERE m.tenant_id=$1 AND m.ts >= $2 AND m.ts <= $3 AND jsonb_typeof(m.properties) = 'object' AND jsonb_typeof(p.value)='number'
  )
  SELECT v.device_id, max(v.product_id), v.property, count(*), min(v.v), max(v.v), avg(v.v), coalesce(stddev_pop(v.v), 0),
   count(*) FILTER (WHERE v.v < r.lo OR v.v > r.hi)

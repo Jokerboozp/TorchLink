@@ -23,7 +23,7 @@ const transportNames = {
 const formatNames = { JSON: 'JSON', HEX: 'HEX（十六进制）', BINARY: 'Binary（二进制）', TEXT: 'Text（纯文本）', BASE64: 'Base64' }
 export const aiProviderOptions = [
   { id: 'deepseek', label: 'DeepSeek', description: '默认模型服务，填写 API Key 即可使用。' },
-  { id: 'openai-compatible', label: 'OpenAI 兼容 API', description: '连接第三方 OpenAI 兼容 API，统一用于对话、研判、巡检和协议助手。' }
+  { id: 'openai-compatible', label: 'OpenAI 兼容 API', description: '连接第三方 OpenAI 兼容 API，统一用于对话、研判、巡检和规则草稿。' }
 ]
 // 设备业务与连接状态复用 labels.js，避免同一状态在不同页面显示不同文案。
 const statusNames = {

@@ -111,7 +111,7 @@ func TestOutputContractsMatchDecoders(t *testing.T) {
 }
 
 func TestPromptVersionsAreDistinct(t *testing.T) {
-	versions := []string{aiprompt.AlarmAnalysisVersion, aiprompt.AlarmFallbackVersion, aiprompt.HealthInspectionVersion, aiprompt.OpsReportVersion, aiprompt.ProtocolAssistVersion, aiprompt.RuleDraftVersion}
+	versions := []string{aiprompt.AlarmAnalysisVersion, aiprompt.AlarmFallbackVersion, aiprompt.HealthInspectionVersion, aiprompt.OpsReportVersion, aiprompt.RuleDraftVersion}
 	for i, v := range versions {
 		if v == "" || slices.Contains(versions[i+1:], v) {
 			t.Fatalf("prompt versions must be set and distinct: %v", versions)

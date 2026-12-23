@@ -10,6 +10,5 @@ const (
 	ChatVersion             = "chat-v1"
 	HealthInspectionVersion = "health-inspection-v2"
 	OpsReportVersion        = "ops-report-v1"
-	ProtocolAssistVersion   = "protocol-assistant-v1"
 	RuleDraftVersion        = "rule-draft-v1"
 )
