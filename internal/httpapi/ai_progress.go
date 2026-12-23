@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"iot-platform/internal/aiworkflow"
 	"iot-platform/internal/devicescope"
 	"iot-platform/internal/logkey"
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"iot-platform/internal/model"
@@ -60,7 +62,8 @@ func (s *Server) startAIAnalysisJob(ctx context.Context, tenantID, alarmID, acto
 		}
 		return existing, loadErr
 	}
-	go s.runAIAnalysisJob(job, identity)
+	key, _ := ctx.Value(autoDiagnosisKey{}).(string)
+	go s.runAIAnalysisJob(job, identity, key)
 	return job, nil
 }
 
@@ -84,7 +87,7 @@ func (s *Server) loadAIAnalysisJob(ctx context.Context, tenantID, alarmID, knowl
 	)
 }
 
-func (s *Server) runAIAnalysisJob(job model.AlarmAnalysisJob, identity ports.AIRunIdentity) {
+func (s *Server) runAIAnalysisJob(job model.AlarmAnalysisJob, identity ports.AIRunIdentity, key string) {
 	runTrackedAIJob(
 		s,
 		job.StartedAt,
@@ -101,7 +104,14 @@ func (s *Server) runAIAnalysisJob(job model.AlarmAnalysisJob, identity ports.AIR
 			return s.storeRunningAIAnalysisJob(job)
 		},
 		func(analysis model.AIAnalysis, err error) {
-			s.finishAIAnalysisJob(job, analysis, err)
+			if key != "" && (err != nil || analysis.Status == "failed") {
+				s.autoDiagMu.Lock()
+				if s.autoDiagStorm[key].alarmID == job.AlarmID {
+					delete(s.autoDiagStorm, key)
+				}
+				s.autoDiagMu.Unlock()
+			}
+			s.finishAIAnalysisJob(job, analysis, err, key != "")
 		},
 	)
 }
@@ -171,6 +181,8 @@ func runTrackedAIJob[R any](
 	started := time.UnixMilli(startedAt)
 	ctx, cancel := context.WithTimeout(ports.WithAIRunIdentity(context.Background(), identity), s.ai.BusinessRunBudget()+30*time.Second)
 	defer cancel()
+	var calling atomic.Bool
+	ctx = aiworkflow.WithModelStage(ctx, func(active bool) { calling.Store(active) })
 	type workResult struct {
 		value R
 		err   error
@@ -191,9 +203,10 @@ func runTrackedAIJob[R any](
 		case now := <-ticker.C:
 			elapsed := now.Sub(started).Milliseconds()
 			est := estimate.get()
-			progress := min(88, 12+int(float64(elapsed)/float64(est)*76))
+			progress := 8
 			stage, msg := "preparing", prepMsg
-			if elapsed >= 1500 {
+			if calling.Load() {
+				progress = 50
 				stage, msg = "calling_model", callMsg
 			}
 			if !onTick(stage, msg, progress, maxInt64(0, est-elapsed), now.UnixMilli()) {
@@ -204,7 +217,7 @@ func runTrackedAIJob[R any](
 	}
 }
 
-func (s *Server) finishAIAnalysisJob(job model.AlarmAnalysisJob, analysis model.AIAnalysis, err error) {
+func (s *Server) finishAIAnalysisJob(job model.AlarmAnalysisJob, analysis model.AIAnalysis, err error, automatic bool) {
 	finished := time.Now().UnixMilli()
 	job.UpdatedAt, job.FinishedAt, job.EstimatedRemainingMs, job.Progress = finished, finished, 0, 100
 	job.Analysis = analysis
@@ -225,7 +238,7 @@ func (s *Server) finishAIAnalysisJob(job model.AlarmAnalysisJob, analysis model.
 			Action:     "ai.alarm-analysis.run",
 			TargetType: "alarm",
 			TargetID:   job.AlarmID,
-			Details:    map[string]any{"manual": true, "jobId": job.ID, "knowledgeScope": job.KnowledgeScope},
+			Details:    map[string]any{"manual": !automatic, "jobId": job.ID, "knowledgeScope": job.KnowledgeScope},
 			CreatedAt:  job.FinishedAt,
 		})
 	}
@@ -246,11 +259,25 @@ func (s *Server) aiAlarmAnalysisProgress(w http.ResponseWriter, r *http.Request)
 	write(w, http.StatusOK, aiAnalysisJobView(job))
 }
 
+type autoDiagnosis struct {
+	at      int64
+	alarmID string
+}
+type autoDiagnosisKey struct{}
+
+func (s *Server) releaseDiagnosis(key string, at int64) {
+	s.autoDiagMu.Lock()
+	defer s.autoDiagMu.Unlock()
+	if s.autoDiagStorm[key].at == at {
+		delete(s.autoDiagStorm, key)
+	}
+}
+
 const autoDiagnosisStormWindowMs = int64(120 * time.Second / time.Millisecond)
 
 // StartAutoAlarmAnalysis handles TopicAlarmRaised when IOT_AI_AUTO_DIAGNOSIS_LEVELS
 // is configured. It respects tenant AI quotas and deduplicates concurrent alarms
-// within the same building over a 2-minute storm window so alarm storms do not
+// for the same device, component, rule, alarm type and severity over a 2-minute storm window so alarm storms do not
 // trigger redundant LLM calls.
 func (s *Server) StartAutoAlarmAnalysis(ctx context.Context, payload []byte) error {
 	if len(s.cfg.AIAutoDiagnosisLevels) == 0 || !s.plugins.Enabled("ai-diagnosis") || s.ai == nil {
@@ -271,34 +298,27 @@ func (s *Server) StartAutoAlarmAnalysis(ctx context.Context, payload []byte) err
 	if !matchedLevel {
 		return nil
 	}
-	if s.ai.Quota != nil {
-		if err := s.ai.Quota.AdmitAIRun(ctx, alarm.TenantID); err != nil {
-			return nil
-		}
-	}
-	stormKey := alarm.TenantID + "\x00" + alarm.DeviceID
-	if alarm.Location != nil && alarm.Location.BuildingID != "" {
-		stormKey = alarm.TenantID + "\x00b:" + alarm.Location.BuildingID
-	} else if alarm.BuildingID != "" && alarm.BuildingID != "unknown" {
-		stormKey = alarm.TenantID + "\x00b:" + alarm.BuildingID
-	}
+	stormKey := strings.Join([]string{alarm.TenantID, alarm.DeviceID, alarm.ComponentID, alarm.AlarmType, alarmLevel, alarm.RuleID}, "\x00")
 	now := time.Now().UnixMilli()
 	s.autoDiagMu.Lock()
 	if s.autoDiagStorm == nil {
-		s.autoDiagStorm = map[string]int64{}
+		s.autoDiagStorm = map[string]autoDiagnosis{}
 	}
-	if last, ok := s.autoDiagStorm[stormKey]; ok && now-last < autoDiagnosisStormWindowMs {
+	if last, ok := s.autoDiagStorm[stormKey]; ok && now-last.at < autoDiagnosisStormWindowMs {
 		s.autoDiagMu.Unlock()
+		if last.alarmID != alarm.ID {
+			s.engine.RecordAudit(ctx, model.AuditLog{TenantID: alarm.TenantID, Actor: "auto-diagnosis", Action: "ai.alarm-analysis.group", TargetType: "alarm", TargetID: alarm.ID, Details: map[string]any{"primaryAlarmId": last.alarmID}, CreatedAt: now})
+		}
 		return nil
 	}
 	if len(s.autoDiagStorm) > 2048 {
 		for k, ts := range s.autoDiagStorm {
-			if now-ts >= autoDiagnosisStormWindowMs {
+			if now-ts.at >= autoDiagnosisStormWindowMs {
 				delete(s.autoDiagStorm, k)
 			}
 		}
 	}
-	s.autoDiagStorm[stormKey] = now
+	s.autoDiagStorm[stormKey] = autoDiagnosis{now, alarm.ID}
 	s.autoDiagMu.Unlock()
 
 	identity := ports.AIRunIdentity{
@@ -306,7 +326,16 @@ func (s *Server) StartAutoAlarmAnalysis(ctx context.Context, payload []byte) err
 		Username: "auto-diagnosis",
 		Scopes:   workflowScopes(context.WithValue(ctx, pluginContextKey{}, s.plugins)),
 	}
-	_, err := s.startAIAnalysisJob(ctx, alarm.TenantID, alarm.ID, "auto-diagnosis", "default", identity)
+	ctx = context.WithValue(ctx, pluginContextKey{}, s.plugins)
+	ctx = context.WithValue(ctx, autoDiagnosisKey{}, stormKey)
+	scope := alarmAnalysisRunScope(ctx)
+	if s.engine.KB == nil {
+		scope = model.AIAnalysisScopeNone
+	}
+	job, err := s.startAIAnalysisJob(ctx, alarm.TenantID, alarm.ID, "auto-diagnosis", scope, identity)
+	if err != nil || job.Actor != "auto-diagnosis" {
+		s.releaseDiagnosis(stormKey, now)
+	}
 	if err != nil && s.log != nil {
 		s.log.Warn("auto alarm diagnosis skipped", logkey.Tenant, alarm.TenantID, "alarmId", alarm.ID, "error", err)
 	}

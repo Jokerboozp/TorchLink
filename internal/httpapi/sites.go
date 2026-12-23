@@ -448,8 +448,6 @@ func (s *Server) importSites(w http.ResponseWriter, r *http.Request) {
 	write(w, 200, result)
 }
 
-// validUnitGrants keeps unit grants only for the selected device scope and
-// requires every unit to exist.
 func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
 	tenant := claims(r).TenantID
 	floorID := strings.TrimSpace(r.PathValue("id"))
@@ -525,52 +523,46 @@ func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
 		Content         string `json:"content"`
 		LastTriggeredAt int64  `json:"lastTriggeredAt"`
 	}
-	alarmCountByDevice := map[string]int{}
-	topAlarmByDevice := map[string]*alarmSummary{}
-	levelRank := func(lv string) int {
-		switch strings.ToUpper(lv) {
-		case "CRITICAL":
-			return 4
-		case "HIGH":
-			return 3
-		case "MEDIUM":
-			return 2
-		case "LOW":
-			return 1
-		default:
-			return 0
+	type pointKey struct{ device, component string }
+	placed := map[pointKey]string{}
+	var allIDs []string
+	seen = map[string]bool{}
+	for _, p := range state.Points {
+		if !devicescope.Allowed(r.Context(), tenant, p.DeviceID) {
+			continue
+		}
+		placed[pointKey{p.DeviceID, p.ComponentID}] = p.FloorID
+		if !seen[p.DeviceID] {
+			seen[p.DeviceID] = true
+			allIDs = append(allIDs, p.DeviceID)
 		}
 	}
-	totalActiveAlarms := 0
-	if len(ids) > 0 {
-		for _, st := range []string{"ACTIVE", "ACKED"} {
-			alarms, aErr := s.unscopedRepo().ListAlarms(r.Context(), ports.AlarmFilter{
-				TenantID:  tenant,
-				DeviceIDs: ids,
-				Status:    st,
-				Summary:   true,
-				Limit:     2000,
-			})
-			if aErr != nil {
-				s.siteError(w, r, aErr)
-				return
-			}
-			for _, a := range alarms {
-				alarmCountByDevice[a.DeviceID]++
-				totalActiveAlarms++
-				cur := topAlarmByDevice[a.DeviceID]
-				if cur == nil || levelRank(a.AlarmLevel) > levelRank(cur.AlarmLevel) || (levelRank(a.AlarmLevel) == levelRank(cur.AlarmLevel) && a.LastTriggeredAt > cur.LastTriggeredAt) {
-					topAlarmByDevice[a.DeviceID] = &alarmSummary{
-						AlarmID:         a.ID,
-						AlarmType:       a.AlarmType,
-						AlarmLevel:      a.AlarmLevel,
-						Status:          a.Status,
-						Content:         a.Content,
-						LastTriggeredAt: a.LastTriggeredAt,
-					}
-				}
-			}
+	groups, err := s.engine.Repo.OpenPointAlarms(r.Context(), tenant, allIDs)
+	if err != nil {
+		s.siteError(w, r, err)
+		return
+	}
+	floorCounts := map[string]int{}
+	byPoint := map[pointKey]ports.PointAlarms{}
+	for _, g := range groups {
+		key := pointKey{g.Top.DeviceID, g.Top.ComponentID}
+		if _, ok := placed[key]; !ok {
+			key.component = ""
 		}
+		id := placed[key]
+		if id == "" {
+			continue
+		}
+		floorCounts[id] += g.Count
+		if id != floorID {
+			continue
+		}
+		cur := byPoint[key]
+		if cur.Count == 0 || g.Top.HigherPriorityThan(cur.Top) {
+			cur.Top = g.Top
+		}
+		cur.Count += g.Count
+		byPoint[key] = cur
 	}
 	type monitorPoint struct {
 		model.SitePoint
@@ -581,13 +573,20 @@ func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
 		ActiveAlarmCount int           `json:"activeAlarmCount"`
 		TopAlarm         *alarmSummary `json:"topAlarm,omitempty"`
 	}
-	summary := map[string]int{"total": len(points), "online": 0, "offline": 0, "alarm": 0, "unknown": 0, "activeAlarms": totalActiveAlarms}
+	summary := map[string]int{"total": len(points), "online": 0, "offline": 0, "alarm": 0, "unknown": 0, "activeAlarms": floorCounts[floorID]}
 	out := make([]monitorPoint, len(points))
 	for i, p := range points {
+		key := pointKey{p.DeviceID, p.ComponentID}
 		dev := deviceInfo[p.DeviceID]
 		st := deviceStates[p.DeviceID]
 		status := strings.ToUpper(strings.TrimSpace(st.BusinessStatus))
-		if alarmCountByDevice[p.DeviceID] > 0 {
+		if status == "ALARM" && byPoint[key].Count == 0 {
+			status = "ONLINE"
+			if st.DataStatus == "SILENT" {
+				status = st.OfflineStatus()
+			}
+		}
+		if byPoint[key].Count > 0 {
 			status = "ALARM"
 		}
 		switch status {
@@ -602,14 +601,19 @@ func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
 			status = "UNKNOWN"
 			summary["unknown"]++
 		}
+		var top *alarmSummary
+		if g := byPoint[key]; g.Count > 0 {
+			a := g.Top
+			top = &alarmSummary{AlarmID: a.ID, AlarmType: a.AlarmType, AlarmLevel: a.AlarmLevel, Status: a.Status, Content: a.Content, LastTriggeredAt: a.LastTriggeredAt}
+		}
 		out[i] = monitorPoint{
 			SitePoint:        p,
 			DeviceName:       dev.Name,
 			ProductID:        dev.ProductID,
 			BusinessStatus:   status,
 			LastSeenAt:       st.LastSeenAt,
-			ActiveAlarmCount: alarmCountByDevice[p.DeviceID],
-			TopAlarm:         topAlarmByDevice[p.DeviceID],
+			ActiveAlarmCount: byPoint[key].Count,
+			TopAlarm:         top,
 		}
 	}
 	write(w, 200, map[string]any{
@@ -620,12 +624,14 @@ func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
 			"buildingName": buildingName,
 			"unitName":     unitName,
 			"hasPlan":      floor.Plan != nil,
+			"version":      floor.Version,
 		},
-		"summary": summary,
-		"points":  out,
+		"floorCounts": floorCounts, "summary": summary,
+		"points": out,
 	})
 }
 
+// validUnitGrants keeps unit grants only for the selected scope and checks each unit.
 func (s *Server) validUnitGrants(w http.ResponseWriter, r *http.Request, scope string, units []string) ([]string, bool) {
 	if scope != "selected" || len(units) == 0 {
 		return nil, true

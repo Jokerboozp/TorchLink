@@ -2,6 +2,10 @@
 .env.*
 !.env.example
 data/
+/backups/
+*.dump
+*.dump.sha256
+*.dump.files.tar
 .e2e/
 *.exe
 *.log

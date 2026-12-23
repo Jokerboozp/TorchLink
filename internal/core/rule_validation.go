@@ -63,6 +63,9 @@ func (e *Engine) ValidateRuleDraft(ctx context.Context, rule model.AlarmRule) ([
 		if !ruleFieldPattern.MatchString(c.Field) {
 			return nil, nil, fmt.Errorf("thing-model field %q is invalid", c.Field)
 		}
+		if strings.EqualFold(c.Operator, "in") && reflect.ValueOf(c.Value).Kind() != reflect.Slice {
+			return nil, nil, fmt.Errorf("in 条件必须使用数组")
+		}
 		if !allowedOps[strings.ToLower(c.Operator)] {
 			return nil, nil, fmt.Errorf("operator %q is not allowed", c.Operator)
 		}

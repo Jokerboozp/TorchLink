@@ -361,6 +361,9 @@ onMounted(async () => {
               <ui-option v-for="item in protocolReleases" :key="item.key" :value="item.key" :label="item.name" />
             </ui-select>
           </ui-form-item>
+          <p v-if="isEditing && currentBinding && selectedReleaseKey !== currentBinding.protocolId + '@' + currentBinding.version">
+            切换将影响本产品全部设备的新报文解析，请先核对物模型、告警字段与监听端口。历史原文保留原版本。
+          </p>
           <ui-form-item label="消防设备品类">
             <ui-select v-model="form.category">
               <ui-option v-for="(name, id) in categories" :key="id" :value="id" :label="name" />

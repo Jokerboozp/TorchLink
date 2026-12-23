@@ -32,13 +32,15 @@ type Protocol interface {
 ## 2. 本地测试与打包（`cmd/proto-pack`）
 
 仓库内置 5 个完整参考协议包：
-- `examples/protocols/gb26875-tcp`：国标 GB/T 26875.3 消防用户信息传输装置 TCP 协议包（粘包分帧、0x03 自动 ACK、消防部件子设备提取与火警/故障解析）
+- `examples/protocols/gb26875-tcp`：国标 GB/T 26875.3 消防用户信息传输装置 TCP 协议包（粘包分帧、0x03 自动 ACK、按消防部件地址解析火警与故障）
 - `examples/protocols/fire-modbus-tcp`：消防水电通用 Modbus TCP 协议包（MBAP 分帧、水压/液位/剩余电流/线温寄存器解析与消音/复位/轮询编码）
 - `examples/protocols/smoke-mqtt`：光电烟感 MQTT JSON 协议包
 - `examples/protocols/water-pressure-tcp`：消防水压 TCP HEX + Ingress 拆帧协议包
 - `examples/protocols/electrical-fire-http`：电气火灾 HTTP JSON + 下行指令编码协议包
 
-一键打包全部示例协议包（默认当前架构，可通过 `TARGET_PLATFORMS=linux/amd64,linux/arm64` 交叉编译）：
+GB/T 26875 和消防 Modbus TCP 示例从 1.0.1 起通过 `event.components` 按部件上报告警及恢复。升级时上传并发布新包，在模拟测试中逐行输入同一 TCP 连接的 HEX 报警帧和正常帧，核对部件标识和状态变化。只读预览不会写入业务告警。再切换产品绑定，旧版设备级活动告警需人工核实处置，不能按新部件标识自动关闭。
+
+一键打包默认使用当前架构，可设置 `TARGET_OS=linux TARGET_ARCH=amd64`。多架构参数 `TARGET_PLATFORMS=linux/amd64,linux/arm64` 优先。
 
 ```bash
 bash scripts/build-example-protocols.sh ./dist/protocols
@@ -55,7 +57,7 @@ go run ./cmd/proto-pack \
 
 打包产物 `.zip` 包含：
 - `manifest.json`（协议元数据、物模型、故障码、内置样例、各架构入口路径与 SHA256 校验和）
-- `bin/<os>-<arch>/worker`（`CGO_ENABLED=0` 静态编译二进制，支持 `describe`、单次执行和带 `requestId` 的常驻 `serve` 流模式）
+- `bin/<os>_<arch>/protocol`（`CGO_ENABLED=0` 静态编译二进制，支持 `describe`、单次执行和带 `requestId` 的常驻 `serve` 流模式）
 
 ---
 

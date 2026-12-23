@@ -124,6 +124,32 @@ func fireAlarm(id string) model.Alarm {
 	return model.Alarm{ID: id, TenantID: "t", DeviceID: "d1", DeviceName: "一号楼烟感", AlarmType: "SMOKE_DETECTED", AlarmLevel: "CRITICAL", Status: "ACTIVE", TriggerCount: 1, FirstTriggeredAt: 1_800_000_000_000, ComponentLocation: "3F 东侧走廊"}
 }
 
+func TestInspectionSummaryOnlyUsesMatchingFirstStage(t *testing.T) {
+	f := newFixture(t)
+	received := &received{}
+	server := httptest.NewServer(received.handler("ok"))
+	defer server.Close()
+	for _, id := range []string{"primary", "later", "unused"} {
+		f.channel(t, id, ChannelWebhook, ChannelConfig{}, ChannelSecret{URL: server.URL, SignSecret: "test"})
+	}
+	ctx := context.Background()
+	_, err := f.store.SavePolicy(ctx, Policy{ID: "inspection", TenantID: "t", Name: "巡检", Enabled: true, ProductIDs: []string{"p"}, Stages: []Stage{{ChannelIDs: []string{"primary"}}, {ChannelIDs: []string{"later"}, DelaySeconds: 120}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, product := range []string{"other", "p"} {
+		if err := f.svc.SendSummary(ctx, "t", []model.DeviceHealthItem{{DeviceID: "d1", ProductID: product, Severity: "HIGH"}}); err != nil {
+			t.Fatal(err)
+		}
+		if product == "other" && received.count() != 0 {
+			t.Fatal("unmatched product sent")
+		}
+	}
+	if received.count() != 1 {
+		t.Fatalf("sent %d summaries", received.count())
+	}
+}
+
 func TestEscalationStopsWhenAlarmIsAcknowledged(t *testing.T) {
 	f := newFixture(t)
 	ding, webhook := &received{}, &received{}

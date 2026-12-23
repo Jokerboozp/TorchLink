@@ -437,6 +437,8 @@ onBeforeUnmount(() => {
             ><ui-tag :type="tagType(row.severity)" size="small" round>{{
               label(inspectionSeverities, String(row.severity || '').toUpperCase(), '未分级')
             }}</ui-tag
+            ><small v-if="row.repeatedFindings?.length" class="subline"
+              >与上次巡检重复 {{ row.repeatedFindings.length }} 项 · {{ row.repeatedFindings.join('；') }}</small
             ><span class="inspection-findings">{{ (row.findings || []).join('；') }}</span></template
           ></ui-table-column
         ><ui-table-column label="隐患整改" min-width="220">

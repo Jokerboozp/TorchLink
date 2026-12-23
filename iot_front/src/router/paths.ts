@@ -5,7 +5,7 @@
 /** Navigation detail handed from one page to another. */
 export type Detail = Record<string, unknown>
 
-const linkKeys = ['deviceId', 'rawMessageId', 'messageId', 'productId', 'tab'] as const
+const linkKeys = ['deviceId', 'rawMessageId', 'messageId', 'productId', 'tab', 'floorId', 'pointId'] as const
 const linkValue = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 200
 
 export const pathOf = (page: string) => '/' + page.replace(/[A-Z]/g, c => '-' + c.toLowerCase())

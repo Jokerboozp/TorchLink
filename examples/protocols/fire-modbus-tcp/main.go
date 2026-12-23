@@ -35,7 +35,7 @@ func (fireModbusTCP) Meta() protocolsdk.Metadata {
 	return protocolsdk.Metadata{
 		ID:             "fire-modbus-tcp",
 		Name:           "消防水电通用 Modbus TCP 协议包",
-		Version:        "1.0.0",
+		Version:        "1.0.1",
 		Description:    "支持标准 Modbus TCP MBAP 分帧、消防水压/液位/剩余电流/线温寄存器解析及消音/复位/轮询下行指令编码。",
 		Transport:      "TCP",
 		PayloadFormat:  "hex",
@@ -113,8 +113,15 @@ func (fireModbusTCP) Decode(raw []byte, ctx protocolsdk.Context) (protocolsdk.Me
 	}
 	msg := protocolsdk.Message{
 		DeviceID:    devID,
-		MessageType: "PROPERTY_REPORT",
-		Properties:  props,
+		MessageType: "STATE_CHANGE",
+		Event: map[string]any{"components": []any{
+			map[string]any{"id": "pressure", "name": "消防管网欠压", "alarms": map[string]bool{"WATER_PRESSURE_LOW": statusMask&1 != 0}},
+			map[string]any{"id": "level", "name": "消防水箱低液位", "alarms": map[string]bool{"WATER_PRESSURE_LOW": statusMask&2 != 0}},
+			map[string]any{"id": "leakage", "name": "电气漏电", "alarms": map[string]bool{"ELECTRICAL_FIRE": statusMask&4 != 0}},
+			map[string]any{"id": "temperature", "name": "线缆超温", "alarms": map[string]bool{"ELECTRICAL_FIRE": statusMask&8 != 0}},
+			map[string]any{"id": "sensor", "name": "传感器故障", "alarms": map[string]bool{"DEVICE_FAULT": statusMask&16 != 0}},
+		}},
+		Properties: props,
 	}
 	switch {
 	case (statusMask & 0x0004) != 0:
@@ -222,7 +229,7 @@ func (fireModbusTCP) Samples() []protocolsdk.Sample {
 			DeviceID:      "modbus-unit-1",
 			PayloadFormat: "hex",
 			Payload:       normalHex,
-			ExpectedType:  "PROPERTY_REPORT",
+			ExpectedType:  "STATE_CHANGE",
 			ExpectedProperties: map[string]any{
 				"pressure_kpa":     350.0,
 				"water_level":      2.85,

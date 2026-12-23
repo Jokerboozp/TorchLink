@@ -1,4 +1,5 @@
 <script setup>
+import { takeNavigation } from '../router/paths'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AlertTriangle, Building2, Layers, MapPin, RefreshCw } from '@lucide/vue'
 import { api, apiBlob, formatTime, isAbort, notifyError } from '../api'
@@ -11,6 +12,18 @@ import StatusDot from '../components/layout/StatusDot.vue'
 
 const emit = defineEmits(['navigate'])
 
+const target = takeNavigation()
+const zoom = ref(1)
+let drag
+function startDrag(e) {
+  if (e.button !== 0 || e.target.closest('button') || e.pointerType === 'touch') return
+  const box = e.currentTarget
+  box.setPointerCapture(e.pointerId)
+  drag = { x: e.clientX + box.scrollLeft, y: e.clientY + box.scrollTop }
+}
+function moveDrag(e) {
+  if (drag && e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.scrollTo(drag.x - e.clientX, drag.y - e.clientY)
+}
 const treeLoading = ref(false)
 const monitorLoading = ref(false)
 const units = ref([])
@@ -20,6 +33,7 @@ const selectedFloorId = ref('')
 const statusFilter = ref('ALL')
 const monitor = ref(null)
 const planUrl = ref('')
+let planKey = ''
 const planLoading = ref(false)
 
 const selectedPoint = ref(null)
@@ -33,6 +47,8 @@ const monitorLoader = useListLoader(monitorLoading)
 const planLoader = useListLoader(planLoading)
 
 function releasePlan() {
+  planKey = ''
+  planLoader.cancel()
   if (planUrl.value) URL.revokeObjectURL(planUrl.value)
   planUrl.value = ''
 }
@@ -89,7 +105,7 @@ async function loadTree() {
     buildings.value = data.buildings || []
     floors.value = data.floors || []
     if (!selectedFloorId.value && floors.value.length) {
-      const preferred = floors.value.find(f => f.plan) || floors.value[0]
+      const preferred = floors.value.find(f => f.id === target.floorId) || floors.value.find(f => f.plan) || floors.value[0]
       selectedFloorId.value = preferred.id
     }
   } catch (e) {
@@ -109,12 +125,26 @@ async function loadFloorMonitor() {
   try {
     const data = await monitorLoader.run(signal => api(`/api/v1/sites/floors/${encodeURIComponent(id)}/monitor`, { signal }))
     monitor.value = data
+    if (target.pointId) {
+      const point = data.points?.find(p => p.id === target.pointId)
+      if (point) {
+        delete target.pointId
+        void openPoint(point)
+      }
+    }
     if (selectedPoint.value) {
       const updated = (data.points || []).find(p => p.id === selectedPoint.value.id)
-      if (updated) selectedPoint.value = updated
+      if (updated) {
+        if (drawerVisible.value && updated.topAlarm?.alarmId !== selectedPoint.value.topAlarm?.alarmId) void openPoint(updated)
+        selectedPoint.value = updated
+      } else {
+        drawerVisible.value = false
+        selectedPoint.value = null
+      }
     }
     if (data.floor?.hasPlan) {
-      await loadFloorPlan(id)
+      const key = id + ':' + data.floor.version
+      if (planKey !== key) await loadFloorPlan(id, key)
     } else {
       releasePlan()
     }
@@ -123,35 +153,42 @@ async function loadFloorMonitor() {
   }
 }
 
-async function loadFloorPlan(floorId) {
+async function loadFloorPlan(floorId, key) {
   releasePlan()
   try {
     const blob = await planLoader.run(signal => apiBlob(`/api/v1/sites/floors/${encodeURIComponent(floorId)}/plan`, { signal }))
     planUrl.value = URL.createObjectURL(blob)
+    planKey = key
   } catch (e) {
-    if (!isAbort(e)) releasePlan()
+    if (!isAbort(e)) {
+      releasePlan()
+      notifyError(e)
+    }
   }
 }
 
+const detailsLoader = useListLoader(latestLoading)
 async function openPoint(point) {
   selectedPoint.value = point
   deviceLatest.value = null
   aiSummary.value = null
   drawerVisible.value = true
-  latestLoading.value = true
   try {
-    deviceLatest.value = await api(`/api/v1/devices/${encodeURIComponent(point.deviceId)}/latest`)
-  } catch {
-    deviceLatest.value = null
-  } finally {
-    latestLoading.value = false
-  }
-  if (point.topAlarm?.alarmId && can('menu:ai')) {
-    try {
-      aiSummary.value = await api(`/api/v1/ai/alarm-analysis/${encodeURIComponent(point.topAlarm.alarmId)}`)
-    } catch {
-      aiSummary.value = null
-    }
+    const [latest, analysis] = await detailsLoader.run(signal =>
+      Promise.all([
+        api(`/api/v1/devices/${encodeURIComponent(point.deviceId)}/latest`, { signal }).catch(e => {
+          if (e.status !== 404) throw e
+          return null
+        }),
+        point.topAlarm && can('menu:ai')
+          ? api(`/api/v1/ai/alarm-analysis/${encodeURIComponent(point.topAlarm.alarmId)}`, { signal }).catch(() => null)
+          : null
+      ])
+    )
+    deviceLatest.value = latest
+    aiSummary.value = analysis
+  } catch (e) {
+    if (!isAbort(e)) notifyError(e)
   }
 }
 
@@ -174,19 +211,28 @@ async function ackTopAlarm() {
 }
 
 watch(selectedFloorId, () => {
+  detailsLoader.cancel()
+  drawerVisible.value = false
+  selectedPoint.value = null
+  monitor.value = null
+  zoom.value = 1
+  releasePlan()
   void loadFloorMonitor()
 })
 
-useRealtime({
-  alarm: () => {
-    if (selectedFloorId.value) void loadFloorMonitor()
-  }
-})
+useRealtime(
+  ['alarm', 'state', 'refresh'],
+  events => {
+    if (!selectedFloorId.value) return
+    if (!events.some(e => e.kind === 'alarm' || !e.deviceId || monitor.value?.points?.some(p => p.deviceId === e.deviceId))) return
+    if (monitorLoading.value) return false
+    void loadFloorMonitor()
+    if (drawerVisible.value && selectedPoint.value) void openPoint(selectedPoint.value)
+  },
+  { debounce: 350 }
+)
 
-onMounted(async () => {
-  await loadTree()
-  if (selectedFloorId.value) await loadFloorMonitor()
-})
+onMounted(loadTree)
 
 onBeforeUnmount(() => {
   monitorLoader.cancel()
@@ -220,7 +266,8 @@ onBeforeUnmount(() => {
               @click="selectedFloorId = f.id"
             >
               <span>{{ f.name }}</span>
-              <small v-if="f.plan">有图</small>
+              <small v-if="monitor?.floorCounts?.[f.id]">{{ monitor.floorCounts[f.id] }} 条告警</small
+              ><small v-else-if="f.plan">有图</small>
             </button>
           </div>
         </div>
@@ -231,7 +278,9 @@ onBeforeUnmount(() => {
       <div class="stage-toolbar">
         <div class="stage-title">
           <strong>{{
-            monitor?.floor ? [monitor.floor.unitName, monitor.floor.buildingName, monitor.floor.name].filter(Boolean).join(' · ') : '请选择楼层'
+            monitor?.floor
+              ? [monitor.floor.unitName, monitor.floor.buildingName, monitor.floor.name].filter(Boolean).join(' · ')
+              : '请选择楼层'
           }}</strong>
           <div v-if="monitor?.summary" class="summary-chips">
             <span class="chip">共 {{ monitor.summary.total }} 点位</span>
@@ -247,6 +296,11 @@ onBeforeUnmount(() => {
             <ui-radio-button value="OFFLINE">离线</ui-radio-button>
             <ui-radio-button value="ONLINE">在线</ui-radio-button>
           </ui-radio-group>
+          <template v-if="planUrl">
+            <ui-button size="small" :disabled="zoom <= 1" @click="zoom -= 0.5">缩小</ui-button>
+            <ui-button size="small" @click="zoom = 1">{{ zoom * 100 }}%</ui-button>
+            <ui-button size="small" :disabled="zoom >= 4" @click="zoom += 0.5">放大</ui-button>
+          </template>
           <ui-button size="small" :loading="monitorLoading" @click="loadFloorMonitor"><RefreshCw />刷新</ui-button>
         </div>
       </div>
@@ -255,9 +309,16 @@ onBeforeUnmount(() => {
         <ui-empty description="在左侧选择一个楼层查看实时设备态势" />
       </div>
 
-      <div v-else-if="planUrl" class="plan-canvas-wrap" v-loading="planLoading">
-        <div class="plan-canvas">
-          <img :src="planUrl" alt="楼层平面图" class="plan-image" />
+      <div
+        v-else-if="planUrl"
+        class="plan-canvas-wrap"
+        @pointerdown="startDrag"
+        @pointermove="moveDrag"
+        @lostpointercapture="drag = null"
+        v-loading="planLoading"
+      >
+        <div class="plan-canvas" :style="{ width: zoom * 100 + '%' }">
+          <img draggable="false" :src="planUrl" alt="楼层平面图" class="plan-image" />
           <button
             v-for="pt in mappedPoints"
             :key="pt.id"
@@ -302,7 +363,11 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <ui-dialog v-model="drawerVisible" :title="selectedPoint ? selectedPoint.name || selectedPoint.deviceName || selectedPoint.deviceId : '点位详情'" width="min(560px, 94vw)">
+    <ui-dialog
+      v-model="drawerVisible"
+      :title="selectedPoint ? selectedPoint.name || selectedPoint.deviceName || selectedPoint.deviceId : '点位详情'"
+      width="min(560px, 94vw)"
+    >
       <template v-if="selectedPoint">
         <ui-descriptions :column="2" border size="small">
           <ui-descriptions-item label="设备编号">{{ selectedPoint.deviceId }}</ui-descriptions-item>
@@ -310,7 +375,9 @@ onBeforeUnmount(() => {
           <ui-descriptions-item label="实时状态">
             <StatusDot :tone="statusTone(selectedPoint.businessStatus)" :label="statusText(selectedPoint.businessStatus)" />
           </ui-descriptions-item>
-          <ui-descriptions-item label="最后上报">{{ selectedPoint.lastSeenAt ? formatTime(selectedPoint.lastSeenAt) : '—' }}</ui-descriptions-item>
+          <ui-descriptions-item label="最后上报">{{
+            selectedPoint.lastSeenAt ? formatTime(selectedPoint.lastSeenAt) : '—'
+          }}</ui-descriptions-item>
         </ui-descriptions>
 
         <div v-if="selectedPoint.topAlarm" class="detail-block top-gap">
@@ -322,7 +389,9 @@ onBeforeUnmount(() => {
           </div>
           <p class="alarm-content">{{ alarmType(selectedPoint.topAlarm.alarmType) }}：{{ selectedPoint.topAlarm.content || '—' }}</p>
           <small class="muted-note">
-            状态：{{ label(alarmStatuses, selectedPoint.topAlarm.status) }} · 触发时间：{{ formatTime(selectedPoint.topAlarm.lastTriggeredAt) }}
+            状态：{{ label(alarmStatuses, selectedPoint.topAlarm.status) }} · 触发时间：{{
+              formatTime(selectedPoint.topAlarm.lastTriggeredAt)
+            }}
           </small>
           <div class="detail-actions top-gap">
             <ui-button
@@ -334,7 +403,9 @@ onBeforeUnmount(() => {
               @click="ackTopAlarm"
               >确认告警</ui-button
             >
-            <ui-button size="small" @click="emit('navigate', 'alarms', { alarmId: selectedPoint.topAlarm.alarmId })">进入告警详情与 AI 研判</ui-button>
+            <ui-button size="small" @click="emit('navigate', 'alarms', { alarmId: selectedPoint.topAlarm.alarmId })">{{
+              can('menu:ai') ? '进入告警详情与 AI 研判' : '进入告警详情'
+            }}</ui-button>
           </div>
         </div>
 
@@ -345,8 +416,14 @@ onBeforeUnmount(() => {
 
         <div class="detail-block top-gap" v-loading="latestLoading">
           <strong>最新遥测属性</strong>
-          <ui-descriptions v-if="deviceLatest?.latest?.properties && Object.keys(deviceLatest.latest.properties).length" :column="2" border size="small" class="top-gap">
-            <ui-descriptions-item v-for="(val, key) in deviceLatest.latest.properties" :key="key" :label="key">{{ val }}</ui-descriptions-item>
+          <ui-descriptions
+            v-if="deviceLatest?.properties && Object.keys(deviceLatest.properties).length"
+            :column="2"
+            border
+            size="small"
+            class="top-gap"
+          >
+            <ui-descriptions-item v-for="(val, key) in deviceLatest.properties" :key="key" :label="key">{{ val }}</ui-descriptions-item>
           </ui-descriptions>
           <p v-else class="muted-note">暂无最新遥测属性</p>
         </div>
@@ -479,6 +556,8 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 .plan-canvas-wrap {
+  max-height: 65vh;
+  cursor: grab;
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);

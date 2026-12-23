@@ -242,16 +242,16 @@ const selectedProtocolFaultCodes = computed(() => {
 })
 
 async function loadProtocolReleases() {
-  if (!can('GET /api/v2/protocols')) return
+  if (!can('POST /api/v2/protocols/:id/releases/:version/preview')) return
   try {
     const res = await api('/api/v2/protocols')
     const list = []
     for (const def of res.items || []) {
       for (const rel of def.releases || []) {
-        if (rel.status === 'PUBLISHED' && rel.parserType === 'go_protocol_worker') {
+        if (rel.status === 'PUBLISHED' && rel.parserType === 'go_protocol_parser') {
           list.push({
             key: `${rel.protocolId}@${rel.version}`,
-            label: `${def.name || rel.protocolId} (${rel.protocolId}@${rel.version})`,
+            label: `${def.definition?.name || rel.protocolId} (${rel.protocolId}@${rel.version})`,
             protocolId: rel.protocolId,
             version: rel.version,
             payloadFormat: rel.payloadFormat || 'json',
@@ -275,17 +275,31 @@ async function runProtocolPreview() {
   try {
     const raw = protocolPayload.value.trim()
     let payload = raw
-    if (rel.payloadFormat === 'json') {
+    if (rel.payloadFormat.toLowerCase() === 'json') {
       payload = parseJSON(raw, '协议包测试报文')
     }
-    protocolPreviewResult.value = await api(
+    const preview = await api(
       `/api/v2/protocols/${encodeURIComponent(rel.protocolId)}/releases/${encodeURIComponent(rel.version)}/preview`,
       {
         method: 'POST',
-        body: JSON.stringify({ payloadFormat: rel.payloadFormat, payload })
+        body: JSON.stringify(
+          rel.payloadFormat.toLowerCase() === 'hex' && raw.includes('\n')
+            ? {
+                operation: 'ingress',
+                chunks: raw
+                  .split(/\r?\n/)
+                  .map(s => s.trim())
+                  .filter(Boolean),
+                readOnly: true
+              }
+            : { payload, readOnly: true }
+        )
       }
     )
-    UiMessage.success('协议包解码测试完成')
+    protocolPreviewResult.value = preview.operationResult
+    if (preview.operationResult?.frames?.some(f => f.decodeError)) UiMessage.warning('部分报文解码失败，请查看结果')
+    else if (preview.operationResult?.needMore) UiMessage.warning('最后一帧不完整，请补充数据')
+    else UiMessage.success('协议包解码测试完成')
   } catch (error) {
     protocolPreviewResult.value = { error: error?.message || String(error) }
     notifyError(error)
@@ -545,7 +559,13 @@ onMounted(() => {
       <template #header>
         <div class="card-head">
           <span>已上传协议包在线解码测试（方案 A）</span>
-          <ui-select v-model="selectedProtocolKey" placeholder="选择协议包版本" style="width: 300px">
+          <ui-select
+            v-model="selectedProtocolKey"
+            :disabled="protocolTesting"
+            @change="protocolPreviewResult = null"
+            placeholder="选择协议包版本"
+            style="width: 300px"
+          >
             <ui-option v-for="item in protocolReleases" :key="item.key" :value="item.key" :label="item.label" />
           </ui-select>
         </div>
@@ -553,6 +573,9 @@ onMounted(() => {
       <div v-if="selectedProtocolFaultCodes.length" class="muted-text" style="margin-bottom: 10px">
         故障码词典：{{ selectedProtocolFaultCodes.map(([k, v]) => `${k}=${v}`).join('；') }}
       </div>
+      <p v-if="selectedProtocolRelease?.payloadFormat?.toLowerCase() === 'hex'">
+        单行直接解码，多行按同一连接依次拆帧。依次输入报警帧与正常帧，可核对各部件告警标志由 true 变为 false。预览不写入业务告警。
+      </p>
       <ui-input v-model="protocolPayload" type="textarea" :rows="5" placeholder="输入原始 JSON 或十六进制报文" />
       <div class="top-gap">
         <ui-button

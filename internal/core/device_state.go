@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"iot-platform/internal/model"
@@ -11,29 +12,13 @@ import (
 )
 
 func (e *Engine) touchState(ctx context.Context, msg model.StandardMessage) error {
-	return e.applyMessageState(ctx, msg, false)
-}
-
-// Reconcile after alarm processing so one message persists only its final
-// state. Raw archive/claim/alarm ordering and the processed marker are retained.
-func (e *Engine) applyMessageState(ctx context.Context, msg model.StandardMessage, reconcile bool) error {
-	if reconcile {
-		_ = e.recoverOfflineTimeoutAlarms(ctx, msg.TenantID, msg.DeviceID)
-	}
 	unlock := e.lockDeviceState(msg.TenantID, msg.DeviceID)
 	defer unlock()
 	before, after, written, err := e.mutateDeviceState(ctx, msg.TenantID, msg.DeviceID, func(state *model.DeviceState, found bool) (bool, error) {
-		open := false
-		if reconcile {
-			var err error
-			if open, err = e.Repo.HasOpenAlarm(ctx, msg.TenantID, msg.DeviceID); err != nil {
-				return false, err
-			}
-		}
 		if !found {
 			state.ReportIntervalSec, state.OfflineToleranceSec = e.deviceTiming(ctx, msg.TenantID, msg.ProductID, msg.DeviceID)
 		}
-		return nextMessageState(state, found, msg, reconcile, open), nil
+		return nextMessageState(state, found, msg, false, false), nil
 	})
 	if err == nil && written {
 		e.publishStateChange(ctx, before, after)
@@ -59,6 +44,7 @@ func nextMessageState(state *model.DeviceState, found bool, msg model.StandardMe
 	}
 	previous := *state
 	old := state.BusinessStatus
+	state.OfflineRetryAt = 0
 	state.DataStatus = "ACTIVE"
 	if msg.MessageType == model.AlarmReport || strings.EqualFold(old, "ALARM") {
 		state.BusinessStatus = "ALARM"
@@ -185,15 +171,37 @@ func (e *Engine) ScanOffline(ctx context.Context) error {
 				s.DataStatus, s.BusinessStatus = "SILENT", s.OfflineStatus()
 				s.OfflineAt = s.OfflineDeadline()
 				s.OfflineDetectedAt = now
+				s.OfflineRetryAt = 0
+				if s.BusinessStatus == "OFFLINE" {
+					dev, err := e.Repo.GetManagedDevice(ctx, s.TenantID, s.DeviceID)
+					if err != nil && !errors.Is(err, model.ErrNotFound) {
+						return false, err
+					}
+					if dev.MaintenanceUntil > now {
+						s.OfflineRetryAt = dev.MaintenanceUntil
+					}
+				}
 				s.StatusSource = "RAW_MESSAGE_TIMEOUT"
 				return true, nil
 			})
-			unlock()
-			if err == nil && written {
-				e.publishStateChange(ctx, before, after)
-				if after.BusinessStatus == "OFFLINE" {
-					e.maybeRaiseOfflineAlarm(ctx, after, now)
+			if err == nil && written && after.BusinessStatus == "OFFLINE" && after.OfflineRetryAt == 0 {
+				err = e.maybeRaiseOfflineAlarm(ctx, after, now)
+				if err != nil {
+					_, _, _, _ = e.mutateDeviceState(ctx, after.TenantID, after.DeviceID, func(s *model.DeviceState, found bool) (bool, error) {
+						if !found || s.Version != after.Version {
+							return false, nil
+						}
+						s.OfflineRetryAt = now + 30000
+						return true, nil
+					})
 				}
+			}
+			unlock()
+			if err != nil {
+				return err
+			}
+			if written {
+				e.publishStateChange(ctx, before, after)
 			}
 		}
 		if len(states) < offlineScanBatch {
@@ -208,13 +216,16 @@ const offlineScanBatch = 1000
 // OfflineTimeoutRuleID is the synthetic rule ID for product-configured offline alarms.
 const OfflineTimeoutRuleID = "system:offline-timeout"
 
-func (e *Engine) maybeRaiseOfflineAlarm(ctx context.Context, state model.DeviceState, now int64) {
-	if state.ProductID == "" || e.deviceInMaintenance(ctx, state.TenantID, state.DeviceID, now) {
-		return
+func (e *Engine) maybeRaiseOfflineAlarm(ctx context.Context, state model.DeviceState, now int64) error {
+	if state.ProductID == "" {
+		return nil
 	}
 	product, err := e.Repo.GetProduct(ctx, state.TenantID, state.ProductID)
-	if err != nil || !product.OfflineAlarmEnabled {
-		return
+	if err != nil && !errors.Is(err, model.ErrNotFound) {
+		return err
+	}
+	if !product.OfflineAlarmEnabled {
+		return nil
 	}
 	level := strings.ToUpper(strings.TrimSpace(product.OfflineAlarmLevel))
 	switch level {
@@ -248,7 +259,7 @@ func (e *Engine) maybeRaiseOfflineAlarm(ctx context.Context, state model.DeviceS
 	a.Location = e.alarmLocation(ctx, state.TenantID, state.DeviceID, "")
 	saved, created, err := e.Repo.UpsertAlarm(ctx, a)
 	if err != nil {
-		return
+		return err
 	}
 	if created {
 		if e.Metrics != nil {
@@ -258,6 +269,7 @@ func (e *Engine) maybeRaiseOfflineAlarm(ctx context.Context, state model.DeviceS
 		e.publishEvent(ctx, model.TopicAlarmRaised, saved.ID, saved.MQTTTopic("raised"), payload)
 		e.flushOutbox(ctx)
 	}
+	return nil
 }
 
 func (e *Engine) recoverOfflineTimeoutAlarms(ctx context.Context, tenant, deviceID string) error {

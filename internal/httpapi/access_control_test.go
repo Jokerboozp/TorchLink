@@ -253,7 +253,7 @@ func checkDeviceScopeHTTPIsolation(t *testing.T, repo ports.Repository) {
 			t.Fatal("administrator events leak another tenant")
 		}
 	}
-	perms := []string{"menu:devices", "menu:alarms", "menu:dashboard", "menu:raw", "menu:ai", "menu:inspection", "menu:access", "POST /api/v1/alarms/:id/actions"}
+	perms := []string{"menu:devices", "menu:alarms", "menu:dashboard", "menu:raw", "menu:ai", "menu:inspection", "menu:access", "menu:rules", "POST /api/v1/rules/preview", "POST /api/v1/alarms/:id/actions"}
 	ids := []string{}
 	for i := 0; i < 46; i += 2 {
 		ids = append(ids, fmt.Sprintf("device-%02d", i))
@@ -261,6 +261,13 @@ func checkDeviceScopeHTTPIsolation(t *testing.T, repo ports.Repository) {
 	u := map[string]any{"username": "scope-user", "password": "scope-password-test", "enabled": true, "permissions": perms, "deviceScope": "selected", "deviceIds": ids}
 	req("POST", "/api/v1/access/users", root, u, 200)
 	token := login("scope-user")
+	preview := map[string]any{"deviceId": "device-00", "rule": model.AlarmRule{TenantID: "tenant_b", Name: "试算", AlarmType: "FIRE", Level: "HIGH", Conditions: []model.RuleCondition{{Field: "temperature", Operator: ">", Value: 60}}}}
+	req("POST", "/api/v1/rules/preview", root, preview, 200)
+	// The rules menu requires all-device access even with a separate preview grant.
+	for _, id := range []string{"device-00", "device-01", "foreign-device"} {
+		preview["deviceId"] = id
+		req("POST", "/api/v1/rules/preview", token, preview, 403)
+	}
 	list := req("GET", "/api/v1/device-registry?page=2&pageSize=20", token, nil, 200)
 	if list["total"].(float64) != 23 || len(list["items"].([]any)) != 3 {
 		t.Fatalf("scope pagination: %v", list)

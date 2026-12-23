@@ -6,6 +6,12 @@ import (
 	"iot-platform/internal/model"
 )
 
+// PointAlarms is one open alarm group per device/component.
+type PointAlarms struct {
+	Count int
+	Top   model.Alarm
+}
+
 // AlarmStore keeps alarms and the outbox of their events.
 type AlarmStore interface {
 	ApplyComponentAlarm(context.Context, model.Alarm, model.ComponentAlarmState) (model.Alarm, string, error)
@@ -16,6 +22,7 @@ type AlarmStore interface {
 	// stopping at the first failure.
 	DrainOutbox(ctx context.Context, limit int, publish func(model.OutboxEvent) error) (int, error)
 	GetAlarm(context.Context, string, string) (model.Alarm, error)
+	OpenPointAlarms(context.Context, string, []string) ([]PointAlarms, error)
 	ListAlarms(context.Context, AlarmFilter) ([]model.Alarm, error)
 	CountAlarms(context.Context, AlarmFilter) (int, error)
 	HasOpenAlarm(context.Context, string, string) (bool, error)

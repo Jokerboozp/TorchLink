@@ -1834,3 +1834,45 @@ func TestOptionalRoutesFollowPluginConfiguration(t *testing.T) {
 		}
 	}
 }
+
+func TestAutoDiagnosisUsesOneRunWithOptionalKnowledge(t *testing.T) {
+	for _, disabled := range []bool{true, false} {
+		ctx := context.Background()
+		repo := memory.NewRepository()
+		log := slog.New(slog.NewTextHandler(io.Discard, nil))
+		engine := core.New(devicescope.Wrap(repo), nil, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), log)
+		engine.KB = knowledge.NewLocal()
+		var calls atomic.Int32
+		engine.AIWorkflows, engine.HarnessTokens = &localWorkflows{Answer: func(ports.AIWorkflowRequest) (string, error) { calls.Add(1); return testAnalysisAnswer, nil }}, localAITokens()
+		cfg := config.Config{DevMode: true, AIAutoDiagnosisLevels: []string{"HIGH"}, AIRunsPerMinute: 1}
+		scope := model.AlarmAnalysisWorkflowID
+		if disabled {
+			cfg.EnabledPlugins = []string{"-knowledge"}
+			scope = model.AIAnalysisScopeNone
+		}
+		api := New(cfg, engine, metrics.New(), log)
+		a, _, err := repo.UpsertAlarm(ctx, model.Alarm{ID: "a", TenantID: "t", DeviceID: "d", AlarmType: "FIRE", AlarmLevel: "HIGH", Status: "ACTIVE", LastTriggeredAt: time.Now().UnixMilli()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload, _ := json.Marshal(a)
+		for range 2 {
+			if err := api.StartAutoAlarmAnalysis(ctx, payload); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for until := time.Now().Add(2 * time.Second); ; {
+			job, err := repo.LatestAlarmAnalysisJob(ctx, "t", "a", scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if job.Status == "succeeded" && calls.Load() == 1 {
+				break
+			}
+			if job.Status == "failed" || time.Now().After(until) {
+				t.Fatalf("disabled=%v status=%s err=%s calls=%d", disabled, job.Status, job.Error, calls.Load())
+			}
+			time.Sleep(time.Millisecond * 10)
+		}
+	}
+}

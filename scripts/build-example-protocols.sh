@@ -7,7 +7,7 @@ set -Eeuo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out_dir="${1:-$root/dist/protocols}"
-platforms="${TARGET_PLATFORMS:-$(go env GOOS)/$(go env GOARCH)}"
+platforms="${TARGET_PLATFORMS:-${TARGET_OS:-$(go env GOOS)}/${TARGET_ARCH:-$(go env GOARCH)}}"
 mkdir -p "$out_dir"
 
 for dir in "$root"/examples/protocols/*; do

@@ -205,6 +205,10 @@ func (r *Repository) scopedDevices(ctx context.Context, tenant, device string, i
 	return ids, len(ids) > 0
 }
 
+func (r *Repository) OpenPointAlarms(ctx context.Context, tenant string, ids []string) ([]ports.PointAlarms, error) {
+	return r.Repository.OpenPointAlarms(ctx, tenant, r.scopedIDs(ctx, tenant, ids))
+}
+
 func (r *Repository) ListAlarms(ctx context.Context, f ports.AlarmFilter) ([]model.Alarm, error) {
 	if Limited(ctx) {
 		var ok bool

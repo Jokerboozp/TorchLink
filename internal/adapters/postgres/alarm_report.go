@@ -143,3 +143,30 @@ SELECT
 	}
 	return out, nil
 }
+
+// OpenPointAlarms returns one row per device/component in a single snapshot.
+func (r *Repository) OpenPointAlarms(ctx context.Context, tenant string, ids []string) ([]ports.PointAlarms, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := r.pool.Query(ctx, `SELECT n,body-'details'-'cameras' FROM (
+ SELECT DISTINCT ON (device_id,coalesce(body->>'componentId',''))
+ count(*) over(partition by device_id,coalesce(body->>'componentId','')) AS n,body
+ FROM alarm_record WHERE tenant_id=$1 AND device_id=ANY($2) AND status IN ('ACTIVE','ACKED')
+ ORDER BY device_id,coalesce(body->>'componentId',''),
+ CASE upper(level) WHEN 'CRITICAL' THEN 4 WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 WHEN 'LOW' THEN 1 ELSE 0 END DESC,
+ last_triggered_at DESC,id DESC) AS groups_by_point`, tenant, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ports.PointAlarms
+	for rows.Next() {
+		var g ports.PointAlarms
+		if err := rows.Scan(&g.Count, &g.Top); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}

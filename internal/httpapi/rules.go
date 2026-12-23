@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"iot-platform/internal/core"
+	"iot-platform/internal/devicescope"
 	"iot-platform/internal/model"
 )
 
@@ -33,6 +34,56 @@ func (s *Server) ruleFields(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	write(w, http.StatusOK, map[string]any{"items": core.RuleFields(product)})
+}
+
+// Preview evaluates conditions only, without changing pending durations or alarms.
+func (s *Server) previewRule(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		DeviceID string          `json:"deviceId"`
+		Rule     model.AlarmRule `json:"rule"`
+	}
+	if decode(w, r, &in) != nil {
+		return
+	}
+	tenant := claims(r).TenantID
+	p, managed := r.Context().Value(permissionsKey{}).(map[string]bool)
+	if in.DeviceID == "" || !devicescope.Allowed(r.Context(), tenant, in.DeviceID) || (managed && !p["menu:devices"]) {
+		problem(w, 403, "无权试算该设备")
+		return
+	}
+	in.Rule.TenantID = tenant
+	in.Rule.Enabled = true
+	if _, _, err := s.engine.ValidateRuleDraft(r.Context(), in.Rule); err != nil {
+		problem(w, 422, err.Error())
+		return
+	}
+	recent, err := s.engine.Repo.ListRecentDeviceMessages(r.Context(), tenant, []string{in.DeviceID}, 50)
+	if err != nil {
+		s.fail(w, r, err, "读取设备历史失败")
+		return
+	}
+	rows := recent[in.DeviceID]
+	matches := 0
+	var last int64
+	var fields []string
+	for _, msg := range rows {
+		if !core.MatchRule(in.Rule, msg) {
+			continue
+		}
+		matches++
+		if matches == 1 {
+			last = msg.Timestamp
+			if in.Rule.Expression != "" {
+				continue
+			}
+			for _, c := range in.Rule.Conditions {
+				if core.MatchConditions([]model.RuleCondition{c}, msg) {
+					fields = append(fields, c.Field+" "+c.Operator)
+				}
+			}
+		}
+	}
+	write(w, 200, map[string]any{"total": len(rows), "matches": matches, "last": last, "fields": fields})
 }
 
 func (s *Server) saveRule(w http.ResponseWriter, r *http.Request) {

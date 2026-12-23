@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"iot-platform/internal/aiprompt"
 	"iot-platform/internal/core"
+	"iot-platform/internal/devicescope"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -243,6 +245,7 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 	})
 	counts := map[string]int{"total": len(items), "healthy": 0, "attention": 0, "critical": 0, "offline": 0, "activeAlarms": alarmCount}
 	for _, item := range items {
+		counts[strings.ToUpper(item.Severity)]++
 		if item.Severity == "INFO" {
 			counts["healthy"]++
 		} else {
@@ -253,6 +256,41 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 		}
 		if item.BusinessStatus == "OFFLINE" || item.BusinessStatus == "SUSPECTED_OFFLINE" {
 			counts["offline"]++
+		}
+	}
+	// Compare only reports visible to a tenant-wide inspection, with identical scope.
+	if scope, ok := devicescope.FromContext(ctx); collect == nil && (!ok || scope.All && scope.Tenant == tenantID) {
+		if prev, err := e.engine.Repo.LatestHealthInspectionSummary(ctx, tenantID, "succeeded"); err == nil && reflect.DeepEqual(prev.Report.Scope, report.Scope) {
+			byID := map[string]int{}
+			for i, item := range items {
+				if item.Severity != "INFO" {
+					byID[item.DeviceID] = i
+				}
+			}
+			for offset := 0; len(byID) > 0; offset += 500 {
+				page, err := e.engine.Repo.HealthInspectionPage(ctx, tenantID, prev.ID, 500, offset)
+				if err != nil {
+					break
+				}
+				for _, old := range page.Report.Items {
+					idx, ok := byID[old.DeviceID]
+					if !ok || old.Severity == "INFO" {
+						continue
+					}
+					delete(byID, old.DeviceID)
+					for _, finding := range items[idx].Findings {
+						if slices.Contains(old.Findings, finding) {
+							items[idx].RepeatedFindings = append(items[idx].RepeatedFindings, finding)
+						}
+					}
+					if len(items[idx].RepeatedFindings) > 0 {
+						counts["repeated"]++
+					}
+				}
+				if len(page.Report.Items) < 500 {
+					break
+				}
+			}
 		}
 	}
 	report.Counts, report.Items = counts, items

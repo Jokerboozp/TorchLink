@@ -263,4 +263,4 @@ IOT_BACKUP_RESTORE_OBJECTS_DIR	未配置独立灾备对象存储时，恢复演�
 IOT_CONSUMER_CONCURRENCY	PG Bus 每个消费组的并行通道数（默认 16）
 IOT_ENABLED_PLUGINS	启用的可插拔模块与插件 ID 列表（空为全部启用，-id 表示关闭指定插件）
 IOT_INSPECTION_SCHEDULE_INTERVAL	定时自动智能巡检周期（如 24h，0 表示关闭）
-IOT_AI_AUTO_DIAGNOSIS_LEVELS	高危新告警自动异步 AI 归因等级（逗号分隔，如 CRITICAL,HIGH；留空关闭，受配额与同建筑风暴去重保护）
+IOT_AI_AUTO_DIAGNOSIS_LEVELS	高危新告警自动异步 AI 归因等级（逗号分隔，如 CRITICAL,HIGH；留空关闭，受配额与同设备、部件、规则、类型和等级的两分钟去重保护）

@@ -393,55 +393,96 @@ func (s *Service) Test(ctx context.Context, tenant, channelID string, emails, mo
 	return s.Sender.Send(sendCtx, channel, secret, msg)
 }
 
-// SendSummary delivers an operational summary (such as scheduled inspection
-// high-risk findings) to enabled notification channels of the tenant.
-func (s *Service) SendSummary(ctx context.Context, tenant, title, text string) error {
+// SendSummary counts only devices covered by the first stage of a matching
+// policy. SMTP recipients get separate counts, robots use the channel scope.
+func (s *Service) SendSummary(ctx context.Context, tenant string, items []model.DeviceHealthItem) error {
 	if s == nil || s.Store == nil || s.Sender == nil || s.Cipher == nil {
 		return nil
+	}
+	policies, err := s.Store.ListPolicies(ctx, tenant)
+	if err != nil {
+		return err
 	}
 	channels, err := s.Store.ListChannels(ctx, tenant)
 	if err != nil {
 		return err
 	}
-	policies, _ := s.Store.ListPolicies(ctx, tenant)
-	var fallbackEmails []string
-	for _, p := range policies {
-		if !p.Enabled {
-			continue
-		}
-		for _, st := range p.Stages {
-			fallbackEmails = append(fallbackEmails, st.Emails...)
+	enabled := map[string]string{}
+	for _, c := range channels {
+		if c.Enabled {
+			enabled[c.ID] = c.Type
 		}
 	}
-	var firstErr error
-	for _, c := range channels {
-		if !c.Enabled {
+	type target struct{ channel, email string }
+	totals := map[target]map[string]int{}
+	for _, item := range items {
+		level := strings.ToUpper(item.Severity)
+		if level != "CRITICAL" && level != "HIGH" && level != "MEDIUM" {
 			continue
 		}
-		channel, sealed, err := s.Store.GetChannel(ctx, tenant, c.ID)
+		alarm := model.Alarm{TenantID: tenant, DeviceID: item.DeviceID, AlarmLevel: level, AlarmType: "INSPECTION_SUMMARY"}
+		seen := map[target]bool{}
+		for _, p := range policies {
+			if !p.Matches(alarm, item.ProductID) {
+				continue
+			}
+			stage := p.Stages[0]
+			for _, id := range stage.ChannelIDs {
+				kind := enabled[id]
+				if kind == "" {
+					continue
+				}
+				if kind != ChannelSMTP {
+					seen[target{id, ""}] = true
+					continue
+				}
+				msg, _, err := s.render(ctx, alarm, p, stage, Task{})
+				if err != nil {
+					return err
+				}
+				for _, email := range msg.Emails {
+					seen[target{id, email}] = true
+				}
+			}
+		}
+		for k := range seen {
+			if totals[k] == nil {
+				totals[k] = map[string]int{}
+			}
+			totals[k][level]++
+		}
+	}
+	var failures []error
+	for k, n := range totals {
+		if n["CRITICAL"]+n["HIGH"] == 0 {
+			continue
+		}
+		c, sealed, err := s.Store.GetChannel(ctx, tenant, k.channel)
 		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		if !c.Enabled || c.Type != enabled[k.channel] {
 			continue
 		}
 		secret, err := s.Cipher.Open(tenant, c.ID, sealed)
 		if err != nil {
+			failures = append(failures, err)
 			continue
 		}
-		c = channel
-		msg := Message{Title: title, Text: text, Event: map[string]any{"event": "inspection_summary", "tenantId": tenant}}
-		if c.Type == ChannelSMTP {
-			if len(fallbackEmails) == 0 {
-				continue
-			}
-			msg.Emails = fallbackEmails
+		msg := Message{Title: "【智能巡检预警】", Text: fmt.Sprintf("严重 %d 项，高危 %d 项，中危 %d 项。请登录平台查看智能巡检报告。", n["CRITICAL"], n["HIGH"], n["MEDIUM"]), Event: map[string]any{"event": "inspection_summary", "tenantId": tenant}}
+		msg.Event["counts"] = n
+		if k.email != "" {
+			msg.Emails = []string{k.email}
 		}
 		sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		sendErr := s.Sender.Send(sendCtx, c, secret, msg)
+		err = s.Sender.Send(sendCtx, c, secret, msg)
 		cancel()
-		if sendErr != nil && firstErr == nil {
-			firstErr = sendErr
+		if err != nil {
+			failures = append(failures, err)
 		}
 	}
-	return firstErr
+	return errors.Join(failures...)
 }
 
 // RetryRelevant checks an operator retry against the current alarm lifecycle.

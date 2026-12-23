@@ -281,6 +281,7 @@
 | `DELETE` | `/api/v1/rules/:id` | 告警规则 | 删除告警规则 |
 | `PUT` | `/api/v1/rules/:id` | 告警规则 | 编辑告警规则 |
 | `GET` | `/api/v1/rules/fields` | 告警规则 | — |
+| `POST` | `/api/v1/rules/preview` | 告警规则 | 试算设备历史规则 |
 | `GET` | `/api/v1/rules` | 告警规则 | — |
 | `POST` | `/api/v1/rules` | 告警规则 | 新增 / 执行告警规则 |
 

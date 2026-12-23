@@ -4,6 +4,7 @@ import { api } from '../api'
 import { alarmLevels, dispositionResults } from '../labels'
 
 const stats = ref(null)
+const prior = ref(null)
 const days = ref(90)
 const promptVersion = ref('')
 const versions = ref([])
@@ -23,9 +24,17 @@ async function load() {
   request = new AbortController()
   loading.value = true
   try {
-    const params = new URLSearchParams({ start: String(Date.now() - days.value * 86400000) })
+    const end = Date.now()
+    const span = days.value * 86400000
+    const params = new URLSearchParams({ start: String(end - span), end: String(end) })
     if (promptVersion.value) params.set('promptVersion', promptVersion.value)
-    const result = await api(`/api/v1/alarms/statistics/ai-analysis?${params}`, { signal: request.signal })
+    const previous = new URLSearchParams(params)
+    previous.set('end', String(end - span))
+    previous.set('start', String(end - 2 * span))
+    const [result, before] = await Promise.all(
+      [params, previous].map(p => api(`/api/v1/alarms/statistics/ai-analysis?${p}`, { signal: request.signal }))
+    )
+    prior.value = before.stats
     stats.value = result.stats
     if (!promptVersion.value)
       versions.value = Object.keys(result.stats?.byPromptVersion || {})
@@ -85,6 +94,11 @@ onUnmounted(() => request?.abort())
           ><small>研判为低或提示但核实为真实火警</small>
         </div>
       </div>
+      <p v-if="prior" class="quality-note">
+        与此前 {{ days }} 天对比 · 误报判断准确率
+        {{ prior.falseComparable ? ((100 * prior.falseCorrect) / prior.falseComparable).toFixed(1) + '%' : '无样本' }} →
+        {{ stats.falseComparable ? ((100 * stats.falseCorrect) / stats.falseComparable).toFixed(1) + '%' : '无样本' }}
+      </p>
       <p class="quality-note">
         首选根因仅比较双方均有分类的记录。误报判断排除未判断、测试和维护记录。风险一致率中，紧急或高风险对应真实火警，低或提示对应非火警；中风险不计入一致率。
       </p>

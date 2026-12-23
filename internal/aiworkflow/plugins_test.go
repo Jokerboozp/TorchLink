@@ -117,7 +117,7 @@ func TestTwoStageInspectionCheckersScanFullFleet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Counts["attention"] < 2 || report.AIAdvice == "" {
+	if report.Counts["HIGH"]+report.Counts["CRITICAL"] == 0 || report.Counts["attention"] < 2 || report.AIAdvice == "" {
 		t.Fatalf("unexpected two-stage inspection report: counts=%+v advice=%q", report.Counts, report.AIAdvice)
 	}
 }

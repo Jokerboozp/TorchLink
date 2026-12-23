@@ -275,6 +275,7 @@ type DeviceState struct {
 	ReportIntervalSec   int64  `json:"reportIntervalSec"`
 	OfflineToleranceSec int64  `json:"offlineToleranceSec"`
 	OfflineAt           int64  `json:"offlineAt,omitempty"`
+	OfflineRetryAt      int64  `json:"offlineRetryAt,omitempty"`
 	OfflineDetectedAt   int64  `json:"offlineDetectedAt,omitempty"`
 	StatusSource        string `json:"statusSource"`
 	Reason              string `json:"reason,omitempty"`
@@ -304,7 +305,7 @@ func (s DeviceState) OfflineCheckAt() int64 {
 	}
 	deadline := s.OfflineDeadline()
 	if s.DataStatus == "SILENT" && s.BusinessStatus == s.OfflineStatus() && s.OfflineAt == deadline {
-		return 0
+		return s.OfflineRetryAt
 	}
 	return deadline
 }

@@ -179,8 +179,8 @@ func TestPlanAProtocolSDKPackUploadInheritAndIngest(t *testing.T) {
 
 		input := map[string]any{"id": "pressure", "name": "水压", "protocolPackageId": "fire-water-pressure-tcp@1.0.0", "listener": model.ProductListenerConfig{Enabled: true, Network: "tcp", Host: "127.0.0.1", Port: waterPort}}
 		requestJSON(t, srv.Client(), "POST", srv.URL+"/api/v1/products", adminToken, input, 201)
-		requestJSON(t, srv.Client(), "POST", srv.URL+"/api/v1/products", adminToken, map[string]any{"id": "gb-host", "name": "国标消防主机", "protocolPackageId": "fire-gb26875-tcp@1.0.0", "listener": model.ProductListenerConfig{Enabled: true, Network: "tcp", Host: "127.0.0.1", Port: gbPort}}, 201)
-		requestJSON(t, srv.Client(), "POST", srv.URL+"/api/v1/products", adminToken, map[string]any{"id": "mb-elec", "name": "消防水电Modbus", "protocolPackageId": "fire-modbus-tcp@1.0.0", "listener": model.ProductListenerConfig{Enabled: true, Network: "tcp", Host: "127.0.0.1", Port: mbPort}}, 201)
+		requestJSON(t, srv.Client(), "POST", srv.URL+"/api/v1/products", adminToken, map[string]any{"id": "gb-host", "name": "国标消防主机", "protocolPackageId": "fire-gb26875-tcp@1.0.1", "listener": model.ProductListenerConfig{Enabled: true, Network: "tcp", Host: "127.0.0.1", Port: gbPort}}, 201)
+		requestJSON(t, srv.Client(), "POST", srv.URL+"/api/v1/products", adminToken, map[string]any{"id": "mb-elec", "name": "消防水电Modbus", "protocolPackageId": "fire-modbus-tcp@1.0.1", "listener": model.ProductListenerConfig{Enabled: true, Network: "tcp", Host: "127.0.0.1", Port: mbPort}}, 201)
 		listing := requestJSON(t, srv.Client(), "GET", srv.URL+"/api/v1/products", adminToken, nil, 200)
 		for _, item := range listing["items"].([]any) {
 			if item.(map[string]any)["reusable"] != true {
@@ -254,6 +254,28 @@ func TestPlanAProtocolSDKPackUploadInheritAndIngest(t *testing.T) {
 			t.Fatalf("gb26875 alarm %+v: %v", alarms, err)
 		}
 
+		for i, step := range []struct {
+			addr, status byte
+			active       int
+		}{{3, 2, 2}, {1, 0, 1}, {3, 0, 0}} {
+			time.Sleep(2 * time.Millisecond)
+			gbFrame[2], gbFrame[32], gbFrame[36] = byte(i+3), step.addr, step.status
+			sum = 0
+			for _, b := range gbFrame[2 : len(gbFrame)-3] {
+				sum += b
+			}
+			gbFrame[len(gbFrame)-3] = sum
+			if _, err = gbConn.Write(gbFrame); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = io.ReadFull(gbConn, gbAck); err != nil || gbAck[26] != 3 {
+				t.Fatalf("ack %d: %v", i, err)
+			}
+			active, err := repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t1", DeviceID: "gb26875-010203040506", Status: "ACTIVE"})
+			if err != nil || len(active) != step.active {
+				t.Fatalf("step %d: %d active alarms: %v", i, len(active), err)
+			}
+		}
 		// 3) fire-modbus-tcp: MBAP leakage alarm frame -> ELECTRICAL_FIRE alarm
 		mbConn := dialReady(mbAddr)
 		defer mbConn.Close()
@@ -271,6 +293,21 @@ func TestPlanAProtocolSDKPackUploadInheritAndIngest(t *testing.T) {
 		}
 		if err != nil || len(alarms) != 1 || alarms[0].AlarmType != "ELECTRICAL_FIRE" {
 			t.Fatalf("modbus TCP alarm %+v: %v", alarms, err)
+		}
+		time.Sleep(2 * time.Millisecond)
+		mbFrame[1], mbFrame[13], mbFrame[14], mbFrame[18] = 4, 0, 45, 0
+		if _, err = mbConn.Write(mbFrame); err != nil {
+			t.Fatal(err)
+		}
+		for until := time.Now().Add(4 * time.Second); ; {
+			a, err := repo.GetAlarm(ctx, "t1", alarms[0].ID)
+			if err == nil && a.Status == "RECOVERED" {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatalf("modbus recovery: %s %v", a.Status, err)
+			}
+			time.Sleep(20 * time.Millisecond)
 		}
 	})
 }

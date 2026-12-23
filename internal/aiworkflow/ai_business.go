@@ -336,6 +336,12 @@ var (
 	businessRunRetryDelay   = time.Second
 )
 
+type modelStageKey struct{}
+
+func WithModelStage(ctx context.Context, update func(bool)) context.Context {
+	return context.WithValue(ctx, modelStageKey{}, update)
+}
+
 // streamWhenAvailable waits with backoff while the Harness reports it is at
 // its concurrency limit, instead of failing background work immediately. The
 // MCP token stays valid because it outlives the wait. started is when the
@@ -345,7 +351,14 @@ func (e *Service) streamWhenAvailable(ctx context.Context, request ports.AIWorkf
 	delay := businessRunRetryDelay
 	for {
 		started := time.Now()
+		stage, _ := ctx.Value(modelStageKey{}).(func(bool))
+		if stage != nil {
+			stage(true)
+		}
 		result, err := e.engine.AIWorkflows.StreamChat(ctx, request, nil)
+		if stage != nil {
+			stage(false)
+		}
 		if !errors.Is(err, ports.ErrAIWorkflowBusy) || time.Now().Add(delay).After(deadline) {
 			return result, started, err
 		}

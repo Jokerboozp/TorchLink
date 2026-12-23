@@ -473,16 +473,17 @@ function resetFilters() {
   load(true)
 }
 const selectedAlarmIds = ref([])
+const batchFailures = ref([])
 const batchBusy = ref(false)
 const batchDialogVisible = ref(false)
 const batchForm = reactive({ result: 'FALSE_ALARM', rootCauseCategory: '', rootCauseDetail: '', notes: '' })
 const allPageSelected = computed(() => items.value.length > 0 && items.value.every(row => selectedAlarmIds.value.includes(row.alarmId)))
+function clearSelection() {
+  selectedAlarmIds.value = []
+  batchFailures.value = []
+}
 function toggleSelectAll(checked) {
-  if (checked) {
-    selectedAlarmIds.value = items.value.map(row => row.alarmId)
-  } else {
-    selectedAlarmIds.value = []
-  }
+  for (const row of items.value) toggleSelectRow(row.alarmId, checked)
 }
 function toggleSelectRow(alarmId, checked) {
   const next = new Set(selectedAlarmIds.value)
@@ -492,6 +493,7 @@ function toggleSelectRow(alarmId, checked) {
 }
 async function runBatchAction(action, disposition = null) {
   if (!selectedAlarmIds.value.length || batchBusy.value) return
+  if (selectedAlarmIds.value.length > 100) return UiMessage.warning('请将选择范围缩小至 100 条以内')
   batchBusy.value = true
   try {
     const body = { alarmIds: selectedAlarmIds.value, action }
@@ -504,7 +506,8 @@ async function runBatchAction(action, disposition = null) {
     } else {
       UiMessage.success(`已批量处理 ${ok} 条告警`)
     }
-    selectedAlarmIds.value = []
+    batchFailures.value = res.failed || []
+    selectedAlarmIds.value = batchFailures.value.map(f => f.alarmId)
     batchDialogVisible.value = false
     await load()
   } catch (e) {
@@ -612,11 +615,18 @@ function rowActions(row) {
     role="region"
     aria-label="告警批量处置"
   >
-    <span>已选 <strong>{{ selectedAlarmIds.length }}</strong> 条告警</span>
+    <span
+      >已选 <strong>{{ selectedAlarmIds.length }}</strong> 条告警（含其他页或筛选前选择
+      {{ selectedAlarmIds.filter(id => !items.some(row => row.alarmId === id)).length }} 条）</span
+    >
+    <details v-if="batchFailures.length">
+      <summary>失败明细 · 已保留失败项，可重新操作</summary>
+      <p v-for="f in batchFailures" :key="f.alarmId">{{ f.alarmId }} · {{ f.error }}</p>
+    </details>
     <div class="alarm-batch-actions">
       <ui-button size="small" :loading="batchBusy" @click="runBatchAction('ACKED')">批量确认</ui-button>
       <ui-button size="small" type="primary" :loading="batchBusy" @click="batchDialogVisible = true">批量核实并关闭</ui-button>
-      <ui-button size="small" text @click="selectedAlarmIds = []">清空选择</ui-button>
+      <ui-button size="small" text @click="clearSelection">清空选择</ui-button>
     </div>
   </div>
 
@@ -655,6 +665,12 @@ function rowActions(row) {
             ><small v-if="row.location" class="subline">{{
               [row.location.unitName, row.location.buildingName, row.location.floorName, row.location.pointName].filter(Boolean).join(' · ')
             }}</small
+            ><ui-button
+              v-if="row.location?.floorId && can('menu:floorplan')"
+              text
+              size="small"
+              @click.stop="$emit('navigate', 'floorplan', { floorId: row.location.floorId, pointId: row.location.pointId })"
+              >平面定位</ui-button
             ><small class="subline">{{ label(alarmSources, row.source, '其他来源') }}</small></template
           ></ui-table-column
         >

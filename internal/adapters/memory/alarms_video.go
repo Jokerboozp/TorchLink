@@ -148,6 +148,32 @@ func (r *Repository) GetAlarm(_ context.Context, tenant, id string) (model.Alarm
 	}
 	return cloneAlarm(v), nil
 }
+func (r *Repository) OpenPointAlarms(_ context.Context, tenant string, ids []string) ([]ports.PointAlarms, error) {
+	wanted := idSet(ids)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	groups := map[[2]string]ports.PointAlarms{}
+	for _, a := range r.alarms {
+		if a.TenantID != tenant || !wanted[a.DeviceID] || (a.Status != "ACTIVE" && a.Status != "ACKED") {
+			continue
+		}
+		key := [2]string{a.DeviceID, a.ComponentID}
+		g := groups[key]
+		if g.Count == 0 || a.HigherPriorityThan(g.Top) {
+			a.Details = nil
+			g.Top = a
+		}
+		g.Count++
+		groups[key] = g
+	}
+	out := make([]ports.PointAlarms, 0, len(groups))
+	for _, g := range groups {
+		g.Top = cloneAlarm(g.Top)
+		out = append(out, g)
+	}
+	return out, nil
+}
+
 func (r *Repository) ListAlarms(_ context.Context, f ports.AlarmFilter) ([]model.Alarm, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

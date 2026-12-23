@@ -611,6 +611,13 @@ func TestOfflineAutoAlarmMaintenanceAndCooldown(t *testing.T) {
 	if len(alarms) != 1 || alarms[0].Status != "ACTIVE" || alarms[0].AlarmLevel != "HIGH" {
 		t.Fatalf("expected active HIGH offline auto-alarm, got %+v", alarms)
 	}
+	late, _ := json.Marshal(model.StandardMessage{TenantID: "t1", DeviceID: "d1", ProductID: "smoke-p", MessageID: "late", RawMessageID: "raw-late", MessageType: model.PropertyReport, Timestamp: 1999000})
+	if err := eng.handleStandard(ctx, late); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := repo.GetAlarm(ctx, "t1", alarms[0].ID); a.Status != "ACTIVE" {
+		t.Fatal("late message recovered offline alarm")
+	}
 	send("m2", 250, 25)
 	alarms, _ = repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t1", DeviceID: "d1", RuleID: OfflineTimeoutRuleID})
 	if len(alarms) != 1 || alarms[0].Status != "RECOVERED" {
@@ -619,20 +626,29 @@ func TestOfflineAutoAlarmMaintenanceAndCooldown(t *testing.T) {
 
 	// 2. Cooldown prevents immediate re-trigger after recovery.
 	send("m3", 300, 90)
-	send("m4", 310, 30)
-	send("m5", 350, 95)
+	send("m4", 610, 30)
+	send("m5", 611, 95)
 	ruleAlarms, _ := repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t1", DeviceID: "d1", RuleID: "r-cool"})
 	if len(ruleAlarms) != 1 || ruleAlarms[0].Status != "RECOVERED" {
-		t.Fatalf("expected cooldown to suppress re-trigger at t=350, got %+v", ruleAlarms)
+		t.Fatalf("expected cooldown to suppress re-trigger at t=611, got %+v", ruleAlarms)
 	}
 
 	// 3. Maintenance window silences new rule alarms after cooldown expires.
 	dev, _ := repo.GetManagedDevice(ctx, "t1", "d1")
-	dev.MaintenanceUntil = time.Unix(2000+1000, 0).UnixMilli()
+	dev.MaintenanceUntil = time.Unix(2000+1100, 0).UnixMilli()
 	_ = repo.SaveManagedDevice(ctx, dev)
-	send("m6", 700, 99)
+	send("m6", 920, 99)
+	for _, sec := range []int64{3050, 3100, 3300} {
+		clock.now = time.Unix(sec, 0)
+		if err := eng.ScanOffline(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if list, _ := repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t1", RuleID: OfflineTimeoutRuleID, Status: "ACTIVE"}); len(list) != 1 {
+		t.Fatal("expected offline alarm after maintenance")
+	}
 	ruleAlarms, _ = repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t1", DeviceID: "d1", RuleID: "r-cool"})
 	if len(ruleAlarms) != 1 {
-		t.Fatalf("expected maintenance window to silence alarm at t=700, got %+v", ruleAlarms)
+		t.Fatalf("expected maintenance window to silence alarm at t=920, got %+v", ruleAlarms)
 	}
 }

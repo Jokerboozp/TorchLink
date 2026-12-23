@@ -90,6 +90,12 @@ function startBatch() {
 }
 const tabs = { all: '全部', DIRECT: '独立设备', GATEWAY: '主设备', CHILD: '子设备', pending: '待登记' }
 const deviceTab = ref('all')
+const nowMs = ref(Date.now())
+function maintenanceText(device) {
+  return device.maintenanceUntil > nowMs.value
+    ? '检修剩余 ' + Math.ceil((device.maintenanceUntil - nowMs.value) / 60000) + ' 分钟 ' + (device.maintenanceReason || '')
+    : ''
+}
 const filters = reactive({ category: '', q: '', runtime: '' })
 const products = ref([])
 const registry = ref([]),
@@ -101,6 +107,17 @@ const unregistered = ref([]),
   unregisteredPage = ref(1),
   unregisteredPageSize = ref(20)
 const pendingCount = ref(0)
+watch(
+  () => registry.value.some(row => row.device.maintenanceUntil > nowMs.value),
+  (active, _, onCleanup) => {
+    if (!active) return
+    nowMs.value = Date.now()
+    const timer = setInterval(() => {
+      nowMs.value = Date.now()
+    }, 30000)
+    onCleanup(() => clearInterval(timer))
+  }
+)
 // 分组、筛选、页码和每页条数在刷新或切换菜单后恢复。
 usePageState('devices', {
   tab: deviceTab,
@@ -533,7 +550,8 @@ onBeforeUnmount(() => {
           <ui-table-column label="设备" min-width="200"
             ><template #default="{ row }"
               ><button type="button" class="device-name" @click="connectionDevice = row.device.id">{{ row.device.name }}</button
-              ><small class="subline">{{ row.device.id }}</small></template
+              ><small class="subline">{{ row.device.id }}</small
+              ><small class="subline">{{ maintenanceText(row.device) }}</small></template
             ></ui-table-column
           >
           <ui-table-column label="设备模板" min-width="160"
@@ -571,7 +589,8 @@ onBeforeUnmount(() => {
         <li v-for="row in registry" :key="row.device.id" class="device-card">
           <button type="button" class="device-card__title" @click="connectionDevice = row.device.id">
             <strong>{{ row.device.name }}</strong
-            ><small>{{ row.device.id }}</small>
+            ><small>{{ row.device.id }}</small
+            ><small>{{ maintenanceText(row.device) }}</small>
           </button>
           <div class="device-card__meta">
             <StatusDot

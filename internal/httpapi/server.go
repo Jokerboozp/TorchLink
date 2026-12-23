@@ -66,7 +66,7 @@ type Server struct {
 	optionalHealth map[string]func(context.Context) error
 	plugins        *plugin.Registry
 	autoDiagMu     sync.Mutex
-	autoDiagStorm  map[string]int64
+	autoDiagStorm  map[string]autoDiagnosis
 }
 
 func New(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.Logger) *Server {

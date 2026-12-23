@@ -336,7 +336,7 @@ func (e *Engine) handleRaw(ctx context.Context, b []byte) error {
 			if raw.PointTableVersion == "" {
 				raw.PointTableVersion = release.PointTableVersion
 			}
-			msg, err = e.Parsers.ParseWithConfigContext(ctx, release.ParserType, release.Config, raw)
+			msg, err = e.Parsers.ParseStored(ctx, release.ParserType, "", release.Config, raw)
 		}
 	}
 	product, productErr := e.cachedProduct(ctx, raw.TenantID, raw.ProductID)
@@ -349,7 +349,7 @@ func (e *Engine) handleRaw(ctx context.Context, b []byte) error {
 			return fmt.Errorf("load protocol package %s: %w", product.ProtocolPackageID, pkgErr)
 		}
 		if pkgErr == nil && pkg.Status == "PUBLISHED" {
-			msg, err = e.Parsers.ParseVersionWithConfigContext(ctx, pkg.ParserType, raw.ParserVersion, pkg.Config, raw)
+			msg, err = e.Parsers.ParseStored(ctx, pkg.ParserType, raw.ParserVersion, pkg.Config, raw)
 		}
 	}
 	if msg == nil && err == nil {
@@ -518,12 +518,15 @@ func (e *Engine) completeStandard(ctx context.Context, msg model.StandardMessage
 		if err != nil && !errors.Is(err, model.ErrNotFound) {
 			return err
 		}
-		if open && !recoveredOffline && msg.DeviceID != "" {
+		staleOffline := current.DataStatus == "SILENT" && msg.Timestamp <= current.OfflineDetectedAt
+		if open && !recoveredOffline && msg.DeviceID != "" && msg.Timestamp > current.LastSeenAt && !staleOffline {
+			if err := e.recoverOfflineTimeoutAlarms(ctx, msg.TenantID, msg.DeviceID); err != nil {
+				return err
+			}
 			recoveredOffline = true
-			if rErr := e.recoverOfflineTimeoutAlarms(ctx, msg.TenantID, msg.DeviceID); rErr == nil {
-				if stillOpen, oErr := e.Repo.HasOpenAlarm(ctx, msg.TenantID, msg.DeviceID); oErr == nil {
-					open = stillOpen
-				}
+			open, err = e.Repo.HasOpenAlarm(ctx, msg.TenantID, msg.DeviceID)
+			if err != nil {
+				return err
 			}
 		}
 		if !found {
@@ -534,7 +537,7 @@ func (e *Engine) completeStandard(ctx context.Context, msg model.StandardMessage
 			next.ReportIntervalSec, next.OfflineToleranceSec = e.deviceTiming(ctx, msg.TenantID, msg.ProductID, msg.DeviceID)
 		}
 		var write *model.DeviceState
-		if nextMessageState(&next, found, msg, true, open) {
+		if !staleOffline && nextMessageState(&next, found, msg, true, open) {
 			next.TenantID, next.DeviceID, next.Version = msg.TenantID, msg.DeviceID, current.Version
 			write = &next
 		}

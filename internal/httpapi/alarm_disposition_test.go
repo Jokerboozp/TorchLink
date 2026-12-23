@@ -229,6 +229,10 @@ func TestBatchAlarmActions(t *testing.T) {
 		t.Fatalf("unexpected batch ack result: %+v", acked)
 	}
 
+	rejected := requestJSON(t, srv.Client(), "POST", srv.URL+"/api/v1/alarms/batch-actions", root, map[string]any{"alarmIds": []string{"a-fire"}, "action": "ACKED", "disposition": map[string]any{"result": "FALSE_ALARM"}}, 200)
+	if a, _ := repo.GetAlarm(ctx, "t", "a-fire"); len(rejected["failed"].([]any)) != 1 || a.Disposition != nil {
+		t.Fatal("failed action changed disposition")
+	}
 	// 2. Closing a CRITICAL fire alarm without disposition fails that item while allowing low alarm to close.
 	partial := requestJSON(t, srv.Client(), "POST", srv.URL+"/api/v1/alarms/batch-actions", root, map[string]any{
 		"alarmIds": []string{"a-fire", "a-low"},

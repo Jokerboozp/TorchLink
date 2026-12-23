@@ -367,7 +367,8 @@ onMounted(load)
           ></ui-form-item>
           <ui-form-item label="告警类型（不选表示全部）"
             ><ui-select v-model="policy.alarmTypes" multiple clearable filterable allow-create
-              ><ui-option v-for="(name, value) in alarmTypes" :key="value" :value="value" :label="name" /></ui-select
+              ><ui-option value="INSPECTION_SUMMARY" label="智能巡检摘要" />
+              <ui-option v-for="(name, value) in alarmTypes" :key="value" :value="value" :label="name" /></ui-select
           ></ui-form-item>
           <div class="notify-switches">
             <div class="notify-switch"><span>启用策略</span><ui-switch v-model="policy.enabled" /></div>

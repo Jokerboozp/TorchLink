@@ -290,6 +290,7 @@ type InspectionAction struct {
 	At     int64  `json:"at"`
 }
 type DeviceHealthItem struct {
+	RepeatedFindings []string           `json:"repeatedFindings,omitempty"`
 	BuildingID       string             `json:"buildingId,omitempty"`
 	DeviceCategory   string             `json:"deviceCategory,omitempty"`
 	Evidence         []map[string]any   `json:"evidence,omitempty"`

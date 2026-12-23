@@ -64,6 +64,11 @@ func (e *Engine) ApplyDeviceTiming(ctx context.Context, tenant, productID, devic
 			interval, tolerance := EffectiveDeviceTiming(product, &device)
 			unlock := e.lockDeviceState(tenant, device.ID)
 			before, after, written, err := e.mutateDeviceState(ctx, tenant, device.ID, func(state *model.DeviceState, found bool) (bool, error) {
+				if found && state.OfflineRetryAt > 0 && state.OfflineRetryAt != device.MaintenanceUntil {
+					state.OfflineRetryAt = max(int64(1), device.MaintenanceUntil)
+					state.ReportIntervalSec, state.OfflineToleranceSec = interval, tolerance
+					return true, nil
+				}
 				if !found || state.ReportIntervalSec == interval && state.OfflineToleranceSec == tolerance {
 					return false, nil
 				}

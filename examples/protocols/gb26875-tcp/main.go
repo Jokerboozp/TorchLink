@@ -33,7 +33,7 @@ func (gb26875Protocol) Meta() protocolsdk.Metadata {
 	return protocolsdk.Metadata{
 		ID:             "fire-gb26875-tcp",
 		Name:           "国标消防主机 GB/T 26875 TCP 协议包",
-		Version:        "1.0.0",
+		Version:        "1.0.1",
 		Description:    "支持 GB/T 26875.3 TCP 粘包分帧、0x03 自动确认应答、传输装置状态心跳及消防设施部件火警/故障解析。",
 		Transport:      "TCP",
 		PayloadFormat:  "hex",
@@ -132,21 +132,7 @@ func (gb26875Protocol) Ingress(buf []byte, ctx protocolsdk.Context) (protocolsdk
 			Reply:    buildReply(frameBytes, 0x06),
 		}, nil
 	}
-	var children []protocolsdk.Child
 	cmd := frameBytes[26]
-	if ctx.DeviceID != "" && cmd == 0x02 && appLen >= 10 && frameBytes[27] == 2 {
-		// 类型标志 2: 建筑消防设施部件状态 [sysType(1) sysAddr(1) compType(1) compAddr(4) status(2) ...]
-		obj := frameBytes[29 : 27+appLen]
-		if len(obj) >= 9 {
-			compAddr := fmt.Sprintf("sys%d-%s", obj[1], hex.EncodeToString(obj[3:7]))
-			children = append(children, protocolsdk.Child{
-				Address: compAddr,
-				Type:    "fire_component",
-				Name:    "消防部件 " + compAddr,
-				Payload: append([]byte(nil), frameBytes...),
-			})
-		}
-	}
 	var reply []byte
 	if cmd == 0x02 {
 		reply = buildReply(frameBytes, 0x03)
@@ -155,7 +141,6 @@ func (gb26875Protocol) Ingress(buf []byte, ctx protocolsdk.Context) (protocolsdk
 		Consumed: totalLen,
 		DeviceID: devID,
 		Reply:    reply,
-		Children: children,
 	}, nil
 }
 
@@ -178,7 +163,7 @@ func (gb26875Protocol) Decode(raw []byte, ctx protocolsdk.Context) (protocolsdk.
 	if cmd != 0x02 || appLen < 2 {
 		return protocolsdk.Message{
 			DeviceID:    devID,
-			MessageType: "HEARTBEAT",
+			MessageType: "EVENT_REPORT",
 			Properties:  map[string]any{"command": int(cmd)},
 		}, nil
 	}
@@ -209,7 +194,8 @@ func (gb26875Protocol) Decode(raw []byte, ctx protocolsdk.Context) (protocolsdk.
 		}
 		msg := protocolsdk.Message{
 			DeviceID:    devID,
-			MessageType: "PROPERTY_REPORT",
+			MessageType: "STATE_CHANGE",
+			Event:       map[string]any{"components": []any{map[string]any{"id": compAddr, "name": "消防部件 " + compAddr, "alarms": map[string]bool{"FIRE": fireAlarm, "DEVICE_FAULT": fault || powerFault}}}},
 			Properties:  props,
 		}
 		switch {
@@ -249,6 +235,7 @@ func (gb26875Protocol) Decode(raw []byte, ctx protocolsdk.Context) (protocolsdk.
 		backupPower := (st & 0x10) != 0
 		commFault := (st & 0x20) != 0
 		props := map[string]any{
+			"alarm":              manualAlarm,
 			"fire_alarm":         manualAlarm,
 			"fault":              fault || mainPower || backupPower || commFault,
 			"main_power_fault":   mainPower,

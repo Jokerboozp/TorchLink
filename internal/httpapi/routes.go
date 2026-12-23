@@ -183,6 +183,7 @@ func (s *Server) dashboardRoutes() {
 func (s *Server) ruleRoutes() {
 	s.router.GET("/api/v1/rules", s.authorize("viewer"), s.endpoint(s.rules))
 	s.router.GET("/api/v1/rules/fields", s.authorize("viewer"), s.endpoint(s.ruleFields))
+	s.router.POST("/api/v1/rules/preview", s.authorize("operator"), s.endpoint(s.previewRule))
 	s.router.POST("/api/v1/rules", s.authorize("operator"), s.endpoint(s.saveRule))
 	s.router.PUT("/api/v1/rules/:id", s.authorize("operator"), s.endpoint(s.saveRule, "id"))
 	s.router.DELETE("/api/v1/rules/:id", s.authorize("operator"), s.endpoint(s.deleteRule, "id"))

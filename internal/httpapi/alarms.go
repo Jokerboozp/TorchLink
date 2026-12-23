@@ -126,19 +126,7 @@ func (s *Server) batchAlarmActions(w http.ResponseWriter, r *http.Request) {
 	succeeded := make([]string, 0, len(ids))
 	failed := make([]batchFailure, 0)
 	for _, alarmID := range ids {
-		if disp != nil {
-			if _, err := s.engine.VerifyAlarm(r.Context(), c.TenantID, alarmID, *disp, nil, c.Username); err != nil {
-				msg := err.Error()
-				if errors.Is(err, devicescope.ErrDenied) {
-					msg = "无权处置该设备的告警"
-				} else if errors.Is(err, model.ErrNotFound) {
-					msg = "告警不存在"
-				}
-				failed = append(failed, batchFailure{AlarmID: alarmID, Error: msg})
-				continue
-			}
-		}
-		if _, err := s.engine.SetAlarmStatus(r.Context(), c.TenantID, alarmID, action, c.Username); err != nil {
+		if _, err := s.engine.ApplyAlarmAction(r.Context(), c.TenantID, alarmID, action, c.Username, disp, nil); err != nil {
 			msg := err.Error()
 			if errors.Is(err, devicescope.ErrDenied) {
 				msg = "无权处置该设备的告警"

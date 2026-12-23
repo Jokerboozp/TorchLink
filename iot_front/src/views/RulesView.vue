@@ -14,6 +14,7 @@ import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
 import StatusDot from '../components/layout/StatusDot.vue'
+import DeviceFilterSelect from '../components/DeviceFilterSelect.vue'
 import ProductFilterSelect from '../components/ProductFilterSelect.vue'
 import { errorMessage } from '../presentation'
 import { usePageState } from '../composables/usePageState.js'
@@ -224,6 +225,26 @@ function parseScalar(raw) {
   return s
 }
 
+function visualSupported() {
+  try {
+    if (form.expression?.trim()) return false
+    const lists = [form.conditions, form.recovery, form.actions].map(raw => JSON.parse(raw || '[]'))
+    return (
+      lists.every(Array.isArray) &&
+      lists[2].every(a => a.type === 'OPEN_PAGE' && a.page && !a.cameraId) &&
+      [...lists[0], ...lists[1]].every(
+        c =>
+          conditionOperators.some(op => op.value === c.operator) &&
+          (c.operator === 'exists' ||
+            typeof c.value === 'number' ||
+            typeof c.value === 'boolean' ||
+            (typeof c.value === 'string' && parseScalar(c.value) === c.value))
+      )
+    )
+  } catch {
+    return false
+  }
+}
 function loadVisualFromForm() {
   try {
     const cond = JSON.parse(form.conditions || '[]')
@@ -253,17 +274,26 @@ function syncVisualToForm() {
   form.conditions = pretty(
     visualConditions.value
       .filter(c => String(c.field || '').trim())
-      .map(c => ({ field: String(c.field).trim(), operator: c.operator || '>', value: c.operator === 'exists' ? true : parseScalar(c.value) }))
+      .map(c => ({
+        field: String(c.field).trim(),
+        operator: c.operator || '>',
+        value: c.operator === 'exists' ? true : parseScalar(c.value)
+      }))
   )
   form.recovery = pretty(
     visualRecovery.value
       .filter(c => String(c.field || '').trim())
-      .map(c => ({ field: String(c.field).trim(), operator: c.operator || '<', value: c.operator === 'exists' ? true : parseScalar(c.value) }))
+      .map(c => ({
+        field: String(c.field).trim(),
+        operator: c.operator || '<',
+        value: c.operator === 'exists' ? true : parseScalar(c.value)
+      }))
   )
   form.actions = pretty(visualActions.value.filter(a => a.type === 'OPEN_PAGE' && a.page).map(a => ({ type: 'OPEN_PAGE', page: a.page })))
 }
 
 function switchEditorMode(mode) {
+  if (mode === 'visual' && !visualSupported()) return UiMessage.warning('请在高级模式编辑当前表达式、数组或特殊类型条件')
   if (mode === 'json' && editorMode.value === 'visual') syncVisualToForm()
   if (mode === 'visual' && editorMode.value === 'json') loadVisualFromForm()
   editorMode.value = mode
@@ -385,7 +415,9 @@ function open(value, presentation = null) {
         }
       : {}
   )
-  editorMode.value = form.expression ? 'json' : 'visual'
+  editorMode.value = visualSupported() ? 'visual' : 'json'
+  trialDevice.value = ''
+  trial.value = null
   loadVisualFromForm()
   readonly.value = false
   dialog.value = true
@@ -400,7 +432,21 @@ function startEdit() {
   readonly.value = false
 }
 
-async function save() {
+const trialDevice = ref('')
+const trial = ref(null)
+const trying = ref(false)
+const saving = ref(false)
+watch(
+  [form, visualConditions, visualRecovery, trialDevice],
+  () => {
+    trial.value = null
+  },
+  { deep: true }
+)
+async function save(preview = false) {
+  if (saving.value || trying.value) return
+  if (preview === true) trying.value = true
+  else saving.value = true
   if (editorMode.value === 'visual') syncVisualToForm()
   try {
     const value = {
@@ -415,6 +461,12 @@ async function save() {
     if (!Array.isArray(value.conditions) || !Array.isArray(value.recovery) || !Array.isArray(value.actions))
       throw new Error('条件、恢复条件和联动动作必须是结构化数据数组')
     if (!value.expression && !value.conditions.length) throw new Error('规则引擎表达式与条件结构化数据至少填写一种')
+    if (preview === true) {
+      const body = JSON.stringify({ rule: value, deviceId: trialDevice.value })
+      const result = await api('/api/v1/rules/preview', { method: 'POST', body })
+      if (dialog.value && trialDevice.value === JSON.parse(body).deviceId) trial.value = result
+      return
+    }
     const id = value.id
     delete value.id
     delete value.genginePlaceholder
@@ -427,6 +479,9 @@ async function save() {
     await load()
   } catch (error) {
     notifyError(error)
+  } finally {
+    trying.value = false
+    saving.value = false
   }
 }
 
@@ -724,19 +779,20 @@ function rowActions(row) {
                 :value="`${item.kind}:${item.field}`" /></ui-select
           ></ui-form-item>
           <ui-form-item label="触发条件结构化数据"
-            ><ui-input v-model="form.conditions" type="textarea" :rows="6" placeholder='[{"field":"temperature","operator":">","value":80}]'
+            ><ui-input
+              v-model="form.conditions"
+              type="textarea"
+              :rows="6"
+              placeholder='[{"field":"temperature","operator":">","value":80}]'
           /></ui-form-item>
           <ui-form-item label="恢复条件结构化数据"
             ><ui-input v-model="form.recovery" type="textarea" :rows="4" placeholder='[{"field":"temperature","operator":"<","value":70}]'
           /></ui-form-item>
           <ui-form-item label="联动动作结构化数据"
             ><div class="rule-action-field">
-              <ui-input
-                v-model="form.actions"
-                type="textarea"
-                :rows="4"
-                placeholder='[{"type":"OPEN_PAGE","page":"alarms"}]'
-              /><small>支持打开指定平台页面（如 alarms、devices），保存前会校验目标是否有效。</small>
+              <ui-input v-model="form.actions" type="textarea" :rows="4" placeholder='[{"type":"OPEN_PAGE","page":"alarms"}]' /><small
+                >支持打开指定平台页面（如 alarms、devices），保存前会校验目标是否有效。</small
+              >
             </div></ui-form-item
           >
         </template>
@@ -753,6 +809,17 @@ function rowActions(row) {
             ><ui-switch v-model="form.enabled" active-text="立即启用" inactive-text="保存为草稿"
           /></ui-form-item>
         </div>
+      </section>
+      <section v-if="can('POST /api/v1/rules/preview') && can('menu:devices')" class="rule-editor-section">
+        <h3>历史条件试算</h3>
+        <DeviceFilterSelect v-model="trialDevice" />
+        <ui-button :disabled="!trialDevice || saving" :loading="trying" @click="save(true)">试算最近 50 条消息</ui-button>
+        <p v-if="trial">
+          命中 {{ trial.matches }} / {{ trial.total }} 条。{{
+            trial.last ? '最近命中 ' + new Date(trial.last).toLocaleString() + ' · ' + (trial.fields?.join('、') || '表达式成立') : ''
+          }}
+        </p>
+        <small>按启用状态检查单条消息，不计持续时间、检修和冷却，不生成告警。</small>
       </section>
       <details class="rule-field-reference">
         <summary>查看结构化数据字段说明 <small>填写 JSON 时参考</small></summary>

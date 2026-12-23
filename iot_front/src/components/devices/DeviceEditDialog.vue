@@ -68,12 +68,14 @@ defineEmits(['close', 'save', 'gateway-search'])
           </div>
           <small class="device-timing-note">留空时使用设备模板设置；超过“上报周期 + 离线容差”未收到数据即判定离线。</small>
           <div class="device-maintenance top-gap">
-            <ui-form-item label="检修屏蔽期（施工/维保静默新告警）">
+            <ui-form-item label="检修屏蔽期（仅屏蔽规则及超时离线告警）">
               <div class="maintenance-actions">
                 <ui-button size="small" @click="form.maintenanceUntil = Date.now() + 2 * 3600 * 1000">屏蔽 2 小时</ui-button>
                 <ui-button size="small" @click="form.maintenanceUntil = Date.now() + 8 * 3600 * 1000">屏蔽 8 小时</ui-button>
                 <ui-button size="small" @click="form.maintenanceUntil = Date.now() + 24 * 3600 * 1000">屏蔽 24 小时</ui-button>
-                <ui-button v-if="form.maintenanceUntil > Date.now()" size="small" text @click="form.maintenanceUntil = 0">解除屏蔽</ui-button>
+                <ui-button v-if="form.maintenanceUntil > Date.now()" size="small" text @click="form.maintenanceUntil = 0"
+                  >解除屏蔽</ui-button
+                >
               </div>
               <small v-if="form.maintenanceUntil > Date.now()" class="device-timing-note">
                 当前屏蔽至：{{ new Date(form.maintenanceUntil).toLocaleString() }}

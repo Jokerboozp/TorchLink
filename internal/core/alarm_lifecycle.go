@@ -25,8 +25,27 @@ func (e *Engine) alarmDeviceName(ctx context.Context, tenantID, deviceID string)
 }
 
 func (e *Engine) SetAlarmStatus(ctx context.Context, tenant, alarmID, status, actor string) (model.Alarm, error) {
+	return e.ApplyAlarmAction(ctx, tenant, alarmID, status, actor, nil, nil)
+}
+func (e *Engine) ApplyAlarmAction(ctx context.Context, tenant, alarmID, status, actor string, d *model.AlarmDisposition, dispatchID *string) (model.Alarm, error) {
 	now := e.Clock.Now().UnixMilli()
+	var verify func(*model.Alarm) error
+	if d != nil {
+		var err error
+		verify, err = e.verification(ctx, tenant, alarmID, actor, *d, dispatchID, now)
+		if err != nil {
+			return model.Alarm{}, err
+		}
+	}
 	a, _, err := e.mutateAlarmWithOutbox(ctx, tenant, alarmID, func(a *model.Alarm) (bool, []model.OutboxEvent, error) {
+		if verify != nil {
+			if err := verify(a); err != nil {
+				return false, nil, err
+			}
+			if status == "" {
+				return true, nil, nil
+			}
+		}
 		switch status {
 		case "ACKED":
 			if a.Status != "ACTIVE" {
@@ -64,6 +83,12 @@ func (e *Engine) SetAlarmStatus(ctx context.Context, tenant, alarmID, status, ac
 	if err != nil {
 		return a, err
 	}
+	if d != nil {
+		e.RecordAudit(ctx, model.AuditLog{TenantID: tenant, Actor: actor, Action: "alarm.verify", TargetType: "alarm", TargetID: alarmID, Details: map[string]any{"result": d.Result, "dispatchId": a.Disposition.DispatchID}, CreatedAt: now})
+		if status == "" {
+			return a, nil
+		}
+	}
 	if status == "RECOVERED" {
 		defer e.flushOutbox(ctx)
 	}
@@ -83,10 +108,14 @@ func (e *Engine) SetAlarmStatus(ctx context.Context, tenant, alarmID, status, ac
 // VerifyAlarm records the on-site verification of an alarm. It can be
 // corrected until the alarm is closed.
 func (e *Engine) VerifyAlarm(ctx context.Context, tenant, alarmID string, d model.AlarmDisposition, dispatchID *string, actor string) (model.Alarm, error) {
+	return e.ApplyAlarmAction(ctx, tenant, alarmID, "", actor, &d, dispatchID)
+}
+
+func (e *Engine) verification(ctx context.Context, tenant, alarmID, actor string, d model.AlarmDisposition, dispatchID *string, now int64) (func(*model.Alarm) error, error) {
 	if !model.ValidDispositionResult(d.Result) {
-		return model.Alarm{}, fmt.Errorf("unknown verification result %q", d.Result)
+		return nil, fmt.Errorf("unknown verification result %q", d.Result)
 	}
-	now := e.Clock.Now().UnixMilli()
+
 	d.Handler, d.VerifiedAt = actor, now
 	// The AI snapshot is taken by the platform, never from the request.
 	d.AIAnalysisAt, d.AIRiskLevel, d.AIPromptVersion = 0, "", ""
@@ -103,12 +132,12 @@ func (e *Engine) VerifyAlarm(ctx context.Context, tenant, alarmID string, d mode
 			}
 		}
 	}
-	a, _, err := e.mutateAlarm(ctx, tenant, alarmID, func(a *model.Alarm) (bool, error) {
+	return func(a *model.Alarm) error {
 		if a.Status == "CLOSED" {
-			return false, fmt.Errorf("closed alarms cannot be verified again")
+			return fmt.Errorf("closed alarms cannot be verified again")
 		}
 		if d.ArrivedAt != 0 && (d.ArrivedAt < a.FirstTriggeredAt || d.ArrivedAt > now) {
-			return false, fmt.Errorf("arrival time must be between the alarm and now")
+			return fmt.Errorf("arrival time must be between the alarm and now")
 		}
 		disposition := d
 		if prior := a.Disposition; prior != nil {
@@ -122,13 +151,8 @@ func (e *Engine) VerifyAlarm(ctx context.Context, tenant, alarmID string, d mode
 			disposition.DispatchID = a.Disposition.DispatchID
 		}
 		a.Disposition = &disposition
-		return true, nil
-	})
-	if err != nil {
-		return a, err
-	}
-	e.RecordAudit(ctx, model.AuditLog{TenantID: tenant, Actor: actor, Action: "alarm.verify", TargetType: "alarm", TargetID: alarmID, Details: map[string]any{"result": d.Result, "dispatchId": a.Disposition.DispatchID}, CreatedAt: now})
-	return a, nil
+		return nil
+	}, nil
 }
 
 // latestAIAnalysis returns the newest successful analysis of an alarm across

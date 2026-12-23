@@ -23,6 +23,30 @@ import (
 	"iot-platform/internal/ports"
 )
 
+func TestOpenPointAlarmsAreScopedAndRanked(t *testing.T) {
+	forEachStore(t, func(t *testing.T, repo ports.Repository) {
+		ctx := context.Background()
+		for i, a := range []model.Alarm{
+			{ID: "older", DeviceID: "panel", AlarmLevel: "CRITICAL", Status: "ACKED"},
+			{ID: "newer", DeviceID: "panel", AlarmLevel: "HIGH", Status: "ACTIVE"},
+			{ID: "closed", DeviceID: "panel", AlarmLevel: "CRITICAL", Status: "CLOSED"},
+			{ID: "hidden", DeviceID: "other", AlarmLevel: "HIGH", Status: "ACTIVE"},
+		} {
+			a.ComponentID = "A"
+			a.TenantID = "point-test"
+			a.RuleID = a.ID
+			a.LastTriggeredAt = int64(i + 1)
+			if _, _, err := repo.UpsertAlarm(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+		}
+		groups, err := repo.OpenPointAlarms(ctx, "point-test", []string{"panel"})
+		if err != nil || len(groups) != 1 || groups[0].Count != 2 || groups[0].Top.ID != "older" {
+			t.Fatalf("unexpected point alarms: %v %v", groups, err)
+		}
+	})
+}
+
 func TestSitesUnitGrantsPlansAndAlarmLocation(t *testing.T) {
 	repo := memory.NewRepository()
 	ctx := context.Background()
@@ -136,6 +160,19 @@ func TestSitesUnitGrantsPlansAndAlarmLocation(t *testing.T) {
 	mon := req("GET", "/api/v1/sites/floors/"+floor["id"].(string)+"/monitor", token, nil, 200)
 	if summary := mon["summary"].(map[string]any); summary["total"] != float64(1) || summary["alarm"] != float64(1) || summary["activeAlarms"] != float64(1) {
 		t.Fatalf("unexpected floor monitor summary: %+v", summary)
+	}
+	for _, component := range []string{"A", "B"} {
+		req("POST", "/api/v1/sites/points", root, map[string]any{"floorId": floor["id"], "deviceId": "panel", "componentId": component, "name": component}, 201)
+	}
+	if _, _, err := repo.UpsertAlarm(ctx, model.Alarm{TenantID: "t", ID: "component-a", DeviceID: "panel", ComponentID: "A", RuleID: "ra", AlarmType: "FIRE", Status: "ACTIVE", AlarmLevel: "HIGH"}); err != nil {
+		t.Fatal(err)
+	}
+	m := req("GET", floorPath+"/monitor", token, nil, 200)
+	for _, v := range m["points"].([]any) {
+		p := v.(map[string]any)
+		if p["componentId"] == "B" && p["topAlarm"] != nil {
+			t.Fatal("other component fire shown on B")
+		}
 	}
 	// The user cannot place a device outside their scope.
 	req("POST", "/api/v1/sites/points", token, map[string]any{"unitId": unit["id"], "deviceId": "other"}, 403)

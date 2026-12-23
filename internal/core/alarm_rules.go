@@ -62,7 +62,7 @@ func (e *Engine) ruleInCooldown(ctx context.Context, rule model.AlarmRule, devic
 	if latest.Status == "ACTIVE" || latest.Status == "ACKED" {
 		return false
 	}
-	return nowMs-latest.LastTriggeredAt < rule.CooldownSeconds*1000
+	return nowMs-max(latest.LastTriggeredAt, latest.RecoveredAt, latest.ClosedAt) < rule.CooldownSeconds*1000
 }
 
 func (e *Engine) raiseRuleAlarm(ctx context.Context, rule model.AlarmRule, msg model.StandardMessage) (model.Alarm, bool, error) {

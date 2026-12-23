@@ -55,7 +55,7 @@ func (s *Service) SaveDevice(ctx context.Context, v model.ManagedDevice) (Device
 	now := time.Now().UnixMilli()
 	result := DeviceSave{Product: product}
 	if old, err := s.Repo.GetManagedDevice(ctx, v.TenantID, v.ID); err == nil {
-		result.TimingChanged = old.ReportIntervalSec != v.ReportIntervalSec || old.OfflineToleranceSec != v.OfflineToleranceSec
+		result.TimingChanged = old.MaintenanceUntil != v.MaintenanceUntil || old.ReportIntervalSec != v.ReportIntervalSec || old.OfflineToleranceSec != v.OfflineToleranceSec
 		if old.RegistrationSource == "PROTOCOL_CHILD_AUTO" {
 			if v.ProductID != old.ProductID || v.GatewayID != old.GatewayID || v.DeviceRole != "CHILD" {
 				return DeviceSave{}, model.Invalid("自动注册子设备的产品与主设备归属不可直接改写")

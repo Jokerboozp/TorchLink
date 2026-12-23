@@ -6,6 +6,32 @@ import (
 	"strings"
 )
 
+// HigherPriorityThan follows the ordering in OpenPointAlarms.
+func (a Alarm) HigherPriorityThan(b Alarm) bool {
+	levelRank := func(lv string) int {
+		switch strings.ToUpper(lv) {
+		case "CRITICAL":
+			return 4
+		case "HIGH":
+			return 3
+		case "MEDIUM":
+			return 2
+		case "LOW":
+			return 1
+		default:
+			return 0
+		}
+	}
+
+	if ra, rb := levelRank(a.AlarmLevel), levelRank(b.AlarmLevel); ra != rb {
+		return ra > rb
+	}
+	if a.LastTriggeredAt != b.LastTriggeredAt {
+		return a.LastTriggeredAt > b.LastTriggeredAt
+	}
+	return a.ID > b.ID
+}
+
 type RuleCondition struct {
 	Field    string `json:"field"`
 	Operator string `json:"operator"`
