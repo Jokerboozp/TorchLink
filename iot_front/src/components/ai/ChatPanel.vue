@@ -148,132 +148,25 @@ defineExpose({ follow, scheduleScroll })
 </template>
 
 <style scoped>
-.chat-card {
-  height: 100%;
-  min-height: 520px;
-}
-
-.chat-compose .ui-input {
-  flex: 1;
-}
-@media (max-width: 767px) {
-  .chat-card {
-    min-height: 440px;
-  }
-}
-/* Naive UI 卡片正文承接内部滚动区域。 */
-/* 对话记录可在固定高度卡片内独立滚动。 */
-
-.card-header > div {
-  display: grid;
-  gap: 3px;
-}
-.card-header small {
-  display: block;
-}
-
-.chat-header > div:last-child {
-  display: flex;
-  align-items: center;
-}
-.quick-prompts {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border);
-}
-.quick-prompts button {
-  padding: 6px 9px;
-  color: var(--primary-text);
-  background: var(--surface-muted);
-  border: 1px solid var(--info-border);
-  border-radius: 3px;
-  font-size: 12px;
-  cursor: pointer;
-}
-.quick-prompts button:hover:not(:disabled) {
-  color: var(--surface);
-  background: var(--primary-soft);
-  border-color: var(--primary);
-}
-.quick-prompts button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.chat-compose .ui-button {
-  min-width: 72px;
-}
-
-@media (max-width: 1120px) {
-  .quick-prompts {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-  }
-  .quick-prompts button {
-    flex: none;
-  }
-}
-@media (max-width: 640px) {
-  .quick-prompts {
-    flex-wrap: wrap;
-    overflow-x: visible;
-  }
-  .quick-prompts button {
-    flex: 1 1 100%;
-    min-width: 0;
-    white-space: normal;
-    text-align: left;
-    overflow-wrap: anywhere;
-  }
-}
-@media (max-width: 640px) {
-  .chat-header small {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    max-width: 220px;
-  }
-  .chat-header {
-    align-items: flex-start;
-    gap: 8px;
-  }
-  .chat-header > div:last-child {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-  }
-  .chat-compose .ui-button {
-    min-width: 58px;
-  }
-}
-.ai-chat-card :deep(.n-card-content) {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  position: relative;
-}
-.chat-back-bottom {
-  position: absolute;
-  right: 24px;
-  bottom: 96px;
-  z-index: 1;
-  box-shadow: var(--shadow-sm);
-}
 .ai-chat-card {
   height: 100%;
   min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  min-width: 0;
 }
 .ai-chat-card :deep(.n-card-header) {
   flex: none;
   padding: 14px 20px;
   border-bottom: 1px solid var(--border);
+}
+.ai-chat-card :deep(.n-card-content) {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 .chat-header {
   display: flex;
@@ -300,6 +193,7 @@ defineExpose({ follow, scheduleScroll })
   white-space: nowrap;
 }
 .chat-workflow-label small {
+  display: block;
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1.4;
@@ -314,10 +208,21 @@ defineExpose({ follow, scheduleScroll })
   align-items: center;
   gap: 8px;
 }
+.chat-workflow-error {
+  flex: none;
+  margin-bottom: 12px;
+}
+.chat-workflow-empty {
+  flex: none;
+}
 .quick-prompts {
+  flex: none;
+  display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   padding: 0 0 14px;
+  border-bottom: 1px solid var(--border);
 }
 .quick-prompts-label {
   flex: none;
@@ -332,12 +237,82 @@ defineExpose({ follow, scheduleScroll })
   flex-wrap: wrap;
   gap: 7px;
 }
-.chat-workflow-error {
-  flex: none;
-  margin-bottom: 12px;
+.quick-prompts button {
+  padding: 6px 12px;
+  color: var(--text-secondary);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-full);
+  font-size: 13px;
+  cursor: pointer;
 }
-.chat-workflow-empty {
+.quick-prompts button:hover:not(:disabled) {
+  color: var(--text-strong);
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+}
+.quick-prompts button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.chat-log {
+  flex: 1;
+  min-height: 0;
+  padding: 20px 4px 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.chat-back-bottom {
+  position: absolute;
+  right: 24px;
+  bottom: 96px;
+  z-index: 1;
+  box-shadow: var(--shadow-sm);
+}
+.chat-compose {
   flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 9px;
+  margin-top: 4px;
+  padding: 10px 10px 10px 6px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.15s ease;
+}
+.chat-compose:focus-within {
+  border-color: var(--border-hover);
+}
+.chat-compose .ui-input {
+  flex: 1;
+}
+.chat-compose :deep(.n-input) {
+  background-color: transparent;
+  box-shadow: none;
+}
+.chat-compose :deep(.n-input .n-input__border),
+.chat-compose :deep(.n-input .n-input__state-border) {
+  display: none;
+}
+.chat-compose .ui-button {
+  min-width: 72px;
+  border-radius: var(--radius-md);
+}
+.chat-notice {
+  margin-top: 8px;
+  color: var(--text);
+  text-align: center;
+}
+@media (max-width: 1120px) {
+  .quick-prompts {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+  .quick-prompts button {
+    flex: none;
+  }
 }
 @media (max-width: 900px) {
   .chat-header {
@@ -352,17 +327,35 @@ defineExpose({ follow, scheduleScroll })
     justify-content: flex-end;
   }
 }
+@media (max-width: 767px) {
+  .chat-card {
+    min-height: 440px;
+  }
+}
 @media (max-width: 640px) {
+  .chat-header {
+    align-items: flex-start;
+    gap: 8px;
+  }
   .ai-chat-card .chat-header > .chat-workflow {
     grid-template-columns: minmax(0, 1fr);
     gap: 7px;
   }
+  .chat-workflow-label small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 220px;
+  }
   .chat-header > .chat-header-actions {
+    flex-wrap: wrap;
     justify-content: flex-start;
   }
   .quick-prompts {
     align-items: flex-start;
     flex-direction: column;
+    flex-wrap: wrap;
+    overflow-x: visible;
     gap: 8px;
   }
   .quick-prompts-list {
@@ -370,69 +363,13 @@ defineExpose({ follow, scheduleScroll })
   }
   .quick-prompts-list button {
     flex: 1 1 100%;
+    min-width: 0;
+    white-space: normal;
+    text-align: left;
+    overflow-wrap: anywhere;
   }
-}
-.chat-notice {
-  margin-top: 8px;
-  color: var(--text);
-  text-align: center;
-}
-.quick-prompts button {
-  font-size: 13px;
-}
-/* 深色用户消息与浅色悬停状态分别使用可读的前景色。 */
-
-.quick-prompts button:hover:not(:disabled) {
-  color: var(--text);
-  background: var(--primary-soft);
-}
-.chat-log {
-  flex: 1;
-  padding: 20px 4px 8px;
-  overflow: auto;
-  min-height: 0;
-  overscroll-behavior: contain;
-}
-.quick-prompts button,
-.quick-prompts button:disabled {
-  padding: 6px 12px;
-  color: var(--text-secondary);
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-full);
-}
-.quick-prompts button:hover:not(:disabled) {
-  color: var(--text-strong);
-  background: var(--surface-hover);
-  border-color: var(--border-hover);
-}
-.chat-compose {
-  display: flex;
-  gap: 9px;
-  padding-top: 11px;
-  border-top: 1px solid var(--border);
-  flex: none;
-  align-items: flex-end;
-  margin-top: 4px;
-  padding: 10px 10px 10px 6px;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-sm);
-  transition: border-color 0.15s ease;
-}
-.chat-compose:focus-within {
-  border-color: var(--border-hover);
-}
-.chat-compose :deep(.n-input) {
-  background-color: transparent;
-  box-shadow: none;
-}
-.chat-compose :deep(.n-input .n-input__border),
-.chat-compose :deep(.n-input .n-input__state-border) {
-  display: none;
-}
-.chat-compose .ui-button {
-  border-radius: var(--radius-md);
+  .chat-compose .ui-button {
+    min-width: 58px;
+  }
 }
 </style>

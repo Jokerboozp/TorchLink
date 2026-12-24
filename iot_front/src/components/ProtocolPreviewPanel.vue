@@ -20,7 +20,6 @@ const products = ref([]),
   packageId = ref(initialProtocol && initialVersion ? `${initialProtocol}@${initialVersion}` : '')
 const mode = ref(packageId.value ? 'release' : initialProduct ? 'template' : 'release'),
   payload = ref(''),
-  startAddress = ref(0),
   deviceId = ref(origin.deviceId || 'protocol_preview'),
   state = ref('{}')
 const messageKind = ref('property')
@@ -62,7 +61,6 @@ const selectedProduct = computed(() => products.value.find(item => item.id === p
 const selectedRelease = computed(() =>
   releases.value.find(item => item.id === (mode.value === 'template' ? selectedProduct.value?.protocolPackageId : packageId.value))
 )
-const modbus = computed(() => selectedRelease.value?.parserType?.startsWith('modbus_'))
 const standardProtocol = computed(() => selectedRelease.value?.parserType === 'iot_standard_parser')
 const goProtocol = computed(() => selectedRelease.value?.parserType === 'go_protocol_parser')
 const expectedPlaceholder = computed(() =>
@@ -85,7 +83,6 @@ watch(
     productId,
     packageId,
     payload,
-    startAddress,
     deviceId,
     state,
     operation,
@@ -199,7 +196,6 @@ async function loadRaw() {
     chunks.value = raw.payloadFormat === 'hex' ? String(raw.payload || '') : ''
     state.value = pretty(raw.metadata?.protocolState || {})
     sampleTime.value = raw.receivedAt || 0
-    startAddress.value = Number(raw.metadata?.startAddress || 0)
     const message = detail.standardMessage
     expected.value = message
       ? pretty({
@@ -272,7 +268,6 @@ async function preview() {
       body.payload = release.payloadFormat === 'hex' ? payload.value.trim() : parseJSON(payload.value, 'JSON 样本')
     }
     if (standardProtocol.value) body.messageKind = messageKind.value
-    if (modbus.value) body.startAddress = startAddress.value
     if (goProtocol.value) {
       body.deviceId = deviceId.value
       body.state = objectJSON(state.value, '帧前状态')
@@ -372,9 +367,6 @@ async function preview() {
             type="textarea"
             :rows="6"
             :placeholder="selectedRelease.payloadFormat === 'hex' ? '填写完整 HEX 报文' : '填写 JSON 报文'"
-        /></ui-form-item>
-        <ui-form-item v-if="modbus" label="响应起始地址"
-          ><ui-input-number v-model="startAddress" :min="0" :max="65535" :precision="0"
         /></ui-form-item>
         <ui-collapse v-if="goProtocol"
           ><ui-collapse-item name="context" title="协议上下文"

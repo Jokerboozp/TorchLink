@@ -130,7 +130,22 @@ func (e *Service) buildAlarmContext(ctx context.Context, alarm model.Alarm) alar
 	return c
 }
 
+type diagnosisProductKey struct{}
+
+func withDiagnosisProduct(ctx context.Context, product *model.Product) context.Context {
+	if product == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, diagnosisProductKey{}, product)
+}
+
+func diagnosisProductFrom(ctx context.Context, productID string) (*model.Product, bool) {
+	p, ok := ctx.Value(diagnosisProductKey{}).(*model.Product)
+	return p, ok && p != nil && p.ID == productID
+}
+
 func (e *Service) collectDomainEvidence(ctx context.Context, alarm model.Alarm, product *model.Product) ([]plugin.EvidenceBlock, []model.PluginResult) {
+	ctx = withDiagnosisProduct(ctx, product)
 	var providers []plugin.DiagnosisProvider
 	if e.Plugins != nil {
 		providers = e.Plugins.ActiveDiagnosisProviders()
@@ -235,13 +250,20 @@ func (c *alarmContext) fitBudgets() {
 		c.omitted = append(c.omitted, name)
 		switch list := block.(type) {
 		case []plugin.EvidenceBlock:
-			// Trim long case lists before dropping any independent evidence source.
+			// Water-filling budget allocation: smaller blocks keep their exact
+			// size and remaining budget flows to larger blocks before trimming.
+			sizes := make([]int, len(list))
+			for i, b := range list {
+				sizes[i] = jsonSize(b)
+			}
+			alloc := waterFillBudgets(sizes, max(0, budget-(len(list)+1)))
 			kept := list[:0]
-			for _, b := range list {
-				if data, ok := b.Data.(map[string]any); ok {
+			for i, b := range list {
+				blockBudget := alloc[i]
+				if data, ok := b.Data.(map[string]any); ok && jsonSize(b) > blockBudget {
 					for _, key := range []string{"thingModelProperties", "recentCases", "peers", "points"} {
 						entries, _ := data[key].([]map[string]any)
-						for len(entries) > 0 && jsonSize(b) > budget/len(list) {
+						for len(entries) > 0 && jsonSize(b) > blockBudget {
 							if key == "points" && len(entries) > 2 {
 								entries = append(entries[:len(entries)/2], entries[len(entries)-1])
 							} else {
@@ -251,7 +273,7 @@ func (c *alarmContext) fitBudgets() {
 						}
 					}
 				}
-				if jsonSize(b) <= budget/len(list) {
+				if jsonSize(b) <= blockBudget {
 					kept = append(kept, b)
 				}
 			}
@@ -280,6 +302,31 @@ func (c *alarmContext) fitBudgets() {
 			delete(c.blocks, name)
 		}
 	}
+}
+
+func waterFillBudgets(sizes []int, totalBudget int) []int {
+	n := len(sizes)
+	alloc := make([]int, n)
+	if n == 0 || totalBudget <= 0 {
+		return alloc
+	}
+	order := make([]int, n)
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortFunc(order, func(a, b int) int { return sizes[a] - sizes[b] })
+	remaining := totalBudget
+	for pos, idx := range order {
+		share := remaining / (n - pos)
+		if sizes[idx] <= share {
+			alloc[idx] = sizes[idx]
+			remaining -= sizes[idx]
+		} else {
+			alloc[idx] = share
+			remaining -= share
+		}
+	}
+	return alloc
 }
 
 func jsonSize(v any) int {

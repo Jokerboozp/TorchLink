@@ -32,6 +32,11 @@ func (r *Repository) saveInspection(ctx context.Context, v model.HealthInspectio
 		return false, err
 	}
 	if len(items) > 0 {
+		if !create {
+			if _, err = tx.Exec(ctx, `DELETE FROM health_inspection_item WHERE tenant_id=$1 AND job_id=$2`, v.TenantID, v.ID); err != nil {
+				return false, err
+			}
+		}
 		_, err = tx.CopyFrom(ctx, pgx.Identifier{"health_inspection_item"}, []string{"tenant_id", "job_id", "position", "body"}, pgx.CopyFromSlice(len(items), func(i int) ([]any, error) {
 			body, e := json.Marshal(items[i])
 			return []any{v.TenantID, v.ID, i, body}, e
@@ -132,6 +137,28 @@ func (r *Repository) TransitionHealthInspectionJob(ctx context.Context, v model.
 	if err = json.Unmarshal(snapshot, &report); err != nil {
 		return nil, false, err
 	}
+	if len(report.Items) == 0 && report.TotalItems > 0 {
+		rows, queryErr := r.pool.Query(ctx, `SELECT body FROM health_inspection_item WHERE tenant_id=$1 AND job_id=$2 ORDER BY position`, v.TenantID, v.ID)
+		if queryErr != nil {
+			return nil, false, queryErr
+		}
+		defer rows.Close()
+		report.Items = make([]model.DeviceHealthItem, 0, report.TotalItems)
+		for rows.Next() {
+			var b []byte
+			var item model.DeviceHealthItem
+			if queryErr = rows.Scan(&b); queryErr != nil {
+				return nil, false, queryErr
+			}
+			if queryErr = json.Unmarshal(b, &item); queryErr != nil {
+				return nil, false, queryErr
+			}
+			report.Items = append(report.Items, item)
+		}
+		if queryErr = rows.Err(); queryErr != nil {
+			return nil, false, queryErr
+		}
+	}
 	return &report, true, nil
 }
 
@@ -139,12 +166,34 @@ func (r *Repository) SaveInspectionCheckpoint(ctx context.Context, tenant, id st
 	if report.TenantID != tenant {
 		return false, nil
 	}
+	items := report.Items
+	report.ReportID, report.TotalItems, report.Items = id, len(items), nil
 	body, err := json.Marshal(report)
 	if err != nil {
 		return false, err
 	}
-	tag, err := r.pool.Exec(ctx, `UPDATE health_inspection_job SET checkpoint=$4 WHERE tenant_id=$1 AND id=$2 AND status='running' AND COALESCE((body->>'attempt')::int,0)=$3 AND checkpoint IS NULL`, tenant, id, attempt, body)
-	return tag.RowsAffected() == 1, err
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `UPDATE health_inspection_job SET checkpoint=$4 WHERE tenant_id=$1 AND id=$2 AND status='running' AND COALESCE((body->>'attempt')::int,0)=$3 AND checkpoint IS NULL`, tenant, id, attempt, body)
+	if err != nil || tag.RowsAffected() != 1 {
+		return false, err
+	}
+	if len(items) > 0 {
+		if _, err = tx.Exec(ctx, `DELETE FROM health_inspection_item WHERE tenant_id=$1 AND job_id=$2`, tenant, id); err != nil {
+			return false, err
+		}
+		_, err = tx.CopyFrom(ctx, pgx.Identifier{"health_inspection_item"}, []string{"tenant_id", "job_id", "position", "body"}, pgx.CopyFromSlice(len(items), func(i int) ([]any, error) {
+			b, e := json.Marshal(items[i])
+			return []any{tenant, id, i, b}, e
+		}))
+		if err != nil {
+			return false, err
+		}
+	}
+	return true, tx.Commit(ctx)
 }
 
 func (r *Repository) InspectionHistory(ctx context.Context, tenant string, limit, offset int) ([]model.DeviceHealthReport, error) {

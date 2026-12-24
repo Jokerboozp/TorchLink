@@ -244,26 +244,6 @@ func (r *Repository) UpdateProtocolReleaseStatus(ctx context.Context, tenant, pr
 	}
 	return tx.Commit(ctx)
 }
-func (r *Repository) CreatePointTableRelease(ctx context.Context, v model.PointTableRelease) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	_, err = r.pool.Exec(ctx, `INSERT INTO point_table_release(tenant_id,protocol_id,version,source_sha256,body) VALUES($1,$2,$3,$4,$5)`, v.TenantID, v.ProtocolID, v.Version, v.SourceSHA256, b)
-	return err
-}
-func (r *Repository) GetPointTableRelease(ctx context.Context, tenant, protocolID, version string) (model.PointTableRelease, error) {
-	var v model.PointTableRelease
-	var b []byte
-	err := r.pool.QueryRow(ctx, `SELECT body FROM point_table_release WHERE tenant_id=$1 AND protocol_id=$2 AND version=$3`, tenant, protocolID, version).Scan(&b)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return v, ErrNotFound
-	}
-	if err == nil {
-		err = json.Unmarshal(b, &v)
-	}
-	return v, err
-}
 func (r *Repository) SaveProductProtocolBinding(ctx context.Context, v model.ProductProtocolBinding) error {
 	b, err := json.Marshal(v)
 	if err != nil {

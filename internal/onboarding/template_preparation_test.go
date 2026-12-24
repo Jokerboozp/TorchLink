@@ -48,7 +48,7 @@ func putVerificationEvidence(t *testing.T, repo *memory.Repository, raws map[str
 	}
 }
 
-func TestTemplateVerificationUsesFieldVersionAndIndependentRules(t *testing.T) {
+func TestDeviceVerificationUsesFieldVersionAndIndependentRules(t *testing.T) {
 	rules := model.VerificationRules{Mode: "event", MinMessages: 1, WindowSeconds: 86400, RequiredEvents: []string{"self_test"}, RequiredProperties: []string{"temperature"}}
 	s, repo, raws := verificationFixture(t, rules)
 	now := time.Now().UnixMilli()
@@ -69,47 +69,6 @@ func TestTemplateVerificationUsesFieldVersionAndIndependentRules(t *testing.T) {
 	result, err = s.VerifyDevice(ctx, "t", "d")
 	if err != nil || result.Status == "VERIFIED" {
 		t.Fatalf("latest parse failure must block: %+v %v", result, err)
-	}
-}
-
-func TestTemplateVerificationDoesNotCarryEvidenceAcrossConfiguration(t *testing.T) {
-	s, repo, raws := verificationFixture(t, model.VerificationRules{Mode: "low_frequency", MinMessages: 1, WindowSeconds: 86400})
-	ctx := context.Background()
-	now := time.Now().UnixMilli()
-	putVerificationEvidence(t, repo, raws, "one", "standard-http", "1.0.0", now-1000, model.PropertyReport, "", true)
-	result, err := s.VerifyDevice(ctx, "t", "d")
-	if err != nil || result.Status != "VERIFIED" {
-		t.Fatal(result, err)
-	}
-	rec, prep, err := s.TemplateRecord(ctx, "t", "p")
-	if err != nil {
-		t.Fatal(err)
-	}
-	prep.Status = "READY"
-	prep.Fingerprint = result.Fingerprint
-	prep.Verification = &result
-	if _, err = s.SaveTemplateRecord(ctx, rec, prep); err != nil {
-		t.Fatal(err)
-	}
-	if _, ready, err := s.TemplateReadiness(ctx, "t", "p"); err != nil || !ready {
-		t.Fatal("not ready", err)
-	}
-	p, _ := repo.GetProduct(ctx, "t", "p")
-	p.Name = "改名"
-	p.Description = "只改说明"
-	p.UpdatedAt = now
-	if err = repo.SaveProduct(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	if _, ready, err := s.TemplateReadiness(ctx, "t", "p"); err != nil || !ready {
-		t.Fatal("cosmetic edit invalidated evidence", err)
-	}
-	p.VerificationRules = &model.VerificationRules{Mode: "periodic", MinMessages: 3, WindowSeconds: 600, MaxGapSeconds: 100}
-	if err = repo.SaveProduct(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	if status, ready, err := s.TemplateReadiness(ctx, "t", "p"); err != nil || ready || status != "CONFIGURATION_CHANGED" {
-		t.Fatal(status, ready, err)
 	}
 	if _, err = s.VerifyDevice(ctx, "foreign", "d"); !errors.Is(err, model.ErrNotFound) {
 		t.Fatal("cross tenant", err)
@@ -134,41 +93,34 @@ func TestTemplateFingerprintPinsStandardPlanPublicAddress(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			fingerprint, err := s.TemplateFingerprint(ctx, "t", "p")
+			first, err := s.TemplateFingerprint(ctx, "t", "p")
 			if err != nil {
 				t.Fatal(err)
 			}
-			record, prep, err := s.TemplateRecord(ctx, "t", "p")
-			if err != nil {
-				t.Fatal(err)
-			}
-			prep.Status, prep.Fingerprint = "READY", fingerprint
-			prep.Verification = &model.DeviceVerification{Status: "VERIFIED", Fingerprint: fingerprint}
-			if _, err = s.SaveTemplateRecord(ctx, record, prep); err != nil {
-				t.Fatal(err)
-			}
-			// The unused endpoint cannot invalidate the selected default channel.
+			// Changing the unused endpoint does not change the selected channel's fingerprint.
 			if plan.Connector == "MQTT" {
 				s.PublicHTTP = "https://unused-changed.example.test"
 			} else {
 				s.PublicMQTT = "mqtts://unused-changed.example.test:8883"
 			}
-			if _, ready, err := s.TemplateReadiness(ctx, "t", "p"); err != nil || !ready {
-				t.Fatal("fingerprint used a different endpoint than the access plan", plan.Connector, err)
+			same, err := s.TemplateFingerprint(ctx, "t", "p")
+			if err != nil || same != first {
+				t.Fatal("fingerprint changed for unused endpoint", plan.Connector, err)
 			}
 			if plan.Connector == "MQTT" {
 				s.PublicMQTT = "mqtts://selected-changed.example.test:8883"
 			} else {
 				s.PublicHTTP = "https://selected-changed.example.test"
 			}
-			if state, ready, err := s.TemplateReadiness(ctx, "t", "p"); err != nil || ready || state != "CONFIGURATION_CHANGED" {
-				t.Fatal("public endpoint change reused old acceptance", plan.Connector, state, ready, err)
+			changed, err := s.TemplateFingerprint(ctx, "t", "p")
+			if err != nil || changed == first {
+				t.Fatal("fingerprint ignored selected endpoint change", plan.Connector, err)
 			}
 		})
 	}
 }
 
-func TestTemplateVerificationPeriodicGapAndRequiredTypes(t *testing.T) {
+func TestDeviceVerificationPeriodicGapAndRequiredTypes(t *testing.T) {
 	s, repo, raws := verificationFixture(t, model.VerificationRules{Mode: "periodic", MinMessages: 2, WindowSeconds: 7200, MaxGapSeconds: 120, RequiredMessageTypes: []string{"PROPERTY_REPORT", "STATE_CHANGE"}})
 	now := time.Now().UnixMilli()
 	ctx := context.Background()
@@ -185,11 +137,11 @@ func TestTemplateVerificationPeriodicGapAndRequiredTypes(t *testing.T) {
 	}
 }
 
-func TestTemplateVerificationRejectsLateFramesFromPreviousConnection(t *testing.T) {
+func TestDeviceVerificationRejectsLateFramesFromPreviousConnection(t *testing.T) {
 	s, repo, raws := verificationFixture(t, model.VerificationRules{Mode: "low_frequency", MinMessages: 1, WindowSeconds: 86400})
 	ctx := context.Background()
 	now := time.Now().UnixMilli()
-	profile := model.DeviceAccessProfile{TenantID: "t", ID: "poll", ProductID: "p", DeviceID: "d", Host: "old-device.local", Port: 502, UpdatedAt: now - 1000}
+	profile := model.DeviceAccessProfile{TenantID: "t", ID: "dial-1", ProductID: "p", DeviceID: "d", Mode: "listener", ConnectionMode: "dial", Network: "tcp", Host: "old-device.local", Port: 9000, UpdatedAt: now - 1000}
 	oldFingerprint := profile.ConfigurationFingerprint()
 	profile.Host = "current-device.local"
 	if err := repo.SaveDeviceAccessProfile(ctx, profile); err != nil {
@@ -200,7 +152,7 @@ func TestTemplateVerificationRejectsLateFramesFromPreviousConnection(t *testing.
 	if err := repo.SaveManagedDevice(ctx, d); err != nil {
 		t.Fatal(err)
 	}
-	putVerificationEvidence(t, repo, raws, "late", "modbus-tcp-collector", "1.0.0", now, model.PropertyReport, "", true)
+	putVerificationEvidence(t, repo, raws, "late", "go-protocol-tcp-listener", "1.0.0", now, model.PropertyReport, "", true)
 	raw := raws["late"]
 	raw.Metadata = map[string]any{"profileId": profile.ID, "profileFingerprint": oldFingerprint}
 	raws["late"] = raw
@@ -216,7 +168,7 @@ func TestTemplateVerificationRejectsLateFramesFromPreviousConnection(t *testing.
 	}
 }
 
-func TestTemplateVerificationAcceptsStandardEventIdentifier(t *testing.T) {
+func TestDeviceVerificationAcceptsStandardEventIdentifier(t *testing.T) {
 	s, repo, raws := verificationFixture(t, model.VerificationRules{Mode: "event", MinMessages: 1, WindowSeconds: 86400, RequiredEvents: []string{"selfTest"}})
 	ctx := context.Background()
 	now := time.Now().UnixMilli()

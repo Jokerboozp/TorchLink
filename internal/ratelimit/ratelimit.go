@@ -1,12 +1,11 @@
-// Package ratelimit provides fixed-window budgets shared by every process of
-// a cluster (through a shared store such as Redis) with a conservative local
-// fallback.
+// Package ratelimit provides fixed-window budgets per process, dividing each
+// budget by the configured cluster instance count so replicas stay within the
+// cluster-wide budget without an external cache.
 package ratelimit
 
 import (
 	"context"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -89,25 +88,19 @@ func (l *Local) Reset(_ context.Context, key string, _ time.Duration) error {
 	return nil
 }
 
-// Cluster uses the shared limiter and, when it fails, a local limiter with
-// every budget divided by the instance count, so an outage of the shared
-// store never widens the cluster-wide budget.
+// Cluster divides each fixed-window budget by the instance count so each
+// process enforces a conservative local share.
 type Cluster struct {
-	Shared    Limiter // nil: local only (single process)
 	Local     *Local
 	Instances int
-	errors    atomic.Int64
 }
 
-func NewCluster(shared Limiter, instances int) *Cluster {
+func NewCluster(instances int) *Cluster {
 	if instances < 1 {
 		instances = 1
 	}
-	return &Cluster{Shared: shared, Local: NewLocal(), Instances: instances}
+	return &Cluster{Local: NewLocal(), Instances: instances}
 }
-
-// SharedErrors counts shared-store failures that fell back to local budgets.
-func (c *Cluster) SharedErrors() int64 { return c.errors.Load() }
 
 func (c *Cluster) share(limit int) int {
 	if c.Instances <= 1 {
@@ -117,36 +110,15 @@ func (c *Cluster) share(limit int) int {
 }
 
 func (c *Cluster) Allow(ctx context.Context, key string, limit int, d time.Duration) (bool, error) {
-	if c.Shared != nil {
-		ok, err := c.Shared.Allow(ctx, key, limit, d)
-		if err == nil {
-			return ok, nil
-		}
-		c.errors.Add(1)
-	}
 	return c.Local.Allow(ctx, key, c.share(limit), d)
 }
 
 func (c *Cluster) Hits(ctx context.Context, key string, d time.Duration) (int, time.Duration, error) {
-	if c.Shared != nil {
-		n, reset, err := c.Shared.Hits(ctx, key, d)
-		if err == nil {
-			return n, reset, nil
-		}
-		c.errors.Add(1)
-	}
 	n, reset, err := c.Local.Hits(ctx, key, d)
 	// Scale the local count so thresholds keep their cluster-wide meaning.
 	return n * max(1, c.Instances), reset, err
 }
 
 func (c *Cluster) Reset(ctx context.Context, key string, d time.Duration) error {
-	_ = c.Local.Reset(ctx, key, d)
-	if c.Shared != nil {
-		if err := c.Shared.Reset(ctx, key, d); err != nil {
-			c.errors.Add(1)
-			return err
-		}
-	}
-	return nil
+	return c.Local.Reset(ctx, key, d)
 }

@@ -15,22 +15,41 @@ import (
 	"iot-platform/internal/model"
 )
 
-// inQuietHours reports whether now falls within [start, end] ("HH:MM"),
-// supporting overnight wrap-around ranges. When either bound is unset, returns false.
-func inQuietHours(now time.Time, start, end string) bool {
+// quietHoursEnd reports whether now falls within [start, end] ("HH:MM") in
+// model.ReportZone (supporting overnight wrap-around ranges), and if so returns
+// the first instant after the quiet window ends so non-CRITICAL notifications
+// can be deferred rather than dropped.
+func quietHoursEnd(now time.Time, start, end string) (time.Time, bool) {
 	if strings.TrimSpace(start) == "" || strings.TrimSpace(end) == "" {
-		return false
+		return time.Time{}, false
 	}
 	s, ok1 := parseHHMM(start)
 	e, ok2 := parseHHMM(end)
 	if !ok1 || !ok2 {
-		return false
+		return time.Time{}, false
 	}
-	cur := now.Hour()*60 + now.Minute()
+	local := now.In(model.ReportZone)
+	cur := local.Hour()*60 + local.Minute()
+	var endTime time.Time
 	if s <= e {
-		return cur >= s && cur <= e
+		if cur < s || cur > e {
+			return time.Time{}, false
+		}
+		endTime = time.Date(local.Year(), local.Month(), local.Day(), e/60, e%60, 0, 0, model.ReportZone).Add(time.Minute)
+	} else {
+		if cur < s && cur > e {
+			return time.Time{}, false
+		}
+		day := local.Day()
+		if cur >= s {
+			day++
+		}
+		endTime = time.Date(local.Year(), local.Month(), day, e/60, e%60, 0, 0, model.ReportZone).Add(time.Minute)
 	}
-	return cur >= s || cur <= e
+	if !endTime.After(local) {
+		endTime = local.Add(time.Minute)
+	}
+	return endTime, true
 }
 
 // Contact is a resolved recipient.
@@ -49,9 +68,6 @@ type Directory interface {
 	// UserContacts returns the listed users and members of the listed roles
 	// that are enabled and may see alarms of the device.
 	UserContacts(ctx context.Context, tenant, deviceID string, users, roles []string) ([]Contact, error)
-	// OnDutyContacts returns personnel on duty at the instant, optionally
-	// limited to stations.
-	OnDutyContacts(ctx context.Context, tenant string, at time.Time, stations []string) ([]Contact, error)
 }
 
 // notificationDelayBuckets bound alarm-to-first-notification times, seconds.
@@ -155,9 +171,6 @@ func (s *Service) enqueue(ctx context.Context, a model.Alarm, kind string) error
 		if !p.Matches(a, productID) || kind == KindRecovery && !p.NotifyRecovery {
 			continue
 		}
-		if !strings.EqualFold(a.AlarmLevel, "CRITICAL") && inQuietHours(nowTime.Local(), p.QuietStart, p.QuietEnd) {
-			continue
-		}
 		for i, stage := range p.Stages {
 			if kind == KindRecovery && i > 0 {
 				break // recovery notices go to the first stage's audience only
@@ -165,6 +178,11 @@ func (s *Service) enqueue(ctx context.Context, a model.Alarm, kind string) error
 			next := now
 			if kind == KindTrigger {
 				next += int64(stage.DelaySeconds) * 1000
+			}
+			if !strings.EqualFold(a.AlarmLevel, "CRITICAL") {
+				if endAt, quiet := quietHoursEnd(time.UnixMilli(next), p.QuietStart, p.QuietEnd); quiet && endAt.UnixMilli() > next {
+					next = endAt.UnixMilli()
+				}
 			}
 			for _, channel := range stage.ChannelIDs {
 				tasks = append(tasks, Task{TenantID: a.TenantID, AlarmID: a.ID, PolicyID: p.ID, PolicyName: p.Name, Stage: i, Kind: kind, ChannelID: channel, Status: StatusPending, NextAt: next, CreatedAt: now})
@@ -200,36 +218,64 @@ const (
 	deliverConcurrency = 4
 )
 
-// DeliverDue sends every task that is due now, claiming small batches and
-// dispatching them with bounded concurrency.
+// DeliverDue sends every task that is due now using a bounded worker pool
+// that continuously claims due batches without stalling on one slow task or
+// aborting remaining tasks on a single delivery error.
 func (s *Service) DeliverDue(ctx context.Context) error {
-	for {
-		tasks, err := s.Store.ClaimDueTasks(ctx, s.now().UnixMilli(), 60_000, deliverClaimBatch)
-		if err != nil || len(tasks) == 0 {
-			return err
+	tasks, err := s.Store.ClaimDueTasks(ctx, s.now().UnixMilli(), 60_000, deliverClaimBatch)
+	if err != nil || len(tasks) == 0 {
+		return err
+	}
+	jobs := make(chan Task)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var errs []error
+	recordErr := func(err error) {
+		if err == nil {
+			return
 		}
-		sem := make(chan struct{}, deliverConcurrency)
-		var wg sync.WaitGroup
-		var mu sync.Mutex
-		var errs []error
-		for _, t := range tasks {
-			sem <- struct{}{}
-			wg.Add(1)
-			go func(task Task) {
-				defer wg.Done()
-				defer func() { <-sem }()
+		mu.Lock()
+		errs = append(errs, err)
+		mu.Unlock()
+	}
+	for range deliverConcurrency {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for task := range jobs {
 				if derr := s.deliver(ctx, task); derr != nil {
-					mu.Lock()
-					errs = append(errs, derr)
-					mu.Unlock()
+					recordErr(derr)
 				}
-			}(t)
+			}
+		}()
+	}
+	for {
+		stopped := false
+		for _, t := range tasks {
+			select {
+			case jobs <- t:
+			case <-ctx.Done():
+				stopped = true
+			}
+			if stopped {
+				break
+			}
 		}
-		wg.Wait()
-		if len(errs) > 0 {
-			return errors.Join(errs...)
+		if stopped || ctx.Err() != nil {
+			break
+		}
+		tasks, err = s.Store.ClaimDueTasks(ctx, s.now().UnixMilli(), 60_000, deliverClaimBatch)
+		if err != nil {
+			recordErr(err)
+			break
+		}
+		if len(tasks) == 0 {
+			break
 		}
 	}
+	close(jobs)
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 func (s *Service) maxAttempts() int {
@@ -268,8 +314,13 @@ func (s *Service) deliver(ctx context.Context, t Task) error {
 	if err != nil {
 		return s.retry(ctx, t, err)
 	}
-	if !strings.EqualFold(alarm.AlarmLevel, "CRITICAL") && inQuietHours(s.now().Local(), policy.QuietStart, policy.QuietEnd) {
-		return finish(StatusCancelled, "当前处于免打扰时段，已跳过非紧急通知")
+	if !strings.EqualFold(alarm.AlarmLevel, "CRITICAL") {
+		if endAt, quiet := quietHoursEnd(s.now(), policy.QuietStart, policy.QuietEnd); quiet {
+			t.Status = StatusPending
+			t.NextAt = endAt.UnixMilli()
+			t.LastError = "当前处于免打扰时段，已顺延至免打扰结束"
+			return s.Store.FinishTask(ctx, t)
+		}
 	}
 	channel, sealed, err := s.Store.GetChannel(ctx, t.TenantID, t.ChannelID)
 	if errors.Is(err, ErrNotFound) || err == nil && !channel.Enabled {
@@ -357,13 +408,6 @@ func (s *Service) render(ctx context.Context, a model.Alarm, p Policy, stage Sta
 		}
 		contacts = append(contacts, users...)
 	}
-	if stage.OnDuty {
-		duty, err := s.Directory.OnDutyContacts(ctx, a.TenantID, s.now(), stage.StationIDs)
-		if err != nil {
-			return Message{}, nil, err
-		}
-		contacts = append(contacts, duty...)
-	}
 	emails, mobiles, recipients := []string{}, []string{}, []string{}
 	seen := map[string]bool{}
 	add := func(list *[]string, v string) {
@@ -418,7 +462,7 @@ func (s *Service) render(ctx context.Context, a model.Alarm, p Policy, stage Sta
 		at = a.RecoveredAt
 	}
 	if at > 0 {
-		lines = append(lines, "时间："+time.UnixMilli(at).In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05"))
+		lines = append(lines, "时间："+time.UnixMilli(at).In(model.ReportZone).Format("2006-01-02 15:04:05"))
 	}
 	if t.Kind == KindTrigger && t.Stage > 0 {
 		lines = append(lines, fmt.Sprintf("升级通知（第 %d 级）：告警 %d 分钟内未确认", t.Stage+1, stage.DelaySeconds/60))

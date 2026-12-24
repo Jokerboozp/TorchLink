@@ -406,6 +406,23 @@ func (r *Runtime) StreamChat(ctx context.Context, req ports.AIWorkflowRequest, e
 		}
 	} else {
 		answer, err = r.runReAct(runCtx, req, manifest, cm, observer)
+		if err == nil && manifest.ID == model.AlarmAnalysisWorkflowID {
+			if valErr := validateStructuredOutput(runCtx, r.engine, req.TenantID, manifest.ID, answer); valErr != nil {
+				repairCM := cm
+				if jsonCM, mErr := r.modelFactory(runCtx, cfg, maxTokens, true); mErr == nil {
+					repairCM = jsonCM
+				}
+				answer, err = repairStructuredAnswer(runCtx, r.engine, req.TenantID, manifest.ID, manifest.Persona, req.Question, answer, valErr, repairCM, compose.WithCallbacks(observer.handler()))
+				if err == nil && answer != "" {
+					observer.send(ports.AIWorkflowEvent{
+						Type:       "text.delta",
+						RunID:      req.RunID,
+						WorkflowID: manifest.ID,
+						Delta:      answer,
+					})
+				}
+			}
+		}
 	}
 
 	if err != nil {

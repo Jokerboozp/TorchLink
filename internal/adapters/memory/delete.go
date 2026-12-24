@@ -31,17 +31,6 @@ func (r *Repository) DeleteProtocolRelease(_ context.Context, tenant, protocolID
 		}
 	}
 	delete(r.protocolReleases, releaseKey)
-	for _, release := range r.protocolReleases {
-		if release.TenantID == tenant && release.ProtocolID == protocolID && release.PointTableVersion == version {
-			return nil
-		}
-	}
-	for _, profile := range r.accessProfiles {
-		if profile.TenantID == tenant && profile.ProtocolID == protocolID && profile.PointTableVersion == version {
-			return nil
-		}
-	}
-	delete(r.pointTables, releaseKey)
 	return nil
 }
 
@@ -178,11 +167,6 @@ func (r *Repository) DeleteResource(_ context.Context, tenant, kind, id string) 
 		for releaseKey, release := range r.protocolReleases {
 			if release.TenantID == tenant && release.ProtocolID == id {
 				delete(r.protocolReleases, releaseKey)
-			}
-		}
-		for pointKey, point := range r.pointTables {
-			if point.TenantID == tenant && point.ProtocolID == id {
-				delete(r.pointTables, pointKey)
 			}
 		}
 		delete(r.protocolDefinitions, k)

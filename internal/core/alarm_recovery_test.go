@@ -633,4 +633,155 @@ func TestOfflineChildSuppressedWhenParentGatewayOffline(t *testing.T) {
 	if alarms, err := repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t", DeviceID: "child-alert", RuleID: OfflineTimeoutRuleID}); err != nil || len(alarms) != 1 {
 		t.Fatalf("expected 1 offline alarm for child-alert, got %+v err=%v", alarms, err)
 	}
+
+	// When the child reports normally again, stale cascade reason must be cleared.
+	if err := e.touchState(ctx, model.StandardMessage{
+		MessageID: "recover-child", TenantID: "t", ProductID: "p-child", DeviceID: "child-suppressed",
+		MessageType: model.PropertyReport, Timestamp: 1250 * 1000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recoveredChild, err := repo.GetDeviceState(ctx, "t", "child-suppressed")
+	if err != nil || recoveredChild.BusinessStatus != "ONLINE" || recoveredChild.Reason != "" {
+		t.Fatalf("expected normal report to clear stale Reason, got %+v err=%v", recoveredChild, err)
+	}
+}
+
+func TestUpsertAlarmUpdatesTriggerIDAndDeduplicatesRedelivery(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	clk := &ruleTestClock{now: time.Unix(2000, 0)}
+	rt := local.NewRealtime()
+	e := New(repo, nil, local.NewBus(), rt, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e.Clock = clk
+
+	rule := model.AlarmRule{
+		ID: "r-dedup", TenantID: "t", ProductID: "sensor", Name: "高温联动",
+		AlarmType: "HIGH_TEMPERATURE", Level: "HIGH", Enabled: true,
+		Conditions: []model.RuleCondition{{Field: "temperature", Operator: ">", Value: 80}},
+		Actions:    []model.RuleAction{{Type: "OPEN_PAGE", Page: "alarms"}},
+	}
+	if err := repo.SaveRule(ctx, rule); err != nil {
+		t.Fatal(err)
+	}
+	msg := func(id string) model.StandardMessage {
+		return model.StandardMessage{
+			MessageID: id, RawMessageID: "raw-" + id, TenantID: "t", ProductID: "sensor", DeviceID: "d1",
+			MessageType: model.PropertyReport, Timestamp: clk.Now().UnixMilli(),
+			Properties: map[string]any{"temperature": 95.0},
+		}
+	}
+	uiActions := func() int {
+		n := 0
+		for _, m := range rt.Messages {
+			if m.Topic == "/iot/ui-action/t" {
+				n++
+			}
+		}
+		return n
+	}
+
+	// First message creates the alarm and fires actions once.
+	saved, created, err := e.raiseRuleAlarm(ctx, rule, msg("m1"))
+	if err != nil || !created || saved.TriggerCount != 1 || saved.TriggerID != "m1" || uiActions() != 1 {
+		t.Fatalf("m1: saved=%+v created=%v actions=%d err=%v", saved, created, uiActions(), err)
+	}
+	// Exact redelivery of m1 is deduplicated and does not re-fire actions.
+	saved, created, err = e.raiseRuleAlarm(ctx, rule, msg("m1"))
+	if err != nil || created || saved.TriggerCount != 1 || saved.TriggerID != "m1" || uiActions() != 1 {
+		t.Fatalf("m1 redelivery: saved=%+v created=%v actions=%d err=%v", saved, created, uiActions(), err)
+	}
+	// New matching message m2 updates TriggerID, increments TriggerCount, and fires actions again.
+	clk.now = clk.now.Add(time.Second)
+	saved, created, err = e.raiseRuleAlarm(ctx, rule, msg("m2"))
+	if err != nil || created || saved.TriggerCount != 2 || saved.TriggerID != "m2" || uiActions() != 2 {
+		t.Fatalf("m2: saved=%+v created=%v actions=%d err=%v", saved, created, uiActions(), err)
+	}
+	// Exact redelivery of m2 is ALSO deduplicated (proving TriggerID was updated to m2).
+	saved, created, err = e.raiseRuleAlarm(ctx, rule, msg("m2"))
+	if err != nil || created || saved.TriggerCount != 2 || saved.TriggerID != "m2" || uiActions() != 2 {
+		t.Fatalf("m2 redelivery: saved=%+v created=%v actions=%d err=%v", saved, created, uiActions(), err)
+	}
+}
+
+type failOneOfflineAlarmRepo struct {
+	*memory.Repository
+	failDevice string
+}
+
+func (r *failOneOfflineAlarmRepo) UpsertAlarm(ctx context.Context, a model.Alarm) (model.Alarm, bool, error) {
+	if a.DeviceID == r.failDevice {
+		return a, false, errors.New("simulated offline alarm failure")
+	}
+	return r.Repository.UpsertAlarm(ctx, a)
+}
+
+func TestScanOfflineContinuesAfterSingleAlarmFailureAndSupportsCustomProtocol(t *testing.T) {
+	ctx := context.Background()
+	base := memory.NewRepository()
+	repo := &failOneOfflineAlarmRepo{Repository: base, failDevice: "dev-fail"}
+	clk := &ruleTestClock{now: time.Unix(1000, 0)}
+	e := newOutboxTestEngine(repo, newToggleFailBus(""), clk)
+
+	if err := base.SaveProduct(ctx, model.Product{
+		ID: "p-off", TenantID: "t", Name: "烟感", Status: "ENABLED",
+		OfflineAlarmEnabled: true, OfflineAlarmLevel: "HIGH",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, devID := range []string{"dev-fail", "dev-ok"} {
+		if err := base.SaveManagedDevice(ctx, model.ManagedDevice{ID: devID, TenantID: "t", ProductID: "p-off", Status: "ENABLED", AccessKey: "k-" + devID}); err != nil {
+			t.Fatal(err)
+		}
+		if err := base.UpsertDeviceState(ctx, model.DeviceState{
+			TenantID: "t", ProductID: "p-off", DeviceID: devID,
+			BusinessStatus: "ONLINE", DataStatus: "ACTIVE", LastSeenAt: 1000 * 1000,
+			ReportIntervalSec: 60, OfflineToleranceSec: 30,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	clk.now = time.Unix(1200, 0)
+	if err := e.ScanOffline(ctx); err != nil {
+		t.Fatalf("ScanOffline should not abort batch on single alarm error: %v", err)
+	}
+	failSt, err := base.GetDeviceState(ctx, "t", "dev-fail")
+	if err != nil || failSt.BusinessStatus != "OFFLINE" || failSt.OfflineRetryAt != clk.now.UnixMilli()+30000 {
+		t.Fatalf("dev-fail should be OFFLINE with retry scheduled, got %+v err=%v", failSt, err)
+	}
+	okSt, err := base.GetDeviceState(ctx, "t", "dev-ok")
+	if err != nil || okSt.BusinessStatus != "OFFLINE" {
+		t.Fatalf("dev-ok must still be scanned after dev-fail error, got %+v err=%v", okSt, err)
+	}
+	if alarms, err := base.ListAlarms(ctx, ports.AlarmFilter{TenantID: "t", DeviceID: "dev-ok", RuleID: OfflineTimeoutRuleID}); err != nil || len(alarms) != 1 {
+		t.Fatalf("dev-ok must still get offline alarm, got %+v err=%v", alarms, err)
+	}
+
+	// Custom Go SDK protocol parser can report STATE_CHANGE connectionStatus and COMMAND_REPLY.
+	if _, _, err := base.CreateDeviceCommand(ctx, model.DeviceCommand{ID: "cmd-1", TenantID: "t", DeviceID: "dev-ok", ProductID: "p-off", Status: "SENT"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.handleStandard(ctx, mustJSON(model.StandardMessage{
+		MessageID: "custom-reply", RawMessageID: "raw-reply", TenantID: "t", ProductID: "p-off", DeviceID: "dev-ok",
+		Parser: "go_protocol_parser", MessageType: model.CommandReply, Timestamp: 1210 * 1000,
+		Event: map[string]any{"commandId": "cmd-1", "success": true},
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.touchState(ctx, model.StandardMessage{
+		MessageID: "custom-state", TenantID: "t", ProductID: "p-off", DeviceID: "dev-ok",
+		Parser: "go_protocol_parser", MessageType: model.StateChange, Timestamp: 1220 * 1000,
+		Properties: map[string]any{"connectionStatus": "CONNECTED"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := base.GetDeviceState(ctx, "t", "dev-ok")
+	if st.ConnectionStatus != "CONNECTED" {
+		t.Fatalf("expected custom parser STATE_CHANGE to set CONNECTED, got %+v", st)
+	}
+	cmds, _, _ := base.ListDeviceCommands(ctx, "t", "dev-ok", 10, 0)
+	if len(cmds) != 1 || cmds[0].Status != "SUCCEEDED" {
+		t.Fatalf("expected custom parser COMMAND_REPLY to complete command, got %+v", cmds)
+	}
 }

@@ -47,7 +47,7 @@ export function channelPayload(form) {
 }
 
 export function blankStage(delaySeconds = 0) {
-  return { delaySeconds, channelIds: [], users: [], roles: [], onDuty: false, stationIds: [], emails: [], mobiles: [] }
+  return { delaySeconds, channelIds: [], users: [], roles: [], emails: [], mobiles: [] }
 }
 
 export function blankPolicy() {
@@ -60,6 +60,8 @@ export function blankPolicy() {
     alarmTypes: [],
     productIds: [],
     notifyRecovery: false,
+    quietStart: '',
+    quietEnd: '',
     stages: [blankStage(0), blankStage(180)]
   }
 }
@@ -89,13 +91,13 @@ export function policyPayload(form) {
     alarmTypes: [...form.alarmTypes],
     productIds: [...form.productIds],
     notifyRecovery: form.notifyRecovery,
+    quietStart: String(form.quietStart || '').trim(),
+    quietEnd: String(form.quietEnd || '').trim(),
     stages: form.stages.map((stage, index) => ({
       delaySeconds: index === 0 ? 0 : Math.max(0, Math.round(Number(stage.delaySeconds) || 0)),
       channelIds: [...stage.channelIds],
       users: [...stage.users],
       roles: [...stage.roles],
-      onDuty: Boolean(stage.onDuty),
-      stationIds: stage.onDuty ? [...stage.stationIds] : [],
       emails: splitList(stage.emails),
       mobiles: splitList(stage.mobiles)
     }))
@@ -107,7 +109,6 @@ export function stageSummary(stage, index, channelName) {
   const who = [
     stage.users?.length && `${stage.users.length} 名用户`,
     stage.roles?.length && `${stage.roles.length} 个角色`,
-    stage.onDuty && '当班人员',
     stage.emails?.length && `${stage.emails.length} 个邮箱`
   ]
     .filter(Boolean)

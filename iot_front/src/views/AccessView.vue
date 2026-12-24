@@ -254,7 +254,7 @@ function roleActions(row) {
       :placeholder="tab === 'users' ? '搜索用户名、姓名或联系方式' : '搜索角色名称或说明'"
       :aria-label="tab === 'users' ? '搜索用户' : '搜索角色'"
     >
-      <template #prefix><Search class="access-search-icon" /></template>
+      <template #prefix><Search /></template>
     </ui-input>
     <p class="access-tenant">当前租户：{{ tenantId }}。先为角色配置功能和设备，再给用户分配角色。</p>
     <template #actions>
@@ -477,11 +477,6 @@ function roleActions(row) {
 <style scoped>
 .access-search {
   width: 240px;
-}
-.access-search-icon {
-  width: 14px;
-  height: 14px;
-  color: var(--text-muted);
 }
 .access-tenant {
   flex: 1 1 320px;

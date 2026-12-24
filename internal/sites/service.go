@@ -89,6 +89,7 @@ func (s *Service) remember(tenant string, state model.SiteState) {
 	if !exists && len(s.cache) >= maxCachedTenants {
 		for evict := range s.cache {
 			delete(s.cache, evict)
+			delete(s.points, evict)
 			break
 		}
 	}
@@ -539,11 +540,15 @@ func (s *Service) DeletePoint(ctx context.Context, tenant, id string, version in
 	return removed, err
 }
 
-// DeviceUnits maps each device with a device-level point to its unit.
+// DeviceUnits maps each placed device to its unit; a device-level point takes
+// precedence over component points, while devices placed only through
+// component points (such as FACP controllers) inherit their unit.
 func DeviceUnits(state model.SiteState) map[string]string {
 	out := make(map[string]string, len(state.Points))
 	for _, p := range state.Points {
 		if p.ComponentID == "" {
+			out[p.DeviceID] = p.UnitID
+		} else if _, exists := out[p.DeviceID]; !exists {
 			out[p.DeviceID] = p.UnitID
 		}
 	}
@@ -602,12 +607,21 @@ func (s *Service) AlarmLocation(ctx context.Context, tenant, deviceID, component
 	if err != nil {
 		return nil
 	}
+	if state.Revision == 0 {
+		return Locate(state, deviceID, componentID)
+	}
 	s.mu.Lock()
 	index, ok := s.points[tenant]
 	if !ok || index.revision != state.Revision {
 		index = pointIndex{revision: state.Revision, byDevice: make(map[string][]int, len(state.Points))}
 		for i, p := range state.Points {
 			index.byDevice[p.DeviceID] = append(index.byDevice[p.DeviceID], i)
+		}
+		if !ok && len(s.points) >= maxCachedTenants {
+			for evict := range s.points {
+				delete(s.points, evict)
+				break
+			}
 		}
 		s.points[tenant] = index
 	}

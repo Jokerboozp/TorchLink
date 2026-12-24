@@ -135,25 +135,28 @@ func TestHTTPWorkflow(t *testing.T) {
 		t.Fatalf("keyless private vLLM provider test failed %#v", privateTest)
 	}
 	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/ai/providers/test", token, map[string]any{"provider": "ollama", "baseUrl": "http://localhost:11434", "model": "qwen3:1.7b"}, http.StatusUnprocessableEntity)
-	// Historical managed devices must remain readable after removing the mapping editor.
-	if err := repo.SaveProtocolPackage(ctx, model.ProtocolPackage{TenantID: "tenant_001", ID: "protocol_json", Version: "1.0.0", Protocol: "json", Transport: "HTTP", PayloadFormat: "json", ParserType: "custom_json_parser", Status: "PUBLISHED"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := repo.SaveProduct(ctx, model.Product{TenantID: "tenant_001", ID: "product_json", Name: "JSON 传感器", Transport: "HTTP", ProtocolPackageID: "protocol_json", Status: "ENABLED"}); err != nil {
+	// Plan A standard protocol product for device registration and HTTP ingest.
+	if err := repo.SaveProduct(ctx, model.Product{TenantID: "tenant_001", ID: "product_json", Name: "JSON 传感器", Transport: "HTTP", PayloadFormat: "json", ProtocolPackageID: onboarding.StandardPackageID, Status: "ENABLED"}); err != nil {
 		t.Fatal(err)
 	}
 	managed := requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/device-registry", token, map[string]any{"id": "device_managed", "name": "受管测试设备", "productId": "product_json", "status": "ENABLED", "trial": true}, 201)
 	credential := managed["credential"].(map[string]any)
-	publicBody, _ := json.Marshal(map[string]any{"messageId": "raw_managed", "payload": map[string]any{"properties": map[string]any{"temperature": 22.5}}})
-	publicReq, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/device-ingest/device_managed", bytes.NewReader(publicBody))
+	publicBody, _ := json.Marshal(map[string]any{"id": "raw_managed", "version": "1.0", "timestamp": time.Now().UnixMilli(), "data": map[string]any{"temperature": 22.5}})
+	publicReq, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/device-ingest/standard/tenant_001/product_json/device_managed/property", bytes.NewReader(publicBody))
 	publicReq.Header.Set("Content-Type", "application/json")
 	publicReq.Header.Set("X-Device-Key", credential["accessKey"].(string))
 	publicReq.Header.Set("X-Device-Secret", credential["secret"].(string))
 	publicResp, err := server.Client().Do(publicReq)
-	if err != nil || publicResp.StatusCode != 201 {
+	if err != nil || publicResp.StatusCode != 202 {
 		t.Fatalf("managed ingest status=%v err=%v", publicResp, err)
 	}
+	var managedResp map[string]any
+	_ = json.NewDecoder(publicResp.Body).Decode(&managedResp)
 	publicResp.Body.Close()
+	managedMsgID, _ := managedResp["messageId"].(string)
+	if managedMsgID == "" {
+		t.Fatalf("managed ingest missing messageId: %#v", managedResp)
+	}
 	registry := requestJSON(t, server.Client(), http.MethodGet, server.URL+"/api/v1/device-registry", token, nil, 200)
 	if registry["total"].(float64) != 1 {
 		t.Fatalf("unexpected registry: %#v", registry)
@@ -188,7 +191,7 @@ func TestHTTPWorkflow(t *testing.T) {
 	if downloadResp.StatusCode != 200 || !strings.Contains(downloadResp.Header.Get("Content-Disposition"), "raw_http_e2e.json") || !bytes.Contains(downloadBody, []byte(`"messageId": "raw_http_e2e"`)) {
 		t.Fatalf("raw download status=%d disposition=%q body=%s", downloadResp.StatusCode, downloadResp.Header.Get("Content-Disposition"), downloadBody)
 	}
-	batchRequestBody, _ := json.Marshal(map[string]any{"messageIds": []string{"raw_managed", "raw_http_e2e"}})
+	batchRequestBody, _ := json.Marshal(map[string]any{"messageIds": []string{managedMsgID, "raw_http_e2e"}})
 	batchReq, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/raw-messages/download", bytes.NewReader(batchRequestBody))
 	batchReq.Header.Set("Authorization", "Bearer "+token)
 	batchReq.Header.Set("Content-Type", "application/json")
@@ -209,7 +212,7 @@ func TestHTTPWorkflow(t *testing.T) {
 	for _, file := range zr.File {
 		zipNames[file.Name] = true
 	}
-	if !zipNames["清单.json"] || !zipNames["报文/001_raw_managed.json"] || !zipNames["报文/002_raw_http_e2e.json"] {
+	if !zipNames["清单.json"] || !zipNames["报文/001_"+managedMsgID+".json"] || !zipNames["报文/002_raw_http_e2e.json"] {
 		t.Fatalf("unexpected ZIP entries %#v", zipNames)
 	}
 	updatedRule := requestJSON(t, server.Client(), http.MethodPut, server.URL+"/api/v1/rules/rule_e2e", token, map[string]any{"name": "更新后的高温规则", "alarmType": "FIRE_RISK", "level": "CRITICAL", "match": "all", "enabled": true, "conditions": []map[string]any{{"field": "temperature", "operator": ">", "value": 90}}}, 200)
@@ -270,7 +273,7 @@ func TestHTTPWorkflow(t *testing.T) {
 	}
 	gateway := requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/device-registry", token, map[string]any{"id": "gateway_1", "name": "一号网关", "productId": "product_json", "status": "ENABLED", "deviceRole": "GATEWAY"}, 201)
 	gatewayCredential := gateway["credential"].(map[string]any)
-	childBody, _ := json.Marshal(map[string]any{"messageId": "raw_gateway_child_e2e", "deviceId": "child_1", "deviceName": "一号子设备", "productId": "product_json", "payload": map[string]any{"properties": map[string]any{"temperature": 24.5}}})
+	childBody, _ := json.Marshal(map[string]any{"messageId": "raw_gateway_child_e2e", "deviceId": "child_1", "deviceName": "一号子设备", "productId": "product_json", "payload": map[string]any{"id": "raw_gateway_child_e2e", "version": "1.0", "timestamp": time.Now().UnixMilli(), "data": map[string]any{"temperature": 24.5}}})
 	childReq, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/device-ingest/gateway_1", bytes.NewReader(childBody))
 	childReq.Header.Set("Content-Type", "application/json")
 	childReq.Header.Set("X-Device-Key", gatewayCredential["accessKey"].(string))
@@ -872,8 +875,8 @@ func TestDeleteResourceRoutesReturnConflictAndNotFound(t *testing.T) {
 func TestDeleteDedicatedProfilePreservesDevice(t *testing.T) {
 	ctx := context.Background()
 	repo := memory.NewRepository()
-	d := model.ManagedDevice{TenantID: "tenant_a", ID: "meter", ProductID: "p", Name: "电表", ConnectorProfileID: "meter-poll"}
-	p := model.DeviceAccessProfile{TenantID: d.TenantID, ID: d.ConnectorProfileID, ProductID: d.ProductID, DeviceID: d.ID, Mode: "poll"}
+	d := model.ManagedDevice{TenantID: "tenant_a", ID: "meter", ProductID: "p", Name: "电表", ConnectorProfileID: "meter-dial"}
+	p := model.DeviceAccessProfile{TenantID: d.TenantID, ID: d.ConnectorProfileID, ProductID: d.ProductID, DeviceID: d.ID, Mode: "listener", ConnectionMode: "dial", Network: "tcp", Host: "10.0.0.20", Port: 502}
 	if err := repo.SaveManagedDevice(ctx, d); err != nil {
 		t.Fatal(err)
 	}

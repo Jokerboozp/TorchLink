@@ -15,18 +15,6 @@ func (r *Repository) SaveOnboarding(_ context.Context, b model.OnboardingBundle)
 		return errors.New("device already exists")
 	}
 	pk := key(d.TenantID, d.ProductID)
-	if prepared := b.Prepared; prepared != nil {
-		profiles := []model.DeviceAccessProfile{}
-		for _, p := range r.accessProfiles {
-			if p.TenantID == d.TenantID && p.ProductID == d.ProductID && p.DeviceID == "" {
-				profiles = append(profiles, p)
-			}
-		}
-		rec, found := r.onboardingRecords[key(d.TenantID, "template:"+d.ProductID)]
-		if found != (prepared.RecordRevision > 0) || found && (rec.Revision != prepared.RecordRevision || rec.Status != "READY") || !model.SameTemplateSnapshot(r.products[pk], prepared.Product, profiles, prepared.Profiles) {
-			return model.ErrOnboardingChanged
-		}
-	}
 	if b.Product != nil {
 		if _, ok := r.products[pk]; ok {
 			return errors.New("product already exists")
@@ -75,12 +63,6 @@ func (r *Repository) SaveOnboarding(_ context.Context, b model.OnboardingBundle)
 		dk := key(v.TenantID, v.ProtocolID)
 		if _, ok := r.protocolDefinitions[dk]; !ok {
 			r.protocolDefinitions[dk] = model.ProtocolDefinition{TenantID: v.TenantID, ID: v.ProtocolID, Name: v.ProtocolID, CreatedAt: v.CreatedAt, UpdatedAt: v.CreatedAt}
-		}
-	}
-	if v := b.PointTable; v != nil {
-		pk := key(v.TenantID, v.ProtocolID, v.Version)
-		if _, ok := r.pointTables[pk]; !ok {
-			r.pointTables[pk] = clone(*v)
 		}
 	}
 	if b.Product != nil {

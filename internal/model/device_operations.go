@@ -1,12 +1,13 @@
 package model
 
 type ThingField struct {
-	Writable   bool   `json:"writable,omitempty"`
-	Identifier string `json:"identifier"`
-	Name       string `json:"name"`
-	DataType   string `json:"dataType"`
-	Unit       string `json:"unit,omitempty"`
-	Required   bool   `json:"required,omitempty"`
+	Writable    bool   `json:"writable,omitempty"`
+	Identifier  string `json:"identifier"`
+	Name        string `json:"name"`
+	DataType    string `json:"dataType"`
+	Unit        string `json:"unit,omitempty"`
+	Description string `json:"description,omitempty"`
+	Required    bool   `json:"required,omitempty"`
 	// Min and Max bound the valid values of a numeric field; values outside
 	// are marked as data quality issues, not rejected.
 	Min *float64 `json:"min,omitempty"`

@@ -64,10 +64,6 @@ func (d notificationDirectory) UserContacts(ctx context.Context, tenant, deviceI
 // Contact aliases notify.Contact for readability in this file.
 type Contact = notify.Contact
 
-func (d notificationDirectory) OnDutyContacts(_ context.Context, _ string, _ time.Time, _ []string) ([]Contact, error) {
-	return nil, nil
-}
-
 const notificationFailuresPath = "/api/v1/alarms/notifications/failed"
 const notificationRetryPath = "/api/v1/alarms/:id/notifications/:taskId/retry"
 
@@ -314,8 +310,8 @@ func (s *Server) deleteNotificationPolicy(w http.ResponseWriter, r *http.Request
 	write(w, 200, map[string]bool{"success": true})
 }
 
-// notificationOptions lists the users, roles and fire stations a policy can
-// address, without permissions or credentials.
+// notificationOptions lists the users and roles a policy can address,
+// without permissions or credentials.
 func (s *Server) notificationOptions(w http.ResponseWriter, r *http.Request) {
 	tenant := claims(r).TenantID
 	type option struct {
@@ -323,7 +319,7 @@ func (s *Server) notificationOptions(w http.ResponseWriter, r *http.Request) {
 		Name    string `json:"name"`
 		Contact bool   `json:"contact,omitempty"`
 	}
-	users, roles, stations := []option{}, []option{}, []option{}
+	users, roles := []option{}, []option{}
 	if store, err := s.accessStore(); err == nil {
 		if state, err := store.LoadAccessState(r.Context(), tenant); err == nil {
 			for _, u := range state.Users {
@@ -338,7 +334,7 @@ func (s *Server) notificationOptions(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	write(w, 200, map[string]any{"users": users, "roles": roles, "stations": stations})
+	write(w, 200, map[string]any{"users": users, "roles": roles})
 }
 
 // alarmNotifications is the delivery timeline of one alarm. The alarm is

@@ -26,6 +26,16 @@ func (r *Repository) SetAISecretKey(secret string) {
 	r.aiSecretKey = sum[:]
 }
 
+// EncryptAISecret encrypts an AI or embedding API key with the configured secret key.
+func (r *Repository) EncryptAISecret(plain string) (string, error) {
+	return r.encryptAISecret(plain)
+}
+
+// DecryptAISecret decrypts a stored AI or embedding API key, keeping legacy plaintext readable.
+func (r *Repository) DecryptAISecret(stored string) (string, error) {
+	return r.decryptAISecret(stored)
+}
+
 func (r *Repository) encryptAISecret(plain string) (string, error) {
 	if plain == "" || len(r.aiSecretKey) == 0 || strings.HasPrefix(plain, encryptedSecretPrefix) {
 		return plain, nil

@@ -159,27 +159,21 @@ func (s *Service) enroll(ctx context.Context, tenant string, q EnrollRequest, ex
 		return EnrollResult{}, err
 	}
 	product := result.Product
-	if (s.RequirePrepared || expectedTemplateFingerprint != "") && q.NewProduct == nil && !q.Trial {
+	if expectedTemplateFingerprint != "" && q.NewProduct == nil && !q.Trial {
 		_, ready, e := s.TemplateReadiness(ctx, tenant, product.ID)
 		if e != nil {
 			return EnrollResult{}, e
 		}
 		if !ready {
-			return EnrollResult{}, conflict("请先完成设备模板的首台实机验证")
+			return EnrollResult{}, conflict("设备模板未启用或尚未绑定已发布的通信协议")
 		}
-		rec, prep, e := s.TemplateRecord(ctx, tenant, product.ID)
+		fingerprint, e := s.TemplateFingerprint(ctx, tenant, product.ID)
 		if e != nil {
 			return EnrollResult{}, e
 		}
-		current, e := s.CurrentCandidate(ctx, tenant, product.ID)
-		if e != nil {
-			return EnrollResult{}, e
-		}
-		fingerprint := s.CandidateFingerprint(current)
-		if !model.SameTemplateSnapshot(current.Product, product, nil, nil) || rec.Revision > 0 && fingerprint != prep.Fingerprint || expectedTemplateFingerprint != "" && fingerprint != expectedTemplateFingerprint {
+		if fingerprint != expectedTemplateFingerprint {
 			return EnrollResult{}, conflict("模板配置刚刚发生变化，请重新预检")
 		}
-		b.Prepared = &model.PreparedEnrollment{Product: current.Product, Profiles: current.Profiles, RecordRevision: rec.Revision}
 	}
 	if b.Device.UsesPlatformCredentials(product) {
 		credential, err := Credential()
@@ -294,7 +288,7 @@ func (s *Service) planEnroll(ctx context.Context, tenant string, q EnrollRequest
 		// with the device when the tenant has none yet.
 		b.Release = &release
 	}
-	if (plan.Mode == ModeListener || plan.Mode == ModePoll) && q.NewProduct == nil {
+	if plan.Mode == ModeListener && q.NewProduct == nil {
 		// Connections are checked against a stored protocol version and binding.
 		if _, err = s.Repo.GetProtocolRelease(ctx, tenant, release.ProtocolID, release.Version); err != nil {
 			if errors.Is(err, model.ErrNotFound) {
@@ -323,6 +317,10 @@ func (s *Service) planEnroll(ctx context.Context, tenant string, q EnrollRequest
 		product.ProtocolPackageID = StandardPackageID
 		if plan.Mode != ModeStandard {
 			product.ProtocolPackageID = release.ProtocolID + "@" + release.Version
+			ApplyProtocolMetadata(&product, release)
+			if err = ValidateThingModel(product.ThingModel); err != nil {
+				return b, result, invalid(err.Error())
+			}
 			b.Binding = &model.ProductProtocolBinding{TenantID: tenant, ProductID: product.ID, ProtocolID: release.ProtocolID, Version: release.Version, UpdatedAt: now}
 		}
 		b.Product, b.Release = &product, &release
@@ -368,24 +366,6 @@ func (s *Service) planEnroll(ctx context.Context, tenant string, q EnrollRequest
 		if profile.ConnectionMode == "dial" {
 			result.Mode = "dial"
 		}
-	case ModePoll:
-		if c.Mode != ModePoll {
-			return b, result, invalid("该模板由平台定时读取，请填写设备地址、端口和站号")
-		}
-		profile, err := s.targetProfile(ctx, tenant, product, release, b.Device.ID, c, now, "poll")
-		if err != nil {
-			return b, result, err
-		}
-		if plan.Connector == "MODBUS_RTU_TCP" {
-			profile.WireFormat = "rtu_over_tcp"
-		}
-		if err = model.ValidateProtocolAccess(profile); err != nil {
-			return b, result, invalid(err.Error())
-		}
-		b.Profile = &profile
-		b.Device.ConnectorProfileID = profile.ID
-		b.Device.Connector = plan.Connector
-		result.Profile = &profile
 	}
 	return b, result, nil
 }
@@ -396,7 +376,7 @@ func (s *Service) listenerProfile(ctx context.Context, tenant string, product mo
 		if !plan.Dial {
 			return model.DeviceAccessProfile{}, false, invalid("该协议不支持由平台主动连接设备")
 		}
-		profile, err := s.targetProfile(ctx, tenant, product, release, deviceID, c, now, "dial")
+		profile, err := s.targetProfile(ctx, tenant, product, release, deviceID, c, now)
 		if err != nil {
 			return profile, false, err
 		}
@@ -462,17 +442,14 @@ func (s *Service) listenerProfile(ctx context.Context, tenant string, product mo
 	}
 }
 
-// targetProfile creates the per-device connection that the platform opens to
-// the device (TCP dial or Modbus polling).
-func (s *Service) targetProfile(ctx context.Context, tenant string, product model.Product, release model.ProtocolRelease, deviceID string, c EnrollConnection, now int64, mode string) (model.DeviceAccessProfile, error) {
+// targetProfile creates the per-device TCP dial connection that the platform
+// opens to the device.
+func (s *Service) targetProfile(ctx context.Context, tenant string, product model.Product, release model.ProtocolRelease, deviceID string, c EnrollConnection, now int64) (model.DeviceAccessProfile, error) {
 	host := strings.TrimSpace(c.Host)
 	if host == "" || len(host) > 253 || strings.ContainsAny(host, "/@?# ") {
 		return model.DeviceAccessProfile{}, invalid("请填写平台可以访问的设备 IP 或域名")
 	}
 	port := c.Port
-	if port == 0 && mode == "poll" {
-		port = 502
-	}
 	if port < 1 || port > 65535 {
 		return model.DeviceAccessProfile{}, invalid("请填写 1 至 65535 之间的设备端口")
 	}
@@ -492,22 +469,163 @@ func (s *Service) targetProfile(ctx context.Context, tenant string, product mode
 			return model.DeviceAccessProfile{}, invalid("设备地址不在平台允许访问的网段内，请联系管理员调整 IOT_MODBUS_ALLOWED_CIDRS")
 		}
 	}
-	profile := model.DeviceAccessProfile{ID: "onboard-" + Hash(tenant + "/" + deviceID)[:24], TenantID: tenant, ProductID: product.ID, DeviceID: deviceID, ProtocolID: release.ProtocolID, ProtocolVersion: release.Version, PointTableVersion: release.PointTableVersion, Network: "tcp", Host: host, Port: port, TimeoutMs: timeout, Enabled: true, RuntimeStatus: "PENDING", CreatedAt: now, UpdatedAt: now}
-	if mode == "poll" {
-		profile.Mode = "poll"
-		unit := 1
-		if c.UnitID != nil {
-			unit = *c.UnitID
-		}
-		if unit < 0 || unit > 255 {
-			return profile, invalid("站号须在 0 至 255 之间")
-		}
-		profile.UnitID = unit
-	} else {
-		profile.Mode, profile.ConnectionMode = "listener", "dial"
-	}
+	profile := model.DeviceAccessProfile{ID: "onboard-" + Hash(tenant + "/" + deviceID)[:24], TenantID: tenant, ProductID: product.ID, DeviceID: deviceID, ProtocolID: release.ProtocolID, ProtocolVersion: release.Version, Mode: "listener", ConnectionMode: "dial", Network: "tcp", Host: host, Port: port, TimeoutMs: timeout, Enabled: true, RuntimeStatus: "PENDING", CreatedAt: now, UpdatedAt: now}
 	if _, err := s.Repo.GetDeviceAccessProfile(ctx, tenant, profile.ID); err == nil {
 		return profile, conflict("该设备已有平台连接，请在设备详情中查看")
 	}
 	return profile, nil
+}
+
+type artifactPropertyDef struct {
+	Code        string   `json:"code"`
+	Name        string   `json:"name"`
+	Type        string   `json:"type"`
+	Unit        string   `json:"unit"`
+	Min         *float64 `json:"min"`
+	Max         *float64 `json:"max"`
+	Description string   `json:"description"`
+}
+
+func artifactFieldsToThingFields(defs []artifactPropertyDef, existing map[string]model.ThingField) []model.ThingField {
+	fields := make([]model.ThingField, 0, len(defs))
+	for _, d := range defs {
+		code := strings.TrimSpace(d.Code)
+		if code == "" {
+			continue
+		}
+		dt := strings.TrimSpace(d.Type)
+		if dt == "" {
+			dt = "number"
+		}
+		name := strings.TrimSpace(d.Name)
+		if name == "" {
+			name = code
+		}
+		field := model.ThingField{
+			Identifier:  code,
+			Name:        name,
+			DataType:    dt,
+			Unit:        d.Unit,
+			Description: d.Description,
+			Min:         d.Min,
+			Max:         d.Max,
+		}
+		if prev, found := existing[code]; found {
+			field.AlarmLow = prev.AlarmLow
+			field.AlarmHigh = prev.AlarmHigh
+		}
+		fields = append(fields, field)
+	}
+	return fields
+}
+
+// ApplyProtocolMetadata inherits self-declared deviceCategory, thingModel
+// properties/events/commands, faultCodes, and defaultListener from a Go SDK
+// protocol release artifact onto product.
+func ApplyProtocolMetadata(product *model.Product, release model.ProtocolRelease) {
+	if product == nil || len(release.Artifact) == 0 {
+		return
+	}
+	if cat, ok := release.Artifact["deviceCategory"].(string); ok && strings.TrimSpace(cat) != "" {
+		product.Category = strings.TrimSpace(cat)
+	}
+	if rawProps, ok := release.Artifact["properties"]; ok && rawProps != nil {
+		if data, err := json.Marshal(rawProps); err == nil {
+			var defs []artifactPropertyDef
+			if json.Unmarshal(data, &defs) == nil && len(defs) > 0 {
+				existing := map[string]model.ThingField{}
+				if product.ThingModel != nil {
+					for _, prev := range product.ThingModel.Properties {
+						if prev.Identifier != "" {
+							existing[prev.Identifier] = prev
+						}
+					}
+				}
+				if fields := artifactFieldsToThingFields(defs, existing); len(fields) > 0 {
+					if product.ThingModel == nil {
+						product.ThingModel = &model.ThingModel{}
+					}
+					product.ThingModel.Properties = fields
+				}
+			}
+		}
+	}
+	if rawEvents, ok := release.Artifact["events"]; ok && rawEvents != nil {
+		if data, err := json.Marshal(rawEvents); err == nil {
+			var defs []struct {
+				Code   string                `json:"code"`
+				Name   string                `json:"name"`
+				Fields []artifactPropertyDef `json:"fields"`
+			}
+			if json.Unmarshal(data, &defs) == nil && len(defs) > 0 {
+				ops := make([]model.ThingOperation, 0, len(defs))
+				for _, d := range defs {
+					code := strings.TrimSpace(d.Code)
+					if code == "" {
+						continue
+					}
+					name := strings.TrimSpace(d.Name)
+					if name == "" {
+						name = code
+					}
+					ops = append(ops, model.ThingOperation{
+						Identifier: code,
+						Name:       name,
+						Fields:     artifactFieldsToThingFields(d.Fields, nil),
+					})
+				}
+				if len(ops) > 0 {
+					if product.ThingModel == nil {
+						product.ThingModel = &model.ThingModel{}
+					}
+					product.ThingModel.Events = ops
+				}
+			}
+		}
+	}
+	if rawCmds, ok := release.Artifact["commands"]; ok && rawCmds != nil {
+		if data, err := json.Marshal(rawCmds); err == nil {
+			var defs []struct {
+				Code   string                `json:"code"`
+				Name   string                `json:"name"`
+				Params []artifactPropertyDef `json:"params"`
+			}
+			if json.Unmarshal(data, &defs) == nil && len(defs) > 0 {
+				ops := make([]model.ThingOperation, 0, len(defs))
+				for _, d := range defs {
+					code := strings.TrimSpace(d.Code)
+					if code == "" {
+						continue
+					}
+					name := strings.TrimSpace(d.Name)
+					if name == "" {
+						name = code
+					}
+					ops = append(ops, model.ThingOperation{
+						Identifier: code,
+						Name:       name,
+						Fields:     artifactFieldsToThingFields(d.Params, nil),
+					})
+				}
+				if len(ops) > 0 {
+					if product.ThingModel == nil {
+						product.ThingModel = &model.ThingModel{}
+					}
+					product.ThingModel.Commands = ops
+				}
+			}
+		}
+	}
+	if rawFaults, ok := release.Artifact["faultCodes"]; ok && rawFaults != nil {
+		if product.Metadata == nil {
+			product.Metadata = map[string]any{}
+		}
+		product.Metadata["faultCodes"] = rawFaults
+	}
+	if rawListener, ok := release.Artifact["defaultListener"]; ok && rawListener != nil {
+		if product.Metadata == nil {
+			product.Metadata = map[string]any{}
+		}
+		product.Metadata["defaultListener"] = rawListener
+	}
 }

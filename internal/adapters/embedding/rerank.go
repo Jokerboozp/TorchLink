@@ -22,6 +22,7 @@ import (
 // compatible API).
 type Reranker struct {
 	baseURL string
+	apiKey  string
 	http    *http.Client
 }
 
@@ -47,7 +48,22 @@ func NewReranker(baseURL string, timeout time.Duration) (*Reranker, error) {
 	}}}, nil
 }
 
-// Rerank returns one relevance in (0, 1) per document, in document order.
+// NewRerankerWithKey configures a reranker with an optional Bearer API key.
+func NewRerankerWithKey(baseURL, apiKey string, timeout time.Duration) (*Reranker, error) {
+	r, err := NewReranker(baseURL, timeout)
+	if err != nil {
+		return nil, err
+	}
+	r.SetAPIKey(apiKey)
+	return r, nil
+}
+
+// SetAPIKey configures an optional Bearer token sent to external rerank APIs.
+func (r *Reranker) SetAPIKey(apiKey string) {
+	r.apiKey = strings.TrimSpace(apiKey)
+}
+
+// Rerank returns one relevance in [0, 1] per document, in document order.
 func (r *Reranker) Rerank(ctx context.Context, query string, documents []string) ([]float64, error) {
 	body, err := json.Marshal(map[string]any{"model": "reranker", "query": query, "documents": documents})
 	if err != nil {
@@ -58,6 +74,9 @@ func (r *Reranker) Rerank(ctx context.Context, query string, documents []string)
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if r.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+r.apiKey)
+	}
 	resp, err := r.http.Do(req)
 	if err != nil {
 		return nil, errors.New("rerank service unavailable")
@@ -78,16 +97,27 @@ func (r *Reranker) Rerank(ctx context.Context, query string, documents []string)
 	}
 	scores := make([]float64, len(documents))
 	seen := make([]bool, len(documents))
+	needsSigmoid := false
 	for _, item := range parsed.Results {
 		if item.Index < 0 || item.Index >= len(documents) || seen[item.Index] || math.IsNaN(item.Score) || math.IsInf(item.Score, 0) {
 			return nil, errors.New("rerank service returned invalid results")
 		}
-		// Cross-encoders return logits; the sigmoid maps them to a relevance.
-		scores[item.Index], seen[item.Index] = 1/(1+math.Exp(-item.Score)), true
+		if item.Score < 0 || item.Score > 1 {
+			needsSigmoid = true
+		}
+		scores[item.Index], seen[item.Index] = item.Score, true
 	}
 	for _, ok := range seen {
 		if !ok {
 			return nil, errors.New("rerank service did not score every document")
+		}
+	}
+	if needsSigmoid {
+		// Cross-encoders that return raw logits are normalized batch-wide so
+		// relative ordering is preserved without distorting already-normalized
+		// [0, 1] probabilities from Jina/Cohere/SiliconFlow/BGE APIs.
+		for i, score := range scores {
+			scores[i] = 1 / (1 + math.Exp(-score))
 		}
 	}
 	return scores, nil

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -317,21 +318,50 @@ func readXLSX(data []byte) ([][]string, error) {
 			strings_[i] += run.Text
 		}
 	}
-	var worksheet struct {
-		Rows []struct {
-			Cells []struct {
-				Ref    string `xml:"r,attr"`
-				Type   string `xml:"t,attr"`
-				Value  string `xml:"v"`
-				Inline string `xml:"is>t"`
-			} `xml:"c"`
-		} `xml:"sheetData>row"`
+	sheetFile := files[sheet]
+	if sheetFile == nil {
+		return nil, fmt.Errorf("缺少 %s", sheet)
 	}
-	if err = read(sheet, &worksheet); err != nil {
+	if sheetFile.UncompressedSize64 > 64<<20 {
+		return nil, fmt.Errorf("%s 过大", sheet)
+	}
+	sheetReader, err := sheetFile.Open()
+	if err != nil {
 		return nil, err
 	}
-	table := make([][]string, 0, len(worksheet.Rows))
-	for _, row := range worksheet.Rows {
+	defer sheetReader.Close()
+	type xlsxRow struct {
+		Cells []struct {
+			Ref    string `xml:"r,attr"`
+			Type   string `xml:"t,attr"`
+			Value  string `xml:"v"`
+			Inline string `xml:"is>t"`
+		} `xml:"c"`
+	}
+	dec := xml.NewDecoder(io.LimitReader(sheetReader, 64<<20))
+	table := make([][]string, 0, 64)
+	nonEmptyDataRows := 0
+	scannedRows := 0
+	for {
+		tok, tokErr := dec.Token()
+		if errors.Is(tokErr, io.EOF) {
+			break
+		}
+		if tokErr != nil {
+			return nil, tokErr
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok || se.Name.Local != "row" {
+			continue
+		}
+		scannedRows++
+		if scannedRows > maxImportRows*4 {
+			return nil, fmt.Errorf("工作表行数过多，单次最多导入 %d 行", maxImportRows)
+		}
+		var row xlsxRow
+		if err = dec.DecodeElement(&row, &se); err != nil {
+			return nil, err
+		}
 		values := []string{}
 		for position, c := range row.Cells {
 			column := position
@@ -360,6 +390,12 @@ func readXLSX(data []byte) ([][]string, error) {
 			}
 		}
 		table = append(table, values)
+		if len(table) > 1 && strings.TrimSpace(strings.Join(values, "")) != "" {
+			nonEmptyDataRows++
+			if nonEmptyDataRows > maxImportRows {
+				break
+			}
+		}
 	}
 	return table, nil
 }

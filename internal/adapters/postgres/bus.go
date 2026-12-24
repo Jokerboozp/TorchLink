@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"iot-platform/internal/adapters/buscommon"
 	"iot-platform/internal/model"
 	"iot-platform/internal/ports"
 )
@@ -26,9 +25,6 @@ const (
 	busPublishLockNamespace = 1414283859 // PostgreSQL advisory-lock namespace for topic publication.
 	busMaxRestartDelay      = 30 * time.Second
 )
-
-// BusMetrics receives consumer counters and gauges; *metrics.Registry implements it.
-type BusMetrics = buscommon.Metrics
 
 type busRecord struct {
 	ID        int64
@@ -261,8 +257,8 @@ func (s *pgBusStore) ping(ctx context.Context) error {
 // topics, and lag metrics.
 type Bus struct {
 	store        busStore
-	tracker      *buscommon.Tracker
-	state        *buscommon.ConsumerTracker
+	tracker      *busTracker
+	state        *consumerTracker
 	metrics      BusMetrics
 	mu           sync.Mutex
 	closed       bool
@@ -307,12 +303,12 @@ func NewBus(pool *pgxpool.Pool) *Bus {
 func newBusWithStore(store busStore) *Bus {
 	b := &Bus{
 		store:        store,
-		tracker:      buscommon.NewTracker(),
-		state:        buscommon.NewConsumerTracker(),
+		tracker:      newBusTracker(),
+		state:        newConsumerTracker(),
 		lanes:        16,
 		pollInterval: busPollInterval,
 		now:          time.Now,
-		retryDelay:   buscommon.Backoff,
+		retryDelay:   busBackoff,
 		subCancels:   map[uint64]context.CancelFunc{},
 		wake:         map[string]map[string]chan struct{}{},
 	}
@@ -456,7 +452,7 @@ func (b *Bus) Subscribe(ctx context.Context, topic, group string, h ports.Handle
 			}
 			b.mu.Unlock()
 		}()
-		buscommon.Supervise(subCtx, topic, group, busMaxRestartDelay, b.logger, "postgres event bus", b.isClosed, b.state, func() error {
+		busSupervise(subCtx, topic, group, busMaxRestartDelay, b.logger, "postgres event bus", b.isClosed, b.state, func() error {
 			return b.consume(subCtx, topic, group, fullGroup, lanes, h)
 		})
 	}()
@@ -545,7 +541,7 @@ func (b *Bus) consume(ctx context.Context, topic, group, fullGroup string, lanes
 			tracker.start(rec.ID)
 			b.state.Started(group, b.now())
 			select {
-			case queues[buscommon.LaneFor(rec.Key, rec.ID, lanes)] <- rec:
+			case queues[busLaneFor(rec.Key, rec.ID, lanes)] <- rec:
 				cursor = rec.ID
 			case <-loopCtx.Done():
 				b.state.Finished(group, b.now())
@@ -574,7 +570,7 @@ func (b *Bus) commitReady(ctx context.Context, fullGroup, topic string, tracker 
 	if !ok {
 		return
 	}
-	if err := buscommon.RetryUntilSuccess(ctx, 250*time.Millisecond, func() error {
+	if err := busRetryUntilSuccess(ctx, 250*time.Millisecond, func() error {
 		return b.store.saveOffset(ctx, fullGroup, topic, ready)
 	}); err == nil {
 		tracker.markCommitted(ready)
@@ -582,7 +578,7 @@ func (b *Bus) commitReady(ctx context.Context, fullGroup, topic string, tracker 
 }
 
 func (b *Bus) handle(ctx context.Context, topic, group string, h ports.Handler, rec busRecord) bool {
-	return b.tracker.HandleMessage(ctx, buscommon.HandleOptions{
+	return b.tracker.HandleMessage(ctx, busHandleOptions{
 		Now:        b.now,
 		RetryDelay: b.retryDelay,
 		PublishDLQ: b.publishDLQ,
@@ -658,7 +654,7 @@ func (b *Bus) DeadLetters(ctx context.Context, group string, limit int) (int64, 
 	}
 	items := make([]model.DeadLetter, 0, len(records))
 	for _, r := range records {
-		items = append(items, buscommon.DecodeDeadLetter(group, 0, r.ID, r.CreatedAt, r.Key, r.Payload))
+		items = append(items, decodeDeadLetter(group, 0, r.ID, r.CreatedAt, r.Key, r.Payload))
 	}
 	return total, items, nil
 }
@@ -676,14 +672,14 @@ func (b *Bus) ReplayDeadLetter(ctx context.Context, group string, partition int,
 	if err != nil {
 		return model.DeadLetter{}, fmt.Errorf("dead letter %d/%d not found: %w", partition, offset, err)
 	}
-	payload, err := buscommon.ExtractReplayPayload(rec.Payload, target, partition, offset)
+	payload, err := extractReplayPayload(rec.Payload, target, partition, offset)
 	if err != nil {
 		return model.DeadLetter{}, err
 	}
 	if err = b.Publish(ctx, target, rec.Key, payload); err != nil {
 		return model.DeadLetter{}, err
 	}
-	return buscommon.DecodeDeadLetter(group, 0, rec.ID, rec.CreatedAt, rec.Key, rec.Payload), nil
+	return decodeDeadLetter(group, 0, rec.ID, rec.CreatedAt, rec.Key, rec.Payload), nil
 }
 
 func (b *Bus) isClosed() bool {

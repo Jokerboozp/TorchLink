@@ -56,6 +56,9 @@ type Postgres struct {
 	pending               string
 	readID                string
 	activeConfigPersisted bool
+	extMu                 sync.Mutex
+	bigmChecked           bool
+	hasBigm               bool
 }
 
 var (
@@ -195,10 +198,10 @@ func (p *Postgres) indexBatch(ctx context.Context, inputs []ports.KnowledgeIndex
 		if start < 0 || end-start != count || input.OverlapChars < 0 || input.OverlapChars > count {
 			return errors.New("knowledge chunk has invalid character positions")
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO ai_knowledge_chunk(version_id,tenant_id,workflow_id,document_id,chunk_id,product_id,category,tags,chunk_index,start_char,end_char,character_count,overlap_chars,content,keyword_tokens,dimensions,embedding)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::public.vector)
-			ON CONFLICT(version_id,tenant_id,workflow_id,document_id,chunk_id) DO UPDATE SET product_id=excluded.product_id,category=excluded.category,tags=excluded.tags,chunk_index=excluded.chunk_index,start_char=excluded.start_char,end_char=excluded.end_char,character_count=excluded.character_count,overlap_chars=excluded.overlap_chars,content=excluded.content,keyword_tokens=excluded.keyword_tokens,dimensions=excluded.dimensions,embedding=excluded.embedding`,
-			versionID, input.TenantID, input.WorkflowID, input.DocumentID, input.ChunkID, strings.TrimSpace(input.ProductID), strings.TrimSpace(input.Category), normalizedValues(input.Tags), max(input.ChunkIndex, 1), start, end, count, input.OverlapChars, texts[i], []string{}, p.options.Dimensions, vectorLiteral(vectors[i]))
+		_, err = tx.Exec(ctx, `INSERT INTO ai_knowledge_chunk(version_id,tenant_id,workflow_id,document_id,chunk_id,product_id,category,tags,chunk_index,start_char,end_char,character_count,overlap_chars,content,dimensions,embedding)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::public.vector)
+			ON CONFLICT(version_id,tenant_id,workflow_id,document_id,chunk_id) DO UPDATE SET product_id=excluded.product_id,category=excluded.category,tags=excluded.tags,chunk_index=excluded.chunk_index,start_char=excluded.start_char,end_char=excluded.end_char,character_count=excluded.character_count,overlap_chars=excluded.overlap_chars,content=excluded.content,dimensions=excluded.dimensions,embedding=excluded.embedding`,
+			versionID, input.TenantID, input.WorkflowID, input.DocumentID, input.ChunkID, strings.TrimSpace(input.ProductID), strings.TrimSpace(input.Category), normalizedValues(input.Tags), max(input.ChunkIndex, 1), start, end, count, input.OverlapChars, texts[i], p.options.Dimensions, vectorLiteral(vectors[i]))
 		if err != nil {
 			return fmt.Errorf("write knowledge chunk: %w", err)
 		}
@@ -352,6 +355,9 @@ func (p *Postgres) ResetIndex(ctx context.Context) error {
 			return err
 		}
 	}
+	if err = p.cleanupRetiredVersions(ctx, tx); err != nil {
+		return err
+	}
 	id, err := p.createVersion(ctx, tx, "building")
 	if err != nil {
 		return err
@@ -363,8 +369,49 @@ func (p *Postgres) ResetIndex(ctx context.Context) error {
 	return nil
 }
 
-// ActivateIndex commits the completed version atomically; retired chunks are retained for
-// in-flight readers and audit, rather than dropping any live data.
+// cleanupRetiredVersions removes chunks, partial HNSW indexes, and version
+// metadata for retired index versions so embedding model switches do not leak
+// duplicate indexes or vectors indefinitely.
+func (p *Postgres) cleanupRetiredVersions(ctx context.Context, tx pgx.Tx) error {
+	rows, err := tx.Query(ctx, `SELECT id FROM ai_knowledge_index_version WHERE status='retired'`)
+	if err != nil {
+		return err
+	}
+	retiredIDs := []string{}
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		if parseErr := idgen.Parse(id); parseErr != nil {
+			rows.Close()
+			return errors.New("knowledge index version has an invalid identifier")
+		}
+		retiredIDs = append(retiredIDs, id)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if len(retiredIDs) == 0 {
+		return nil
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM ai_knowledge_chunk WHERE version_id = ANY($1::text[])`, retiredIDs); err != nil {
+		return err
+	}
+	for _, id := range retiredIDs {
+		indexName := pgx.Identifier{"ai_knowledge_hnsw_" + strings.ReplaceAll(id, "-", "")}.Sanitize()
+		if _, err = tx.Exec(ctx, `DROP INDEX IF EXISTS `+indexName); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(ctx, `DELETE FROM ai_knowledge_index_version WHERE id = ANY($1::text[])`, retiredIDs)
+	return err
+}
+
+// ActivateIndex commits the completed version atomically and cleans up retired
+// versions along with their chunks and partial HNSW indexes.
 func (p *Postgres) ActivateIndex(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -400,6 +447,9 @@ func (p *Postgres) ActivateIndex(ctx context.Context) error {
 		return ErrKnowledgeIndexStale
 	}
 	if err = p.persistActiveConfig(ctx, tx); err != nil {
+		return err
+	}
+	if err = p.cleanupRetiredVersions(ctx, tx); err != nil {
 		return err
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -660,18 +710,33 @@ func (p *Postgres) hasPGExtension(ctx context.Context, name string) bool {
 	if p.pool == nil {
 		return false
 	}
+	if name == "pg_bigm" {
+		p.extMu.Lock()
+		checked, installed := p.bigmChecked, p.hasBigm
+		p.extMu.Unlock()
+		if checked {
+			return installed
+		}
+	}
 	var installed bool
 	if err := p.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname=$1)`, name).Scan(&installed); err != nil {
 		return false
 	}
+	if name == "pg_bigm" {
+		p.extMu.Lock()
+		p.bigmChecked = true
+		p.hasBigm = installed
+		p.extMu.Unlock()
+	}
 	return installed
 }
 
-const maxLexicalSearchTerms = 6
+const maxLexicalSearchTerms = 12
 
 // extractSearchTerms splits a natural-language query into up to maxTerms
-// deduplicated lexical tokens so multi-word queries match documents containing
-// any term rather than requiring the full raw query as one contiguous substring.
+// deduplicated lexical tokens. For contiguous CJK runs of >= 4 runes without
+// spaces, overlapping 2-rune and 3-rune n-grams are also emitted so Chinese
+// queries achieve strong pg_bigm lexical recall.
 func extractSearchTerms(question string, maxTerms int) []string {
 	if maxTerms <= 0 {
 		maxTerms = maxLexicalSearchTerms
@@ -680,24 +745,77 @@ func extractSearchTerms(question string, maxTerms int) []string {
 		return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r)
 	})
 	seen := map[string]struct{}{}
-	var longTerms, shortTerms []string
+	var terms, shortTerms []string
+	var cjkRuns [][]rune
+	addTerm := func(tok string) {
+		tok = strings.TrimSpace(tok)
+		if tok == "" {
+			return
+		}
+		key := strings.ToLower(tok)
+		if _, dup := seen[key]; dup {
+			return
+		}
+		seen[key] = struct{}{}
+		terms = append(terms, tok)
+	}
 	for _, tok := range rawTokens {
 		tok = strings.TrimSpace(tok)
 		if tok == "" {
 			continue
 		}
-		key := strings.ToLower(tok)
-		if _, dup := seen[key]; dup {
-			continue
-		}
-		seen[key] = struct{}{}
-		if len([]rune(tok)) >= 2 {
-			longTerms = append(longTerms, tok)
+		runes := []rune(tok)
+		if len(runes) >= 2 {
+			addTerm(tok)
 		} else {
-			shortTerms = append(shortTerms, tok)
+			key := strings.ToLower(tok)
+			if _, dup := seen[key]; !dup {
+				seen[key] = struct{}{}
+				shortTerms = append(shortTerms, tok)
+			}
+		}
+		// Extract contiguous CJK runs (and any separate non-CJK segments in
+		// mixed tokens such as "E01消防水泵压力异常").
+		for i := 0; i < len(runes); {
+			isHan := unicode.Is(unicode.Han, runes[i])
+			j := i + 1
+			for j < len(runes) && unicode.Is(unicode.Han, runes[j]) == isHan {
+				j++
+			}
+			seg := runes[i:j]
+			if i > 0 || j < len(runes) {
+				if len(seg) >= 2 {
+					addTerm(string(seg))
+				}
+			}
+			if isHan && len(seg) >= 4 {
+				cjkRuns = append(cjkRuns, seg)
+			}
+			i = j
 		}
 	}
-	terms := longTerms
+	// Emit CJK n-grams in balanced passes across all long CJK runs:
+	// 1) stride-2 bigrams (full-query coverage),
+	// 2) odd-offset overlapping bigrams (catches shifted word boundaries),
+	// 3) overlapping 3-rune n-grams.
+	for _, run := range cjkRuns {
+		for i := 0; i+2 <= len(run) && len(terms) < maxTerms; i += 2 {
+			addTerm(string(run[i : i+2]))
+		}
+		if len(run)%2 == 1 && len(terms) < maxTerms {
+			addTerm(string(run[len(run)-2:]))
+		}
+	}
+	for _, run := range cjkRuns {
+		for i := 1; i+2 <= len(run) && len(terms) < maxTerms; i += 2 {
+			addTerm(string(run[i : i+2]))
+		}
+	}
+	for _, run := range cjkRuns {
+		for i := 0; i+3 <= len(run) && len(terms) < maxTerms; i++ {
+			addTerm(string(run[i : i+3]))
+		}
+	}
 	if len(terms) == 0 {
 		terms = shortTerms
 	}

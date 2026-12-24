@@ -46,9 +46,15 @@ func (p *protocolFaultCodesProvider) Match(req plugin.DiagnosisRequest) bool {
 	return req.ProductID != ""
 }
 func (p *protocolFaultCodesProvider) Collect(ctx context.Context, req plugin.DiagnosisRequest) (plugin.EvidenceBlock, error) {
-	product, err := p.engine.Repo.GetProduct(ctx, req.TenantID, req.ProductID)
-	if err != nil {
-		return plugin.EvidenceBlock{}, err
+	var product model.Product
+	if cached, ok := diagnosisProductFrom(ctx, req.ProductID); ok {
+		product = *cached
+	} else {
+		var err error
+		product, err = p.engine.Repo.GetProduct(ctx, req.TenantID, req.ProductID)
+		if err != nil {
+			return plugin.EvidenceBlock{}, err
+		}
 	}
 	data := map[string]any{}
 	if product.Category != "" {
@@ -212,7 +218,7 @@ func (p *smokeFalseAlarmProvider) Collect(ctx context.Context, req plugin.Diagno
 	}
 	since30d := now - int64(30*24*time.Hour/time.Millisecond)
 	total30d, false30d, real30d := 0, 0, 0
-	err := p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, DeviceID: req.DeviceID, Start: since30d}, func(a model.Alarm) error {
+	err := p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, DeviceID: req.DeviceID, Start: since30d, End: now, Summary: true}, func(a model.Alarm) error {
 		if a.ID == req.AlarmID || a.LastTriggeredAt < since30d || a.LastTriggeredAt > now {
 			return nil
 		}
@@ -268,7 +274,7 @@ func (p *waterSystemCorrelationProvider) Collect(ctx context.Context, req plugin
 	since2h := now - 2*60*60*1000
 	var peerAlarms []map[string]any
 	sameBuildingCount, peerCount := 0, 0
-	err := p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, Start: since2h}, func(a model.Alarm) error {
+	err := p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, Start: since2h, End: now, Summary: true}, func(a model.Alarm) error {
 		if a.ID == req.AlarmID || a.DeviceID == req.DeviceID || a.LastTriggeredAt < since2h || a.LastTriggeredAt > now {
 			return nil
 		}
@@ -408,7 +414,7 @@ func (p *spatialStormCorrelationProvider) Collect(ctx context.Context, req plugi
 	alarmTypes := map[string]int{}
 	sameFloorCount := 0
 	sameBuildingCount := 0
-	err := p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, Start: since10m}, func(a model.Alarm) error {
+	err := p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, Start: since10m, End: now, Summary: true}, func(a model.Alarm) error {
 		if a.ID == req.AlarmID || a.LastTriggeredAt < since10m || a.LastTriggeredAt > now {
 			return nil
 		}

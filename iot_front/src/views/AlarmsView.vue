@@ -19,16 +19,17 @@ import {
   alarmLevels,
   alarmSources,
   alarmStatuses,
+  alarmStatusTones,
   alarmType,
   dispositionResults,
   label,
   requiresVerification,
   rootCauseCategories,
-  tagType
+  tagType,
+  tone
 } from '../labels'
 import { Download, FileText, RefreshCw } from '@lucide/vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
-import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
 import StatusDot from '../components/layout/StatusDot.vue'
 import FailedNotifications from '../components/FailedNotifications.vue'
@@ -472,7 +473,8 @@ onBeforeUnmount(() => {
   analysisViewToken += 1
   stopAnalysisPolling()
 })
-const statusTone = value => ({ danger: 'danger', warning: 'warning', success: 'success', info: 'info' })[tagType(value)] || 'neutral'
+const statusTone = value => tone(alarmStatusTones, value)
+const isCritical = value => String(value || '').toUpperCase() === 'CRITICAL'
 const filtered = computed(() => Boolean(filters.status || filters.level || filters.deviceId || filters.rootCauseCategory))
 function resetFilters() {
   filters.status = ''
@@ -604,35 +606,41 @@ function selectCluster(cluster) {
 </script>
 
 <template>
-  <FilterBar>
-    <DeviceFilterSelect v-model="filters.deviceId" @change="load(true)" />
-    <ui-select v-model="filters.status" clearable placeholder="全部状态" aria-label="告警状态" @change="load(true)"
-      ><ui-option v-for="(text, key) in alarmStatuses" :key="key" :label="text" :value="key"
-    /></ui-select>
-    <ui-select v-model="filters.level" clearable placeholder="全部等级" aria-label="告警等级" @change="load(true)"
-      ><ui-option v-for="(text, key) in alarmLevels" :key="key" :label="text" :value="key"
-    /></ui-select>
-    <ui-select v-model="filters.rootCauseCategory" clearable placeholder="全部根因" aria-label="真实根因分类" @change="load(true)"
-      ><ui-option v-for="(text, key) in rootCauseCategories" :key="key" :label="text" :value="key"
-    /></ui-select>
-    <ui-button v-if="filtered" text @click="resetFilters">重置筛选</ui-button>
-    <ui-button :type="groupBySource ? 'primary' : 'default'" plain @click="groupBySource = !groupBySource">{{
-      groupBySource ? '已按同源聚合' : '同源故障聚合'
-    }}</ui-button>
-    <template #actions
-      ><span v-permission="'GET /api/v1/alarms/reports/monthly'" class="monthly-report"
-        ><ui-month v-model="reportMonth" aria-label="月报月份" placeholder="选择月份" /><ui-button
-          :loading="reporting"
-          :disabled="!reportMonth"
-          @click="downloadMonthly"
-          ><FileText />{{ reporting && transferProgress ? `正在下载 ${transferProgress}` : '下载月报' }}</ui-button
-        ></span
-      ><ui-button v-permission="'GET /api/v1/alarms/export'" :loading="exporting" @click="exportAlarms"
-        ><Download />{{ exporting && transferProgress ? `正在导出 ${transferProgress}` : '导出近 30 天' }}</ui-button
-      ><ui-button @click="failuresVisible = true">失败通知</ui-button
-      ><ui-button :loading="loading" @click="load()"><RefreshCw />刷新</ui-button></template
-    >
-  </FilterBar>
+  <section class="filter-panel" aria-label="告警筛选与操作">
+    <div class="filter-panel__row alarms-filter-grid">
+      <DeviceFilterSelect v-model="filters.deviceId" @change="load(true)" />
+      <ui-select v-model="filters.status" clearable placeholder="全部状态" aria-label="告警状态" @change="load(true)"
+        ><ui-option v-for="(text, key) in alarmStatuses" :key="key" :label="text" :value="key"
+      /></ui-select>
+      <ui-select v-model="filters.level" clearable placeholder="全部等级" aria-label="告警等级" @change="load(true)"
+        ><ui-option v-for="(text, key) in alarmLevels" :key="key" :label="text" :value="key"
+      /></ui-select>
+      <ui-select v-model="filters.rootCauseCategory" clearable placeholder="全部根因" aria-label="真实根因分类" @change="load(true)"
+        ><ui-option v-for="(text, key) in rootCauseCategories" :key="key" :label="text" :value="key"
+      /></ui-select>
+    </div>
+    <div class="filter-panel__row filter-panel__row--divider">
+      <div class="filter-panel__group">
+        <ui-button :type="groupBySource ? 'primary' : 'default'" plain @click="groupBySource = !groupBySource">{{
+          groupBySource ? '已按同源聚合' : '同源故障聚合'
+        }}</ui-button>
+        <ui-button v-if="filtered" text @click="resetFilters">重置筛选</ui-button>
+      </div>
+      <div class="filter-panel__actions">
+        <span v-permission="'GET /api/v1/alarms/reports/monthly'" class="monthly-report"
+          ><ui-month v-model="reportMonth" aria-label="月报月份" placeholder="选择月份" /><ui-button
+            :loading="reporting"
+            :disabled="!reportMonth"
+            @click="downloadMonthly"
+            ><FileText />{{ reporting && transferProgress ? `正在下载 ${transferProgress}` : '下载月报' }}</ui-button
+          ></span
+        ><ui-button v-permission="'GET /api/v1/alarms/export'" :loading="exporting" @click="exportAlarms"
+          ><Download />{{ exporting && transferProgress ? `正在导出 ${transferProgress}` : '导出近 30 天' }}</ui-button
+        ><ui-button @click="failuresVisible = true">失败通知</ui-button
+        ><ui-button :loading="loading" @click="load()"><RefreshCw />刷新</ui-button>
+      </div>
+    </div>
+  </section>
   <ui-dialog v-model="failuresVisible" class="failed-notifications-dialog" title="失败通知" width="min(860px, 94vw)">
     <FailedNotifications v-if="failuresVisible" />
   </ui-dialog>
@@ -698,7 +706,9 @@ function selectCluster(cluster) {
       <div v-if="!alarmClusters.length" class="muted-text">{{ filtered ? '没有符合筛选条件的告警' : '暂无告警' }}</div>
       <details v-for="cluster in alarmClusters" :key="cluster.id" class="alarm-cluster" :open="cluster.items.length > 1">
         <summary class="alarm-cluster-head">
-          <ui-tag :type="tagType(cluster.topLevel)" size="small" round>{{ label(alarmLevels, cluster.topLevel, '未设置') }}</ui-tag>
+          <ui-tag :type="tagType(cluster.topLevel)" :class="{ 'tag-critical': isCritical(cluster.topLevel) }" size="small" round>{{
+            label(alarmLevels, cluster.topLevel, '未设置')
+          }}</ui-tag>
           <b>{{ cluster.scopeLabel }}</b>
           <span>{{ alarmType(cluster.alarmType) }}</span>
           <ui-tag size="small">{{ cluster.items.length }} 条关联告警</ui-tag>
@@ -762,7 +772,9 @@ function selectCluster(cluster) {
         >
         <ui-table-column label="等级" width="90"
           ><template #default="{ row }"
-            ><ui-tag :type="tagType(row.alarmLevel)" round>{{ label(alarmLevels, row.alarmLevel, '未设置') }}</ui-tag></template
+            ><ui-tag :type="tagType(row.alarmLevel)" :class="{ 'tag-critical': isCritical(row.alarmLevel) }" round>{{
+              label(alarmLevels, row.alarmLevel, '未设置')
+            }}</ui-tag></template
           ></ui-table-column
         >
         <ui-table-column label="状态" width="100"
@@ -786,7 +798,9 @@ function selectCluster(cluster) {
           ><small>{{ alarmType(row.alarmType) }} · {{ formatTime(row.lastTriggeredAt) }}</small>
         </button>
         <div class="alarm-card__meta">
-          <ui-tag :type="tagType(row.alarmLevel)" round size="small">{{ label(alarmLevels, row.alarmLevel, '未设置') }}</ui-tag>
+          <ui-tag :type="tagType(row.alarmLevel)" :class="{ 'tag-critical': isCritical(row.alarmLevel) }" round size="small">{{
+            label(alarmLevels, row.alarmLevel, '未设置')
+          }}</ui-tag>
           <StatusDot :tone="statusTone(row.status)" :label="label(alarmStatuses, row.status)" />
           <span v-if="row.disposition">{{ label(dispositionResults, row.disposition.result) }}</span
           ><span v-else-if="requiresVerification(row)" class="pending-verify">待核实</span>
@@ -820,7 +834,9 @@ function selectCluster(cluster) {
           ><ui-descriptions-item v-if="detail.componentLocation" label="部件位置">{{ detail.componentLocation }}</ui-descriptions-item
           ><ui-descriptions-item label="告警类型">{{ alarmType(detail.alarmType) }}</ui-descriptions-item
           ><ui-descriptions-item label="等级 / 状态"
-            ><ui-tag :type="tagType(detail.alarmLevel)">{{ label(alarmLevels, detail.alarmLevel) }}</ui-tag>
+            ><ui-tag :type="tagType(detail.alarmLevel)" :class="{ 'tag-critical': isCritical(detail.alarmLevel) }">{{
+              label(alarmLevels, detail.alarmLevel)
+            }}</ui-tag>
             {{ label(alarmStatuses, detail.status) }}</ui-descriptions-item
           ><ui-descriptions-item label="来源">{{ label(alarmSources, detail.source, '其他来源') }}</ui-descriptions-item
           ><ui-descriptions-item label="首次发生">{{ formatTime(detail.firstTriggeredAt) }}</ui-descriptions-item
@@ -986,6 +1002,25 @@ function selectCluster(cluster) {
 </template>
 
 <style scoped>
+.alarms-filter-grid {
+  display: grid;
+  grid-template-columns: minmax(200px, 1.4fr) repeat(3, minmax(130px, 1fr));
+  gap: var(--space-2);
+}
+.alarms-filter-grid > * {
+  width: 100%;
+  min-width: 0;
+}
+@media (max-width: 900px) {
+  .alarms-filter-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 480px) {
+  .alarms-filter-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .alarm-cards {
   position: relative;
   margin: 0;

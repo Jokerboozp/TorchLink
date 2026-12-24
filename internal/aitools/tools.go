@@ -210,10 +210,12 @@ func QueryDevices(ctx context.Context, engine *core.Engine, opts Options, in Dev
 	devicePoint := make(map[string]model.SitePoint, len(siteState.Points))
 	siteAllowed := map[string]bool{}
 	for _, p := range siteState.Points {
-		if p.ComponentID != "" || !devicescope.Allowed(ctx, tenant, p.DeviceID) {
+		if p.DeviceID == "" || !devicescope.Allowed(ctx, tenant, p.DeviceID) {
 			continue
 		}
-		devicePoint[p.DeviceID] = p
+		if existing, ok := devicePoint[p.DeviceID]; !ok || (existing.ComponentID != "" && p.ComponentID == "") {
+			devicePoint[p.DeviceID] = p
+		}
 		if (siteID == "" || p.UnitID == siteID) && (buildingID == "" || p.BuildingID == buildingID) {
 			siteAllowed[p.DeviceID] = true
 		}
@@ -577,6 +579,31 @@ func QueryKnowledgeBase(ctx context.Context, engine *core.Engine, opts Options, 
 			minScore = c.Knowledge.MinScore
 		}
 	}
+	var productIDs, categories, tags []string
+	if workflowID != "" && engine.Repo != nil {
+		binding, bindErr := engine.Repo.GetWorkflowKnowledgeBinding(ctx, tenant, workflowID)
+		if bindErr != nil {
+			bindErr = fmt.Errorf("读取智能体知识策略失败：%w", bindErr)
+			recordAudit(ctx, engine, ToolQueryKnowledgeBase, map[string]any{"question": in.Question, "workflowId": workflowID, "limit": limit, "minScore": minScore}, nil, bindErr)
+			return nil, bindErr
+		}
+		if binding.WorkflowID != "" {
+			if binding.RetrievalMode == "disabled" {
+				disabledErr := errors.New("当前智能体已禁用知识库检索")
+				recordAudit(ctx, engine, ToolQueryKnowledgeBase, map[string]any{"question": in.Question, "workflowId": workflowID, "limit": limit, "minScore": minScore}, nil, disabledErr)
+				return nil, disabledErr
+			}
+			if binding.TopK > 0 && limit > binding.TopK {
+				limit = binding.TopK
+			}
+			if minScore < binding.MinScore {
+				minScore = binding.MinScore
+			}
+			productIDs = binding.ProductIDs
+			categories = binding.Categories
+			tags = binding.Tags
+		}
+	}
 	input := map[string]any{"question": in.Question, "workflowId": workflowID, "limit": limit, "minScore": minScore}
 	if filtered, ok := engine.KB.(ports.FilteredKnowledgeBase); ok {
 		v, searchErr := filtered.SearchKnowledge(ctx, ports.KnowledgeSearchRequest{
@@ -585,6 +612,9 @@ func QueryKnowledgeBase(ctx context.Context, engine *core.Engine, opts Options, 
 			Question:   in.Question,
 			Limit:      limit,
 			MinScore:   minScore,
+			ProductIDs: productIDs,
+			Categories: categories,
+			Tags:       tags,
 		})
 		recordAudit(ctx, engine, ToolQueryKnowledgeBase, input, v, searchErr)
 		return v, searchErr

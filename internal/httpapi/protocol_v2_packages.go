@@ -38,6 +38,9 @@ type protocolPackageManifestV2 struct {
 	Capabilities     []string                      `json:"capabilities"`
 	Description      string                        `json:"description"`
 	Properties       []protocolsdk.PropertyDef     `json:"properties,omitempty"`
+	Events           []protocolsdk.EventDef        `json:"events,omitempty"`
+	Commands         []protocolsdk.CommandDef      `json:"commands,omitempty"`
+	DefaultListener  *protocolsdk.ListenerDefaults `json:"defaultListener,omitempty"`
 	FaultCodes       map[string]string             `json:"faultCodes,omitempty"`
 	Samples          []protocolsdk.Sample          `json:"samples,omitempty"`
 	OperationSamples []protocolsdk.OperationSample `json:"operationSamples,omitempty"`
@@ -238,6 +241,15 @@ func (s *Server) installProtocolPackageV2(w http.ResponseWriter, r *http.Request
 	}
 	if len(manifest.Properties) > 0 {
 		artifact["properties"] = manifest.Properties
+	}
+	if len(manifest.Events) > 0 {
+		artifact["events"] = manifest.Events
+	}
+	if len(manifest.Commands) > 0 {
+		artifact["commands"] = manifest.Commands
+	}
+	if manifest.DefaultListener != nil {
+		artifact["defaultListener"] = manifest.DefaultListener
 	}
 	if len(manifest.FaultCodes) > 0 {
 		artifact["faultCodes"] = manifest.FaultCodes

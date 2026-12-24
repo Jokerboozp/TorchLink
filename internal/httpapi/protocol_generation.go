@@ -204,23 +204,6 @@ func (s *Server) previewGeneratedRelease(w http.ResponseWriter, r *http.Request)
 		case "ingress":
 			actual, err = s.previewIngress(ctx, execution, input, deviceID, state, snapshot)
 		}
-	} else {
-		if input.Operation != "decode" {
-			problem(w, 422, "映射协议仅支持 decode 解析")
-			return
-		}
-		payload, payloadErr := assistantPayloadText(input.Payload, release.PayloadFormat)
-		if payloadErr != nil {
-			problem(w, 422, payloadErr.Error())
-			return
-		}
-		raw, rawErr := previewRaw(release, firstNonBlank(strings.TrimSpace(input.DeviceID), "protocol_preview"), input.Now, payload, state, snapshot)
-		if rawErr != nil {
-			problem(w, 422, rawErr.Error())
-			return
-		}
-		message, err = (parser.StandardParser{}).Parse(raw)
-		actual = map[string]any{"standardMessage": message}
 	}
 	if err != nil {
 		problem(w, 422, "样本解析失败："+err.Error())
@@ -239,7 +222,7 @@ func (s *Server) previewGeneratedRelease(w http.ResponseWriter, r *http.Request)
 			s.fail(w, r, err, "")
 			return
 		}
-		s.engine.ProtocolsChanged(release.TenantID)
+		s.notifyProtocolsChanged(release.TenantID)
 		release.Status = "VALIDATED"
 	}
 	result := map[string]any{"release": release, "standardMessage": message, "operation": input.Operation, "operationResult": actual}

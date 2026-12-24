@@ -125,7 +125,7 @@ func (s *Server) publishProtocolReleaseV2(w http.ResponseWriter, r *http.Request
 		s.fail(w, r, err, "")
 		return
 	}
-	s.engine.ProtocolsChanged(tenant)
+	s.notifyProtocolsChanged(tenant)
 	release.Status = "PUBLISHED"
 	release.PublishedAt = now
 	s.audit(r, "protocol.v2.release.publish", "protocolRelease", id+"@"+version, nil)
@@ -558,6 +558,7 @@ func (s *Server) switchProduct(r *http.Request, protocolID, version, productID s
 	product.PayloadFormat = release.PayloadFormat
 	if expected == nil || expected.ProtocolID != protocolID || expected.Version != version {
 		delete(product.Metadata, "faultCodes")
+		delete(product.Metadata, "defaultListener")
 		applyProtocolMetadataToProduct(&product, release)
 	}
 	if err = onboarding.ValidateThingModel(product.ThingModel); err != nil {
@@ -567,7 +568,7 @@ func (s *Server) switchProduct(r *http.Request, protocolID, version, productID s
 	if err = s.engine.Repo.SwitchProductProtocol(r.Context(), model.ProtocolSwitch{Create: before == nil, ExpectedProduct: before, Product: product, Package: shim, Binding: binding, Expected: expected, RequireUnused: false}); err != nil {
 		return binding, err
 	}
-	s.engine.ProtocolsChanged(tenant)
+	s.notifyProtocolsChanged(tenant)
 	if saved != nil {
 		saved.Product = product
 	}
@@ -575,73 +576,18 @@ func (s *Server) switchProduct(r *http.Request, protocolID, version, productID s
 	return binding, nil
 }
 
+func (s *Server) notifyProtocolsChanged(tenant string) {
+	s.engine.ProtocolsChanged(tenant)
+	if notifier, ok := s.protocolListeners.(interface{ ProtocolsChanged(string) }); ok {
+		notifier.ProtocolsChanged(tenant)
+	}
+}
+
 // applyProtocolMetadataToProduct inherits self-declared deviceCategory,
-// thingModel properties, and faultCodes from a Go SDK protocol release.
+// thingModel properties/events/commands, faultCodes, and defaultListener from a
+// Go SDK protocol release.
 func applyProtocolMetadataToProduct(product *model.Product, release model.ProtocolRelease) {
-	if product == nil || len(release.Artifact) == 0 {
-		return
-	}
-	if cat, ok := release.Artifact["deviceCategory"].(string); ok && strings.TrimSpace(cat) != "" {
-		product.Category = strings.TrimSpace(cat)
-	}
-	if rawProps, ok := release.Artifact["properties"]; ok && rawProps != nil {
-		if data, err := json.Marshal(rawProps); err == nil {
-			var defs []struct {
-				Code        string   `json:"code"`
-				Name        string   `json:"name"`
-				Type        string   `json:"type"`
-				Unit        string   `json:"unit"`
-				Min         *float64 `json:"min"`
-				Max         *float64 `json:"max"`
-				Description string   `json:"description"`
-			}
-			if json.Unmarshal(data, &defs) == nil && len(defs) > 0 {
-				existing := map[string]model.ThingField{}
-				if product.ThingModel != nil {
-					for _, prev := range product.ThingModel.Properties {
-						if prev.Identifier != "" {
-							existing[prev.Identifier] = prev
-						}
-					}
-				}
-				fields := make([]model.ThingField, 0, len(defs))
-				for _, d := range defs {
-					if strings.TrimSpace(d.Code) == "" {
-						continue
-					}
-					dt := strings.TrimSpace(d.Type)
-					if dt == "" {
-						dt = "number"
-					}
-					field := model.ThingField{
-						Identifier: d.Code,
-						Name:       firstNonBlank(d.Name, d.Code),
-						DataType:   dt,
-						Unit:       d.Unit,
-						Min:        d.Min,
-						Max:        d.Max,
-					}
-					if prev, found := existing[d.Code]; found {
-						field.AlarmLow = prev.AlarmLow
-						field.AlarmHigh = prev.AlarmHigh
-					}
-					fields = append(fields, field)
-				}
-				if len(fields) > 0 {
-					if product.ThingModel == nil {
-						product.ThingModel = &model.ThingModel{}
-					}
-					product.ThingModel.Properties = fields
-				}
-			}
-		}
-	}
-	if rawFaults, ok := release.Artifact["faultCodes"]; ok && rawFaults != nil {
-		if product.Metadata == nil {
-			product.Metadata = map[string]any{}
-		}
-		product.Metadata["faultCodes"] = rawFaults
-	}
+	onboarding.ApplyProtocolMetadata(product, release)
 }
 
 func validateProtocolReleaseV2(release model.ProtocolRelease) error {

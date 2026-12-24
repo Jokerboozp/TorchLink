@@ -59,16 +59,12 @@ type Server struct {
 	sites              *sites.Service
 	notifications      *notify.Service
 	access             accessCache
-	// aiSync serialises AI settings and Agent changes.
-	aiSync          sync.Locker
-	aiManifestStore ports.AIWorkflowManifestStore
-	// optionalHealth lists dependencies that degrade but never fail readiness.
-	optionalHealth map[string]func(context.Context) error
-	plugins        *plugin.Registry
-	autoDiagMu     sync.Mutex
-	autoDiagStorm  map[string]autoDiagnosis
-	autoDiagArea   map[string][]int64
-	autoDiagSem    chan struct{}
+	aiManifestStore    ports.AIWorkflowManifestStore
+	plugins            *plugin.Registry
+	autoDiagMu         sync.Mutex
+	autoDiagStorm      map[string]autoDiagnosis
+	autoDiagArea       map[string][]int64
+	autoDiagSem        chan struct{}
 }
 
 func New(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.Logger) *Server {
@@ -174,17 +170,9 @@ func (s *Server) SetAIWorkflowProvider(runtime ports.AIWorkflowProviderRuntime) 
 	s.aiWorkflowProvider = runtime
 }
 
-// SetAISync shares the reconciliation lock and the desired Agent store.
-func (s *Server) SetAISync(lock sync.Locker, manifests ports.AIWorkflowManifestStore) {
-	s.aiSync, s.aiManifestStore = lock, manifests
-}
-
-func (s *Server) lockAISync() func() {
-	if s.aiSync == nil {
-		return func() {}
-	}
-	s.aiSync.Lock()
-	return s.aiSync.Unlock
+// SetAIManifestStore sets the desired AI Agent manifest store.
+func (s *Server) SetAIManifestStore(manifests ports.AIWorkflowManifestStore) {
+	s.aiManifestStore = manifests
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -253,16 +241,6 @@ func (s *Server) reissueToken(c auth.Claims, ttl time.Duration) (string, error) 
 // one slow dependency cannot make the others look unavailable.
 const readinessTimeout = 3 * time.Second
 
-// SetOptionalHealth registers a dependency whose failure degrades the
-// platform but must not take the instance out of a load balancer, such as
-// the Redis cache.
-func (s *Server) SetOptionalHealth(name string, check func(context.Context) error) {
-	if s.optionalHealth == nil {
-		s.optionalHealth = map[string]func(context.Context) error{}
-	}
-	s.optionalHealth[name] = check
-}
-
 func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 	// Each role is ready when the dependencies of its own components are.
 	required := map[string]func(context.Context) error{"repository": s.engine.Repo.Health, "eventBus": s.engine.Bus.Health, "realtime": s.engine.Realtime.Health}
@@ -273,41 +251,31 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 		required["knowledge"] = s.engine.KB.Health
 	}
 	type result struct {
-		name     string
-		optional bool
-		err      error
-		took     time.Duration
+		name string
+		err  error
+		took time.Duration
 	}
-	results := make(chan result, len(required)+len(s.optionalHealth))
-	run := func(name string, optional bool, check func(context.Context) error) {
+	results := make(chan result, len(required))
+	run := func(name string, check func(context.Context) error) {
 		ctx, cancel := context.WithTimeout(r.Context(), readinessTimeout)
 		defer cancel()
 		start := time.Now()
 		err := check(ctx)
-		results <- result{name: name, optional: optional, err: err, took: time.Since(start)}
+		results <- result{name: name, err: err, took: time.Since(start)}
 	}
 	for name, check := range required {
-		go run(name, false, check)
-	}
-	for name, check := range s.optionalHealth {
-		go run(name, true, check)
+		go run(name, check)
 	}
 	checks := map[string]string{}
 	durations := map[string]int64{}
 	status, degraded := http.StatusOK, false
-	for range len(required) + len(s.optionalHealth) {
+	for range len(required) {
 		res := <-results
 		durations[res.name] = res.took.Milliseconds()
 		ok := 1.0
-		switch {
-		case res.err == nil:
+		if res.err == nil {
 			checks[res.name] = "ok"
-		case res.optional:
-			// The probe is unauthenticated: report which dependency failed, not why.
-			s.log.WarnContext(r.Context(), "optional readiness check failed", "dependency", res.name, "error", res.err)
-			checks[res.name] = "degraded"
-			degraded, ok = true, 0
-		default:
+		} else {
 			s.log.WarnContext(r.Context(), "readiness check failed", "dependency", res.name, "error", res.err)
 			checks[res.name] = "unavailable"
 			status, degraded, ok = http.StatusServiceUnavailable, true, 0

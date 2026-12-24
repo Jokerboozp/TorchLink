@@ -618,14 +618,18 @@ FROM (SELECT 1) one LEFT JOIN device_state s ON s.tenant_id=$1 AND s.device_id=$
 }
 
 // CompleteStandardMessage writes the state and the processed mark in one
-// statement: the mark depends on the state row, so a version conflict
-// leaves the message pending for the retry.
+// transaction: it commits only when both succeed, so a version conflict leaves
+// the message pending for retry and a stale claim rolls back the state write.
 func (r *Repository) CompleteStandardMessage(ctx context.Context, state *model.DeviceState, tenant, messageID string, token int64) (bool, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
 	mark := `UPDATE standard_message SET processed_at=GREATEST(` + nowMS + `,1),claim_expires_at=0 WHERE tenant_id=$1 AND message_id=$2 AND claim_token=$3 AND processed_at=0`
 	var written, marked int64
-	var err error
 	if state == nil {
-		err = r.pool.QueryRow(ctx, `WITH m AS (`+mark+` RETURNING 1) SELECT 1, (SELECT count(*) FROM m)`, tenant, messageID, token).Scan(&written, &marked)
+		err = tx.QueryRow(ctx, `WITH m AS (`+mark+` RETURNING 1) SELECT 1, (SELECT count(*) FROM m)`, tenant, messageID, token).Scan(&written, &marked)
 	} else {
 		v := *state
 		b, _ := json.Marshal(v)
@@ -637,7 +641,7 @@ func (r *Repository) CompleteStandardMessage(ctx context.Context, state *model.D
 		if v.Version != 0 {
 			args = append(args, v.Version)
 		}
-		err = r.pool.QueryRow(ctx, `WITH s AS (`+write+`), m AS (`+mark+` AND EXISTS (SELECT 1 FROM s) RETURNING 1)
+		err = tx.QueryRow(ctx, `WITH s AS (`+write+`), m AS (`+mark+` AND EXISTS (SELECT 1 FROM s) RETURNING 1)
 SELECT (SELECT count(*) FROM s), (SELECT count(*) FROM m)`, args...).Scan(&written, &marked)
 	}
 	if err != nil || written == 0 {
@@ -645,12 +649,15 @@ SELECT (SELECT count(*) FROM s), (SELECT count(*) FROM m)`, args...).Scan(&writt
 	}
 	if marked == 0 {
 		var current int64
-		if err = r.pool.QueryRow(ctx, `SELECT claim_token FROM standard_message WHERE tenant_id=$1 AND message_id=$2`, tenant, messageID).Scan(&current); errors.Is(err, pgx.ErrNoRows) {
-			return true, ErrNotFound
+		if err = tx.QueryRow(ctx, `SELECT claim_token FROM standard_message WHERE tenant_id=$1 AND message_id=$2`, tenant, messageID).Scan(&current); errors.Is(err, pgx.ErrNoRows) {
+			return false, ErrNotFound
 		} else if err != nil {
-			return true, err
+			return false, err
 		}
-		return true, model.ErrStaleClaim
+		return false, model.ErrStaleClaim
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return false, err
 	}
 	return true, nil
 }

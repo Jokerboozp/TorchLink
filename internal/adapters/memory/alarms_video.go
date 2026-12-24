@@ -96,6 +96,9 @@ func (r *Repository) UpsertAlarm(_ context.Context, v model.Alarm) (model.Alarm,
 				return cloneAlarm(a), false, nil
 			}
 			a.LastTriggeredAt = v.LastTriggeredAt
+			if v.TriggerID != "" {
+				a.TriggerID = v.TriggerID
+			}
 			a.TriggerCount++
 			if v.Confidence > a.Confidence {
 				a.Confidence = v.Confidence

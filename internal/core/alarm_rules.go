@@ -70,14 +70,50 @@ func (e *Engine) ruleInCooldown(ctx context.Context, rule model.AlarmRule, devic
 	return nowMs-max(latest.LastTriggeredAt, latest.RecoveredAt, latest.ClosedAt) < rule.CooldownSeconds*1000
 }
 
+func (e *Engine) activeAlarmTriggerCount(ctx context.Context, tenant, deviceID, ruleID string) (int, bool, error) {
+	for _, status := range []string{"ACTIVE", "ACKED"} {
+		alarms, err := e.Repo.ListAlarms(ctx, ports.AlarmFilter{
+			TenantID: tenant,
+			DeviceID: deviceID,
+			RuleID:   ruleID,
+			Status:   status,
+			Summary:  true,
+			Limit:    1,
+		})
+		if err != nil {
+			return 0, false, err
+		}
+		if len(alarms) > 0 {
+			return alarms[0].TriggerCount, true, nil
+		}
+	}
+	return 0, false, nil
+}
+
 func (e *Engine) raiseRuleAlarm(ctx context.Context, rule model.AlarmRule, msg model.StandardMessage) (model.Alarm, bool, error) {
 	now := e.Clock.Now().UnixMilli()
+	var prevCount int
+	var hadOpen bool
+	if len(rule.Actions) > 0 {
+		var err error
+		prevCount, hadOpen, err = e.activeAlarmTriggerCount(ctx, msg.TenantID, msg.DeviceID, rule.ID)
+		if err != nil {
+			return model.Alarm{}, false, err
+		}
+	}
 	a := model.Alarm{ID: id("alarm"), TenantID: msg.TenantID, RuleID: rule.ID, TriggerID: msg.MessageID, DeviceID: msg.DeviceID, DeviceName: e.alarmDeviceName(ctx, msg.TenantID, msg.DeviceID), AlarmType: rule.AlarmType, AlarmLevel: rule.Level, Status: "ACTIVE", Source: "device", CityCode: tag(msg, "cityCode", "unknown"), DistrictCode: tag(msg, "districtCode", "unknown"), BuildingID: tag(msg, "buildingId", "unknown"), DeviceType: tag(msg, "deviceType", msg.ProductID), AreaID: tag(msg, "areaId", ""), FirstTriggeredAt: now, LastTriggeredAt: now, TriggerCount: 1, Content: alarmContent(msg, rule.Description, rule.Name), Details: map[string]any{"message": msg, "ruleName": rule.Name}}
 	a.Location = e.alarmLocation(ctx, msg.TenantID, msg.DeviceID, "")
 	saved, created, err := e.Repo.UpsertAlarm(ctx, a)
-	reportChanged := created || saved.TriggerID != msg.MessageID
 	if err != nil {
 		return saved, false, err
+	}
+	reportChanged := created
+	if !reportChanged && len(rule.Actions) > 0 {
+		if hadOpen {
+			reportChanged = saved.TriggerCount > prevCount
+		} else {
+			reportChanged = saved.TriggerCount > 1
+		}
 	}
 	if created {
 		if e.Metrics != nil {
@@ -89,7 +125,7 @@ func (e *Engine) raiseRuleAlarm(ctx context.Context, rule model.AlarmRule, msg m
 	e.flushOutbox(ctx)
 	// Alarm records are deduplicated while ACTIVE/ACKED, but a new matching
 	// message must still execute the rule actions. Exact duplicate messages
-	// keep the original trigger ID and must not execute actions twice.
+	// keep the same trigger ID and trigger count and must not execute actions twice.
 	if reportChanged {
 		for _, action := range rule.Actions {
 			event := model.UIActionEvent{ID: id("ui_action"), TenantID: msg.TenantID, RuleID: rule.ID, AlarmID: saved.ID, DeviceID: msg.DeviceID, Action: action, TriggeredAt: now}

@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -72,58 +71,45 @@ func (s *Server) saveDeviceAccessProfileV2(w http.ResponseWriter, r *http.Reques
 		problem(w, 422, "a published protocol release is required")
 		return
 	}
-	product, err := s.engine.Repo.GetProduct(r.Context(), v.TenantID, v.ProductID)
-	if err != nil {
+	if _, err = s.engine.Repo.GetProduct(r.Context(), v.TenantID, v.ProductID); err != nil {
 		problem(w, 422, "product not found")
 		return
 	}
-	if v.Mode == "listener" {
-		if !listenerSupports(release, v.Network) {
-			problem(w, 422, "请选择支持该 TCP/UDP 网络与 ingress 能力的完整 Go 协议包")
-			return
-		}
-		if v.ConnectionMode != "dial" {
-			v.DeviceID = ""
-		} else {
-			device, e := s.engine.Repo.GetManagedDevice(r.Context(), v.TenantID, v.DeviceID)
-			if e != nil || device.ProductID != v.ProductID || device.GatewayID != "" {
-				problem(w, 422, "主动连接需要已配置的主设备")
-				return
-			}
-		}
-		profiles, listErr := s.engine.Repo.ListDeviceAccessProfiles(r.Context(), "")
-		if listErr != nil {
-			s.fail(w, r, listErr, "读取接入实例失败")
-			return
-		}
-		for _, other := range profiles {
-			if v.ConnectionMode != "dial" && other.ConnectionMode != "dial" && v.Enabled && other.Enabled && other.Mode == "listener" && other.Network == v.Network && other.Port == v.Port && (other.TenantID != v.TenantID || other.ID != v.ID) {
-				problem(w, 409, "该监听端口已由另一个接入实例占用")
-				return
-			}
-		}
-		if v.ConnectionMode != "dial" && v.Enabled {
-			listenerProducts, prodErr := s.engine.Repo.ListListenerProducts(r.Context())
-			if prodErr != nil {
-				s.fail(w, r, prodErr, "读取产品监听配置失败")
-				return
-			}
-			for _, prod := range listenerProducts {
-				if other, ok := prod.ListenerProfile(); ok && other.Enabled && other.Network == v.Network && other.Port == v.Port && (other.TenantID != v.TenantID || other.ID != v.ID) {
-					problem(w, 409, "该监听端口已由产品监听配置占用")
-					return
-				}
-			}
-		}
+	if !listenerSupports(release, v.Network) {
+		problem(w, 422, "请选择支持该 TCP/UDP 网络与 ingress 能力的完整 Go 协议包")
+		return
+	}
+	if v.ConnectionMode != "dial" {
+		v.DeviceID = ""
 	} else {
-		if (v.WireFormat == "rtu_over_tcp") != (release.Transport == "MODBUS_RTU") {
-			problem(w, 422, "serial profile and release transport must match")
+		device, e := s.engine.Repo.GetManagedDevice(r.Context(), v.TenantID, v.DeviceID)
+		if e != nil || device.ProductID != v.ProductID || device.GatewayID != "" {
+			problem(w, 422, "主动连接需要已配置的主设备")
 			return
 		}
-		device, err := s.engine.Repo.GetManagedDevice(r.Context(), v.TenantID, v.DeviceID)
-		if err != nil || device.ProductID != product.ID {
-			problem(w, 422, "device not found or does not belong to product")
+	}
+	profiles, listErr := s.engine.Repo.ListDeviceAccessProfiles(r.Context(), "")
+	if listErr != nil {
+		s.fail(w, r, listErr, "读取接入实例失败")
+		return
+	}
+	for _, other := range profiles {
+		if v.ConnectionMode != "dial" && other.ConnectionMode != "dial" && v.Enabled && other.Enabled && other.Mode == "listener" && other.Network == v.Network && other.Port == v.Port && (other.TenantID != v.TenantID || other.ID != v.ID) {
+			problem(w, 409, "该监听端口已由另一个接入实例占用")
 			return
+		}
+	}
+	if v.ConnectionMode != "dial" && v.Enabled {
+		listenerProducts, prodErr := s.engine.Repo.ListListenerProducts(r.Context())
+		if prodErr != nil {
+			s.fail(w, r, prodErr, "读取产品监听配置失败")
+			return
+		}
+		for _, prod := range listenerProducts {
+			if other, ok := prod.ListenerProfile(); ok && other.Enabled && other.Network == v.Network && other.Port == v.Port && (other.TenantID != v.TenantID || other.ID != v.ID) {
+				problem(w, 409, "该监听端口已由产品监听配置占用")
+				return
+			}
 		}
 	}
 	if err := onboarding.ValidateChildProducts(r.Context(), s.engine.Repo, v, release); err != nil {
@@ -149,7 +135,7 @@ func (s *Server) saveDeviceAccessProfileV2(w http.ResponseWriter, r *http.Reques
 	}
 	if err = s.engine.Repo.SaveDeviceAccessProfile(r.Context(), v, model.AccessProfileSaveOptions{GuardTemplate: true}); err != nil {
 		if errors.Is(err, model.ErrOnboardingChanged) {
-			problem(w, 409, "接入点归属或模板使用情况已变化；已有设备的公共连接请在模板准备流程中进行隔离验证和应用")
+			problem(w, 409, "接入点归属或模板使用情况已变化，请刷新后重试")
 			return
 		}
 		if errors.Is(err, model.ErrBindingChanged) {
@@ -159,6 +145,7 @@ func (s *Server) saveDeviceAccessProfileV2(w http.ResponseWriter, r *http.Reques
 		s.fail(w, r, err, "")
 		return
 	}
+	s.notifyProtocolsChanged(v.TenantID)
 	s.audit(r, "protocol.v2.access.save", "deviceAccessProfile", v.ID, map[string]any{"deviceId": v.DeviceID, "enabled": v.Enabled})
 	write(w, 201, v)
 }
@@ -187,44 +174,8 @@ func validateAccessProfile(v model.DeviceAccessProfile) error {
 	if v.EdgeNodeID != "" {
 		return errors.New("边缘节点功能已移除，请使用中心直接接入")
 	}
-	if v.Mode == "listener" {
-		return validateListenerProfile(v)
+	if v.Mode != "listener" {
+		return errors.New("仅支持 Go 协议包接入模式（listener）")
 	}
-	if v.Mode != "" && v.Mode != "poll" {
-		return errors.New("不支持的设备接入模式")
-	}
-	if v.Network != "" && v.Network != "tcp" {
-		return errors.New("中心轮询仅支持 Modbus TCP")
-	}
-	if v.ID == "" || v.DeviceID == "" || v.ProductID == "" || v.ProtocolID == "" || v.ProtocolVersion == "" || v.Host == "" {
-		return errors.New("id, deviceId, productId, protocolId, protocolVersion and host are required")
-	}
-	if v.Port <= 0 || v.Port > 65535 {
-		return errors.New("port must be between 1 and 65535")
-	}
-	if v.UnitID < 0 || v.UnitID > 255 {
-		return errors.New("unitId must be between 0 and 255")
-	}
-	if v.TimeoutMs <= 0 || v.TimeoutMs > 30000 {
-		return errors.New("timeoutMs must be between 1 and 30000")
-	}
-	if v.Retries < 0 || v.Retries > 5 {
-		return errors.New("retries must be between 0 and 5")
-	}
-	return nil
-}
-
-func releaseBlocksForAPI(release model.ProtocolRelease) ([]model.ModbusReadBlock, error) {
-	b, err := json.Marshal(release.Config["blocks"])
-	if err != nil {
-		return nil, err
-	}
-	var blocks []model.ModbusReadBlock
-	if err = json.Unmarshal(b, &blocks); err != nil {
-		return nil, err
-	}
-	if len(blocks) == 0 {
-		return nil, errors.New("release does not contain collection blocks")
-	}
-	return blocks, nil
+	return validateListenerProfile(v)
 }

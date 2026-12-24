@@ -108,12 +108,24 @@ const counts = computed(() => report.value?.counts || {})
 const findingSeverity = ref('')
 const findingKeyword = ref('')
 const severityFilterOptions = [
-  { value: 'CRITICAL', label: '高危' },
-  { value: 'HIGH', label: '高' },
-  { value: 'MEDIUM', label: '中' },
-  { value: 'LOW', label: '低' },
+  { value: 'CRITICAL', label: '严重' },
+  { value: 'HIGH', label: '高风险' },
+  { value: 'MEDIUM', label: '关注' },
+  { value: 'LOW', label: '低风险' },
   { value: 'INFO', label: '正常' }
 ]
+function cascadeEvidence(row) {
+  const list = Array.isArray(row?.evidence) ? row.evidence : []
+  const hit = list.find(ev => ev && ev.category === 'gateway_cascade')
+  if (!hit) return null
+  if (Number(hit.affectedChildren) > 0) {
+    return { badge: `级联影响 ${hit.affectedChildren} 台子设备`, note: '主设备离线导致下挂子设备级联失联' }
+  }
+  if (hit.gatewayId) {
+    return { badge: '主设备级联离线', note: `所属主设备 ${hit.gatewayId} 离线，建议优先排查网关` }
+  }
+  return { badge: '网关级联影响', note: '' }
+}
 const filteredReportItems = computed(() => {
   const items = report.value?.items || []
   const sev = findingSeverity.value
@@ -380,7 +392,9 @@ onBeforeUnmount(() => {
         <p>{{ formatTime(report.generatedAt) }} · {{ scopeLabel(report.scope) }}</p>
         <div v-if="comparison" class="inspection-scope">
           <span>对比 {{ formatTime(comparison.generatedAt) }} · {{ scopeLabel(comparison.scope) }}</span>
-          <span v-for="(name, key) in { total: '设备', attention: '需关注', offline: '离线', activeAlarms: '活动告警' }" :key="key"
+          <span
+            v-for="(name, key) in { total: '设备', critical: '高风险', attention: '需关注', offline: '离线', activeAlarms: '活动告警' }"
+            :key="key"
             >{{ name }} {{ comparison.counts?.[key] || 0 }} → {{ counts[key] || 0 }}</span
           >
           <small v-if="JSON.stringify(report.scope) !== JSON.stringify(comparison.scope)">两份报告巡检范围或检查项不同</small>
@@ -493,7 +507,7 @@ onBeforeUnmount(() => {
           placeholder="搜索设备名称、编号或隐患结论"
           aria-label="搜索巡检明细"
         >
-          <template #prefix><Search class="findings-search-icon" /></template>
+          <template #prefix><Search /></template>
         </ui-input>
       </div>
       <ui-table
@@ -518,9 +532,16 @@ onBeforeUnmount(() => {
           ><template #default="{ row }">{{ row.activeAlarmCount }}</template></ui-table-column
         ><ui-table-column label="巡检结论" min-width="280"
           ><template #default="{ row }"
-            ><ui-tag :type="tagType(row.severity)" size="small" round>{{
-              label(inspectionSeverities, String(row.severity || '').toUpperCase(), '未分级')
+            ><ui-tag
+              :type="tagType(row.severity)"
+              :class="{ 'tag-critical': String(row.severity || '').toUpperCase() === 'CRITICAL' }"
+              size="small"
+              round
+              >{{ label(inspectionSeverities, String(row.severity || '').toUpperCase(), '未分级') }}</ui-tag
+            ><ui-tag v-if="cascadeEvidence(row)" type="warning" size="small" round class="cascade-badge">{{
+              cascadeEvidence(row).badge
             }}</ui-tag
+            ><small v-if="cascadeEvidence(row)?.note" class="subline">{{ cascadeEvidence(row).note }}</small
             ><small v-if="row.repeatedFindings?.length" class="subline"
               >与上次巡检重复 {{ row.repeatedFindings.length }} 项 · {{ row.repeatedFindings.join('；') }}</small
             ><span class="inspection-findings">{{ (row.findings || []).join('；') }}</span></template
@@ -832,10 +853,8 @@ onBeforeUnmount(() => {
 .findings-keyword-input {
   width: 260px;
 }
-.findings-search-icon {
-  width: 14px;
-  height: 14px;
-  color: var(--text-muted);
+.cascade-badge {
+  margin-left: var(--space-1);
 }
 @media (max-width: 560px) {
   .findings-severity-select,

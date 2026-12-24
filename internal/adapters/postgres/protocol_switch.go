@@ -22,11 +22,11 @@ func (r *Repository) SwitchProductProtocol(ctx context.Context, v model.Protocol
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if v.Create || v.Product.Listener != nil || v.Preparation != nil {
+	if v.Create || v.Product.Listener != nil {
 		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(728194601)`); err != nil {
 			return err
 		}
-		if v.Create || v.Preparation != nil && v.Preparation.CreateProduct {
+		if v.Create {
 			body, e := json.Marshal(v.Product)
 			if e != nil {
 				return e
@@ -82,11 +82,6 @@ func (r *Repository) SwitchProductProtocol(ctx context.Context, v model.Protocol
 	}
 	if found != (v.Expected != nil) || found && (protocol != v.Expected.ProtocolID || version != v.Expected.Version) {
 		return model.ErrBindingChanged
-	}
-	if v.Preparation != nil {
-		if err = applyTemplateConfiguration(ctx, tx, v); err != nil {
-			return err
-		}
 	}
 	body := func(value any) []byte { data, _ := json.Marshal(value); return data }
 	if _, err = tx.Exec(ctx, saveProtocolPackageSQL, v.Package.TenantID, v.Package.ID, v.Package.Status, v.Package.ParserType, body(v.Package)); err != nil {

@@ -45,12 +45,9 @@ func TestAIWorkflowTimeoutConfiguration(t *testing.T) {
 	t.Setenv("IOT_AI_CHAT_TIMEOUT", "")
 	t.Setenv("IOT_AI_BUSINESS_TIMEOUT", "")
 	t.Setenv("IOT_MCP_JWT_SECRET", "")
-	t.Setenv("IOT_AI_HARNESS_TIMEOUT", "20s")
-	t.Setenv("IOT_AI_HARNESS_BUSINESS_TIMEOUT", "3m")
-	t.Setenv("IOT_HARNESS_JWT_SECRET", strings.Repeat("a", 48))
-	old := Load()
-	if old.AIChatTimeout != 20*time.Second || old.AIBusinessTimeout != 3*time.Minute || old.MCPJWTSecret != strings.Repeat("a", 48) {
-		t.Fatal("existing AI configuration was ignored")
+	defaults := Load()
+	if defaults.AIChatTimeout != 90*time.Second || defaults.AIBusinessTimeout != 4*time.Minute || defaults.MCPJWTSecret != "" {
+		t.Fatalf("unexpected AI workflow defaults: %+v", defaults)
 	}
 	t.Setenv("IOT_AI_BUSINESS_TIMEOUT", "5m")
 	t.Setenv("IOT_MCP_JWT_SECRET", strings.Repeat("b", 48))

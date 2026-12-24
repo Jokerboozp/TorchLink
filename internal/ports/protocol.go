@@ -6,14 +6,13 @@ import (
 	"iot-platform/internal/model"
 )
 
-// ProtocolStore keeps protocol packages, definitions, releases, point tables,
+// ProtocolStore keeps protocol packages, definitions, releases,
 // template bindings and access profiles. Callers that need only part of it
 // depend on the narrower interfaces below.
 type ProtocolStore interface {
 	ProtocolPackageStore
 	ProtocolDefinitionStore
 	ProtocolReleaseStore
-	PointTableStore
 	ProtocolBindingStore
 	AccessProfileStore
 }
@@ -39,12 +38,6 @@ type ProtocolReleaseStore interface {
 	GetProtocolRelease(context.Context, string, string, string) (model.ProtocolRelease, error)
 	ListProtocolReleases(context.Context, string, string) ([]model.ProtocolRelease, error)
 	UpdateProtocolReleaseStatus(context.Context, string, string, string, string, int64) error
-}
-
-// PointTableStore keeps point table releases.
-type PointTableStore interface {
-	CreatePointTableRelease(context.Context, model.PointTableRelease) error
-	GetPointTableRelease(context.Context, string, string, string) (model.PointTableRelease, error)
 }
 
 // ProtocolBindingStore keeps which protocol release each template uses.

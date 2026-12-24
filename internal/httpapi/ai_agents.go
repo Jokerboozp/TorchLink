@@ -106,7 +106,6 @@ func (s *Server) saveAIWorkflow(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	defer s.lockAISync()()
 	plugin, err := manager.SaveWorkflow(r.Context(), manifest)
 	err = s.recordAIWorkflowChange(r.Context(), ports.StoredAIWorkflowManifest{ID: manifest.ID, Manifest: manifest}, err)
 	if err != nil {
@@ -164,7 +163,6 @@ func (s *Server) updateAIWorkflow(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	defer s.lockAISync()()
 	plugin, err := manager.SaveWorkflow(r.Context(), manifest)
 	err = s.recordAIWorkflowChange(r.Context(), ports.StoredAIWorkflowManifest{ID: manifest.ID, Manifest: manifest}, err)
 	if err != nil {
@@ -197,7 +195,6 @@ func (s *Server) deleteAIWorkflow(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusConflict, "built-in Agent ids cannot be deleted")
 		return
 	}
-	defer s.lockAISync()()
 	err := manager.DeleteWorkflow(r.Context(), workflowID)
 	if err = s.recordAIWorkflowChange(r.Context(), ports.StoredAIWorkflowManifest{ID: workflowID, Manifest: ports.AIWorkflowManifest{ID: workflowID}, Deleted: true}, err); err != nil {
 		if s.log != nil {
@@ -210,20 +207,16 @@ func (s *Server) deleteAIWorkflow(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusOK, map[string]any{"deleted": true, "id": workflowID})
 }
 
-// recordAIWorkflowChange stores a dynamic Agent change that at least one
-// runtime instance accepted; reconciliation brings the other instances along.
-// Without a store, any instance failure is reported to the caller.
+// recordAIWorkflowChange persists an accepted dynamic Agent change when a
+// manifest store is configured.
 func (s *Server) recordAIWorkflowChange(ctx context.Context, change ports.StoredAIWorkflowManifest, err error) error {
-	if err != nil && (s.aiManifestStore == nil || !errors.Is(err, ports.ErrAIWorkflowPartial)) {
+	if err != nil {
 		return err
 	}
 	if s.aiManifestStore != nil {
 		if storeErr := s.aiManifestStore.SaveAIWorkflowManifest(ctx, change); storeErr != nil {
-			return errors.Join(err, storeErr)
+			return storeErr
 		}
-	}
-	if err != nil && s.log != nil {
-		s.log.Warn("AI workflow change reached only some runtime instances; reconciliation completes it", "workflow", change.ID, "error", err)
 	}
 	return nil
 }

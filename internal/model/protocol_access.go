@@ -54,12 +54,11 @@ type ProtocolQuery struct {
 }
 
 // CanDetachFrom excludes shared listeners and stale deletion requests.
-// Older Modbus polling profiles may have an empty mode.
 func (p DeviceAccessProfile) CanDetachFrom(deviceID string) bool {
 	if p.Enabled || deviceID == "" || p.DeviceID != deviceID {
 		return false
 	}
-	return p.Mode == "" || p.Mode == "poll" || (p.Mode == "listener" && p.ConnectionMode == "dial")
+	return p.Mode == "listener" && p.ConnectionMode == "dial"
 }
 
 func ValidateProtocolAccess(p DeviceAccessProfile) error {
@@ -75,11 +74,8 @@ func ValidateProtocolAccess(p DeviceAccessProfile) error {
 	if p.ConnectionMode == "dial" && (p.Mode != "listener" || p.Network != "tcp" || p.DeviceID == "" || p.Host == "") {
 		return errors.New("主动 TCP 连接需要设备标识与目标地址")
 	}
-	if p.WireFormat != "" && p.WireFormat != "modbus_tcp" && p.WireFormat != "rtu_over_tcp" {
-		return errors.New("不支持的 Modbus 报文格式")
-	}
-	if p.WireFormat != "" && p.Mode != "poll" {
-		return errors.New("Modbus 报文格式仅用于轮询实例")
+	if p.Mode == "poll" || p.WireFormat != "" {
+		return errors.New("旧版 Modbus 轮询接入已移除，请使用 Go 协议包")
 	}
 	if len(p.Queries) > 32 || len(p.ChildProducts) > 64 {
 		return errors.New("查询或子设备产品数量超限")

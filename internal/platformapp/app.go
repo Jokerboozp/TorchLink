@@ -18,7 +18,6 @@ import (
 
 	aiadapter "iot-platform/internal/adapters/ai"
 	einoruntime "iot-platform/internal/adapters/ai/eino"
-	"iot-platform/internal/adapters/buscommon"
 	"iot-platform/internal/adapters/embedding"
 	"iot-platform/internal/adapters/knowledge"
 	"iot-platform/internal/adapters/local"
@@ -184,6 +183,15 @@ type app struct {
 	bgWg              sync.WaitGroup
 }
 
+// runBg tracks a long-lived background loop in bgWg so graceful shutdown waits for it.
+func (a *app) runBg(fn func()) {
+	a.bgWg.Add(1)
+	go func() {
+		defer a.bgWg.Done()
+		fn()
+	}()
+}
+
 // every runs fn on each tick until the process stops.
 func (a *app) every(interval time.Duration, fn func()) {
 	a.bgWg.Add(1)
@@ -219,7 +227,7 @@ func (a *app) openStorage() {
 		a.repo, a.postgresRepo = r, r
 		log.Info("repository enabled", "adapter", "postgres")
 	}
-	a.limits = ratelimit.NewCluster(nil, int(cfg.ClusterInstances))
+	a.limits = ratelimit.NewCluster(int(cfg.ClusterInstances))
 	a.stores = storesOf(a.repo)
 	archive, err := local.NewArchive(filepath.Join(cfg.DataDir, "objects"))
 	fatal(log, "initialize local archive", err)
@@ -259,7 +267,7 @@ func (a *app) openMessaging() {
 			var total int64
 			for group, lag := range lags {
 				total += lag
-				a.registry.Set("bus_lag_"+buscommon.MetricGroup(group), float64(lag))
+				a.registry.Set("bus_lag_"+postgres.MetricGroup(group), float64(lag))
 			}
 			a.registry.Set("bus_lag", float64(total))
 		})
@@ -517,14 +525,22 @@ func (a *app) startKnowledge() {
 		if err != nil {
 			return nil, err
 		}
-		return knowledge.NewPostgres(postgresRepo.Pool(), client, knowledge.PostgresOptions{Provider: c.BaseURL, Dimensions: c.Dimensions, Preprocessing: client.Signature(), ExpectedConfig: &c, Reranker: reranker}), nil
+		return knowledge.NewPostgres(postgresRepo.Pool(), client, knowledge.PostgresOptions{
+			Provider:       c.BaseURL,
+			Dimensions:     c.Dimensions,
+			Preprocessing:  client.Signature(),
+			ExpectedConfig: &c,
+			EncryptSecret:  postgresRepo.EncryptAISecret,
+			DecryptSecret:  postgresRepo.DecryptAISecret,
+			Reranker:       reranker,
+		}), nil
 	}
 	runtime, err := core.NewKnowledgeRuntime(embeddingConfig, activeConfig, factory, postgresRepo, postgresRepo, a.stores.knowledgeStore, postgresRepo, a.engine.Archive, log)
 	fatal(log, "initialize postgres knowledge index", err)
 	a.knowledgeRuntime = runtime
 	a.deps.KB = runtime
 	a.deps.KnowledgeReindex = runtime.StatusView
-	go runtime.Run(a.ctx)
+	a.runBg(func() { runtime.Run(a.ctx) })
 	log.Info("knowledge index enabled", "adapter", "postgres-pgvector", "embeddingModel", embeddingConfig.Model, "bundledService", embedding.IsLocal(embeddingConfig), "apiKeyConfigured", embeddingConfig.APIKey != "", "rerank", reranker != nil)
 }
 
@@ -553,7 +569,7 @@ func (a *app) startAPI() {
 		if cfg.Runs(config.ComponentJobs) {
 			fatal(log, "subscribe alarm notifications", a.bus.Subscribe(a.ctx, model.TopicAlarmReported, model.GroupAlarmNotifications, notifications.HandleReported))
 			fatal(log, "subscribe alarm recovery notifications", a.bus.Subscribe(a.ctx, model.TopicAlarmRecovered, model.GroupAlarmRecoveryNotifications, notifications.HandleRecovered))
-			go notifications.Run(a.ctx, 2*time.Second)
+			a.runBg(func() { notifications.Run(a.ctx, 2*time.Second) })
 		}
 	}
 	if a.plugins.Enabled("ai-diagnosis") && len(cfg.AIAutoDiagnosisLevels) > 0 && cfg.Runs(config.ComponentManagement) {
@@ -573,7 +589,7 @@ func (a *app) startAccess() {
 		var coordinator *protocolruntime.Coordinator
 		if cfg.AccessCoordination && cfg.Runs(config.ComponentAccess) {
 			coordinator = protocolruntime.NewCoordinator(repo, cfg.InstanceID+"-"+strconv.Itoa(os.Getpid())+"-"+idgen.NewString(), cfg.AccessNodeURL)
-			go coordinator.Run(a.ctx)
+			a.runBg(func() { coordinator.Run(a.ctx) })
 		}
 		listeners := protocolruntime.NewListeners(repo, cfg.DataDir, ingest, log)
 		a.protocolListeners = listeners
@@ -663,7 +679,7 @@ func (a *app) startJobs() {
 			return api.RunScheduledInspectionOnce(jobCtx)
 		})
 	}
-	go api.RunOnboardingTasks(ctx)
+	a.runBg(func() { api.RunOnboardingTasks(ctx) })
 }
 
 func (a *app) wireAPI() {
@@ -685,7 +701,7 @@ func (a *app) wireAPI() {
 	if a.einoRuntime != nil {
 		api.SetAIWorkflowProvider(a.einoRuntime)
 	}
-	api.SetAISync(nil, a.stores.manifestStore)
+	api.SetAIManifestStore(a.stores.manifestStore)
 	api.SetProtocolListeners(a.protocolListeners)
 }
 

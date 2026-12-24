@@ -308,10 +308,10 @@ func TestReplaySelectedProtocolVersion(t *testing.T) {
 	if got.ProtocolVersion != "1" || got.PointTableVersion != "archived-points" || parsed.Properties["temperature"] != float64(42) {
 		t.Fatalf("default replay did not use archive: %+v %+v", got, parsed)
 	}
-	// Successfully stored data remains idempotent even if parsed again.
+	// REINGEST without ParserVersion also resets and reprocesses using the archived snapshot.
 	stored, err = repo.GetStandardMessageByRaw(ctx, raw.TenantID, raw.MessageID)
-	if err != nil || stored.Properties["temperature"] != float64(99) {
-		t.Fatal("replay overwrote an already processed message", err)
+	if err != nil || stored.Properties["temperature"] != float64(42) {
+		t.Fatalf("REINGEST without parserVersion did not reprocess archived message: %+v %v", stored, err)
 	}
 	if err := repo.UpdateProtocolReleaseStatus(ctx, "audit", "custom", "2", "REVOKED", 0); err != nil {
 		t.Fatal(err)

@@ -122,3 +122,74 @@ func TestHealthInspectionPDFPaginationAndBadgeColor(t *testing.T) {
 		t.Fatalf("expected dark red foreground color for CRITICAL badge text")
 	}
 }
+
+func TestScopedInspectionPurityComponentPointsAndRepeatedFindingDiff(t *testing.T) {
+	e, repo, _ := newBusinessEngine(t, nil)
+	reg := plugin.NewRegistry(nil)
+	RegisterDefaultPlugins(reg, e.Engine)
+	e.Plugins = reg
+	ctx := context.Background()
+	now := time.Now().UnixMilli()
+
+	minVal, maxVal := 0.0, 100.0
+	_ = repo.SaveProduct(ctx, model.Product{
+		ID: "p-panel", TenantID: "t1", Name: "报警主机", Category: "fire_panel",
+		ThingModel: &model.ThingModel{Properties: []model.ThingField{{Identifier: "temp", Name: "温度", DataType: "number", Min: &minVal, Max: &maxVal}}},
+	})
+	_ = repo.SaveManagedDevice(ctx, model.ManagedDevice{ID: "gw-off", TenantID: "t1", ProductID: "p-panel", Name: "离线网关", DeviceRole: "GATEWAY", Status: "ENABLED", AccessKey: "ak-gw-off"})
+	_ = repo.UpsertDeviceState(ctx, model.DeviceState{TenantID: "t1", ProductID: "p-panel", DeviceID: "gw-off", BusinessStatus: "OFFLINE", LastSeenAt: now - 3600_000})
+
+	_ = repo.SaveManagedDevice(ctx, model.ManagedDevice{ID: "child-comp", TenantID: "t1", ProductID: "p-panel", Name: "组件设备", DeviceRole: "CHILD", GatewayID: "gw-off", Status: "ENABLED", AccessKey: "ak-child-comp"})
+	_ = repo.UpsertDeviceState(ctx, model.DeviceState{TenantID: "t1", ProductID: "p-panel", DeviceID: "child-comp", BusinessStatus: "OFFLINE", LastSeenAt: now - 3600_000})
+	_, _, _ = repo.UpsertAlarm(ctx, model.Alarm{ID: "a-crit-1", TenantID: "t1", RuleID: "r1", DeviceID: "child-comp", AlarmType: "FIRE", AlarmLevel: "CRITICAL", Status: "ACTIVE", FirstTriggeredAt: now, LastTriggeredAt: now})
+
+	_, _ = repo.SaveSiteState(ctx, "t1", model.SiteState{}, model.SiteState{
+		Revision:  1,
+		Units:     []model.SiteUnit{{SiteRecord: model.SiteRecord{ID: "u1"}, Name: "园区"}},
+		Buildings: []model.SiteBuilding{{SiteRecord: model.SiteRecord{ID: "b1"}, UnitID: "u1", Name: "1号楼"}},
+		Points: []model.SitePoint{
+			{SiteRecord: model.SiteRecord{ID: "pt-comp"}, UnitID: "u1", BuildingID: "b1", DeviceID: "child-comp", ComponentID: "ch-01"},
+		},
+	})
+
+	// Scoped run for ["sensor_stuck"] on building b1 must:
+	// 1. Include child-comp via its component-only site point,
+	// 2. Skip baseline offline/alarm findings and gateway cascade (so child-comp is INFO with no sensor_stuck issues).
+	scoped, err := e.scanHealth(ctx, plugin.InspectionRequest{TenantID: "t1", SiteID: "u1", BuildingID: "b1", Checkers: []string{"sensor_stuck"}, Now: now}, nil)
+	if err != nil {
+		t.Fatalf("scoped scanHealth failed: %v", err)
+	}
+	if len(scoped.Items) != 1 || scoped.Items[0].DeviceID != "child-comp" || scoped.Items[0].BuildingID != "b1" {
+		t.Fatalf("component-only site point missing from scoped scan: %+v", scoped.Items)
+	}
+	if scoped.Items[0].Severity != "INFO" {
+		t.Fatalf("scoped sensor_stuck scan leaked baseline offline/alarm severity: %+v", scoped.Items[0])
+	}
+
+	// Normalized repeated-finding diff: battery reading changed from 18.5% -> 15.2%, still matched as repeated.
+	_, _ = repo.CreateHealthInspectionJob(ctx, model.HealthInspectionJob{
+		ID: "prev-job", TenantID: "t1", Status: "succeeded", StartedAt: now - 3600_000, UpdatedAt: now - 3600_000,
+		Report: model.DeviceHealthReport{
+			TenantID: "t1", GeneratedAt: now - 3600_000,
+			Scope: model.InspectionScope{SiteID: "u1", BuildingID: "b1", Checkers: []string{"degradation_trend"}},
+			Items: []model.DeviceHealthItem{
+				{
+					DeviceID: "child-comp", Severity: "MEDIUM",
+					Findings: []string{"[degradation_trend] 电池电量偏低（18.5%），建议安排现场更换"},
+				},
+			},
+		},
+	})
+	_ = repo.SaveStandardMessage(ctx, model.StandardMessage{
+		MessageID: "m-bat", RawMessageID: "r-bat", TenantID: "t1", ProductID: "p-panel", DeviceID: "child-comp",
+		MessageType: "PROPERTY_REPORT", Timestamp: now,
+		Properties: map[string]any{"battery_pct": 15.2},
+	})
+	next, err := e.scanHealth(ctx, plugin.InspectionRequest{TenantID: "t1", SiteID: "u1", BuildingID: "b1", Checkers: []string{"degradation_trend"}, Now: now}, nil)
+	if err != nil {
+		t.Fatalf("repeat scanHealth failed: %v", err)
+	}
+	if len(next.Items) != 1 || len(next.Items[0].RepeatedFindings) != 1 || next.Counts["repeated"] != 1 {
+		t.Fatalf("changing numeric measurement should match as repeated finding: items=%+v counts=%+v", next.Items, next.Counts)
+	}
+}

@@ -19,5 +19,5 @@ bash scripts/deploy-offline.sh
 
 脚本检查镜像 SHA-256 后导入，启动时禁用拉取和构建。
 
-- 若内网无法访问外部 Embedding API，可同时启用 `--profile embedding` 使用本地 CPU `bge-m3` 向量服务，并将 `IOT_EMBEDDING_URL` 指向 `http://embedding:8080/v1/embeddings`。
+- 若内网无法访问外部 Embedding API，可同时启用 `--profile embedding` 使用本地 CPU `bge-m3` 向量服务，并将 `IOT_EMBEDDING_URL` 指向 `http://embedding:8080/v1`。
 - 升级时保持 Compose 项目名与数据卷不变，切勿执行 `docker compose down -v`。

@@ -74,6 +74,8 @@ const fieldDescriptions = [
   { field: 'conditions[].operator', meaning: '比较方式，如 eq、gt、gte、lt、contains、in、exists。', example: '>' },
   { field: 'conditions[].value', meaning: '和设备上报值比较的目标值，类型要和物模型一致。', example: '80' },
   { field: 'durationSeconds', meaning: '条件连续满足多少秒后触发；0 表示立即触发。', example: '30' },
+  { field: 'activeStart', meaning: '可选生效开始时间（HH:MM）；与 activeEnd 同时设置时仅在时段内生效。', example: '08:00' },
+  { field: 'activeEnd', meaning: '可选生效结束时间（HH:MM）；可跨午夜，如 22:00 至 06:00。', example: '22:00' },
   { field: 'recovery', meaning: '恢复条件数组，满足后关闭规则告警。', example: 'temperature < 70' },
   { field: 'recovery[].field', meaning: '恢复判断读取的标准消息字段，字段路径规则与触发条件相同。', example: 'temperature' },
   { field: 'recovery[].operator', meaning: '恢复判断使用的比较方式。', example: 'lt' },
@@ -107,6 +109,8 @@ const blank = () => ({
   actions: '[]',
   durationSeconds: 0,
   cooldownSeconds: 0,
+  activeStart: '',
+  activeEnd: '',
   enabled: true
 })
 const form = reactive(blank())
@@ -248,7 +252,7 @@ function visualSupported() {
     const lists = [form.conditions, form.recovery, form.actions].map(raw => JSON.parse(raw || '[]'))
     return (
       lists.every(Array.isArray) &&
-      lists[2].every(a => a.type === 'OPEN_PAGE' && a.page && !a.cameraId) &&
+      lists[2].every(a => a.type === 'OPEN_PAGE' && a.page) &&
       [...lists[0], ...lists[1]].every(
         c =>
           conditionOperators.some(op => op.value === c.operator) &&
@@ -418,12 +422,15 @@ async function load() {
 const { changePage, changePageSize } = usePagedList(() => load(), { page, pageSize })
 
 function open(value, presentation = null) {
+  for (const key of Object.keys(form)) delete form[key]
   Object.assign(
     form,
     blank(),
     value
       ? {
           ...value,
+          activeStart: value.activeStart || '',
+          activeEnd: value.activeEnd || '',
           conditions: pretty(value.conditions || (value.expression ? [] : [{ field: 'temperature', operator: '>', value: 80 }])),
           recovery: pretty(value.recovery || []),
           actions: pretty(value.actions || []),
@@ -460,6 +467,40 @@ watch(
   },
   { deep: true }
 )
+async function submitWithConflictConfirm(path, method, payload, confirmButtonText = '忽略冲突并保存') {
+  try {
+    await api(path, { method, body: payload })
+    return true
+  } catch (err) {
+    if (err?.status === 409 && err?.details?.type === 'rule-conflict') {
+      const list = Array.isArray(err.details.conflicts) ? err.details.conflicts : []
+      const summary = list.length
+        ? list
+            .map(item =>
+              typeof item === 'string'
+                ? item
+                : [item.ruleName || item.name || item.ruleId || item.id, item.reason || item.detail || item.message]
+                    .filter(Boolean)
+                    .join('：')
+            )
+            .join('；')
+        : err.originalMessage || '与现有规则存在重叠或冲突'
+      try {
+        await UiMessageBox.confirm(`检测到规则冲突：${summary}。是否仍要继续操作？`, '规则冲突确认', {
+          type: 'warning',
+          confirmButtonText,
+          cancelButtonText: '返回修改'
+        })
+      } catch {
+        return false
+      }
+      await api(`${path}?confirmConflicts=true`, { method, body: payload })
+      return true
+    }
+    throw err
+  }
+}
+
 async function save(preview = false) {
   if (saving.value || trying.value) return
   if (preview === true) trying.value = true
@@ -469,6 +510,8 @@ async function save(preview = false) {
     const value = {
       ...form,
       expression: form.expression.trim(),
+      activeStart: String(form.activeStart || '').trim(),
+      activeEnd: String(form.activeEnd || '').trim(),
       conditions: parseJSON(form.conditions || '[]', '触发条件'),
       recovery: parseJSON(form.recovery || '[]', '恢复条件'),
       actions: parseJSON(form.actions || '[]', '联动动作'),
@@ -489,37 +532,8 @@ async function save(preview = false) {
     delete value.genginePlaceholder
     const path = id ? `/api/v1/rules/${encodeURIComponent(id)}` : '/api/v1/rules'
     const method = id ? 'PUT' : 'POST'
-    const payload = JSON.stringify(value)
-    try {
-      await api(path, { method, body: payload })
-    } catch (err) {
-      if (err?.status === 409 && err?.details?.type === 'rule-conflict') {
-        const list = Array.isArray(err.details.conflicts) ? err.details.conflicts : []
-        const summary = list.length
-          ? list
-              .map(item =>
-                typeof item === 'string'
-                  ? item
-                  : [item.ruleName || item.name || item.ruleId || item.id, item.reason || item.detail || item.message]
-                      .filter(Boolean)
-                      .join('：')
-              )
-              .join('；')
-          : err.originalMessage || '与现有规则存在重叠或冲突'
-        try {
-          await UiMessageBox.confirm(`检测到规则冲突：${summary}。是否仍要强制保存？`, '规则冲突确认', {
-            type: 'warning',
-            confirmButtonText: '忽略冲突并保存',
-            cancelButtonText: '返回修改'
-          })
-        } catch {
-          return
-        }
-        await api(`${path}?confirmConflicts=true`, { method, body: payload })
-      } else {
-        throw err
-      }
-    }
+    const saved = await submitWithConflictConfirm(path, method, JSON.stringify(value), '忽略冲突并保存')
+    if (!saved) return
     UiMessage.success('规则已保存')
     dialog.value = false
     await load()
@@ -550,10 +564,16 @@ async function toggleRuleEnabled(row, nextEnabled) {
     const payload = { ...row, enabled: nextEnabled }
     delete payload.id
     delete payload.genginePlaceholder
-    await api(`/api/v1/rules/${encodeURIComponent(row.id)}?confirmConflicts=true`, {
-      method: 'PUT',
-      body: JSON.stringify(payload)
-    })
+    const confirmed = await submitWithConflictConfirm(
+      `/api/v1/rules/${encodeURIComponent(row.id)}`,
+      'PUT',
+      JSON.stringify(payload),
+      nextEnabled ? '忽略冲突并启用' : '忽略冲突并保存'
+    )
+    if (!confirmed) {
+      row.enabled = previous
+      return
+    }
     UiMessage.success(nextEnabled ? '规则已启用' : '规则已停用')
   } catch (error) {
     row.enabled = previous
@@ -627,10 +647,10 @@ function rowActions(row) {
       class="rules-search"
       clearable
       maxlength="128"
-      placeholder="搜索规则名称、编号或说明"
+      placeholder="搜索规则名称/编号"
       aria-label="搜索告警规则"
     >
-      <template #prefix><Search class="rules-search-icon" /></template>
+      <template #prefix><Search /></template>
     </ui-input>
     <ui-select v-model="statusFilter" class="rules-status-select" clearable placeholder="全部状态" aria-label="按启用状态筛选">
       <ui-option value="enabled" label="已启用" />
@@ -665,7 +685,12 @@ function rowActions(row) {
       >
       <ui-table-column label="等级" width="100" align="center"
         ><template #default="{ row }"
-          ><ui-tag :type="tagType(row.level)" round>{{ label(alarmLevels, row.level, '未设置') }}</ui-tag></template
+          ><ui-tag
+            :type="tagType(row.level)"
+            :class="{ 'tag-critical': String(row.level || '').toUpperCase() === 'CRITICAL' }"
+            round
+            >{{ label(alarmLevels, row.level, '未设置') }}</ui-tag
+          ></template
         ></ui-table-column
       >
       <ui-table-column label="状态" width="135"
@@ -895,6 +920,12 @@ function rowActions(row) {
         <div class="form-grid">
           <ui-form-item label="持续秒数"><ui-input-number v-model="form.durationSeconds" :min="0" /></ui-form-item>
           <ui-form-item label="冷却秒数"><ui-input-number v-model="form.cooldownSeconds" :min="0" :max="604800" /></ui-form-item>
+          <ui-form-item label="生效开始时间（可选）">
+            <ui-time-picker v-model="form.activeStart" clearable placeholder="留空表示全天生效" aria-label="生效开始时间" />
+          </ui-form-item>
+          <ui-form-item label="生效结束时间（可选）">
+            <ui-time-picker v-model="form.activeEnd" clearable placeholder="可跨午夜，如 06:00" aria-label="生效结束时间" />
+          </ui-form-item>
           <ui-form-item label="保存后状态"
             ><ui-switch v-model="form.enabled" active-text="立即启用" inactive-text="保存为草稿"
           /></ui-form-item>
@@ -1076,11 +1107,6 @@ function rowActions(row) {
 }
 .rules-status-select {
   width: 140px;
-}
-.rules-search-icon {
-  width: 14px;
-  height: 14px;
-  color: var(--text-muted);
 }
 @media (max-width: 640px) {
   .rules-search,

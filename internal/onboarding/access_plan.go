@@ -19,7 +19,6 @@ const (
 	ModeStandard    = "standard"    // platform credentials and standard HTTP/MQTT envelopes
 	ModeManaged     = "managed"     // platform credentials and raw payloads through managed HTTP ingest
 	ModeListener    = "listener"    // Go protocol over a TCP/UDP listener; TCP may also be dialled
-	ModePoll        = "poll"        // Modbus point table polled by the platform
 	ModeUnsupported = "unsupported" // the template protocol cannot onboard devices directly
 )
 
@@ -166,10 +165,6 @@ func planFor(product model.Product, release model.ProtocolRelease) AccessPlan {
 		if strings.EqualFold(product.Transport, "HTTP") {
 			plan.Connector = "HTTP"
 		}
-	case release.ParserType == "modbus_tcp_parser_v2":
-		plan.Mode, plan.Connector = ModePoll, "MODBUS_TCP"
-	case release.ParserType == "modbus_rtu_parser_v2":
-		plan.Mode, plan.Connector = ModePoll, "MODBUS_RTU_TCP"
 	case transport == "TCP" || transport == "UDP" || transport == "TCP_UDP":
 		if release.ParserType != parser.GoProtocolParserName || release.Artifact["runtime"] != protocolworker.Runtime || !protocolworker.HasCapability(release, "ingress") {
 			plan.Mode, plan.Reason = ModeUnsupported, "TCP / UDP 接入需要支持 ingress 拆帧能力的 Go 协议"

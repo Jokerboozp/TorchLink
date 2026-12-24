@@ -645,10 +645,9 @@ type slowBus struct{ ports.EventBus }
 
 func (slowBus) Health(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
 
-// Readiness fails only for required dependencies; an optional cache outage
-// is reported as degraded with 200, and one slow check does not turn the
-// others into failures because every check has its own timeout.
-func TestReadinessSeparatesOptionalDependenciesAndSlowChecks(t *testing.T) {
+// Readiness fails for required dependencies, and one slow check does not turn
+// the others into failures because every check has its own timeout.
+func TestReadinessChecksRequiredDependenciesConcurrently(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	archive, err := local.NewArchive(t.TempDir())
 	if err != nil {
@@ -658,14 +657,11 @@ func TestReadinessSeparatesOptionalDependenciesAndSlowChecks(t *testing.T) {
 		Status string            `json:"status"`
 		Checks map[string]string `json:"checks"`
 	}
-	probe := func(repo ports.Repository, bus ports.EventBus, cache func(context.Context) error) (int, readiness) {
+	probe := func(repo ports.Repository, bus ports.EventBus) (int, readiness) {
 		t.Helper()
 		engine := core.New(devicescope.Wrap(repo), archive, bus, local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), log)
 		registry := metrics.New()
 		server := New(config.Config{DevMode: true}, engine, registry, log)
-		if cache != nil {
-			server.SetOptionalHealth("cache", cache)
-		}
 		w := serve(server, httptest.NewRequest("GET", "/health/ready", nil))
 		var got readiness
 		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
@@ -673,15 +669,11 @@ func TestReadinessSeparatesOptionalDependenciesAndSlowChecks(t *testing.T) {
 		}
 		return w.Code, got
 	}
-	cacheDown := func(context.Context) error { return errors.New("redis down") }
-	if code, got := probe(healthRepository{Repository: memory.NewRepository()}, local.NewBus(), cacheDown); code != 200 || got.Status != "degraded" || got.Checks["cache"] != "degraded" || got.Checks["repository"] != "ok" {
-		t.Fatalf("cache outage must degrade without failing readiness: %d %#v", code, got)
-	}
-	if code, got := probe(healthRepository{Repository: memory.NewRepository(), err: errors.New("postgres down")}, local.NewBus(), nil); code != 503 || got.Checks["repository"] != "unavailable" {
+	if code, got := probe(healthRepository{Repository: memory.NewRepository(), err: errors.New("postgres down")}, local.NewBus()); code != 503 || got.Checks["repository"] != "unavailable" {
 		t.Fatalf("repository outage must fail readiness: %d %#v", code, got)
 	}
 	start := time.Now()
-	code, got := probe(healthRepository{Repository: memory.NewRepository()}, slowBus{local.NewBus()}, nil)
+	code, got := probe(healthRepository{Repository: memory.NewRepository()}, slowBus{local.NewBus()})
 	if code != 503 || got.Checks["eventBus"] != "unavailable" || got.Checks["repository"] != "ok" || got.Checks["realtime"] != "ok" {
 		t.Fatalf("a slow check must fail alone: %d %#v", code, got)
 	}

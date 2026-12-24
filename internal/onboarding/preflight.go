@@ -155,8 +155,6 @@ func (s *Service) Preflight(ctx context.Context, tenant, productID string, draft
 		default:
 			add("listener", "平台接入点", "warning", "尚无可用监听，需要在下一步新建")
 		}
-	case ModePoll:
-		add("target", "设备地址", "passed", "在下一步填写设备地址、端口和站号，平台按点表定时读取")
 	}
 	result.Ready = product.Status == "ENABLED" && plan.Mode != ModeUnsupported
 	result.CanRegister = result.Ready

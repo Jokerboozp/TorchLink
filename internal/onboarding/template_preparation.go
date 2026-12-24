@@ -76,62 +76,46 @@ func ProductVerificationRules(p model.Product) model.VerificationRules {
 	return DefaultVerificationRules()
 }
 
-func TemplateRecordID(productID string) string { return "template:" + productID }
-func (s *Service) TemplateRecord(ctx context.Context, tenant, productID string) (model.OnboardingRecord, model.TemplatePreparation, error) {
-	rec, err := s.Repo.GetOnboardingRecord(ctx, tenant, TemplateRecordID(productID))
-	if errors.Is(err, model.ErrNotFound) {
-		return model.OnboardingRecord{TenantID: tenant, ID: TemplateRecordID(productID), OwnerID: "template", Kind: "template-preparation"}, model.TemplatePreparation{Status: "DRAFT", History: []model.TemplateRevision{}}, nil
-	}
-	var v model.TemplatePreparation
-	if err == nil {
-		err = json.Unmarshal(rec.Body, &v)
-	}
-	return rec, v, err
-}
-
-func (s *Service) CurrentCandidate(ctx context.Context, tenant, productID string) (model.TemplateCandidate, error) {
+func (s *Service) productSnapshot(ctx context.Context, tenant, productID string) (model.Product, AccessPlan, []model.DeviceAccessProfile, error) {
 	p, err := s.Repo.GetProduct(ctx, tenant, productID)
 	if err != nil {
-		return model.TemplateCandidate{}, err
+		return model.Product{}, AccessPlan{}, nil, err
 	}
 	plan, err := s.Plan(ctx, tenant, p)
 	if err != nil {
-		return model.TemplateCandidate{}, err
+		return model.Product{}, AccessPlan{}, nil, err
 	}
 	all, err := s.Repo.ListDeviceAccessProfiles(ctx, tenant)
 	if err != nil {
-		return model.TemplateCandidate{}, err
+		return model.Product{}, AccessPlan{}, nil, err
 	}
-	v := model.TemplateCandidate{Product: p, ProtocolID: plan.Protocol.ID, Version: plan.Protocol.Version, Profiles: []model.DeviceAccessProfile{}, VerificationRules: ProductVerificationRules(p)}
+	profiles := make([]model.DeviceAccessProfile, 0)
 	for _, profile := range all {
 		if profile.ProductID == productID && profile.DeviceID == "" {
-			v.Profiles = append(v.Profiles, profile)
+			profiles = append(profiles, profile)
 		}
 	}
-	return v, nil
+	return p, plan, profiles, nil
 }
 
-// CandidateFingerprint includes only operational configuration. Cosmetic edits
-// and runtime status updates cannot revoke a successful acceptance.
-func CandidateFingerprint(v model.TemplateCandidate) string {
-	p := v.Product
+func (s *Service) productFingerprint(p model.Product, plan AccessPlan, profiles []model.DeviceAccessProfile, rules model.VerificationRules) string {
 	metadata := map[string]any{}
 	for _, key := range []string{"identity", "firmware", "deviceParameters", "connectionDefaults", "autoRegisterPolicy"} {
 		if value, ok := p.Metadata[key]; ok {
 			metadata[key] = value
 		}
 	}
-	profiles := make([]model.DeviceAccessProfile, 0, len(v.Profiles))
-	for _, profile := range v.Profiles {
+	normalized := make([]model.DeviceAccessProfile, 0, len(profiles))
+	for _, profile := range profiles {
 		profile.RuntimeStatus = ""
 		profile.LastError = ""
 		profile.LastSuccessAt = 0
 		profile.LastErrorAt = 0
 		profile.CreatedAt = 0
 		profile.UpdatedAt = 0
-		profiles = append(profiles, profile)
+		normalized = append(normalized, profile)
 	}
-	sort.Slice(profiles, func(i, j int) bool { return profiles[i].ID < profiles[j].ID })
+	sort.Slice(normalized, func(i, j int) bool { return normalized[i].ID < normalized[j].ID })
 	data, _ := json.Marshal(struct {
 		ProtocolID, Version, Transport, PayloadFormat string
 		Listener                                      *model.ProductListenerConfig
@@ -139,20 +123,14 @@ func CandidateFingerprint(v model.TemplateCandidate) string {
 		Metadata                                      map[string]any
 		Profiles                                      []model.DeviceAccessProfile
 		Rules                                         model.VerificationRules
-	}{v.ProtocolID, v.Version, p.Transport, p.PayloadFormat, p.Listener, p.ThingModel, metadata, profiles, v.VerificationRules})
-	return Hash(string(data))
-}
-
-// CandidateFingerprint also pins the device-facing URL selected by the server.
-// Changing the configured public ingress cannot inherit another endpoint's proof.
-func (s *Service) CandidateFingerprint(v model.TemplateCandidate) string {
-	fingerprint := CandidateFingerprint(v)
-	transport := strings.ToUpper(v.Product.Transport)
-	if strings.Contains(transport, "TCP") || transport == "UDP" || strings.HasPrefix(transport, "MODBUS") {
+	}{plan.Protocol.ID, plan.Protocol.Version, p.Transport, p.PayloadFormat, p.Listener, p.ThingModel, metadata, normalized, rules})
+	fingerprint := Hash(string(data))
+	transport := strings.ToUpper(p.Transport)
+	if strings.Contains(transport, "TCP") || transport == "UDP" {
 		return fingerprint
 	}
 	address := s.PublicHTTP
-	if v.ProtocolID == parser.StandardProtocolID && transport != "HTTP" {
+	if plan.Protocol.ID == parser.StandardProtocolID && transport != "HTTP" {
 		address = s.PublicMQTT
 	}
 	if address == "" {
@@ -162,11 +140,11 @@ func (s *Service) CandidateFingerprint(v model.TemplateCandidate) string {
 }
 
 func (s *Service) TemplateFingerprint(ctx context.Context, tenant, productID string) (string, error) {
-	v, err := s.CurrentCandidate(ctx, tenant, productID)
+	p, plan, profiles, err := s.productSnapshot(ctx, tenant, productID)
 	if err != nil {
 		return "", err
 	}
-	return s.CandidateFingerprint(v), nil
+	return s.productFingerprint(p, plan, profiles, ProductVerificationRules(p)), nil
 }
 
 func (s *Service) TemplateReadiness(ctx context.Context, tenant, productID string) (string, bool, error) {
@@ -174,42 +152,17 @@ func (s *Service) TemplateReadiness(ctx context.Context, tenant, productID strin
 	if err != nil {
 		return "", false, err
 	}
-	rec, v, err := s.TemplateRecord(ctx, tenant, productID)
+	plan, err := s.Plan(ctx, tenant, p)
 	if err != nil {
 		return "", false, err
 	}
-	if rec.Revision == 0 {
-		plan, e := s.Plan(ctx, tenant, p)
-		if e != nil {
-			return "", false, e
-		}
-		status, ready := directReadiness(p, plan)
-		return status, ready, nil
-	}
-	fp, err := s.TemplateFingerprint(ctx, tenant, productID)
-	if err != nil {
-		return "", false, err
-	}
-	if fp != v.Fingerprint {
-		return "CONFIGURATION_CHANGED", false, nil
-	}
-	ready := v.Status == "READY" && v.Verification != nil && v.Verification.Status == "VERIFIED" && v.Verification.Fingerprint == fp
-	return v.Status, ready && p.Status == "ENABLED", nil
-}
-
-func (s *Service) SaveTemplateRecord(ctx context.Context, rec model.OnboardingRecord, v model.TemplatePreparation) (model.OnboardingRecord, error) {
-	body, err := json.Marshal(v)
-	if err != nil {
-		return rec, err
-	}
-	rec.Body = body
-	rec.Status = v.Status
-	return s.Repo.SaveOnboardingRecord(ctx, rec, rec.Revision)
+	status, ready := directReadiness(p, plan)
+	return status, ready, nil
 }
 
 func fieldEvidenceSource(source string) bool {
 	switch source {
-	case "standard-http", "standard-mqtt", "device-http", "modbus-tcp-collector":
+	case "standard-http", "standard-mqtt", "device-http":
 		return true
 	}
 	return strings.HasPrefix(source, "go-protocol-")
@@ -222,18 +175,24 @@ func (s *Service) VerifyDevice(ctx context.Context, tenant, deviceID string) (mo
 	if err != nil {
 		return model.DeviceVerification{}, err
 	}
-	candidate, err := s.CurrentCandidate(ctx, tenant, d.ProductID)
+	p, plan, profiles, err := s.productSnapshot(ctx, tenant, d.ProductID)
 	if err != nil {
 		return model.DeviceVerification{}, err
 	}
-	p, rules := candidate.Product, candidate.VerificationRules
+	rules := ProductVerificationRules(p)
 	now := time.Now().UnixMilli()
-	v := model.DeviceVerification{Status: "WAITING", DeviceID: d.ID, ProductID: p.ID, Fingerprint: s.CandidateFingerprint(candidate), ProtocolID: candidate.ProtocolID, Version: candidate.Version, Checks: []model.VerificationCheck{}, RawMessageIDs: []string{}, CheckedAt: now, Since: max(d.CreatedAt, p.CreatedAt, now-int64(rules.WindowSeconds)*1000)}
-	_, prep, err := s.TemplateRecord(ctx, tenant, p.ID)
-	if err != nil {
-		return v, err
+	v := model.DeviceVerification{
+		Status:        "WAITING",
+		DeviceID:      d.ID,
+		ProductID:     p.ID,
+		Fingerprint:   s.productFingerprint(p, plan, profiles, rules),
+		ProtocolID:    plan.Protocol.ID,
+		Version:       plan.Protocol.Version,
+		Checks:        []model.VerificationCheck{},
+		RawMessageIDs: []string{},
+		CheckedAt:     now,
+		Since:         max(d.CreatedAt, p.CreatedAt, now-int64(rules.WindowSeconds)*1000),
 	}
-	v.Since = max(v.Since, prep.AppliedAt)
 	v.Since = max(v.Since, d.UpdatedAt)
 	if binding, e := s.Repo.GetProductProtocolBinding(ctx, tenant, p.ID); e == nil {
 		v.Since = max(v.Since, binding.UpdatedAt)
@@ -281,7 +240,7 @@ func (s *Service) VerifyDevice(ctx context.Context, tenant, deviceID string) (mo
 		if e != nil {
 			continue
 		}
-		if raw.TenantID != tenant || raw.ProductID != p.ID || raw.DeviceID != d.ID || !fieldEvidenceSource(raw.Source) || raw.ProtocolID != candidate.ProtocolID || raw.ProtocolVersion != candidate.Version {
+		if raw.TenantID != tenant || raw.ProductID != p.ID || raw.DeviceID != d.ID || !fieldEvidenceSource(raw.Source) || raw.ProtocolID != plan.Protocol.ID || raw.ProtocolVersion != plan.Protocol.Version {
 			continue
 		}
 		if profile != nil && (raw.Metadata["profileId"] != profile.ID || raw.Metadata["profileFingerprint"] != v.ProfileFingerprint) {
@@ -373,11 +332,11 @@ func (s *Service) verifyParentEvidence(ctx context.Context, tenant, id string, s
 	if d.Status != "ENABLED" || !d.IsGateway() {
 		return false, nil
 	}
-	candidate, err := s.CurrentCandidate(ctx, tenant, d.ProductID)
+	p, plan, _, err := s.productSnapshot(ctx, tenant, d.ProductID)
 	if err != nil {
 		return false, err
 	}
-	if candidate.Product.Status != "ENABLED" {
+	if p.Status != "ENABLED" {
 		return false, nil
 	}
 	since = max(since, d.UpdatedAt)
@@ -386,12 +345,12 @@ func (s *Service) verifyParentEvidence(ctx context.Context, tenant, id string, s
 	}
 	profileFingerprint := ""
 	if d.ConnectorProfileID != "" {
-		p, e := s.Repo.GetDeviceAccessProfile(ctx, tenant, d.ConnectorProfileID)
+		prof, e := s.Repo.GetDeviceAccessProfile(ctx, tenant, d.ConnectorProfileID)
 		if e != nil {
 			return false, e
 		}
-		since = max(since, p.UpdatedAt)
-		profileFingerprint = p.ConfigurationFingerprint()
+		since = max(since, prof.UpdatedAt)
+		profileFingerprint = prof.ConfigurationFingerprint()
 	}
 	indexes, err := s.Repo.ListRawIndexes(ctx, ports.RawFilter{TenantID: tenant, DeviceID: id, Start: since, Limit: 100})
 	if err != nil {
@@ -404,7 +363,7 @@ func (s *Service) verifyParentEvidence(ctx context.Context, tenant, id string, s
 	standards, stdErr := s.Repo.GetStandardMessagesByRawIDs(ctx, tenant, rawIDs)
 	for _, idx := range indexes {
 		raw, e := s.LoadRaw(ctx, idx)
-		if e == nil && raw.TenantID == tenant && raw.DeviceID == id && raw.ProductID == d.ProductID && raw.ProtocolID == candidate.ProtocolID && raw.ProtocolVersion == candidate.Version && (d.ConnectorProfileID == "" || (raw.Metadata["profileId"] == d.ConnectorProfileID && raw.Metadata["profileFingerprint"] == profileFingerprint)) && fieldEvidenceSource(raw.Source) {
+		if e == nil && raw.TenantID == tenant && raw.DeviceID == id && raw.ProductID == d.ProductID && raw.ProtocolID == plan.Protocol.ID && raw.ProtocolVersion == plan.Protocol.Version && (d.ConnectorProfileID == "" || (raw.Metadata["profileId"] == d.ConnectorProfileID && raw.Metadata["profileFingerprint"] == profileFingerprint)) && fieldEvidenceSource(raw.Source) {
 			var standard model.StandardMessage
 			var parseErr error
 			if stdErr != nil {
@@ -422,23 +381,6 @@ func (s *Service) verifyParentEvidence(ctx context.Context, tenant, id string, s
 	return false, nil
 }
 
-// Incomplete candidate drafts may be resumed, but cannot contain credentials.
-// Operational validation runs when applying or creating an isolated trial.
-func ValidatePreparationDraft(v model.TemplateCandidate) error {
-	data, err := json.Marshal(v)
-	if err != nil || len(data) > 512<<10 {
-		return invalid("模板草稿过大或格式无效")
-	}
-	var content any
-	if err = json.Unmarshal(data, &content); err != nil {
-		return err
-	}
-	if containsCredential(content) {
-		return invalid("模板草稿不得保存明文密码、令牌或密钥，请使用已有凭据引用")
-	}
-	return nil
-}
-
 func directReadiness(p model.Product, plan AccessPlan) (string, bool) {
 	if p.Status == "ENABLED" && plan.Protocol.Published && (plan.Protocol.ParserType == parser.GoProtocolParserName || plan.Mode == ModeStandard) && plan.Mode != ModeUnsupported {
 		return "PUBLISHED", true
@@ -446,8 +388,8 @@ func directReadiness(p model.Product, plan AccessPlan) (string, bool) {
 	return "UNVERIFIED", false
 }
 
-// Most products are directly bound. Only prepared templates require a fresh
-// verification fingerprint including connection profiles.
+// PopulateReadiness derives each product's readiness directly from its bound
+// published protocol release.
 func (s *Service) PopulateReadiness(ctx context.Context, tenant string, items []model.Product) error {
 	ids := make([]string, 0, len(items))
 	for _, p := range items {
@@ -469,4 +411,30 @@ func (s *Service) PopulateReadiness(ctx context.Context, tenant string, items []
 		}
 	}
 	return nil
+}
+
+// TemplateRecord and SaveTemplateRecord are minimal compatibility helpers
+// retained solely for legacy unowned batch onboarding tests.
+func TemplateRecordID(productID string) string { return "template:" + productID }
+
+func (s *Service) TemplateRecord(ctx context.Context, tenant, productID string) (model.OnboardingRecord, model.TemplatePreparation, error) {
+	rec, err := s.Repo.GetOnboardingRecord(ctx, tenant, TemplateRecordID(productID))
+	if errors.Is(err, model.ErrNotFound) {
+		return model.OnboardingRecord{TenantID: tenant, ID: TemplateRecordID(productID), OwnerID: "template", Kind: "template-preparation"}, model.TemplatePreparation{Status: "DRAFT"}, nil
+	}
+	var v model.TemplatePreparation
+	if err == nil {
+		err = json.Unmarshal(rec.Body, &v)
+	}
+	return rec, v, err
+}
+
+func (s *Service) SaveTemplateRecord(ctx context.Context, rec model.OnboardingRecord, v model.TemplatePreparation) (model.OnboardingRecord, error) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		return rec, err
+	}
+	rec.Body = body
+	rec.Status = v.Status
+	return s.Repo.SaveOnboardingRecord(ctx, rec, rec.Revision)
 }

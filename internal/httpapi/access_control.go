@@ -107,12 +107,6 @@ func allowsRoute(p map[string]bool, method, path string) bool {
 	if strings.HasPrefix(path, "/api/v1/onboarding/batches") {
 		return p["menu:devices"] && p["POST /api/v1/device-registry"]
 	}
-	if strings.HasPrefix(path, "/api/v1/products/:id/preparation") || path == "/api/v1/products/:id/verification" {
-		if method == "GET" {
-			return p["menu:products"]
-		}
-		return p["menu:products"] && p["PUT /api/v1/products/:id"]
-	}
 	if path == "/api/v1/device-registry/:id/verification" {
 		return p["menu:devices"]
 	}
@@ -648,10 +642,18 @@ func (s *Server) platformActionAllowed(r *http.Request) bool {
 	if c.TokenUse == "" && c.Role == "admin" {
 		return true
 	}
-	if c.TokenUse == "user" && c.Role == "admin" && adminTenantAllowed(s.cfg.AdminTenants, c.TenantID) {
-		return true
+	if c.TokenUse != "user" || !adminTenantAllowed(s.cfg.AdminTenants, c.TenantID) {
+		return false
 	}
-	return false
+	p, ok := r.Context().Value(permissionsKey{}).(map[string]bool)
+	if !ok {
+		_, resolved, err := s.managedIdentity(r.Context(), c)
+		if err != nil {
+			return false
+		}
+		p = resolved
+	}
+	return p["*"]
 }
 
 func (s *Server) protocolCodeAllowed(r *http.Request) bool {

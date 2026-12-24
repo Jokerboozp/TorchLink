@@ -297,20 +297,28 @@ function stopReplayPolling() {
   replayPollTimer = 0
 }
 function replayTerminal(status) {
-  return ['COMPLETED', 'FAILED', 'CANCELED', 'CANCELLED'].includes(String(status || '').toUpperCase())
+  return ['COMPLETED', 'FAILED', 'CANCELED', 'CANCELLED', 'INTERRUPTED'].includes(String(status || '').toUpperCase())
 }
 function replayStatusText(status) {
   return (
-    { PENDING: '排队中', RUNNING: '回放中', COMPLETED: '已完成', FAILED: '回放失败', CANCELED: '已取消', CANCELLED: '已取消' }[
-      String(status || '').toUpperCase()
-    ] || status || '处理中'
+    {
+      PENDING: '排队中',
+      RUNNING: '回放中',
+      COMPLETED: '已完成',
+      FAILED: '回放失败',
+      CANCELED: '已取消',
+      CANCELLED: '已取消',
+      INTERRUPTED: '已中断'
+    }[String(status || '').toUpperCase()] ||
+    status ||
+    '处理中'
   )
 }
 function replayStatusTag(status) {
   const upper = String(status || '').toUpperCase()
   if (upper === 'COMPLETED') return 'success'
   if (upper === 'FAILED') return 'danger'
-  if (upper === 'CANCELED' || upper === 'CANCELLED') return 'warning'
+  if (upper === 'CANCELED' || upper === 'CANCELLED' || upper === 'INTERRUPTED') return 'warning'
   return 'info'
 }
 
@@ -332,14 +340,28 @@ async function pollReplay(id, token = replayViewToken) {
 }
 
 async function replaySelected() {
-  if (!selectedIds.value.length || replaying.value) return
+  if (!selection.value.length || replaying.value) return
+  const times = selection.value.map(item => Number(item.receivedAt)).filter(ts => Number.isFinite(ts) && ts > 0)
+  if (!times.length) {
+    UiMessage.warning('所选报文缺少接收时间，无法提交回放')
+    return
+  }
+  const start = Math.max(1, Math.min(...times) - 1000)
+  const end = Math.max(...times) + 1000
+  const deviceIds = [...new Set(selection.value.map(item => item.deviceId).filter(Boolean))]
+  const productIds = [...new Set(selection.value.map(item => item.productId).filter(Boolean))]
+  const deviceId = deviceIds.length === 1 ? deviceIds[0] : appliedFilters.value.deviceId || ''
+  const productId = productIds.length === 1 ? productIds[0] : appliedFilters.value.productId || ''
+  const payload = { mode: 'REINGEST', start, end }
+  if (deviceId) payload.deviceId = deviceId
+  if (productId) payload.productId = productId
   replaying.value = true
   try {
     const task = await api('/api/v1/raw-messages/replay', {
       method: 'POST',
-      body: JSON.stringify({ messageIds: selectedIds.value })
+      body: JSON.stringify(payload)
     })
-    UiMessage.success(`已提交 ${selectedIds.value.length} 条原始报文回放任务（${task.id || '已排队'}）`)
+    UiMessage.success(`已提交 ${selection.value.length} 条原始报文回放任务（${task.id || '已排队'}）`)
     if (task?.id) {
       replayViewToken += 1
       replayJob.value = task
@@ -362,6 +384,7 @@ async function cancelReplay() {
   try {
     const updated = await api(`/api/v1/replays/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: '{}' })
     if (updated?.id) replayJob.value = updated
+    else if (updated?.cancelling && replayJob.value) replayJob.value = { ...replayJob.value, cancelRequested: true }
     UiMessage.info('已提交取消回放请求')
     if (can('GET /api/v1/replays/:id')) void pollReplay(id, replayViewToken)
   } catch (error) {
@@ -537,6 +560,8 @@ function rowActions(row) {
     <ui-table
       v-loading="loading"
       :data="items"
+      :row-key="row => row.messageId"
+      :checked-row-keys="selectedIds"
       :empty-text="activeFilterCount ? '没有符合筛选条件的原始报文' : '暂无原始报文'"
       @selection-change="selection = $event"
     >

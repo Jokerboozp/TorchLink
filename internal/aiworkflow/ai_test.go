@@ -28,6 +28,7 @@ import (
 	"iot-platform/internal/auth"
 	"iot-platform/internal/model"
 	"iot-platform/internal/parser"
+	"iot-platform/internal/plugin"
 	"iot-platform/internal/ports"
 )
 
@@ -406,34 +407,27 @@ func TestAlarmEventsDoNotStartAnalysis(t *testing.T) {
 	}
 }
 
-// A busy runtime makes background runs wait for a free slot instead of
-// failing; the wait is bounded.
-func TestBusinessRunWaitsWhileRuntimeIsBusy(t *testing.T) {
-	originalWait, originalDelay := businessRunCapacityWait, businessRunRetryDelay
-	businessRunCapacityWait, businessRunRetryDelay = time.Second, 10*time.Millisecond
-	defer func() { businessRunCapacityWait, businessRunRetryDelay = originalWait, originalDelay }()
-	busy := 2
-	e, _, workflows := newBusinessEngine(t, func(ports.AIWorkflowRequest) (string, error) {
-		if busy > 0 {
-			busy--
-			return "", ports.ErrAIWorkflowBusy
-		}
-		return "结论", nil
-	})
-	if report, err := e.GenerateReport(localAIContext(context.Background()), "t1", "日报", 1, 2); err != nil || report != "结论" {
-		t.Fatalf("run must succeed after the runtime frees a slot: %q %v", report, err)
+func TestAlarmContextWaterFillBudgetAllocation(t *testing.T) {
+	small1 := plugin.EvidenceBlock{Key: "small1", Title: "短证据1", Data: map[string]any{"v": "ok"}}
+	small2 := plugin.EvidenceBlock{Key: "small2", Title: "短证据2", Data: map[string]any{"v": "ok"}}
+	cases := make([]map[string]any, 0, 30)
+	for i := range 30 {
+		cases = append(cases, map[string]any{"id": fmt.Sprintf("c-%02d", i), "detail": strings.Repeat("记录", 35)})
 	}
-	if len(workflows.Requests()) != 3 {
-		t.Fatalf("expected two busy attempts and one success, got %d", len(workflows.Requests()))
+	large := plugin.EvidenceBlock{Key: "large", Title: "长证据", Data: map[string]any{"recentCases": cases}}
+	c := alarmContext{blocks: map[string]any{"domainEvidence": []plugin.EvidenceBlock{small1, small2, large}}}
+	c.fitBudgets()
+	blocks, ok := c.blocks["domainEvidence"].([]plugin.EvidenceBlock)
+	if !ok || len(blocks) != 3 {
+		t.Fatalf("water-filling should preserve all 3 evidence blocks, got %d", len(blocks))
 	}
-
-	e, _, _ = newBusinessEngine(t, func(ports.AIWorkflowRequest) (string, error) { return "", ports.ErrAIWorkflowBusy })
-	started := time.Now()
-	if _, err := e.GenerateReport(localAIContext(context.Background()), "t1", "日报", 1, 2); !errors.Is(err, ports.ErrAIWorkflowBusy) {
-		t.Fatalf("a runtime that stays busy must fail after the wait, got %v", err)
+	if jsonSize(blocks) > alarmContextBudgets["domainEvidence"] {
+		t.Fatalf("fitted domainEvidence exceeds budget: %d > %d", jsonSize(blocks), alarmContextBudgets["domainEvidence"])
 	}
-	if time.Since(started) > 3*time.Second {
-		t.Fatal("waiting for capacity must be bounded")
+	// Under naive even-split (4096/3 = 1365), large block would be capped at <= 1365 bytes.
+	// Water-filling must give it significantly more budget (> 2500 bytes).
+	if sz := jsonSize(blocks[2]); sz < 2500 {
+		t.Fatalf("water-filling did not flow unused budget to large block: size=%d", sz)
 	}
 }
 
@@ -792,8 +786,8 @@ func TestBusinessRunsAreOneShotWithTheirOwnTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if left := time.Until(claims.ExpiresAt.Time); left < businessRunCapacityWait+7*time.Minute {
-		t.Fatalf("credential expires in %s, before a waiting run could finish", left)
+	if left := time.Until(claims.ExpiresAt.Time); left < 7*time.Minute {
+		t.Fatalf("credential expires in %s, before the run could finish", left)
 	}
 }
 

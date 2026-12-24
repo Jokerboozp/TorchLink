@@ -415,8 +415,8 @@ func (e *Engine) handleStandard(ctx context.Context, b []byte) error {
 	if !claim.ShouldProcess {
 		return nil
 	}
-	if msg.MessageType == model.CommandReply && msg.Parser == parser.StandardParserName {
-		if id, ok := msg.Event["commandId"].(string); ok {
+	if msg.MessageType == model.CommandReply {
+		if id, ok := msg.Event["commandId"].(string); ok && id != "" {
 			if err := e.Repo.CompleteDeviceCommand(ctx, msg.TenantID, msg.DeviceID, id, msg.Event, e.Clock.Now().UnixMilli()); err != nil {
 				return err
 			}
@@ -439,7 +439,10 @@ func (e *Engine) handleStandard(ctx context.Context, b []byte) error {
 			continue
 		}
 		if MatchRule(rule, msg) {
-			if !inActiveWindow(e.Clock.Now().Local(), rule.ActiveStart, rule.ActiveEnd) {
+			if !inActiveWindow(e.Clock.Now().In(model.ReportZone), rule.ActiveStart, rule.ActiveEnd) {
+				if err := e.clearDuration(ctx, rule, msg); err != nil {
+					return err
+				}
 				continue
 			}
 			if !checkedMaintenance {
@@ -553,7 +556,7 @@ func (e *Engine) completeStandard(ctx context.Context, msg model.StandardMessage
 			write = &next
 		}
 		ok, err := e.Repo.CompleteStandardMessage(ctx, write, msg.TenantID, msg.MessageID, token)
-		if ok && write != nil {
+		if ok && err == nil && write != nil {
 			after := next
 			after.Version++
 			e.publishStateChange(ctx, current, after)

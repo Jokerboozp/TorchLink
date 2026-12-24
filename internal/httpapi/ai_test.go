@@ -147,66 +147,6 @@ func TestAIProviderConfigSwitchesRuntimeAndRedactsKey(t *testing.T) {
 	}, 403)
 }
 
-type stubBusyWorkflowProvider struct {
-	active *atomic.Bool
-	config ports.AIPluginConfig
-}
-
-func (s *stubBusyWorkflowProvider) ConfigureProvider(_ context.Context, cfg ports.AIPluginConfig) error {
-	if s.active.Load() {
-		return ports.ErrAIWorkflowRunsActive
-	}
-	s.config = cfg
-	return nil
-}
-
-func (s *stubBusyWorkflowProvider) CurrentConfig() ports.AIPluginConfig { return s.config }
-
-func TestAIProviderConfigReportsActiveWorkflowsAndCanRetry(t *testing.T) {
-	var active atomic.Bool
-	active.Store(true)
-	workflow := &stubBusyWorkflowProvider{active: &active, config: ports.AIPluginConfig{Provider: "deepseek", BaseURL: "https://api.deepseek.com", Model: "old-model", APIKey: "old-test-key"}}
-	repo := memory.NewRepository()
-	archive, err := local.NewArchive(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	previous := ports.AIPluginConfig{Provider: "deepseek", BaseURL: "https://api.deepseek.com", Model: "old-model", APIKey: "old-test-key"}
-	if err := repo.SaveAIProviderConfig(context.Background(), previous); err != nil {
-		t.Fatal(err)
-	}
-	runtime := &providerConfigTestRuntime{config: previous}
-	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	engine.AI = runtime
-	api := New(config.Config{DevMode: true}, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	api.SetAIProviderRuntime(runtime)
-	api.SetAIProviderStore(repo)
-	api.SetAIWorkflowProvider(workflow)
-	server := newTestHTTPServer(api)
-	defer server.Close()
-	token, err := api.auth.IssueWithVersion("admin", "tenant-a", "admin", api.adminSessionVersion(), time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	candidate := map[string]any{"provider": "deepseek", "baseUrl": "https://api.deepseek.com", "model": "new-model", "apiKey": "new-test-key"}
-	result := requestJSON(t, server.Client(), http.MethodPut, server.URL+"/api/v1/ai/providers/config", token, candidate, http.StatusConflict)
-	encoded, _ := json.Marshal(result)
-	if !strings.Contains(string(encoded), "等待任务结束后重试") || strings.Contains(string(encoded), "private upstream detail") || strings.Contains(string(encoded), "new-test-key") {
-		t.Fatalf("expected actionable, redacted conflict: %s", encoded)
-	}
-	if runtime.CurrentConfig() != previous {
-		t.Fatal("busy workflow changed the direct provider")
-	}
-	if saved, found, err := repo.LoadAIProviderConfig(context.Background()); err != nil || !found || saved != previous {
-		t.Fatal("busy workflow changed the persisted provider")
-	}
-	active.Store(false)
-	requestJSON(t, server.Client(), http.MethodPut, server.URL+"/api/v1/ai/providers/config", token, candidate, http.StatusOK)
-	if runtime.CurrentConfig().Model != "new-model" || workflow.CurrentConfig().Model != "new-model" {
-		t.Fatal("retry did not update both providers")
-	}
-}
-
 func TestAIProviderConfigSavesWithoutSuccessfulConnectionTest(t *testing.T) {
 	var providerRequests atomic.Int32
 	providerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1337,69 +1277,6 @@ func TestAIProviderConfigKeepsTheStoredKeyOnAStaleReplica(t *testing.T) {
 	}
 }
 
-type stubPartialManifestWorkflows struct {
-	saveErr   error
-	deleteErr error
-}
-
-func (s *stubPartialManifestWorkflows) ListWorkflows(context.Context) ([]ports.AIWorkflowPlugin, error) {
-	return nil, nil
-}
-func (s *stubPartialManifestWorkflows) StreamChat(context.Context, ports.AIWorkflowRequest, func(ports.AIWorkflowEvent) error) (ports.AIWorkflowResult, error) {
-	return ports.AIWorkflowResult{}, nil
-}
-func (s *stubPartialManifestWorkflows) Health(context.Context) error { return nil }
-func (s *stubPartialManifestWorkflows) SaveWorkflow(_ context.Context, m ports.AIWorkflowManifest) (ports.AIWorkflowPlugin, error) {
-	return ports.AIWorkflowPlugin{ID: m.ID, Name: m.Name}, s.saveErr
-}
-func (s *stubPartialManifestWorkflows) ListWorkflowManifests(context.Context) ([]ports.AIWorkflowManifest, error) {
-	return nil, nil
-}
-func (s *stubPartialManifestWorkflows) DeleteWorkflow(context.Context, string) error {
-	return s.deleteErr
-}
-
-// An Agent change that reached only some instances is stored as the desired
-// state; one rejected outright is not stored.
-func TestDynamicAgentChangesAreStoredForReconciliation(t *testing.T) {
-	repo := memory.NewRepository()
-	archive, err := local.NewArchive(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewRegistry(parser.JSONParser{}), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	api := New(config.Config{DevMode: true}, engine, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	var lock sync.Mutex
-	api.SetAISync(&lock, repo)
-	server := newTestHTTPServer(api)
-	defer server.Close()
-	token, err := api.auth.IssueWithVersion("admin", "tenant-a", "admin", api.adminSessionVersion(), time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifest := map[string]any{"schemaVersion": 1, "id": "night-shift", "name": "夜班助手", "description": "d", "version": "1", "enabled": true, "persona": "p", "defaultModel": "deepseek-chat", "maxTokens": 2048, "capabilities": []string{"c"}, "allowedTools": []string{"mcp__iot__query_alarm_list"}}
-	for _, scenario := range []struct {
-		name   string
-		err    error
-		status int
-		stored bool
-	}{
-		{"all-down", errors.New("unreachable"), http.StatusBadGateway, false},
-		{"partial", ports.ErrAIWorkflowPartial, http.StatusCreated, true},
-	} {
-		engine.AIWorkflows = &stubPartialManifestWorkflows{saveErr: scenario.err, deleteErr: ports.ErrAIWorkflowPartial}
-		requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/ai/workflows", token, manifest, scenario.status)
-		stored, _ := repo.ListAIWorkflowManifests(context.Background())
-		if (len(stored) == 1) != scenario.stored {
-			t.Fatalf("%s: stored %+v", scenario.name, stored)
-		}
-	}
-	requestJSON(t, server.Client(), http.MethodDelete, server.URL+"/api/v1/ai/workflows/night-shift", token, nil, http.StatusOK)
-	if stored, _ := repo.ListAIWorkflowManifests(context.Background()); len(stored) != 1 || !stored[0].Deleted {
-		t.Fatalf("partial delete not kept as a tombstone: %+v", stored)
-	}
-}
-
 // Alarm analysis lists nearby alarms only for devices the requester may see.
 func TestAlarmAnalysisNearbyAlarmsFollowDeviceScope(t *testing.T) {
 	ctx := context.Background()
@@ -1653,7 +1530,7 @@ func TestAIFailuresMapToActionableStatuses(t *testing.T) {
 	}{
 		{ports.AIRejected(http.StatusForbidden, "无智能助手访问权限"), 403, "AI_REQUEST_REJECTED"},
 		{ports.AIRejected(http.StatusServiceUnavailable, "请填写 DeepSeek API Key"), 503, "AI_REQUEST_REJECTED"},
-		{fmt.Errorf("run: %w", ports.ErrAIWorkflowBusy), 429, "AI_BUSY"},
+		{ports.AIRejected(http.StatusTooManyRequests, "请求过于频繁"), 429, "AI_REQUEST_REJECTED"},
 		{fmt.Errorf("run: %w", ports.ErrAIWorkflowStopped), 409, "RUN_STOPPED"},
 		{aiworkflow.ErrAIWorkflowsUnavailable, 503, "AI_UNAVAILABLE"},
 		{fmt.Errorf("prompt: %w", core.ErrAIInputTooLarge), 422, "AI_INPUT_TOO_LARGE"},
@@ -1667,9 +1544,9 @@ func TestAIFailuresMapToActionableStatuses(t *testing.T) {
 		}
 	}
 	w := httptest.NewRecorder()
-	s.aiProblem(w, r, ports.ErrAIWorkflowBusy)
+	s.aiProblem(w, r, ports.AIRejected(http.StatusTooManyRequests, "请求过于频繁"))
 	if w.Header().Get("Retry-After") == "" {
-		t.Fatal("busy answers must say when to retry")
+		t.Fatal("rate-limited answers must say when to retry")
 	}
 }
 

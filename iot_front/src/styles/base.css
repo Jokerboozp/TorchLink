@@ -150,6 +150,11 @@ summary:focus-visible {
 .ui-select {
   min-width: 0;
 }
+.ui-input .n-input__prefix svg {
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+}
 .ui-button svg {
   width: 14px;
   height: 14px;

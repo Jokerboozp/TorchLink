@@ -80,7 +80,7 @@ func ValidatePolicy(p Policy, channels map[string]Channel) error {
 				return errors.New("通知渠道不存在")
 			}
 		}
-		if len(stage.Users)+len(stage.Roles)+len(stage.Emails)+len(stage.Mobiles)+len(stage.StationIDs) > maxListItems {
+		if len(stage.Users)+len(stage.Roles)+len(stage.Emails)+len(stage.Mobiles) > maxListItems {
 			return errors.New("接收人过多")
 		}
 		for _, v := range stage.Emails {

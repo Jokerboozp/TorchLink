@@ -165,8 +165,7 @@ func (e *Service) runBusinessWorkflow(ctx context.Context, tenantID, workflowID,
 		identity, _ = ports.AIRunIdentityFrom(ctx)
 	}
 	timeout := e.businessRunTimeout()
-	// The MCP credential must outlive waiting for a runtime slot and the run.
-	token, err := e.engine.MCPTokens.IssueBusinessRunToken(tenantID, identity, runID, workflowID, scopes, knowledge, businessRunCapacityWait+timeout+time.Minute)
+	token, err := e.engine.MCPTokens.IssueBusinessRunToken(tenantID, identity, runID, workflowID, scopes, knowledge, timeout+time.Minute)
 	if err != nil {
 		return ports.AIWorkflowResult{RunID: runID}, fmt.Errorf("签发 AI 工作流凭据失败：%w", err)
 	}
@@ -181,7 +180,7 @@ func (e *Service) runBusinessWorkflow(ctx context.Context, tenantID, workflowID,
 	if err := core.ValidateAIInput(prompt, 30<<10); err != nil {
 		return ports.AIWorkflowResult{RunID: runID}, err
 	}
-	result, started, err := e.streamWhenAvailable(ctx, request)
+	result, started, err := e.streamBusinessRun(ctx, request)
 	if result.RunID == "" {
 		result.RunID = runID
 	}
@@ -322,19 +321,12 @@ func (e *Service) businessRunTimeout() time.Duration {
 	return defaultBusinessRunTimeout
 }
 
-// BusinessRunBudget is the longest a business run can take: waiting for a
-// free runtime slot plus the run itself. Callers that bound a run with their
-// own context derive the deadline from it so the inner budget is reachable.
+// BusinessRunBudget is the longest a business run can take. Callers that bound
+// a run with their own context derive the deadline from it so the inner budget
+// is reachable.
 func (e *Service) BusinessRunBudget() time.Duration {
-	return businessRunCapacityWait + e.businessRunTimeout()
+	return e.businessRunTimeout()
 }
-
-// businessRunCapacityWait bounds how long a business run waits for a free
-// runtime slot; interactive chat is not retried and keeps its own slot.
-var (
-	businessRunCapacityWait = 2 * time.Minute
-	businessRunRetryDelay   = time.Second
-)
 
 type modelStageKey struct{}
 
@@ -342,37 +334,17 @@ func WithModelStage(ctx context.Context, update func(bool)) context.Context {
 	return context.WithValue(ctx, modelStageKey{}, update)
 }
 
-// streamWhenAvailable waits with backoff while the runtime reports it is at
-// its concurrency limit, instead of failing background work immediately. The
-// MCP token stays valid because it outlives the wait. started is when the
-// final attempt began, so run durations exclude the wait for a slot.
-func (e *Service) streamWhenAvailable(ctx context.Context, request ports.AIWorkflowRequest) (ports.AIWorkflowResult, time.Time, error) {
-	deadline := time.Now().Add(businessRunCapacityWait)
-	delay := businessRunRetryDelay
-	for {
-		started := time.Now()
-		stage, _ := ctx.Value(modelStageKey{}).(func(bool))
-		if stage != nil {
-			stage(true)
-		}
-		result, err := e.engine.AIWorkflows.StreamChat(ctx, request, nil)
-		if stage != nil {
-			stage(false)
-		}
-		if !errors.Is(err, ports.ErrAIWorkflowBusy) || time.Now().Add(delay).After(deadline) {
-			return result, started, err
-		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return result, started, ctx.Err()
-		case <-timer.C:
-		}
-		if delay < 8*businessRunRetryDelay {
-			delay *= 2
-		}
+func (e *Service) streamBusinessRun(ctx context.Context, request ports.AIWorkflowRequest) (ports.AIWorkflowResult, time.Time, error) {
+	started := time.Now()
+	stage, _ := ctx.Value(modelStageKey{}).(func(bool))
+	if stage != nil {
+		stage(true)
 	}
+	result, err := e.engine.AIWorkflows.StreamChat(ctx, request, nil)
+	if stage != nil {
+		stage(false)
+	}
+	return result, started, err
 }
 
 // AnalyzeAlarm runs analysis explicitly requested by an operator. withKnowledge must be

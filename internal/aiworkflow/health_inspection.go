@@ -81,7 +81,8 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 	if len(req.Checkers) > 0 && len(checkers) != len(req.Checkers) {
 		return report, fmt.Errorf("巡检项不存在、重复或已停用")
 	}
-	locations := map[string]model.SitePoint{}
+	includeBaseline := len(req.Checkers) == 0 || communication
+	devicePoints := map[string][]model.SitePoint{}
 	targeted := req.SiteID != "" || req.BuildingID != "" || req.DeviceCategory != ""
 	if reg.Enabled("sites") {
 		state, err := e.engine.Repo.LoadSiteState(ctx, tenantID)
@@ -89,12 +90,35 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 			return report, err
 		}
 		for _, p := range state.Points {
-			if p.ComponentID == "" {
-				locations[p.DeviceID] = p
+			if p.DeviceID == "" {
+				continue
 			}
+			devicePoints[p.DeviceID] = append(devicePoints[p.DeviceID], p)
 		}
 	} else if req.SiteID != "" || req.BuildingID != "" {
 		return report, fmt.Errorf("单位建筑模块已停用")
+	}
+	matchDevicePoint := func(points []model.SitePoint) (model.SitePoint, bool) {
+		var fallback model.SitePoint
+		matched := false
+		for _, p := range points {
+			if req.SiteID != "" && p.UnitID != req.SiteID {
+				continue
+			}
+			if req.BuildingID != "" && p.BuildingID != req.BuildingID {
+				continue
+			}
+			if p.ComponentID == "" {
+				return p, true
+			}
+			if !matched {
+				fallback, matched = p, true
+			}
+		}
+		if matched {
+			return fallback, true
+		}
+		return model.SitePoint{}, req.SiteID == "" && req.BuildingID == ""
 	}
 	activeAlarms := map[string]int{}
 	criticalAlarms := map[string]int{}
@@ -134,8 +158,9 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 		ids := make([]string, 0, len(devices))
 		req.Page = make([]plugin.InspectionDevice, 0, len(devices))
 		for _, d := range devices {
-			loc, prod := locations[d.ID], products[d.ProductID]
-			if seen[d.ID] || req.SiteID != "" && loc.UnitID != req.SiteID || req.BuildingID != "" && loc.BuildingID != req.BuildingID || req.DeviceCategory != "" && !strings.EqualFold(req.DeviceCategory, prod.Category) {
+			loc, locOK := matchDevicePoint(devicePoints[d.ID])
+			prod := products[d.ProductID]
+			if seen[d.ID] || !locOK || req.DeviceCategory != "" && !strings.EqualFold(req.DeviceCategory, prod.Category) {
 				continue
 			}
 			seen[d.ID] = true
@@ -169,11 +194,17 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 			d := entry.Device
 			entry.State, entry.HasState = states[d.ID]
 			entry.Samples = samples[d.ID]
-			item := withSignals(healthItem(d.ID, d.Name, d.ProductID, entry.State, activeAlarms[d.ID], now), signals[d.ID])
+			var item model.DeviceHealthItem
+			if includeBaseline {
+				item = withSignals(healthItem(d.ID, d.Name, d.ProductID, entry.State, activeAlarms[d.ID], now), signals[d.ID])
+			} else {
+				item = neutralHealthItem(d.ID, d.Name, d.ProductID, entry.State, activeAlarms[d.ID])
+			}
 			item.BuildingID = entry.BuildingID
 			item.DeviceCategory = entry.Product.Category
+			item.GatewayID = strings.TrimSpace(d.GatewayID)
 			deviceRole[d.ID] = strings.ToUpper(strings.TrimSpace(d.DeviceRole))
-			deviceGateway[d.ID] = strings.TrimSpace(d.GatewayID)
+			deviceGateway[d.ID] = item.GatewayID
 			alarmCount += item.ActiveAlarmCount
 			index[d.ID] = len(items)
 			items = append(items, item)
@@ -237,7 +268,7 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 			break
 		}
 	}
-	if !targeted {
+	if !targeted && includeBaseline {
 		for offset := 0; ; offset += inspectionPageSize {
 			states, _, err := e.engine.Repo.ListUnregisteredDeviceStatesPage(ctx, tenantID, inspectionPageSize, offset)
 			if err != nil {
@@ -257,43 +288,45 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 		}
 	}
 	// Detect gateway-to-child offline cascade and elevate critical risks.
-	itemByID := make(map[string]int, len(items))
-	offlineGateways := map[string]bool{}
-	for i := range items {
-		itemByID[items[i].DeviceID] = i
-		if deviceRole[items[i].DeviceID] == "GATEWAY" && (items[i].BusinessStatus == "OFFLINE" || items[i].BusinessStatus == "SUSPECTED_OFFLINE") {
-			offlineGateways[items[i].DeviceID] = true
-		}
-	}
-	affectedChildren := map[string]int{}
 	cascadeDowngraded := map[string]bool{}
-	for i := range items {
-		id := items[i].DeviceID
-		gwID := deviceGateway[id]
-		if gwID != "" && offlineGateways[gwID] && (items[i].BusinessStatus == "OFFLINE" || items[i].BusinessStatus == "SUSPECTED_OFFLINE") {
-			affectedChildren[gwID]++
-			items[i].Findings = append(items[i].Findings, "所属主设备离线（级联影响）")
-			items[i].Evidence = append(items[i].Evidence, map[string]any{"category": "gateway_cascade", "gatewayId": gwID})
-			if items[i].ActiveAlarmCount == 0 && nonOfflineHighCount[id] == 0 && items[i].Severity == "HIGH" {
-				items[i].Severity = "LOW"
-				cascadeDowngraded[id] = true
+	if includeBaseline {
+		itemByID := make(map[string]int, len(items))
+		offlineGateways := map[string]bool{}
+		for i := range items {
+			itemByID[items[i].DeviceID] = i
+			if deviceRole[items[i].DeviceID] == "GATEWAY" && (items[i].BusinessStatus == "OFFLINE" || items[i].BusinessStatus == "SUSPECTED_OFFLINE") {
+				offlineGateways[items[i].DeviceID] = true
+			}
+		}
+		affectedChildren := map[string]int{}
+		for i := range items {
+			id := items[i].DeviceID
+			gwID := deviceGateway[id]
+			if gwID != "" && offlineGateways[gwID] && (items[i].BusinessStatus == "OFFLINE" || items[i].BusinessStatus == "SUSPECTED_OFFLINE") {
+				affectedChildren[gwID]++
+				items[i].Findings = append(items[i].Findings, "所属主设备离线（级联影响）")
+				items[i].Evidence = append(items[i].Evidence, map[string]any{"category": "gateway_cascade", "gatewayId": gwID})
+				if items[i].ActiveAlarmCount == 0 && nonOfflineHighCount[id] == 0 && items[i].Severity == "HIGH" {
+					items[i].Severity = "LOW"
+					cascadeDowngraded[id] = true
+				}
+			}
+		}
+		for gwID, n := range affectedChildren {
+			if idx, ok := itemByID[gwID]; ok && n > 0 {
+				items[idx].Findings = append(items[idx].Findings, fmt.Sprintf("影响 %d 台子设备离线", n))
+				items[idx].Evidence = append(items[idx].Evidence, map[string]any{"category": "gateway_cascade", "affectedChildren": n})
+				if n >= 3 {
+					items[idx].Severity = "CRITICAL"
+				} else if rank["HIGH"] < rank[items[idx].Severity] {
+					items[idx].Severity = "HIGH"
+				}
 			}
 		}
 	}
-	for gwID, n := range affectedChildren {
-		if idx, ok := itemByID[gwID]; ok && n > 0 {
-			items[idx].Findings = append(items[idx].Findings, fmt.Sprintf("影响 %d 台子设备离线", n))
-			items[idx].Evidence = append(items[idx].Evidence, map[string]any{"category": "gateway_cascade", "affectedChildren": n})
-			if n >= 3 {
-				items[idx].Severity = "CRITICAL"
-			} else if rank["HIGH"] < rank[items[idx].Severity] {
-				items[idx].Severity = "HIGH"
-			}
-		}
-	}
 	for i := range items {
 		id := items[i].DeviceID
-		if criticalAlarms[id] > 0 || (!cascadeDowngraded[id] && highFindingCount[id] >= 2) {
+		if (includeBaseline && criticalAlarms[id] > 0) || (!cascadeDowngraded[id] && highFindingCount[id] >= 2) {
 			items[i].Severity = "CRITICAL"
 		}
 	}
@@ -339,8 +372,12 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 						continue
 					}
 					delete(byID, old.DeviceID)
+					oldKeys := make(map[string]bool, len(old.Findings))
+					for _, prevFinding := range old.Findings {
+						oldKeys[normalizeFindingKey(prevFinding)] = true
+					}
 					for _, finding := range items[idx].Findings {
-						if slices.Contains(old.Findings, finding) {
+						if oldKeys[normalizeFindingKey(finding)] {
 							items[idx].RepeatedFindings = append(items[idx].RepeatedFindings, finding)
 						}
 					}
@@ -388,6 +425,64 @@ func (e *Service) inspectHealthAdvice(ctx context.Context, tenantID string, repo
 	}
 	e.engine.RecordAudit(ctx, model.AuditLog{TenantID: tenantID, Actor: "ai-health-inspection", Action: "ai.health-inspection", TargetType: "device-health", TargetID: fmt.Sprintf("inspection_%d", now), Details: map[string]any{"counts": counts, "success": true}, CreatedAt: now})
 	return report, nil
+}
+
+func neutralHealthItem(deviceID, deviceName, productID string, state model.DeviceState, activeAlarmCount int) model.DeviceHealthItem {
+	status := strings.ToUpper(strings.TrimSpace(state.BusinessStatus))
+	if status == "" {
+		status = "NEVER_SEEN"
+	}
+	return model.DeviceHealthItem{
+		DeviceID:         deviceID,
+		DeviceName:       deviceName,
+		ProductID:        productID,
+		BusinessStatus:   status,
+		DataStatus:       state.DataStatus,
+		LastSeenAt:       state.LastSeenAt,
+		ActiveAlarmCount: activeAlarmCount,
+		Severity:         "INFO",
+		Findings:         []string{"最近状态正常"},
+	}
+}
+
+// normalizeFindingKey collapses standalone numeric values (integers/decimals)
+// into '#' so persistent defects with changing measurements (e.g. battery
+// 18.5% -> 15.2% or 3 -> 4 alarms) still match across consecutive runs without
+// conflating distinct properties like temp1 vs temp2.
+func normalizeFindingKey(finding string) string {
+	runes := []rune(strings.TrimSpace(finding))
+	var b strings.Builder
+	b.Grow(len(finding))
+	isIdentChar := func(r rune) bool {
+		return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_'
+	}
+	isDigit := func(r rune) bool {
+		return r >= '0' && r <= '9'
+	}
+	for i := 0; i < len(runes); {
+		r := runes[i]
+		prevIsIdent := i > 0 && isIdentChar(runes[i-1])
+		startsNumber := !prevIsIdent && (isDigit(r) || (r == '-' && i+1 < len(runes) && isDigit(runes[i+1])))
+		if !startsNumber {
+			b.WriteRune(r)
+			i++
+			continue
+		}
+		if r == '-' {
+			i++
+		}
+		for i < len(runes) && isDigit(runes[i]) {
+			i++
+		}
+		if i+1 < len(runes) && runes[i] == '.' && isDigit(runes[i+1]) {
+			i++
+			for i < len(runes) && isDigit(runes[i]) {
+				i++
+			}
+		}
+		b.WriteByte('#')
+	}
+	return b.String()
 }
 
 func healthItem(deviceID, deviceName, productID string, state model.DeviceState, activeAlarmCount int, now int64) model.DeviceHealthItem {

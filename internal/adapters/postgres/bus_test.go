@@ -2,13 +2,18 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"iot-platform/internal/metrics"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"iot-platform/internal/model"
 )
@@ -240,7 +245,7 @@ func TestPostgresBusWakesAllConsumerGroupsOnSameTopicAndClosesCleanly(t *testing
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := bus.Subscribe(ctx, model.TopicDeviceBusiness, model.GroupExternalDispatch, func(_ context.Context, payload []byte) error {
+	if err := bus.Subscribe(ctx, model.TopicDeviceBusiness, "secondary-group", func(_ context.Context, payload []byte) error {
 		gotB <- string(payload)
 		return nil
 	}); err != nil {
@@ -259,7 +264,7 @@ func TestPostgresBusWakesAllConsumerGroupsOnSameTopicAndClosesCleanly(t *testing
 		ch   <-chan string
 	}{
 		{"processor", gotA},
-		{"external-dispatch", gotB},
+		{"secondary-group", gotB},
 	} {
 		select {
 		case body := <-tc.ch:
@@ -283,7 +288,7 @@ func TestPostgresBusWakesAllConsumerGroupsOnSameTopicAndClosesCleanly(t *testing
 	case <-time.After(2 * time.Second):
 		t.Fatal("Close hung waiting for idle subscribers")
 	}
-	for _, group := range []string{model.GroupProcessor, model.GroupExternalDispatch} {
+	for _, group := range []string{model.GroupProcessor, "secondary-group"} {
 		lag, err := bus.GroupLag(ctx, group, model.TopicDeviceBusiness)
 		if err != nil || lag != 0 {
 			t.Fatalf("group %s lag=%d err=%v after Close", group, lag, err)
@@ -494,5 +499,72 @@ func TestPostgresBusCompactionSQLProtectsAllDLQTopics(t *testing.T) {
 		if !strings.Contains(sql, "NOT LIKE 'iot.dlq.%'") || !strings.Contains(sql, "NOT LIKE '%.dlq'") {
 			t.Fatalf("%s compaction SQL missing DLQ guard: %s", name, sql)
 		}
+	}
+}
+
+func TestConsumerTrackerLifecycleAndDedup(t *testing.T) {
+	tr := newConsumerTracker()
+	id1 := tr.AddSubscription("topic-a", "g1")
+	id2 := tr.AddSubscription("topic-a", "g1")
+	id3 := tr.AddSubscription("topic-b", "g2")
+
+	unique := tr.UniqueSubscriptions()
+	if len(unique) != 2 {
+		t.Fatalf("expected 2 unique subscriptions, got %+v", unique)
+	}
+	if _, _, still := tr.RemoveSubscription(id1); !still {
+		t.Fatal("expected duplicate subscription to still be active")
+	}
+	if _, _, still := tr.RemoveSubscription(id2); still {
+		t.Fatal("expected last subscription for pair to report inactive")
+	}
+	if _, _, still := tr.RemoveSubscription(id3); still {
+		t.Fatal("expected removed id3 to report inactive")
+	}
+	if len(tr.UniqueSubscriptions()) != 0 {
+		t.Fatalf("expected empty subscriptions, got %+v", tr.UniqueSubscriptions())
+	}
+
+	now := time.Unix(1000, 0)
+	tr.Started("g1", now)
+	if err := tr.Health("bus", now.Add(busConsumerStallAfter+time.Second)); err == nil || !strings.Contains(err.Error(), "without progress") {
+		t.Fatalf("expected stall error, got %v", err)
+	}
+	tr.Finished("g1", now.Add(time.Second))
+	if err := tr.Health("bus", now.Add(time.Hour)); err != nil {
+		t.Fatalf("expected healthy after finish, got %v", err)
+	}
+}
+
+func TestSuperviseClearsErrorOnCancellation(t *testing.T) {
+	tr := newConsumerTracker()
+	ctx, cancel := context.WithCancel(context.Background())
+	attempts := 0
+	busSupervise(ctx, "t", "g", time.Second, func() *slog.Logger {
+		return slog.New(slog.NewTextHandler(io.Discard, nil))
+	}, "test", func() bool { return false }, tr, func() error {
+		attempts++
+		cancel()
+		return errors.New("boom")
+	})
+	if attempts != 1 {
+		t.Fatalf("attempts=%d, want 1", attempts)
+	}
+	if err := tr.Error("g"); err != nil {
+		t.Fatalf("expected error cleared after supervise exit, got %v", err)
+	}
+}
+
+func TestDecodeDeadLetterTruncatesUTF8Safely(t *testing.T) {
+	long := strings.Repeat("消防告警日志", 1000)
+	raw, _ := json.Marshal(map[string]any{
+		"sourceTopic": "iot.raw",
+		"error":       "bad",
+		"retryCount":  3,
+		"payload":     map[string]any{"msg": long},
+	})
+	item := decodeDeadLetter("parser", 0, 1, time.Now(), "k", raw)
+	if !item.Truncated || len(item.Payload) > busMaxDeadLetterPreview || !utf8.ValidString(item.Payload) {
+		t.Fatalf("invalid truncated dead letter preview: truncated=%v len=%d valid=%v", item.Truncated, len(item.Payload), utf8.ValidString(item.Payload))
 	}
 }

@@ -15,14 +15,16 @@ export const alarmTypes = {
 }
 export const alarmLevels = { CRITICAL: '紧急', HIGH: '高', MEDIUM: '中', LOW: '低', INFO: '提示' }
 // 设备健康巡检结论等级，与巡检 PDF 文档的中文一致。
-export const inspectionSeverities = { INFO: '正常', MEDIUM: '关注', HIGH: '高风险', CRITICAL: '严重' }
+export const inspectionSeverities = { INFO: '正常', LOW: '低风险', MEDIUM: '关注', HIGH: '高风险', CRITICAL: '严重' }
 export const alarmStatuses = { ACTIVE: '活动中', ACKED: '已确认', RECOVERED: '已恢复', CLOSED: '已关闭', SUPPRESSED: '已抑制' }
 export const alarmSources = {
   device: '设备上报',
   'managed-device': '受管设备',
   mqtt: 'MQTT 接入',
   http: 'HTTP 接入',
-  manual: '人工录入'
+  manual: '人工录入',
+  system: '系统检测',
+  'device-signal': '健康信号'
 }
 export const enabledStatuses = { ENABLED: '已启用', DISABLED: '已停用', DRAFT: '草稿', PUBLISHED: '已发布' }
 export const deviceRoles = { DIRECT: '独立设备', GATEWAY: '主设备', CHILD: '子设备' }
@@ -54,12 +56,6 @@ export const categories = {
 }
 export const parsers = {
   iot_standard_parser: '平台标准协议',
-  modbus_tcp_parser_v2: 'Modbus TCP 点表',
-  modbus_rtu_parser_v2: 'Modbus RTU 点表',
-  custom_json_parser: '通用 JSON',
-  configurable_json_parser: 'JSON 映射',
-  configurable_hex_parser: 'HEX 字段映射',
-  modbus_coil_parser: 'Modbus 线圈点表',
   go_protocol_parser: 'Go 协议包'
 }
 export const messageTypes = {
@@ -91,6 +87,7 @@ export function tagType(value) {
   if (['ONLINE', 'ENABLED', 'PUBLISHED', 'RECOVERED'].includes(value)) return 'success'
   if (['ACTIVE', 'MEDIUM', 'ACKED'].includes(value)) return 'warning'
   if (['ALARM', 'HIGH', 'CRITICAL'].includes(value)) return 'danger'
+  if (['CLOSED', 'SUPPRESSED'].includes(value)) return 'neutral'
   return 'info'
 }
 
@@ -114,6 +111,13 @@ export const businessStatusTones = {
   OFFLINE: 'neutral',
   NEVER_SEEN: 'neutral',
   UNKNOWN: 'neutral'
+}
+export const alarmStatusTones = {
+  ACTIVE: 'warning',
+  ACKED: 'warning',
+  RECOVERED: 'success',
+  CLOSED: 'neutral',
+  SUPPRESSED: 'neutral'
 }
 export const enabledStatusTones = { ENABLED: 'success', PUBLISHED: 'success', DISABLED: 'neutral', DRAFT: 'info' }
 export const runtimeStatusTones = {

@@ -97,48 +97,6 @@ type ProtocolDefinition struct {
 	UpdatedAt   int64  `json:"updatedAt"`
 }
 
-// ModbusPoint is a normalized point-table row. Address is always the zero
-// based PDU address; AddressNotation records how the uploaded value was
-// interpreted so that conversions remain auditable.
-type ModbusPoint struct {
-	Identifier      string         `json:"identifier"`
-	Name            string         `json:"name"`
-	FunctionCode    int            `json:"functionCode"`
-	Address         int            `json:"address"`
-	AddressNotation string         `json:"addressNotation"`
-	DataType        string         `json:"dataType"`
-	RegisterCount   int            `json:"registerCount,omitempty"`
-	ByteOrder       string         `json:"byteOrder,omitempty"`
-	WordOrder       string         `json:"wordOrder,omitempty"`
-	Bit             *int           `json:"bit,omitempty"`
-	Scale           float64        `json:"scale,omitempty"`
-	Offset          float64        `json:"offset,omitempty"`
-	Unit            string         `json:"unit,omitempty"`
-	Access          string         `json:"access,omitempty"`
-	PollIntervalSec int            `json:"pollIntervalSec,omitempty"`
-	Deadband        float64        `json:"deadband,omitempty"`
-	AlarmMapping    map[string]any `json:"alarmMapping,omitempty"`
-	Description     string         `json:"description,omitempty"`
-}
-
-type ModbusReadBlock struct {
-	ID              string `json:"id"`
-	FunctionCode    int    `json:"functionCode"`
-	StartAddress    int    `json:"startAddress"`
-	Quantity        int    `json:"quantity"`
-	PollIntervalSec int    `json:"pollIntervalSec"`
-}
-
-type PointTableRelease struct {
-	TenantID     string        `json:"tenantId"`
-	ProtocolID   string        `json:"protocolId"`
-	Version      string        `json:"version"`
-	SourceName   string        `json:"sourceName,omitempty"`
-	SourceSHA256 string        `json:"sourceSha256,omitempty"`
-	Points       []ModbusPoint `json:"points"`
-	CreatedAt    int64         `json:"createdAt"`
-}
-
 type ProtocolRelease struct {
 	TenantID          string         `json:"tenantId"`
 	ProtocolID        string         `json:"protocolId"`
@@ -238,42 +196,6 @@ func (p DeviceAccessProfile) ConfigurationFingerprint() string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ProtocolAssistantField is the editable address/mapping contract between the
-// protocol assistant and the form-based protocol designer. Expression remains
-// optional for backwards-compatible drafts, but the assistant no longer
-// generates or executes JavaScript.
-type ProtocolAssistantField struct {
-	Name          string `json:"name"`
-	Label         string `json:"label,omitempty"`
-	Type          string `json:"type,omitempty"`
-	Expression    string `json:"expression,omitempty"`
-	Address       string `json:"address,omitempty"`
-	CoilAddress   int    `json:"coilAddress"`
-	ModbusAddress int    `json:"modbusAddress"`
-	DataType      string `json:"dataType,omitempty"`
-	NormalValue   string `json:"normalValue,omitempty"`
-	ReportValue   string `json:"reportValue,omitempty"`
-	Description   string `json:"description,omitempty"`
-}
-
-type ProtocolAssistantDraft struct {
-	Name           string                   `json:"name"`
-	Description    string                   `json:"description,omitempty"`
-	Protocol       string                   `json:"protocol"`
-	Transport      string                   `json:"transport"`
-	PayloadFormat  string                   `json:"payloadFormat"`
-	ParserType     string                   `json:"parserType"`
-	MessageType    MessageType              `json:"messageType"`
-	Setup          string                   `json:"setup,omitempty"`
-	Source         string                   `json:"source,omitempty"`
-	Config         map[string]any           `json:"config,omitempty"`
-	Fields         []ProtocolAssistantField `json:"fields"`
-	TagExpressions map[string]string        `json:"tagExpressions,omitempty"`
-	SamplePayload  any                      `json:"samplePayload,omitempty"`
-	Warnings       []string                 `json:"warnings,omitempty"`
-	Preview        *StandardMessage         `json:"preview,omitempty"`
-}
-
 type InspectionScope struct {
 	SiteID         string   `json:"siteId,omitempty"`
 	BuildingID     string   `json:"buildingId,omitempty"`
@@ -293,6 +215,7 @@ type InspectionAction struct {
 type DeviceHealthItem struct {
 	RepeatedFindings []string           `json:"repeatedFindings,omitempty"`
 	BuildingID       string             `json:"buildingId,omitempty"`
+	GatewayID        string             `json:"gatewayId,omitempty"`
 	DeviceCategory   string             `json:"deviceCategory,omitempty"`
 	Evidence         []map[string]any   `json:"evidence,omitempty"`
 	Actions          []InspectionAction `json:"actions,omitempty"`

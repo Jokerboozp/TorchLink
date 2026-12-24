@@ -9,7 +9,6 @@ const workflowLabels = {
   'alarm-handler': '告警研判',
   'device-health-inspector': '设备巡检',
   'ops-assistant': '运维助手',
-  'protocol-assistant': '协议助手',
   'rule-drafter': '规则草稿',
   'system-observer': '系统状态助手'
 }

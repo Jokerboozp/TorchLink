@@ -245,12 +245,6 @@
 
 | 方法 | 路径 | 菜单 | 单独授权的操作 |
 | --- | --- | --- | --- |
-| `POST` | `/api/v1/products/:id/preparation/apply` | 设备模板 | 新增 / 执行设备模板 |
-| `POST` | `/api/v1/products/:id/preparation/rollback` | 设备模板 | 回滚 |
-| `POST` | `/api/v1/products/:id/preparation/trial` | 设备模板 | 新增 / 执行设备模板 |
-| `GET` | `/api/v1/products/:id/preparation` | 设备模板 | — |
-| `PUT` | `/api/v1/products/:id/preparation` | 设备模板 | 编辑设备模板 |
-| `POST` | `/api/v1/products/:id/verification` | 设备模板 | 新增 / 执行设备模板 |
 | `DELETE` | `/api/v1/products/:id` | 设备模板 | 删除设备模板 |
 | `PUT` | `/api/v1/products/:id` | 设备模板 | 编辑设备模板 |
 | `GET` | `/api/v1/products/protocol-binding-check` | 设备模板 | — |

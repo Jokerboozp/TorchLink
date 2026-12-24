@@ -356,13 +356,13 @@ func TestLegacyDeviceConnectionResolution(t *testing.T) {
 		}
 	}
 	must(repo.SaveProduct(ctx, model.Product{TenantID: "t", ID: "p", Status: "ENABLED"}))
-	for _, id := range []string{"legacy", "poll-device", "unrelated"} {
+	for _, id := range []string{"legacy", "dial-device", "unrelated"} {
 		must(repo.SaveManagedDevice(ctx, model.ManagedDevice{TenantID: "t", ID: id, AccessKey: id, ProductID: "p", Status: "ENABLED"}))
 	}
 	for _, p := range []model.DeviceAccessProfile{
 		{TenantID: "t", ID: "listener-a", ProductID: "p", Mode: "listener", Network: "tcp", Enabled: true},
 		{TenantID: "t", ID: "listener-b", ProductID: "p", Mode: "listener", Network: "udp", Enabled: false},
-		{TenantID: "t", ID: "poll", ProductID: "p", DeviceID: "poll-device", Mode: "poll", Enabled: true},
+		{TenantID: "t", ID: "dial-1", ProductID: "p", DeviceID: "dial-device", Mode: "listener", ConnectionMode: "dial", Network: "tcp", Host: "10.0.0.10", Port: 502, Enabled: true},
 		{TenantID: "other", ID: "listener-other", ProductID: "p", DeviceID: "legacy", Mode: "listener", Enabled: true},
 	} {
 		must(repo.SaveDeviceAccessProfile(ctx, p))
@@ -387,15 +387,15 @@ func TestLegacyDeviceConnectionResolution(t *testing.T) {
 	if code != 200 || v["connector"] != "UDP" || v["profile"].(map[string]any)["runtimeStatus"] != "DISABLED" || len(v["sessions"].([]any)) != 1 {
 		t.Fatalf("selected: %d %+v", code, v)
 	}
-	for _, id := range []string{"poll", "listener-other"} {
+	for _, id := range []string{"dial-1", "listener-other"} {
 		code, _ = call("GET", "/api/v1/device-registry/legacy/connection?profileId="+id, "")
 		if code != 422 {
 			t.Fatal(code)
 		}
 	}
-	code, v = call("GET", "/api/v1/device-registry/poll-device/connection", "")
-	if code != 200 || v["connector"] != "MODBUS_TCP" || v["profile"].(map[string]any)["id"] != "poll" {
-		t.Fatalf("poll: %+v", v)
+	code, v = call("GET", "/api/v1/device-registry/dial-device/connection", "")
+	if code != 200 || v["connector"] != "TCP" || v["profile"].(map[string]any)["id"] != "dial-1" {
+		t.Fatalf("dial: %+v", v)
 	}
 	_, v = call("GET", "/api/v1/device-registry/unrelated/connection", "")
 	if v["profile"] != nil || len(v["profiles"].([]any)) != 0 {

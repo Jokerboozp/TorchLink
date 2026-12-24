@@ -42,14 +42,6 @@ func (r *Repository) DeleteProtocolRelease(ctx context.Context, tenant, protocol
 	if _, err = tx.Exec(ctx, `DELETE FROM protocol_release WHERE tenant_id=$1 AND protocol_id=$2 AND version=$3`, tenant, protocolID, version); err != nil {
 		return err
 	}
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM protocol_release WHERE tenant_id=$1 AND protocol_id=$2 AND body->>'pointTableVersion'=$3 UNION ALL SELECT 1 FROM device_access_profile WHERE tenant_id=$1 AND body->>'protocolId'=$2 AND body->>'pointTableVersion'=$3)`, tenant, protocolID, version).Scan(&inUse); err != nil {
-		return err
-	}
-	if !inUse {
-		if _, err = tx.Exec(ctx, `DELETE FROM point_table_release WHERE tenant_id=$1 AND protocol_id=$2 AND version=$3`, tenant, protocolID, version); err != nil {
-			return err
-		}
-	}
 	return tx.Commit(ctx)
 }
 
@@ -157,10 +149,8 @@ func (r *Repository) deleteResource(ctx context.Context, tenant, kind, id, detac
 		}
 	}
 	if kind == "protocol" {
-		for _, table := range []string{"point_table_release", "protocol_release"} {
-			if _, err = tx.Exec(ctx, "DELETE FROM "+table+" WHERE tenant_id=$1 AND protocol_id=$2", tenant, id); err != nil {
-				return err
-			}
+		if _, err = tx.Exec(ctx, "DELETE FROM protocol_release WHERE tenant_id=$1 AND protocol_id=$2", tenant, id); err != nil {
+			return err
 		}
 	}
 	if kind == "alarm" {

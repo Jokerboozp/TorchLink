@@ -32,19 +32,26 @@ test('new channels always send credentials and SMTP settings are normalized', ()
   assert.deepEqual(payload.secret, {})
 })
 
-test('policy payload forces an immediate first stage and splits recipient lists', () => {
+test('policy payload forces an immediate first stage, preserves quiet hours and splits recipient lists', () => {
   const form = policyForm()
   form.name = '火警'
+  form.quietStart = '23:00'
+  form.quietEnd = '07:00'
   form.stages[0].delaySeconds = 30
   form.stages[0].channelIds = ['ding']
   form.stages[1].emails = 'a@x.cn， b@x.cn'
-  form.stages[1].stationIds = ['s1']
   const payload = policyPayload(form)
   assert.equal(payload.stages[0].delaySeconds, 0)
   assert.deepEqual(payload.stages[1].emails, ['a@x.cn', 'b@x.cn'])
-  assert.deepEqual(payload.stages[1].stationIds, [], 'stations only apply to on-duty notification')
+  assert.equal(payload.quietStart, '23:00')
+  assert.equal(payload.quietEnd, '07:00')
+  assert.equal(payload.stages[0].onDuty, undefined)
+  assert.equal(payload.stages[0].stationIds, undefined)
+  const restored = policyForm(payload)
+  assert.equal(restored.quietStart, '23:00')
+  assert.equal(restored.quietEnd, '07:00')
   assert.equal(
-    stageSummary({ delaySeconds: 180, channelIds: ['ding'], onDuty: true }, 1, id => (id === 'ding' ? '值班群' : id)),
-    '3 分钟未确认 → 值班群（当班人员）'
+    stageSummary({ delaySeconds: 180, channelIds: ['ding'], roles: ['r1'] }, 1, id => (id === 'ding' ? '值班群' : id)),
+    '3 分钟未确认 → 值班群（1 个角色）'
   )
 })

@@ -260,7 +260,13 @@ onMounted(async () => {
     if (row && rel) {
       selectedProtocol.value = row.definition
       selectedRelease.value = { ...rel, protocolId: row.definition.id }
-      previewContext.value = { productId: nav.productId }
+      previewContext.value = {
+        productId: nav.productId || '',
+        deviceId: nav.deviceId || '',
+        rawMessageId: nav.rawMessageId || '',
+        protocolId: nav.protocolId,
+        version: nav.version
+      }
       previewOpen.value = true
     }
   }
@@ -286,7 +292,7 @@ onMounted(async () => {
         placeholder="搜索协议包名称、编号或消防品类"
         aria-label="搜索协议包"
       >
-        <template #prefix><Search class="protocols-search-icon" /></template>
+        <template #prefix><Search /></template>
       </ui-input>
       <span v-else class="protocols-runtime-hint">展示已启用的产品与通道 TCP/UDP 端口监听运行状态与活跃连接数。</span>
       <template #actions>
@@ -378,8 +384,14 @@ onMounted(async () => {
       >
         <ui-table-column label="监听实例" min-width="220">
           <template #default="{ row }">
-            <b>{{ row.profile?.name || row.profile?.id || '未命名监听' }}</b>
-            <small class="subline">{{ row.profile?.productId || row.profile?.id }}</small>
+            <b>{{ row.productName || row.profile?.productId || row.profile?.id || '未命名监听' }}</b>
+            <small class="subline">{{
+              row.productName
+                ? row.profile?.productId || row.profile?.id
+                : row.profile?.id && row.profile?.id !== row.profile?.productId
+                  ? row.profile.id
+                  : ''
+            }}</small>
           </template>
         </ui-table-column>
         <ui-table-column label="网络与端口" width="190">
@@ -393,7 +405,7 @@ onMounted(async () => {
               :tone="tone(runtimeStatusTones, row.profile?.runtimeStatus || 'STOPPED')"
               :label="statusText(row.profile?.runtimeStatus || 'STOPPED')"
             />
-            <small v-if="row.profile?.runtimeError" class="subline connector-error-text">{{ row.profile.runtimeError }}</small>
+            <small v-if="row.profile?.lastError" class="subline connector-error-text">{{ row.profile.lastError }}</small>
           </template>
         </ui-table-column>
         <ui-table-column label="活跃会话" width="100" align="right">
@@ -647,11 +659,6 @@ onMounted(async () => {
 }
 .protocols-search {
   width: 260px;
-}
-.protocols-search-icon {
-  width: 14px;
-  height: 14px;
-  color: var(--text-muted);
 }
 .protocols-runtime-hint {
   color: var(--text-muted);

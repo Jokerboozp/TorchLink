@@ -44,20 +44,18 @@ func DeviceKey(tenant, device string) string {
 // DLQTopic is the dead-letter topic of a consumer group.
 func DLQTopic(group string) string { return "iot.dlq." + group }
 
-// Platform consumer group names (Kafka groups are prefixed with "iot-platform-").
+// Platform consumer group names (event bus groups are prefixed with "iot-platform-").
 const (
 	GroupParser                     = "parser"
 	GroupProcessor                  = "processor"
-	GroupExternalDispatch           = "external-dispatch"
 	GroupState                      = "state"
-	GroupDeviceAlarmNotifications   = "device-alarm-notifications"
 	GroupAlarmNotifications         = "alarm-notifications"
 	GroupAlarmRecoveryNotifications = "alarm-recovery-notifications"
 )
 
-// ConsumerGroupSpec defines one platform Kafka consumer group, its source
-// topic, and its dead-letter topic. ConsumerGroups, DeadLetterGroups and
-// AllTopics all derive from ConsumerGroupSpecs so they cannot drift.
+// ConsumerGroupSpec defines one platform event bus consumer group, its source
+// topic, and its dead-letter topic. DeadLetterGroups derives from
+// ConsumerGroupSpecs so they cannot drift.
 type ConsumerGroupSpec struct {
 	Group       string
 	SourceTopic string
@@ -71,22 +69,10 @@ func (s ConsumerGroupSpec) DLQTopic() string { return DLQTopic(s.Group) }
 var ConsumerGroupSpecs = []ConsumerGroupSpec{
 	{Group: GroupParser, SourceTopic: TopicRaw},
 	{Group: GroupProcessor, SourceTopic: TopicDeviceBusiness},
-	{Group: GroupExternalDispatch, SourceTopic: TopicDeviceBusiness},
 	{Group: GroupState, SourceTopic: TopicDeviceState},
-	{Group: GroupDeviceAlarmNotifications, SourceTopic: TopicAlarmReported},
 	{Group: GroupAlarmNotifications, SourceTopic: TopicAlarmReported},
 	{Group: GroupAlarmRecoveryNotifications, SourceTopic: TopicAlarmRecovered},
 }
-
-// ConsumerGroups lists every platform consumer group (without the
-// "iot-platform-" prefix); each has a dead-letter topic.
-var ConsumerGroups = func() []string {
-	groups := make([]string, len(ConsumerGroupSpecs))
-	for i, spec := range ConsumerGroupSpecs {
-		groups[i] = spec.Group
-	}
-	return groups
-}()
 
 // DeadLetterGroups are the consumer groups whose dead letters can be viewed
 // and replayed, with the only topic each may be replayed to.
@@ -97,16 +83,6 @@ var DeadLetterGroups = func() map[string]string {
 	}
 	return groups
 }()
-
-// AllTopics is the formal topic inventory used to pre-create and verify
-// topics, including every dead-letter topic.
-func AllTopics() []string {
-	topics := []string{TopicRaw, TopicParseFailed, TopicParsed, TopicPropertyReport, TopicEventReport, TopicDeviceState, TopicAlarmReported, TopicAlarmRaised, TopicAlarmRecovered, TopicAlarmConfirmed, TopicAlarmAIAnalysis, TopicUIAction, TopicReplayRequest, TopicDeviceBusiness}
-	for _, spec := range ConsumerGroupSpecs {
-		topics = append(topics, spec.DLQTopic())
-	}
-	return topics
-}
 
 // ErrRawConflict indicates reuse of a message identity with different content.
 var ErrRawConflict error = Conflict("message id already exists with different content")

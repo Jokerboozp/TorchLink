@@ -132,10 +132,6 @@ type Result map[string]int64
 func (s *Service) RunOnce(ctx context.Context) (Result, error) {
 	result := Result{}
 	var failures []error
-	if s.cfg.RequireBackup {
-		s.inc("retention_failed_total")
-		return result, errors.New("IOT_RETENTION_REQUIRE_BACKUP 已随独立备份服务移除；请确认备份后关闭该开关")
-	}
 	for _, table := range s.tables() {
 		if table.Days <= 0 {
 			continue

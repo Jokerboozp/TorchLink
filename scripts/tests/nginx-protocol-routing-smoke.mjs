@@ -57,14 +57,14 @@ try {
     assert.equal(data.method,'POST');assert.equal(data.body,'{"name":"test"}');assert.equal(data.authorization,headers.Authorization)
     assert.equal((await request(`/api/v2/protocols${suffix}`)).status,401,'authorization must still reach upstream')
   }
-  for(const path of ['/api/v2/protocols/demo/releases/v1/source','/api/v1/products','/api/v2/device-access-profiles','/api/v2/protocol-source-template']) {
+  for(const path of ['/api/v2/protocols/demo/releases','/api/v1/products','/api/v2/device-access-profiles']) {
     const response=await request(path,{headers});assert.equal(response.status,200);assert.equal((await response.json()).path,path)
   }
-  // Preserve the larger protocol source upload limit, above generic API's 12 MiB.
+  // Preserve the larger protocol package upload limit, above generic API's 12 MiB.
   const body='x'.repeat(13*1024*1024)
-  const upload=await request('/api/v2/protocols/demo/source-releases',{method:'POST',headers,body})
+  const upload=await request('/api/v2/protocols/packages',{method:'POST',headers,body})
   assert.equal(upload.status,200);assert.equal((await upload.json()).body.length,body.length)
-  console.log('PASS: real nginx routes protocol lists with/without slash, preserves POST/query/auth, source uploads and related API routes')
+  console.log('PASS: real nginx routes protocol lists with/without slash, preserves POST/query/auth, package uploads and related API routes')
 } finally {
   if(child) {
     const exited=new Promise(done=>child.exitCode!==null ? done() : child.once('exit',done))

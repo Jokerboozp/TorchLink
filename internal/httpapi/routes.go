@@ -22,7 +22,6 @@ var routeModules = []routeModule{
 	(*Server).deviceRegistryRoutes,
 	(*Server).onboardingRoutes,
 	(*Server).onboardingTaskRoutes,
-	(*Server).templatePreparationRoutes,
 	(*Server).deviceIngestRoutes,
 	(*Server).platformRoutes,
 	(*Server).productRoutes,
@@ -72,6 +71,8 @@ func (s *Server) connectorRoutes() {
 // deviceRegistryRoutes registers registered devices, children, credentials and test devices.
 func (s *Server) deviceRegistryRoutes() {
 	s.router.GET("/api/v1/device-registry/:id/connection", s.authorize("viewer"), s.endpoint(s.deviceConnection, "id"))
+	s.router.GET("/api/v1/device-registry/:id/verification", s.authorize("viewer"), s.endpoint(s.verifyRegisteredDevice, "id"))
+	s.router.POST("/api/v1/device-registry/:id/verification", s.authorize("operator"), s.endpoint(s.verifyRegisteredDevice, "id"))
 	s.router.DELETE("/api/v1/device-registry/:id/credentials", s.authorize("admin"), s.endpoint(s.disableDeviceCredential, "id"))
 	s.router.GET("/api/v1/device-registry/:id/children", s.authorize("viewer"), s.endpoint(s.deviceChildren, "id"))
 	s.router.GET("/api/v1/device-registry", s.authorize("viewer"), s.endpoint(s.deviceRegistry))

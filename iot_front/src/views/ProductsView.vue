@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { takeNavigation } from '../router/paths'
 import { errorMessage, transportLabel, formatLabel } from '../presentation'
 import { usePageState } from '../composables/usePageState.js'
+import { confirmClose, trackDialogForm } from '../composables/unsavedGuard.js'
 import { api, apiAll, notifyError } from '../api'
 import { createClientId } from '../clientId'
 import { confirmDelete } from '../deleteAction'
@@ -121,6 +122,12 @@ const form = reactive({
   }
 })
 
+const editorGuard = trackDialogForm(editorOpen, () => ({ form, selectedReleaseKey: selectedReleaseKey.value }))
+async function closeEditor() {
+  if (saving.value || rollingBack.value) return
+  if (await confirmClose(editorGuard.dirty())) editorOpen.value = false
+}
+
 const selectedRelease = computed(() => protocolReleases.value.find(r => r.key === selectedReleaseKey.value) || null)
 const needsListener = computed(() =>
   ['TCP', 'UDP', 'TCP_UDP'].includes(String(selectedRelease.value?.transport || form.transport).toUpperCase())
@@ -225,7 +232,11 @@ async function openEdit(product) {
     if (!editorOpen.value || form.id !== product.id || !isEditing.value) return
     if (binding?.protocolId && binding?.version) {
       currentBinding.value = binding
-      if (!selectedReleaseKey.value) selectedReleaseKey.value = `${binding.protocolId}@${binding.version}`
+      if (!selectedReleaseKey.value) {
+        const wasDirty = editorGuard.dirty()
+        selectedReleaseKey.value = `${binding.protocolId}@${binding.version}`
+        if (!wasDirty) editorGuard.reset()
+      }
     }
   } catch {
     /* 未绑定过 v2 协议时默认选中内置标准协议 */
@@ -345,7 +356,7 @@ onMounted(async () => {
         aria-label="搜索产品"
         @input="onSearchInput"
         @keyup.enter="applySearch"
-        ><template #prefix><Search class="products-search-icon" /></template
+        ><template #prefix><Search /></template
       ></ui-input>
       <ui-radio-group v-model="viewMode" class="segmented-choice-group" size="small" aria-label="视图切换">
         <ui-radio-button value="cards"><span class="view-toggle-item"><LayoutGrid />卡片</span></ui-radio-button>
@@ -373,7 +384,7 @@ onMounted(async () => {
           v-if="!products.length && !loading"
           :description="keyword.trim() ? '没有符合搜索条件的产品' : '暂无产品，新建产品并绑定协议包后即可登记设备'"
         />
-        <div v-else class="product-card-grid">
+        <div v-else class="resource-card-grid">
           <article v-for="row in products" :key="row.id" class="product-card">
             <header class="product-card__head">
               <div class="product-card__title">
@@ -440,10 +451,11 @@ onMounted(async () => {
     </DataTableCard>
 
     <ui-dialog
-      v-model="editorOpen"
+      :model-value="editorOpen"
       :title="isEditing ? '编辑产品与协议包绑定' : '新建产品并绑定协议包'"
       width="min(780px, 95vw)"
       destroy-on-close
+      @update:model-value="value => value || closeEditor()"
     >
       <ui-form label-position="top">
         <div class="form-grid">
@@ -480,6 +492,14 @@ onMounted(async () => {
             <ui-select v-model="form.category">
               <ui-option v-for="(name, id) in categories" :key="id" :value="id" :label="name" />
             </ui-select>
+          </ui-form-item>
+          <ui-form-item label="产品状态">
+            <ui-switch
+              :model-value="form.status !== 'DISABLED'"
+              active-text="启用"
+              inactive-text="停用"
+              @update:model-value="val => (form.status = val ? 'ENABLED' : 'DISABLED')"
+            />
           </ui-form-item>
           <ui-form-item label="上报周期（秒）">
             <ui-input-number v-model="form.reportIntervalSec" :min="10" :max="604800" clearable placeholder="默认 300" />
@@ -536,7 +556,7 @@ onMounted(async () => {
       </ui-form>
 
       <template #footer>
-        <ui-button @click="editorOpen = false">取消</ui-button>
+        <ui-button :disabled="saving || rollingBack" @click="closeEditor">取消</ui-button>
         <ui-button type="primary" :loading="saving" @click="saveProduct">保存</ui-button>
       </template>
     </ui-dialog>
@@ -604,28 +624,9 @@ onMounted(async () => {
 .products-search {
   width: 240px;
 }
-.products-search-icon {
-  width: 14px;
-  height: 14px;
-  color: var(--text-muted);
-}
-.view-toggle-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.view-toggle-item svg {
-  width: 14px;
-  height: 14px;
-}
 .product-cards-wrap {
   padding: var(--space-4);
   min-height: 180px;
-}
-.product-card-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-4);
 }
 .product-card {
   display: flex;
@@ -695,17 +696,9 @@ onMounted(async () => {
   padding-top: var(--space-3);
   border-top: 1px solid var(--border);
 }
-@media (max-width: 1120px) {
-  .product-card-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 @media (max-width: 680px) {
   .products-search {
     width: 100%;
-  }
-  .product-card-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

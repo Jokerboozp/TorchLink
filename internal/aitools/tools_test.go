@@ -11,6 +11,7 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/golang-jwt/jwt/v5"
 
+	"iot-platform/internal/adapters/knowledge"
 	"iot-platform/internal/adapters/local"
 	"iot-platform/internal/adapters/memory"
 	"iot-platform/internal/aitools"
@@ -19,6 +20,7 @@ import (
 	"iot-platform/internal/devicescope"
 	"iot-platform/internal/model"
 	"iot-platform/internal/parser"
+	"iot-platform/internal/ports"
 )
 
 func newTestEngine(t *testing.T) (*core.Engine, *memory.Repository) {
@@ -220,5 +222,78 @@ func TestReadOnlyFireToolsAndDeviceScope(t *testing.T) {
 	})
 	if stats.TopComparable != 2 || stats.TopHits != 2 {
 		t.Fatalf("SummarizeAIAnalysis did not normalize categories: %+v", stats)
+	}
+}
+
+func TestQueryKnowledgeBaseEnforcesBindingFiltersAndComponentPoints(t *testing.T) {
+	engine, repo := newTestEngine(t)
+	ctx := context.Background()
+	now := time.Now().UnixMilli()
+
+	// 1. Component-only site point must still map the device to its site/building.
+	_ = repo.SaveProduct(ctx, model.Product{ID: "p-panel", TenantID: "t1", Name: "火灾报警主机", Category: "fire_panel"})
+	_ = repo.SaveManagedDevice(ctx, model.ManagedDevice{ID: "panel-1", TenantID: "t1", ProductID: "p-panel", Name: "1号楼主机", Status: "ENABLED", AccessKey: "ak-panel-1"})
+	_ = repo.UpsertDeviceState(ctx, model.DeviceState{TenantID: "t1", ProductID: "p-panel", DeviceID: "panel-1", BusinessStatus: "ONLINE", LastSeenAt: now})
+	_, _ = repo.SaveSiteState(ctx, "t1", model.SiteState{}, model.SiteState{
+		Revision:  1,
+		Units:     []model.SiteUnit{{SiteRecord: model.SiteRecord{ID: "u1"}, Name: "园区A"}},
+		Buildings: []model.SiteBuilding{{SiteRecord: model.SiteRecord{ID: "b1"}, UnitID: "u1", Name: "1号楼"}},
+		Floors:    []model.SiteFloor{{SiteRecord: model.SiteRecord{ID: "f1"}, BuildingID: "b1", Name: "1F", Level: 1}},
+		Points: []model.SitePoint{
+			{SiteRecord: model.SiteRecord{ID: "pt-comp"}, UnitID: "u1", BuildingID: "b1", FloorID: "f1", DeviceID: "panel-1", ComponentID: "loop1-addr01"},
+		},
+	})
+
+	claims := auth.Claims{
+		TenantID: "t1", Username: "admin", TokenUse: auth.TokenWorkflowMCP, RunID: "run-kb-1",
+		Scopes:           auth.MCPToolScopes(),
+		Knowledge:        &auth.KnowledgeScope{WorkflowID: "ops-assistant", TopK: 5, MinScore: 0.1},
+		RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{auth.MCPAudience}},
+	}
+	fullCtx := devicescope.With(auth.ContextWithClaims(ctx, claims), devicescope.Scope{Tenant: "t1", All: true})
+
+	devRes, err := aitools.QueryDevices(fullCtx, engine, aitools.Options{StrictScope: true}, aitools.DevicesQueryInput{SiteID: "u1", BuildingID: "b1"})
+	if err != nil {
+		t.Fatalf("QueryDevices failed: %v", err)
+	}
+	devItems := devRes["items"].([]map[string]any)
+	if len(devItems) != 1 || devItems[0]["deviceId"] != "panel-1" || devItems[0]["location"] != "园区A / 1号楼 / 1F" {
+		t.Fatalf("component-only device not matched or located: %+v", devItems)
+	}
+
+	// 2. query_knowledge_base must apply admin-configured ProductIDs/Categories/Tags binding filters.
+	kb := knowledge.NewLocal()
+	engine.KB = kb
+	for _, doc := range []ports.KnowledgeIndexInput{
+		{TenantID: "t1", WorkflowID: "ops-assistant", ProductID: "p-smoke", Category: "sop", Tags: []string{"certified"}, DocumentID: "doc-allowed", ChunkID: "c1", Content: []byte("消防 烟感 误报 排查 手册")},
+		{TenantID: "t1", WorkflowID: "ops-assistant", ProductID: "p-other", Category: "draft", Tags: []string{"internal"}, DocumentID: "doc-blocked", ChunkID: "c2", Content: []byte("消防 烟感 误报 内部 草稿")},
+	} {
+		if err := kb.IndexKnowledge(ctx, doc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.SaveWorkflowKnowledgeBinding(ctx, model.WorkflowKnowledgeBinding{
+		TenantID:      "t1",
+		WorkflowID:    "ops-assistant",
+		RetrievalMode: "auto",
+		TopK:          5,
+		MinScore:      0.1,
+		ProductIDs:    []string{"p-smoke"},
+		Categories:    []string{"sop"},
+		Tags:          []string{"certified"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	hits, err := aitools.QueryKnowledgeBase(fullCtx, engine, aitools.Options{StrictScope: true}, aitools.KnowledgeBaseInput{
+		Question:   "消防 烟感 误报",
+		WorkflowID: "ops-assistant",
+		Limit:      10,
+	})
+	if err != nil {
+		t.Fatalf("QueryKnowledgeBase failed: %v", err)
+	}
+	if len(hits) != 1 || hits[0].DocumentID != "doc-allowed" {
+		t.Fatalf("binding filters bypassed: got %+v", hits)
 	}
 }

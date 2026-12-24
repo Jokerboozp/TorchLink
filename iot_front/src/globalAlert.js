@@ -226,7 +226,7 @@ function normalizeAlert(data, kind, topic) {
   )
   const rawMessageId = firstText(data.rawMessageId, data.raw_message_id, nested?.rawMessageId, nested?.raw_message_id)
   const messageId = rawMessageId || standardMessageId
-  const deviceId = firstText(data.deviceId, data.cameraId)
+  const deviceId = firstText(data.deviceId)
   const baseId = alarmId || messageId || `${kind}:${topic}:${timestampOf(data)}`
   return {
     id: baseId,
@@ -240,7 +240,7 @@ function normalizeAlert(data, kind, topic) {
     productId: firstText(data.productId),
     deviceId,
     componentId: firstText(data.componentId),
-    deviceName: firstText(data.deviceName, data.device_name, data.cameraName, nested?.deviceName, nested?.device_name),
+    deviceName: firstText(data.deviceName, data.device_name, nested?.deviceName, nested?.device_name),
     alarmType: alarmTypeValue,
     alarmTypeLabel: alarmType(alarmTypeValue),
     alarmLevel,

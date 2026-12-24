@@ -3,6 +3,7 @@ package einoruntime_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -144,7 +145,7 @@ func TestBuiltinCatalogAndDynamicAgentCRUD(t *testing.T) {
 }
 
 func TestStructuredGraphRetriesValidationOnce(t *testing.T) {
-	validRule := `{"name":"高温告警","alarmType":"HIGH_TEMP","alarmLevel":"HIGH","match":"all","conditions":[{"property":"temp","operator":">","value":60}]}`
+	validRule := `{"name":"高温告警","alarmType":"HIGH_TEMPERATURE","level":"HIGH","match":"all","conditions":[{"field":"temp","operator":">","value":60}]}`
 	cm := &stubChatModel{
 		generateFn: func(_ context.Context, call int, in []*schema.Message) (*schema.Message, error) {
 			if call == 1 {
@@ -256,5 +257,84 @@ func TestReActConversationHistoryAndStopRun(t *testing.T) {
 	}
 	if len(cm.seenHistory) == 0 || len(cm.seenHistory[0]) != 4 {
 		t.Fatalf("expected 4 messages (system + 2 history + 1 user), got %d", len(cm.seenHistory[0]))
+	}
+}
+
+func TestStructuredGraphReturnsErrorWhenRetryStillInvalidAndInjectsOverview(t *testing.T) {
+	cm := &stubChatModel{
+		generateFn: func(_ context.Context, _ int, _ []*schema.Message) (*schema.Message, error) {
+			return &schema.Message{Role: schema.Assistant, Content: `{"name":"still-bad"}`}, nil
+		},
+	}
+	rt, _, repo, tokens := newTestSetup(t, cm)
+	ctx := context.Background()
+	_ = repo.SaveProduct(ctx, model.Product{ID: "p-smoke", TenantID: "t1", Name: "烟感", Category: "smoke_detector", Status: "PUBLISHED"})
+
+	token, err := tokens.IssueBusinessRunToken("t1", ports.AIRunIdentity{
+		TenantID: "t1",
+		Username: "admin",
+		Scopes:   []string{auth.ScopeQuerySystemOverview},
+	}, "run-rule-err", "rule-drafter", []string{auth.ScopeQuerySystemOverview}, nil, time.Minute)
+	if err != nil {
+		t.Fatalf("IssueBusinessRunToken: %v", err)
+	}
+
+	_, err = rt.StreamChat(ctx, ports.AIWorkflowRequest{
+		TenantID:   "t1",
+		Actor:      "admin",
+		RunID:      "run-rule-err",
+		WorkflowID: "rule-drafter",
+		Question:   "温度超限告警",
+		MCPToken:   token,
+		OneShot:    true,
+	}, nil)
+	if err == nil {
+		t.Fatal("expected validation error when rule-drafter retry still fails")
+	}
+	if cm.calls != 2 {
+		t.Fatalf("expected 2 attempts (initial + 1 retry), got %d", cm.calls)
+	}
+	if len(cm.seenHistory) == 0 || len(cm.seenHistory[0]) < 2 || !strings.Contains(cm.seenHistory[0][1].Content, "smoke_detector") {
+		t.Fatalf("expected system overview injected into rule-drafter prompt, got: %+v", cm.seenHistory)
+	}
+}
+
+func TestAlarmHandlerRetriesStructuredJSONValidation(t *testing.T) {
+	validJSON := `{"summary":"疑似粉尘误报","riskLevel":"LOW","confidence":0.85,"possibleReasons":["施工扬尘"],"suggestions":["现场核查"]}`
+	cm := &stubChatModel{
+		streamFn: func(_ context.Context, _ int, _ []*schema.Message) (*schema.StreamReader[*schema.Message], error) {
+			sr, sw := schema.Pipe[*schema.Message](1)
+			go func() {
+				defer sw.Close()
+				sw.Send(&schema.Message{Role: schema.Assistant, Content: "这是一段非 JSON 文本研判"}, nil)
+			}()
+			return sr, nil
+		},
+		generateFn: func(_ context.Context, _ int, in []*schema.Message) (*schema.Message, error) {
+			if len(in) < 4 || !strings.Contains(in[3].Content, "未通过平台业务校验") {
+				t.Errorf("expected repair correction message, got %+v", in)
+			}
+			return &schema.Message{Role: schema.Assistant, Content: validJSON}, nil
+		},
+	}
+	rt, _, _, _ := newTestSetup(t, cm)
+	ctx := context.Background()
+
+	res, err := rt.StreamChat(ctx, ports.AIWorkflowRequest{
+		TenantID:   "t1",
+		Actor:      "admin",
+		RunID:      "run-alarm-1",
+		WorkflowID: model.AlarmAnalysisWorkflowID,
+		Question:   "分析烟感告警",
+		OneShot:    true,
+	}, nil)
+	if err != nil {
+		t.Fatalf("alarm-handler repair retry failed: %v", err)
+	}
+	if res.Answer != validJSON {
+		t.Fatalf("expected repaired JSON answer, got %q", res.Answer)
+	}
+	if cm.calls != 2 {
+		t.Fatalf("expected 2 model calls (1 stream + 1 JSON repair), got %d", cm.calls)
 	}
 }

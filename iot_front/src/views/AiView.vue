@@ -82,7 +82,7 @@ const quickQuestions = computed(() => {
   return prompts.slice(0, 3)
 })
 
-const nonChatWorkflowIds = new Set(['alarm-handler', 'device-health-inspector', 'protocol-assistant', 'rule-drafter'])
+const nonChatWorkflowIds = new Set(['alarm-handler', 'device-health-inspector', 'rule-drafter'])
 const workflowItems = computed(() => (workflows.value.items || []).filter(item => item.enabled !== false && isChatWorkflow(item)))
 const workflowOptions = computed(() => workflowItems.value.map(item => ({ value: workflowKey(item), label: workflowName(item) })))
 const selectedWorkflow = computed(() => workflowItems.value.find(item => workflowKey(item) === selectedWorkflowId.value))

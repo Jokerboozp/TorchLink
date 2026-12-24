@@ -23,17 +23,6 @@ func AIRejected(status int, message string) error {
 	return &AIRequestError{Status: status, Message: message}
 }
 
-// ErrAIWorkflowBusy means the runtime is running as many workflows as it
-// allows; the caller may wait and retry.
-var ErrAIWorkflowBusy = errors.New("AI 工作流服务繁忙")
-
-// ErrAIWorkflowRunsActive means provider changes must wait for running workflows.
-var ErrAIWorkflowRunsActive = errors.New("AI 工作流正在运行，暂不能切换模型")
-
-// ErrAIWorkflowPartial means a catalog change reached some runtime instances
-// but not all; with a manifest store the remaining instances are reconciled.
-var ErrAIWorkflowPartial = errors.New("AI 工作流变更只同步到部分实例")
-
 var ErrAIWorkflowRunNotFound = errors.New("AI 工作流已结束或不存在")
 var ErrAIWorkflowManagementUnavailable = errors.New("当前 AI 工作流引擎不支持运行管理")
 var ErrAIWorkflowStopped = errors.New("AI 工作流已被管理员强制停止")
@@ -49,8 +38,6 @@ func PublicAIError(err error) string {
 		return rejected.Message
 	case errors.Is(err, ErrAIWorkflowStopped):
 		return ErrAIWorkflowStopped.Error()
-	case errors.Is(err, ErrAIWorkflowBusy):
-		return ErrAIWorkflowBusy.Error()
 	case errors.Is(err, context.DeadlineExceeded):
 		return "AI 工作流处理超时，请稍后重试"
 	case errors.Is(err, context.Canceled):

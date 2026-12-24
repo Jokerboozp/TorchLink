@@ -22,7 +22,7 @@ const channels = ref([]),
   policies = ref([]),
   loading = ref(false),
   loadError = ref('')
-const options = reactive({ users: [], roles: [], stations: [] })
+const options = reactive({ users: [], roles: [] })
 const dialog = ref(''),
   saving = ref(false),
   saveError = ref('')
@@ -256,7 +256,7 @@ onMounted(load)
           :placeholder="tab === 'policies' ? '搜索策略名称或关联渠道' : '搜索渠道名称、类型或地址'"
           :aria-label="tab === 'policies' ? '搜索通知策略' : '搜索通知渠道'"
         >
-          <template #prefix><Search class="notify-search-icon" /></template>
+          <template #prefix><Search /></template>
         </ui-input>
         <span class="notify-hint">{{
           tab === 'policies'
@@ -308,7 +308,8 @@ onMounted(load)
             ><strong>{{ row.name }}</strong
             ><small class="notify-subline"
               >{{ row.levels?.length ? row.levels.map(l => alarmLevels[l] || l).join('、') : '全部等级'
-              }}{{ row.alarmTypes?.length ? ` · ${row.alarmTypes.length} 种类型` : '' }}</small
+              }}{{ row.alarmTypes?.length ? ` · ${row.alarmTypes.length} 种类型` : ''
+              }}{{ row.quietStart && row.quietEnd ? ` · 静默 ${row.quietStart}-${row.quietEnd}` : '' }}</small
             ></template
           ></ui-table-column
         >
@@ -474,7 +475,14 @@ onMounted(load)
             <div class="notify-switch"><span>启用策略</span><ui-switch v-model="policy.enabled" /></div>
             <div class="notify-switch"><span>告警恢复时通知第 1 级</span><ui-switch v-model="policy.notifyRecovery" /></div>
           </div>
+          <ui-form-item label="静默开始时间（可选）">
+            <ui-time-picker v-model="policy.quietStart" clearable placeholder="例如 23:00" aria-label="静默开始时间" />
+          </ui-form-item>
+          <ui-form-item label="静默结束时间（可选）">
+            <ui-time-picker v-model="policy.quietEnd" clearable placeholder="例如 07:00" aria-label="静默结束时间" />
+          </ui-form-item>
         </div>
+        <p class="notify-quiet-hint">静默时段仅抑制非紧急通知，紧急火警（CRITICAL）永不静默。</p>
         <section v-for="(stage, index) in policy.stages" :key="index" class="notify-stage">
           <header>
             <strong>第 {{ index + 1 }} 级</strong>
@@ -572,11 +580,6 @@ onMounted(load)
 .notify-search {
   width: 240px;
 }
-.notify-search-icon {
-  width: 14px;
-  height: 14px;
-  color: var(--text-muted);
-}
 .notify-actions {
   display: flex;
   gap: var(--space-2);
@@ -634,11 +637,10 @@ onMounted(load)
   align-content: end;
   padding-bottom: var(--space-3);
 }
-.notify-duty {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
+.notify-quiet-hint {
+  margin: calc(-1 * var(--space-2)) 0 var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
 }
 .notify-gap {
   margin-bottom: var(--space-3);

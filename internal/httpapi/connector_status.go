@@ -357,30 +357,14 @@ func (s *Server) deviceConnection(w http.ResponseWriter, r *http.Request) {
 }
 
 func profileTransport(p model.DeviceAccessProfile) string {
-	if p.WireFormat == "rtu_over_tcp" {
-		return "MODBUS_RTU_TCP"
-	}
-	if p.Mode == "listener" {
-		return strings.ToUpper(p.Network)
-	}
-	switch p.Network {
-	case "serial":
-		return "MODBUS_RTU"
-	case "opc_ua":
-		return "OPC_UA"
-	case "snmp":
-		return "SNMP"
-	case "bacnet":
-		return "BACNET"
-	}
-	return "MODBUS_TCP"
+	return strings.ToUpper(strings.TrimSpace(p.Network))
 }
 
 // fieldSource tells whether a raw message came from a real device connection.
 // Debug, sample, replay and management ingress are not evidence of onboarding.
 func fieldSource(source string) bool {
 	switch source {
-	case "standard-http", "standard-mqtt", "device-http", "modbus-tcp-collector":
+	case "standard-http", "standard-mqtt", "device-http":
 		return true
 	}
 	return strings.HasPrefix(source, "go-protocol-")

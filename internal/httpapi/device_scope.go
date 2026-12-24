@@ -100,9 +100,6 @@ func (s *Server) scopeRequest(c *routerContext, v devicescope.Scope) scopeDecisi
 		if strings.HasPrefix(path, "/api/v1/ai/health-inspection") {
 			return scopeForbidden
 		}
-		if strings.Contains(path, "/products/:id/preparation") || path == "/api/v1/products/:id/verification" {
-			return scopeForbidden
-		}
 		// Tenant-wide jobs and configuration can expose other devices. Their menus
 		// are also removed from the effective permission list.
 		// Adding devices is limited to users who can see every device.

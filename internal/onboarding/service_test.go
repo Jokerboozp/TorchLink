@@ -246,7 +246,7 @@ func TestEnrollRejectsInvalidRequests(t *testing.T) {
 		"template without protocol": func(q *EnrollRequest) {
 			q.ProductID = "bare"
 		},
-		"mode mismatch": func(q *EnrollRequest) { q.Connection.Mode = ModePoll },
+		"mode mismatch": func(q *EnrollRequest) { q.Connection.Mode = ModeListener },
 		"bad transport": func(q *EnrollRequest) { q.Connection.Transport = "COAP" },
 		"legacy package for a new template": func(q *EnrollRequest) {
 			q.ProductID, q.NewProduct = "", &NewProduct{ID: "legacy", Name: "旧协议", ProtocolPackageID: "json-v1"}
@@ -422,38 +422,50 @@ func TestEnrollListenerCreatesReusesAndDialsConnections(t *testing.T) {
 	}
 }
 
-func TestEnrollPollCreatesDeviceConnectionAndBinding(t *testing.T) {
+func TestEnrollNewGoProductInheritsProtocolMetadata(t *testing.T) {
 	s, repo := enrollFixture(t)
 	ctx := context.Background()
-	protocolProduct(t, repo, model.Product{ID: "meter"}, model.ProtocolRelease{ProtocolID: "meter", Version: "1", Transport: "MODBUS_TCP", ParserType: "modbus_tcp_parser_v2"}, false)
-	q := enrollRequest("meter-1")
-	q.ProductID, q.Connection = "meter", EnrollConnection{Mode: ModePoll, Host: "127.0.0.1"}
+	rel := goRelease("smoke-go", "TCP", "ingress", "decode")
+	rel.TenantID, rel.Status = "tenant", "PUBLISHED"
+	minTemp := -20.0
+	maxTemp := 100.0
+	rel.Artifact["deviceCategory"] = "smoke_detector"
+	rel.Artifact["properties"] = []map[string]any{
+		{"code": "temperature", "name": "温度", "type": "number", "unit": "℃", "description": "环境温度", "min": minTemp, "max": maxTemp},
+	}
+	rel.Artifact["events"] = []map[string]any{
+		{"code": "self_test", "name": "自检"},
+	}
+	rel.Artifact["commands"] = []map[string]any{
+		{"code": "mute", "name": "消音"},
+	}
+	rel.Artifact["faultCodes"] = map[string]string{"E01": "烟室污染"}
+	rel.Artifact["defaultListener"] = map[string]any{"network": "tcp", "defaultPort": 9123}
+	if err := repo.CreateProtocolRelease(ctx, rel); err != nil {
+		t.Fatal(err)
+	}
+	q := enrollRequest("smoke-1")
+	q.ProductID = ""
+	q.NewProduct = &NewProduct{ID: "smoke-prod", Name: "烟感模板", ProtocolPackageID: "smoke-go@1.0.0"}
+	q.Connection = EnrollConnection{Mode: ModeListener, Listener: &EnrollListener{PublicHost: "iot.example.com", Port: 9123}}
 	r, err := s.Enroll(ctx, "tenant", q)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := r.Profile
-	if p == nil || p.Mode != "poll" || p.Port != 502 || p.UnitID != 1 || p.TimeoutMs != 3000 || p.DeviceID != "meter-1" || p.WireFormat != "" {
-		t.Fatalf("poll profile %+v", p)
+	if r.Product.Category != "smoke_detector" {
+		t.Fatalf("category = %q, want smoke_detector", r.Product.Category)
 	}
-	if r.Credential.Secret != "" || r.Device.Connector != "MODBUS_TCP" {
-		t.Fatalf("device %+v", r.Device)
+	if r.Product.ThingModel == nil || len(r.Product.ThingModel.Properties) != 1 || r.Product.ThingModel.Properties[0].Identifier != "temperature" || r.Product.ThingModel.Properties[0].Description != "环境温度" {
+		t.Fatalf("properties not inherited: %+v", r.Product.ThingModel)
 	}
-	if binding, err := repo.GetProductProtocolBinding(ctx, "tenant", "meter"); err != nil || binding.ProtocolID != "meter" || binding.Version != "1" {
-		t.Fatalf("binding %+v %v", binding, err)
+	if len(r.Product.ThingModel.Events) != 1 || r.Product.ThingModel.Events[0].Identifier != "self_test" {
+		t.Fatalf("events not inherited: %+v", r.Product.ThingModel.Events)
 	}
-	protocolProduct(t, repo, model.Product{ID: "rtu"}, model.ProtocolRelease{ProtocolID: "rtu", Version: "1", Transport: "MODBUS_RTU", ParserType: "modbus_rtu_parser_v2"}, true)
-	rtu := enrollRequest("rtu-1")
-	unit := 7
-	rtu.ProductID, rtu.Connection = "rtu", EnrollConnection{Mode: ModePoll, Host: "127.0.0.1", Port: 4001, UnitID: &unit}
-	if r, err = s.Enroll(ctx, "tenant", rtu); err != nil || r.Profile.WireFormat != "rtu_over_tcp" || r.Profile.UnitID != 7 || r.Device.Connector != "MODBUS_RTU_TCP" {
-		t.Fatalf("rtu %+v %v", r.Profile, err)
+	if len(r.Product.ThingModel.Commands) != 1 || r.Product.ThingModel.Commands[0].Identifier != "mute" {
+		t.Fatalf("commands not inherited: %+v", r.Product.ThingModel.Commands)
 	}
-	bad := enrollRequest("meter-2")
-	unit = 300
-	bad.ProductID, bad.Connection = "meter", EnrollConnection{Mode: ModePoll, Host: "127.0.0.1", UnitID: &unit}
-	if _, err = s.Enroll(ctx, "tenant", bad); statusOf(err) != 422 {
-		t.Fatalf("invalid unit accepted: %v", err)
+	if r.Product.Metadata == nil || r.Product.Metadata["faultCodes"] == nil || r.Product.Metadata["defaultListener"] == nil {
+		t.Fatalf("metadata not inherited: %+v", r.Product.Metadata)
 	}
 }
 

@@ -88,8 +88,6 @@ type Stage struct {
 	ChannelIDs   []string `json:"channelIds"`
 	Users        []string `json:"users"`
 	Roles        []string `json:"roles"`
-	OnDuty       bool     `json:"onDuty"`
-	StationIDs   []string `json:"stationIds"`
 	Emails       []string `json:"emails"`
 	Mobiles      []string `json:"mobiles"`
 }

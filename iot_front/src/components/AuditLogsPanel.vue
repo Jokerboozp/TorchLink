@@ -24,6 +24,14 @@ const targetTypeLabels: Record<string, string> = {
   rule: '告警规则',
   protocol: '协议',
   protocolPackage: '协议包',
+  device_access_profile: '接入配置',
+  notification_channel: '通知渠道',
+  notification_policy: '通知策略',
+  unit: '联网单位',
+  building: '建筑',
+  floor: '楼层',
+  point: '监控点位',
+  knowledge_document: '知识文档',
   user: '用户',
   role: '角色',
   apiKey: '开放密钥',
@@ -109,7 +117,7 @@ defineExpose({ load })
   <FilterBar class="audit-filter">
     <ui-input v-model="filters.actor" placeholder="操作人（精确）" clearable style="width: 150px" @keyup.enter="search" />
     <ui-input v-model="filters.action" placeholder="动作（如 alarm.confirm）" clearable style="width: 190px" @keyup.enter="search" />
-    <ui-select v-model="filters.targetType" placeholder="目标类型" clearable style="width: 140px">
+    <ui-select v-model="filters.targetType" placeholder="目标类型" clearable style="width: 140px" @change="search">
       <ui-option v-for="(label, key) in targetTypeLabels" :key="key" :label="label" :value="key" />
     </ui-select>
     <ui-input v-model="filters.targetId" placeholder="目标编号" clearable style="width: 160px" @keyup.enter="search" />

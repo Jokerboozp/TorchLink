@@ -162,25 +162,6 @@ func (r *Repository) UpdateProtocolReleaseStatus(_ context.Context, tenant, prot
 	r.protocolReleases[k] = clone(v)
 	return nil
 }
-func (r *Repository) CreatePointTableRelease(_ context.Context, v model.PointTableRelease) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	k := key(v.TenantID, v.ProtocolID, v.Version)
-	if _, exists := r.pointTables[k]; exists {
-		return errors.New("point table release already exists")
-	}
-	r.pointTables[k] = clone(v)
-	return nil
-}
-func (r *Repository) GetPointTableRelease(_ context.Context, tenant, protocolID, version string) (model.PointTableRelease, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	v, ok := r.pointTables[key(tenant, protocolID, version)]
-	if !ok {
-		return v, ErrNotFound
-	}
-	return clone(v), nil
-}
 func (r *Repository) SaveProductProtocolBinding(_ context.Context, v model.ProductProtocolBinding) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

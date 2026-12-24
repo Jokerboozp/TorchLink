@@ -82,9 +82,6 @@ func (s *Server) enrollCompatibleDevice(w http.ResponseWriter, r *http.Request, 
 			problem(w, 422, "模板没有可复用的共享监听，请通过设备接入流程配置连接")
 			return
 		}
-	case onboarding.ModePoll:
-		problem(w, 422, "该模板需要设备地址、端口和站号，请通过设备接入流程登记")
-		return
 	default:
 		problem(w, 422, plan.Reason+"，请通过设备接入流程完成模板配置")
 		return

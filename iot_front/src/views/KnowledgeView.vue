@@ -322,10 +322,10 @@ function removeDocument(row) {
             class="knowledge-search"
             clearable
             maxlength="128"
-            placeholder="搜索文档名称、标题或分类"
+            placeholder="搜索文档名称/标题"
             aria-label="搜索知识文档"
           >
-            <template #prefix><Search class="knowledge-search-icon" /></template>
+            <template #prefix><Search /></template>
           </ui-input>
           <ui-select v-model="statusFilter" class="knowledge-status-select" clearable placeholder="全部索引状态" aria-label="按索引状态筛选">
             <ui-option v-for="opt in statusOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
@@ -355,30 +355,30 @@ function removeDocument(row) {
           </template>
 
           <ui-table v-loading="loading" :data="filteredDocuments" class="knowledge-table">
-            <ui-table-column label="文档" min-width="270"
+            <ui-table-column label="文档" min-width="280"
               ><template #default="{ row }"
                 ><div class="document-name">
                   <FileText class="document-icon" />
                   <div>
-                    <strong>{{ row.filename }}</strong
+                    <strong :title="row.filename">{{ row.filename }}</strong
                     ><small>{{ categoryLabel(row.category) }} · {{ formatBytes(row.metadata?.size) }}</small>
                   </div>
                 </div></template
               ></ui-table-column
             >
-            <ui-table-column label="关联智能体" min-width="175"
+            <ui-table-column label="关联智能体" min-width="150"
               ><template #default="{ row }">{{ agentLabel(row.workflowId) }}</template></ui-table-column
             >
-            <ui-table-column label="索引状态与进度" min-width="200"
+            <ui-table-column label="索引状态与进度" min-width="165"
               ><template #default="{ row }"><KnowledgeIndexStatus :document="row" /></template
             ></ui-table-column>
-            <ui-table-column label="内容分片" width="100" align="right"
+            <ui-table-column label="内容分片" width="90" align="right"
               ><template #default="{ row }">{{ row.metadata?.chunks || 0 }}</template></ui-table-column
             >
-            <ui-table-column label="上传时间" min-width="165"
+            <ui-table-column label="上传时间" min-width="160"
               ><template #default="{ row }">{{ formatTime(row.createdAt) }}</template></ui-table-column
             >
-            <ui-table-column label="操作" width="210" align="right"
+            <ui-table-column label="操作" width="180" align="right"
               ><template #default="{ row }"><RowActions :actions="documentActions(row)" /></template
             ></ui-table-column>
             <template #empty><ui-empty :description="keyword.trim() || statusFilter ? '没有符合筛选条件的知识文档' : '还没有知识文档'" /></template>
@@ -563,11 +563,6 @@ function removeDocument(row) {
 }
 .knowledge-status-select {
   width: 150px;
-}
-.knowledge-search-icon {
-  width: 14px;
-  height: 14px;
-  color: var(--text-muted);
 }
 :deep(.n-card-content) {
   overflow-x: hidden;

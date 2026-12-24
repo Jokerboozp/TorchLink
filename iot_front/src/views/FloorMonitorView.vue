@@ -14,6 +14,17 @@ const emit = defineEmits(['navigate'])
 
 const target = takeNavigation()
 const zoom = ref(1)
+const clampZoom = value => Math.min(4, Math.max(1, Math.round(value * 100) / 100))
+function adjustZoom(delta) {
+  zoom.value = clampZoom(zoom.value + delta)
+}
+function resetZoom() {
+  zoom.value = 1
+}
+function onPlanWheel(e) {
+  const step = e.deltaY < 0 ? 0.25 : -0.25
+  adjustZoom(step)
+}
 let drag
 function startDrag(e) {
   if (e.button !== 0 || e.target.closest('button') || e.pointerType === 'touch') return
@@ -287,6 +298,7 @@ onBeforeUnmount(() => {
             <span class="chip chip-alarm">告警 {{ monitor.summary.alarm }}</span>
             <span class="chip chip-online">在线 {{ monitor.summary.online }}</span>
             <span class="chip chip-offline">离线 {{ monitor.summary.offline }}</span>
+            <span v-if="monitor.summary.unknown" class="chip chip-unknown">未知 {{ monitor.summary.unknown }}</span>
           </div>
         </div>
         <div class="stage-controls">
@@ -295,11 +307,12 @@ onBeforeUnmount(() => {
             <ui-radio-button value="ALARM">告警</ui-radio-button>
             <ui-radio-button value="OFFLINE">离线</ui-radio-button>
             <ui-radio-button value="ONLINE">在线</ui-radio-button>
+            <ui-radio-button value="UNKNOWN">未知</ui-radio-button>
           </ui-radio-group>
           <template v-if="planUrl">
-            <ui-button size="small" :disabled="zoom <= 1" @click="zoom -= 0.5">缩小</ui-button>
-            <ui-button size="small" @click="zoom = 1">{{ zoom * 100 }}%</ui-button>
-            <ui-button size="small" :disabled="zoom >= 4" @click="zoom += 0.5">放大</ui-button>
+            <ui-button size="small" :disabled="zoom <= 1" @click="adjustZoom(-0.5)">缩小</ui-button>
+            <ui-button size="small" :disabled="zoom === 1" title="重置为 100%" @click="resetZoom">{{ Math.round(zoom * 100) }}%</ui-button>
+            <ui-button size="small" :disabled="zoom >= 4" @click="adjustZoom(0.5)">放大</ui-button>
           </template>
           <ui-button size="small" :loading="monitorLoading" @click="loadFloorMonitor"><RefreshCw />刷新</ui-button>
         </div>
@@ -315,6 +328,7 @@ onBeforeUnmount(() => {
         @pointerdown="startDrag"
         @pointermove="moveDrag"
         @lostpointercapture="drag = null"
+        @wheel.prevent="onPlanWheel"
         v-loading="planLoading"
       >
         <div class="plan-canvas" :style="{ width: zoom * 100 + '%' }">
@@ -363,10 +377,13 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <ui-dialog
+    <ui-drawer
       v-model="drawerVisible"
       :title="selectedPoint ? selectedPoint.name || selectedPoint.deviceName || selectedPoint.deviceId : '点位详情'"
-      width="min(560px, 94vw)"
+      size="min(460px, 94vw)"
+      :show-mask="false"
+      :block-scroll="false"
+      :trap-focus="false"
     >
       <template v-if="selectedPoint">
         <ui-descriptions :column="2" border size="small">
@@ -383,9 +400,13 @@ onBeforeUnmount(() => {
         <div v-if="selectedPoint.topAlarm" class="detail-block top-gap">
           <div class="detail-block-head">
             <strong>当前最高等级活动告警（共 {{ selectedPoint.activeAlarmCount }} 条）</strong>
-            <ui-tag :type="tagType(selectedPoint.topAlarm.alarmLevel)" size="small" round>{{
-              label(alarmLevels, selectedPoint.topAlarm.alarmLevel)
-            }}</ui-tag>
+            <ui-tag
+              :type="tagType(selectedPoint.topAlarm.alarmLevel)"
+              :class="{ 'tag-critical': String(selectedPoint.topAlarm.alarmLevel || '').toUpperCase() === 'CRITICAL' }"
+              size="small"
+              round
+              >{{ label(alarmLevels, selectedPoint.topAlarm.alarmLevel) }}</ui-tag
+            >
           </div>
           <p class="alarm-content">{{ alarmType(selectedPoint.topAlarm.alarmType) }}：{{ selectedPoint.topAlarm.content || '—' }}</p>
           <small class="muted-note">
@@ -427,12 +448,13 @@ onBeforeUnmount(() => {
           </ui-descriptions>
           <p v-else class="muted-note">暂无最新遥测属性</p>
         </div>
+
+        <div class="drawer-footer-actions top-gap">
+          <ui-button @click="emit('navigate', 'devices', { deviceId: selectedPoint.deviceId })">查看设备详情</ui-button>
+          <ui-button type="primary" @click="drawerVisible = false">关闭</ui-button>
+        </div>
       </template>
-      <template #footer>
-        <ui-button v-if="selectedPoint" @click="emit('navigate', 'devices', { deviceId: selectedPoint.deviceId })">查看设备详情</ui-button>
-        <ui-button type="primary" @click="drawerVisible = false">关闭</ui-button>
-      </template>
-    </ui-dialog>
+    </ui-drawer>
   </div>
 </template>
 
@@ -549,6 +571,17 @@ onBeforeUnmount(() => {
 }
 .chip-offline {
   color: var(--text-muted);
+}
+.chip-unknown {
+  background: var(--warning-soft);
+  color: var(--warning-text);
+}
+.drawer-footer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
 }
 .stage-controls {
   display: flex;

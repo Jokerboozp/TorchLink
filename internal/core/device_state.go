@@ -6,8 +6,8 @@ import (
 	"errors"
 	"strings"
 
+	"iot-platform/internal/logkey"
 	"iot-platform/internal/model"
-	"iot-platform/internal/parser"
 	"iot-platform/internal/ports"
 )
 
@@ -50,11 +50,12 @@ func nextMessageState(state *model.DeviceState, found bool, msg model.StandardMe
 		state.BusinessStatus = "ALARM"
 	} else {
 		state.BusinessStatus = "ONLINE"
+		state.Reason = ""
 	}
 	state.LastSeenAt = msg.Timestamp
 	state.LastMessageID = msg.MessageID
 	state.StatusSource = "RAW_MESSAGE"
-	if msg.MessageType == model.StateChange && msg.Parser == parser.StandardParserName {
+	if msg.MessageType == model.StateChange {
 		if status, ok := msg.Properties["connectionStatus"].(string); ok && (status == "CONNECTED" || status == "DISCONNECTED" || status == "UNKNOWN") {
 			state.ConnectionStatus = status
 			if status == "CONNECTED" {
@@ -256,21 +257,32 @@ func (e *Engine) ScanOffline(ctx context.Context) error {
 						}
 						if gwOffline && !hasAlarm {
 							s.Reason = "所属主设备离线"
+						} else if !gwOffline && s.Reason == "所属主设备离线" {
+							s.Reason = ""
 						}
+					} else if s.Reason == "所属主设备离线" {
+						s.Reason = ""
 					}
+				} else if s.Reason == "所属主设备离线" {
+					s.Reason = ""
 				}
 				return true, nil
 			})
 			if err == nil && written && after.BusinessStatus == "OFFLINE" && after.OfflineRetryAt == 0 && after.Reason != "所属主设备离线" {
-				err = e.maybeRaiseOfflineAlarm(ctx, after, now)
-				if err != nil {
-					_, _, _, _ = e.mutateDeviceState(ctx, after.TenantID, after.DeviceID, func(s *model.DeviceState, found bool) (bool, error) {
+				if alarmErr := e.maybeRaiseOfflineAlarm(ctx, after, now); alarmErr != nil {
+					if e.Log != nil {
+						e.Log.Warn("raise offline timeout alarm failed; scheduling retry", logkey.Tenant, after.TenantID, logkey.Device, after.DeviceID, "error", alarmErr)
+					}
+					_, updated, retryWritten, _ := e.mutateDeviceState(ctx, after.TenantID, after.DeviceID, func(s *model.DeviceState, found bool) (bool, error) {
 						if !found || s.Version != after.Version {
 							return false, nil
 						}
 						s.OfflineRetryAt = now + 30000
 						return true, nil
 					})
+					if retryWritten {
+						after = updated
+					}
 				}
 			}
 			unlock()

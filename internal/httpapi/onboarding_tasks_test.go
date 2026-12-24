@@ -148,23 +148,6 @@ func TestOnboardingTaskHTTPIsolationAndLivePermissions(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"onboardingStatus":"VERIFIED"`) || !strings.Contains(w.Body.String(), `"verified":1`) {
 		t.Fatal("persisted evidence not joined", w.Code, w.Body.String())
 	}
-	preparationRecord, preparation, e := api.onboarding.TemplateRecord(ctx, "user-tenant", "product")
-	if e != nil {
-		t.Fatal(e)
-	}
-	preparation.AppliedAt = verifiedAt + 1
-	preparationRecord, e = api.onboarding.SaveTemplateRecord(ctx, preparationRecord, preparation)
-	if e != nil {
-		t.Fatal(e)
-	}
-	w = call("alice", "GET", "/api/v1/onboarding/batches/batch", nil)
-	if w.Code != 200 || strings.Contains(w.Body.String(), `"onboardingStatus":"VERIFIED"`) {
-		t.Fatal("template reapply revived old evidence", w.Code, w.Body.String())
-	}
-	preparation.AppliedAt = 0
-	if _, e = api.onboarding.SaveTemplateRecord(ctx, preparationRecord, preparation); e != nil {
-		t.Fatal(e)
-	}
 	binding := model.ProductProtocolBinding{TenantID: "user-tenant", ProductID: "product", ProtocolID: parser.StandardProtocolID, Version: "1.0.0", UpdatedAt: verifiedAt + 1}
 	if e = repo.SaveProductProtocolBinding(ctx, binding); e != nil {
 		t.Fatal(e)

@@ -15,31 +15,16 @@ type stores struct {
 	postgresRaw       ports.RawMessageDatabase
 }
 
-// unwrapper is a repository decorator that can return the repository it wraps.
-type unwrapper interface{ Unwrap() ports.Repository }
-
 // storesOf finds the capabilities of repo.
 func storesOf(repo ports.Repository) stores {
-	base := repo
-	var telemetry ports.DeviceTelemetryStats
-	for {
-		if t, ok := base.(ports.DeviceTelemetryStats); ok && telemetry == nil {
-			telemetry = t
-		}
-		u, ok := base.(unwrapper)
-		if !ok {
-			break
-		}
-		base = u.Unwrap()
-	}
 	var s stores
-	s.knowledgeStore, _ = base.(ports.KnowledgeReindexStore)
-	s.aiRunStore, _ = base.(ports.AIRunStore)
-	s.conversationStore, _ = base.(ports.AIConversationStore)
-	s.manifestStore, _ = base.(ports.AIWorkflowManifestStore)
-	s.signalStore, _ = base.(ports.DeviceSignalStore)
-	s.telemetryStats = telemetry
-	s.aiProviderStore, _ = base.(ports.AIProviderConfigStore)
-	s.postgresRaw, _ = base.(ports.RawMessageDatabase)
+	s.knowledgeStore, _ = repo.(ports.KnowledgeReindexStore)
+	s.aiRunStore, _ = repo.(ports.AIRunStore)
+	s.conversationStore, _ = repo.(ports.AIConversationStore)
+	s.manifestStore, _ = repo.(ports.AIWorkflowManifestStore)
+	s.signalStore, _ = repo.(ports.DeviceSignalStore)
+	s.telemetryStats, _ = repo.(ports.DeviceTelemetryStats)
+	s.aiProviderStore, _ = repo.(ports.AIProviderConfigStore)
+	s.postgresRaw, _ = repo.(ports.RawMessageDatabase)
 	return s
 }

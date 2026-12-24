@@ -25,7 +25,6 @@ type fakeDirectory struct {
 	mu     sync.Mutex
 	alarms map[string]model.Alarm
 	users  []Contact
-	duty   []Contact
 }
 
 func (d *fakeDirectory) Alarm(_ context.Context, _, id string) (model.Alarm, error) {
@@ -42,9 +41,6 @@ func (d *fakeDirectory) DeviceProduct(context.Context, string, string) (string, 
 }
 func (d *fakeDirectory) UserContacts(context.Context, string, string, []string, []string) ([]Contact, error) {
 	return d.users, nil
-}
-func (d *fakeDirectory) OnDutyContacts(context.Context, string, time.Time, []string) ([]Contact, error) {
-	return d.duty, nil
 }
 func (d *fakeDirectory) setStatus(id, status string) {
 	d.mu.Lock()
@@ -160,10 +156,10 @@ func TestEscalationStopsWhenAlarmIsAcknowledged(t *testing.T) {
 	defer hookServer.Close()
 	f.channel(t, "ding", ChannelDingTalk, ChannelConfig{}, ChannelSecret{URL: dingServer.URL + "/robot/send?access_token=tok", SignSecret: "SEC"})
 	f.channel(t, "hook", ChannelWebhook, ChannelConfig{}, ChannelSecret{URL: hookServer.URL, SignSecret: "hook-secret"})
-	f.dir.duty = []Contact{{Name: "值班员", Phone: "13800000000"}}
+	f.dir.users = []Contact{{Name: "值班员", Phone: "13800000000"}}
 	ctx := context.Background()
 	if _, err := f.store.SavePolicy(ctx, Policy{ID: "fire", TenantID: "t", Name: "火警", Enabled: true, Levels: []string{"critical"}, Stages: []Stage{
-		{ChannelIDs: []string{"ding"}, OnDuty: true},
+		{ChannelIDs: []string{"ding"}, Users: []string{"duty"}},
 		{DelaySeconds: 180, ChannelIDs: []string{"hook"}},
 		{DelaySeconds: 600, ChannelIDs: []string{"hook"}},
 	}}); err != nil {
@@ -506,7 +502,7 @@ func TestDuplicateRecoveryEventEnqueuesSingleTaskPerChannel(t *testing.T) {
 
 func TestNotifyQuietHoursAndConcurrentDeliverDue(t *testing.T) {
 	f := newFixture(t)
-	f.now = time.Date(2026, 6, 1, 23, 30, 0, 0, time.Local)
+	f.now = time.Date(2026, 6, 1, 23, 30, 0, 0, model.ReportZone)
 	hook := &received{}
 	srv := httptest.NewServer(hook.handler(`ok`))
 	defer srv.Close()
@@ -522,12 +518,27 @@ func TestNotifyQuietHoursAndConcurrentDeliverDue(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Non-CRITICAL alarm during quiet hours is skipped.
+	// Non-CRITICAL alarm during quiet hours is deferred until quiet hours end.
 	medium := fireAlarm("a-med")
 	medium.AlarmLevel = "MEDIUM"
 	f.report(t, medium)
-	if tasks, _ := f.store.ListAlarmTasks(ctx, "t", "a-med"); len(tasks) != 0 {
-		t.Fatalf("non-CRITICAL alarm should be skipped during quiet hours, got %+v", tasks)
+	wantEnd := time.Date(2026, 6, 2, 7, 1, 0, 0, model.ReportZone).UnixMilli()
+	if tasks, _ := f.store.ListAlarmTasks(ctx, "t", "a-med"); len(tasks) != 1 || tasks[0].Status != StatusPending || tasks[0].NextAt != wantEnd {
+		t.Fatalf("non-CRITICAL alarm should be deferred to quiet hours end (%d), got %+v", wantEnd, tasks)
+	}
+
+	// A task already due that hits quiet hours during deliver() is also deferred instead of cancelled.
+	dueMed := fireAlarm("a-med-due")
+	dueMed.AlarmLevel = "MEDIUM"
+	f.dir.mu.Lock()
+	f.dir.alarms[dueMed.ID] = dueMed
+	f.dir.mu.Unlock()
+	if _, err := f.store.EnqueueTasks(ctx, []Task{{
+		TenantID: "t", AlarmID: dueMed.ID, PolicyID: "p-quiet", PolicyName: "夜间免打扰",
+		Stage: 0, Kind: KindTrigger, ChannelID: "c1", Status: StatusPending,
+		NextAt: f.now.UnixMilli() - 1000, CreatedAt: f.now.UnixMilli() - 1000,
+	}}); err != nil {
+		t.Fatal(err)
 	}
 
 	// CRITICAL fire alarms are NEVER suppressed by quiet hours; enqueue 6 and deliver concurrently.
@@ -541,5 +552,17 @@ func TestNotifyQuietHoursAndConcurrentDeliverDue(t *testing.T) {
 	}
 	if hook.count() != 6 {
 		t.Fatalf("expected 6 CRITICAL notifications delivered during quiet hours, got %d", hook.count())
+	}
+	if tasks, _ := f.store.ListAlarmTasks(ctx, "t", "a-med-due"); len(tasks) != 1 || tasks[0].Status != StatusPending || tasks[0].NextAt != wantEnd {
+		t.Fatalf("due non-CRITICAL task should defer to %d, got %+v", wantEnd, tasks)
+	}
+
+	// Once quiet hours end, both deferred non-CRITICAL notifications are delivered.
+	f.now = time.Date(2026, 6, 2, 7, 1, 0, 0, model.ReportZone)
+	if err := f.svc.DeliverDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if hook.count() != 8 {
+		t.Fatalf("expected deferred non-CRITICAL notifications delivered after quiet hours, total=%d", hook.count())
 	}
 }

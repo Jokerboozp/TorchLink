@@ -18,26 +18,21 @@ const emit = defineEmits(['refresh', 'raw', 'verify', 'navigate'])
 const editingConnection = ref(false),
   savingConnection = ref(false),
   connectionError = ref('')
-const connectionForm = reactive({ host: '', port: 0, unitId: 1, timeoutMs: 3000 })
+const connectionForm = reactive({ host: '', port: 0, timeoutMs: 3000 })
 const identityToken = session.token
 let generation = 0,
   active = true
 const ownConnection = computed(() => {
   const profile = props.status?.profile
-  return Boolean(
-    !props.status?.parent &&
-    profile?.deviceId === props.status?.device?.id &&
-    (profile?.mode === 'poll' || profile?.connectionMode === 'dial')
-  )
+  return Boolean(!props.status?.parent && profile?.deviceId === props.status?.device?.id && profile?.connectionMode === 'dial')
 })
-const canCorrect = computed(() => ownConnection.value && can('menu:profiles') && can('PUT /api/v2/device-access-profiles/:id'))
+const canCorrect = computed(() => ownConnection.value && can('PUT /api/v2/device-access-profiles/:id'))
 function editConnection() {
   if (!canCorrect.value) return
   const profile = props.status.profile
   Object.assign(connectionForm, {
     host: profile.host,
     port: profile.port,
-    unitId: profile.unitId ?? 1,
     timeoutMs: profile.timeoutMs || 3000
   })
   connectionError.value = ''
@@ -149,7 +144,7 @@ const values = computed(() =>
         v-else-if="status?.profile?.mode === 'listener' && status.profile.connectionMode !== 'dial' && !status.profile.deviceId"
         v-permission="'menu:products'"
         size="small"
-        @click="emit('navigate', 'products', { productId: status.profile.productId || status.device?.productId, tab: 'access' })"
+        @click="emit('navigate', 'products', { productId: status.profile.productId || status.device?.productId })"
         >打开模板公共连接</ui-button
       >
       <ui-button
@@ -170,8 +165,6 @@ const values = computed(() =>
       <ui-form label-position="top"
         ><ui-form-item label="设备地址"><ui-input v-model="connectionForm.host" /></ui-form-item
         ><ui-form-item label="设备端口"><ui-input-number v-model="connectionForm.port" :min="1" :max="65535" /></ui-form-item
-        ><ui-form-item v-if="status.profile.mode === 'poll'" label="站号"
-          ><ui-input-number v-model="connectionForm.unitId" :min="0" :max="255" /></ui-form-item
         ><ui-form-item label="超时（毫秒）"
           ><ui-input-number v-model="connectionForm.timeoutMs" :min="100" :max="60000" /></ui-form-item></ui-form
       ><ui-alert v-if="connectionError" :title="connectionError" type="error" :closable="false" />

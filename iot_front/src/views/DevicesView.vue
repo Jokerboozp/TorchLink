@@ -22,9 +22,8 @@ import {
   label,
   tone
 } from '../labels'
-import { LayoutGrid, List, Plus, RefreshCw, Search } from '@lucide/vue'
+import { ChevronDown, LayoutGrid, List, Plus, RefreshCw, Search } from '@lucide/vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
-import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
 import StatusDot from '../components/layout/StatusDot.vue'
 const DeviceConnection = defineAsyncComponent(() => import('../components/DeviceConnection.vue'))
@@ -148,23 +147,6 @@ const filtered = computed(() =>
   Boolean(filters.category || filters.productId || filters.status || filters.q.trim() || filters.runtime || filters.tag.trim())
 )
 const pendingTab = computed(() => deviceTab.value === 'pending')
-const displayedRegistry = computed(() => {
-  const rawTag = filters.tag.trim().toLowerCase()
-  if (!rawTag) return registry.value
-  const eqIndex = rawTag.indexOf('=')
-  const filterKey = eqIndex > 0 ? rawTag.slice(0, eqIndex).trim() : ''
-  const filterVal = eqIndex > 0 ? rawTag.slice(eqIndex + 1).trim() : ''
-  return registry.value.filter(row => {
-    const entries = Object.entries(row.device?.tags || {})
-    if (!entries.length) return false
-    if (filterKey) {
-      return entries.some(
-        ([k, v]) => k.toLowerCase().includes(filterKey) && String(v ?? '').toLowerCase().includes(filterVal)
-      )
-    }
-    return entries.some(([k, v]) => k.toLowerCase().includes(rawTag) || String(v ?? '').toLowerCase().includes(rawTag))
-  })
-})
 function onSelectionChange(rows) {
   selectedDeviceIds.value = (rows || []).map(row => row?.device?.id).filter(Boolean)
 }
@@ -178,17 +160,21 @@ function toggleCardSelect(id, checked) {
 const batchActionLabels = {
   enable: { title: '批量启用设备', verb: '启用', type: 'info' },
   disable: { title: '批量停用设备', verb: '停用', type: 'warning' },
-  maintenance: { title: '批量进入检修', verb: '设为检修模式（60分钟）', type: 'warning' },
+  maintenance: { title: '批量检修设置', verb: '设置检修', type: 'warning' },
   delete: { title: '批量删除设备', verb: '删除', type: 'warning' }
 }
-async function runBatchAction(action) {
+async function runBatchAction(action, options = {}) {
   const ids = [...selectedDeviceIds.value]
   if (!ids.length || batchSubmitting.value) return
   const meta = batchActionLabels[action]
+  const minutes = action === 'maintenance' ? Number(options.maintenanceMinutes ?? 60) : 0
+  const isClearMaintenance = action === 'maintenance' && minutes <= 0
+  const verbText =
+    action === 'maintenance' ? (isClearMaintenance ? '解除检修' : `设为检修模式（${minutes} 分钟）`) : meta.verb
   const extraWarn = action === 'delete' ? '删除后无法恢复，且已有活动告警的设备将被跳过。' : ''
-  const ok = await confirmed(`确定对已选的 ${ids.length} 台设备执行“${meta.verb}”？${extraWarn}`, meta.title, {
+  const ok = await confirmed(`确定对已选的 ${ids.length} 台设备执行“${verbText}”？${extraWarn}`, meta.title, {
     type: meta.type,
-    confirmButtonText: `确定${action === 'maintenance' ? '检修' : meta.verb}`,
+    confirmButtonText: `确定${action === 'maintenance' ? (isClearMaintenance ? '解除' : '检修') : meta.verb}`,
     cancelButtonText: '取消'
   })
   if (!ok) return
@@ -196,8 +182,8 @@ async function runBatchAction(action) {
   try {
     const body = { action, deviceIds: ids }
     if (action === 'maintenance') {
-      body.maintenanceMinutes = 60
-      body.maintenanceReason = '现场检修'
+      body.maintenanceMinutes = minutes
+      body.maintenanceReason = isClearMaintenance ? '' : '现场检修'
     }
     const res = await api('/api/v1/device-registry/batch', {
       method: 'POST',
@@ -207,9 +193,9 @@ async function runBatchAction(action) {
     const failed = Number(res?.failed ?? 0)
     if (failed > 0) {
       const firstErr = res?.errors?.[0]?.error
-      UiMessage.warning(`批量${meta.verb}完成：成功 ${succeeded} 台，失败 ${failed} 台${firstErr ? `（${firstErr}）` : ''}`)
+      UiMessage.warning(`批量${verbText}完成：成功 ${succeeded} 台，失败 ${failed} 台${firstErr ? `（${firstErr}）` : ''}`)
     } else {
-      UiMessage.success(`批量${meta.verb}成功，共 ${succeeded} 台设备`)
+      UiMessage.success(`批量${verbText}成功，共 ${succeeded} 台设备`)
     }
     selectedDeviceIds.value = []
     await load({ catalog: false })
@@ -218,6 +204,11 @@ async function runBatchAction(action) {
   } finally {
     batchSubmitting.value = false
   }
+}
+function handleBatchMaintenance(command) {
+  const minutes = Number(command)
+  if (!Number.isFinite(minutes) || minutes < 0) return
+  void runBatchAction('maintenance', { maintenanceMinutes: minutes })
 }
 
 function categoryOf(productId) {
@@ -244,6 +235,7 @@ function registryQuery() {
   if (filters.status) query.set('status', filters.status)
   if (filters.q.trim()) query.set('q', filters.q.trim())
   if (filters.runtime) query.set('runtime', filters.runtime)
+  if (filters.tag.trim()) query.set('tag', filters.tag.trim())
   return query.toString()
 }
 
@@ -536,27 +528,41 @@ onBeforeUnmount(() => {
         }
       "
     />
-    <FilterBar>
-      <ui-radio-group v-model="deviceTab" class="segmented-choice-group" aria-label="设备分组" @change="changeFilter">
-        <ui-radio-button v-for="(text, key) in tabs" :key="key" :value="key"
-          >{{ text }}<template v-if="key === 'pending' && pendingCount"> · {{ pendingCount }}</template></ui-radio-button
-        >
-      </ui-radio-group>
-      <template v-if="!pendingTab">
+    <section class="filter-panel" aria-label="设备筛选与操作">
+      <div class="filter-panel__row">
+        <div class="filter-panel__group">
+          <ui-radio-group v-model="deviceTab" class="segmented-choice-group" aria-label="设备分组" @change="changeFilter">
+            <ui-radio-button v-for="(text, key) in tabs" :key="key" :value="key"
+              >{{ text }}<template v-if="key === 'pending' && pendingCount"> · {{ pendingCount }}</template></ui-radio-button
+            >
+          </ui-radio-group>
+          <span v-if="updatesAvailable" class="devices-update-hint" role="status">有新数据，点击“刷新”查看</span>
+        </div>
+        <div class="filter-panel__actions">
+          <ui-radio-group v-if="!pendingTab" v-model="viewMode" class="segmented-choice-group" size="small" aria-label="视图切换">
+            <ui-radio-button value="cards"><span class="view-toggle-item"><LayoutGrid />卡片</span></ui-radio-button>
+            <ui-radio-button value="table"><span class="view-toggle-item"><List />列表</span></ui-radio-button>
+          </ui-radio-group>
+          <ui-button :loading="loading" @click="load()"><RefreshCw />刷新</ui-button>
+          <ui-button v-permission="'POST /api/v1/device-registry'" @click="showRecords('drafts')">接入草稿</ui-button>
+          <ui-button v-permission="'POST /api/v1/device-registry'" @click="showRecords('batches')">批量记录</ui-button>
+          <ui-button v-permission="'POST /api/v1/device-registry'" @click="startBatch">批量添加</ui-button>
+          <ui-button v-permission="'POST /api/v1/device-registry'" type="primary" @click="startOnboarding"><Plus />添加设备</ui-button>
+        </div>
+      </div>
+      <div v-if="!pendingTab" class="filter-panel__row filter-panel__row--divider devices-filter-grid">
         <ui-input
           v-model="filters.q"
-          class="devices-search"
           clearable
           maxlength="128"
           placeholder="搜索设备名称或编号"
           aria-label="搜索设备"
           @input="search"
           @keyup.enter="changeFilter"
-          ><template #prefix><Search class="devices-search-icon" /></template
+          ><template #prefix><Search /></template
         ></ui-input>
         <ui-select
           v-model="filters.productId"
-          class="devices-select"
           clearable
           filterable
           placeholder="全部产品"
@@ -567,7 +573,6 @@ onBeforeUnmount(() => {
         </ui-select>
         <ui-select
           v-model="filters.category"
-          class="devices-select"
           clearable
           placeholder="全部设备类型"
           aria-label="设备类型"
@@ -577,7 +582,6 @@ onBeforeUnmount(() => {
         </ui-select>
         <ui-select
           v-model="filters.runtime"
-          class="devices-select"
           clearable
           placeholder="全部运行状态"
           aria-label="运行状态"
@@ -587,7 +591,6 @@ onBeforeUnmount(() => {
         </ui-select>
         <ui-select
           v-model="filters.status"
-          class="devices-select"
           clearable
           placeholder="全部启用状态"
           aria-label="启用状态"
@@ -597,26 +600,15 @@ onBeforeUnmount(() => {
         </ui-select>
         <ui-input
           v-model="filters.tag"
-          class="devices-tag-filter"
           clearable
           maxlength="64"
-          placeholder="标签筛选（如 area=A区）"
+          placeholder="标签筛选"
           aria-label="按标签筛选"
+          @input="search"
+          @keyup.enter="changeFilter"
         />
-        <ui-radio-group v-model="viewMode" class="segmented-choice-group" size="small" aria-label="视图切换">
-          <ui-radio-button value="cards"><span class="view-toggle-item"><LayoutGrid />卡片</span></ui-radio-button>
-          <ui-radio-button value="table"><span class="view-toggle-item"><List />列表</span></ui-radio-button>
-        </ui-radio-group>
-      </template>
-      <span v-if="updatesAvailable" class="devices-update-hint" role="status">有新数据，点击“刷新”查看</span>
-      <template #actions>
-        <ui-button :loading="loading" @click="load()"><RefreshCw />刷新</ui-button>
-        <ui-button v-permission="'POST /api/v1/device-registry'" @click="showRecords('drafts')">接入草稿</ui-button>
-        <ui-button v-permission="'POST /api/v1/device-registry'" @click="showRecords('batches')">批量记录</ui-button>
-        <ui-button v-permission="'POST /api/v1/device-registry'" @click="startBatch">批量添加</ui-button>
-        <ui-button v-permission="'POST /api/v1/device-registry'" type="primary" @click="startOnboarding"><Plus />添加设备</ui-button>
-      </template>
-    </FilterBar>
+      </div>
+    </section>
 
     <ui-dialog v-model="recordsOpen" :title="recordKind === 'drafts' ? '继续设备接入' : '批量登记记录'" width="min(780px,94vw)">
       <ui-alert v-if="recordsError" :title="recordsError" type="error" :closable="false" /><ui-button
@@ -683,13 +675,16 @@ onBeforeUnmount(() => {
             @click="runBatchAction('disable')"
             >批量停用</ui-button
           >
-          <ui-button
-            v-if="can('PUT /api/v1/device-registry/:id')"
-            size="small"
-            :disabled="batchSubmitting"
-            @click="runBatchAction('maintenance')"
-            >批量检修（60分钟）</ui-button
-          >
+          <ui-dropdown v-if="can('PUT /api/v1/device-registry/:id')" trigger="click" @command="handleBatchMaintenance">
+            <ui-button size="small" :disabled="batchSubmitting">批量检修<ChevronDown /></ui-button>
+            <template #dropdown>
+              <ui-dropdown-menu>
+                <ui-dropdown-item command="60">进入检修（60 分钟）</ui-dropdown-item>
+                <ui-dropdown-item command="180">进入检修（180 分钟）</ui-dropdown-item>
+                <ui-dropdown-item command="0">解除检修（0 分钟）</ui-dropdown-item>
+              </ui-dropdown-menu>
+            </template>
+          </ui-dropdown>
           <ui-button
             v-if="can('DELETE /api/v1/device-registry/:id')"
             size="small"
@@ -704,12 +699,12 @@ onBeforeUnmount(() => {
 
       <div v-if="viewMode === 'cards'" class="device-cards-wrap" :class="{ 'ui-loading': loading }">
         <ui-empty
-          v-if="!displayedRegistry.length && !loading"
+          v-if="!registry.length && !loading"
           :description="filtered ? '没有符合筛选条件的设备' : '暂无设备，点击“添加设备”开始'"
         />
-        <div v-else class="device-card-grid">
+        <div v-else class="resource-card-grid">
           <article
-            v-for="row in displayedRegistry"
+            v-for="row in registry"
             :key="row.device.id"
             class="jet-device-card"
             :class="{ 'is-selected': selectedDeviceIds.includes(row.device.id) }"
@@ -752,7 +747,7 @@ onBeforeUnmount(() => {
         <div class="only-desktop">
           <ui-table
             v-loading="loading"
-            :data="displayedRegistry"
+            :data="registry"
             :row-key="row => row.device.id"
             :checked-row-keys="selectedDeviceIds"
             :empty-text="filtered ? '没有符合筛选条件的设备' : '暂无设备，点击“添加设备”开始'"
@@ -798,12 +793,24 @@ onBeforeUnmount(() => {
           </ui-table>
         </div>
         <ul class="device-cards only-mobile" :class="{ 'ui-loading': loading }">
-          <li v-for="row in displayedRegistry" :key="row.device.id" class="device-card">
-            <button type="button" class="device-card__title" @click="connectionDevice = row.device.id">
-              <strong>{{ row.device.name }}</strong
-              ><small>{{ row.device.id }}</small
-              ><small>{{ maintenanceText(row.device) }}</small>
-            </button>
+          <li
+            v-for="row in registry"
+            :key="row.device.id"
+            class="device-card"
+            :class="{ 'is-selected': selectedDeviceIds.includes(row.device.id) }"
+          >
+            <div class="device-card__head">
+              <ui-checkbox
+                :model-value="selectedDeviceIds.includes(row.device.id)"
+                :aria-label="`选择设备 ${row.device.name}`"
+                @update:model-value="checked => toggleCardSelect(row.device.id, checked)"
+              />
+              <button type="button" class="device-card__title" @click="connectionDevice = row.device.id">
+                <strong>{{ row.device.name }}</strong
+                ><small>{{ row.device.id }}</small
+                ><small>{{ maintenanceText(row.device) }}</small>
+              </button>
+            </div>
             <div class="device-card__meta">
               <StatusDot
                 :tone="tone(businessStatusTones, row.runtimeState?.businessStatus || 'NEVER_SEEN')"
@@ -815,7 +822,7 @@ onBeforeUnmount(() => {
             </div>
             <RowActions :actions="rowActions(row)" />
           </li>
-          <li v-if="!displayedRegistry.length && !loading" class="device-cards__empty">
+          <li v-if="!registry.length && !loading" class="device-cards__empty">
             {{ filtered ? '没有符合筛选条件的设备' : '暂无设备，点击“添加设备”开始' }}
           </li>
         </ul>
@@ -892,25 +899,14 @@ onBeforeUnmount(() => {
   color: var(--info-text);
   font-size: var(--font-size-sm);
 }
-.devices-search-icon {
-  width: 14px;
-  height: 14px;
-  color: var(--text-muted);
+.devices-filter-grid {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.3fr) repeat(4, minmax(120px, 1fr)) minmax(120px, 0.9fr);
+  gap: var(--space-2);
 }
-:deep(.filter-bar__filters .ui-select.devices-select) {
-  width: 150px;
-}
-:deep(.filter-bar__filters .ui-input.devices-tag-filter) {
-  width: 170px;
-}
-.view-toggle-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.view-toggle-item svg {
-  width: 14px;
-  height: 14px;
+.devices-filter-grid > * {
+  width: 100%;
+  min-width: 0;
 }
 .device-batch-bar {
   display: flex;
@@ -936,11 +932,6 @@ onBeforeUnmount(() => {
 .device-cards-wrap {
   padding: var(--space-4);
   min-height: 180px;
-}
-.device-card-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-4);
 }
 .jet-device-card {
   display: flex;
@@ -1023,16 +1014,6 @@ onBeforeUnmount(() => {
   padding-top: var(--space-3);
   border-top: 1px solid var(--border);
 }
-@media (max-width: 1120px) {
-  .device-card-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@media (max-width: 680px) {
-  .device-card-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 .device-name {
   padding: 0;
   color: var(--text-strong);
@@ -1059,11 +1040,21 @@ onBeforeUnmount(() => {
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--border);
 }
+.device-card.is-selected {
+  background: var(--primary-soft);
+}
 .device-card:last-child {
   border-bottom: 0;
 }
+.device-card__head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
 .device-card__title {
   display: grid;
+  flex: 1;
+  min-width: 0;
   gap: 2px;
   padding: 0;
   color: var(--text-strong);
@@ -1096,12 +1087,19 @@ onBeforeUnmount(() => {
   color: var(--text-muted);
   text-align: center;
 }
-@media (max-width: 767px) {
-  :deep(.filter-bar__filters .ui-input.devices-search) {
-    flex-basis: 100%;
+@media (max-width: 1120px) {
+  .devices-filter-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  :deep(.filter-bar__filters .ui-select.devices-select) {
-    width: auto;
+}
+@media (max-width: 767px) {
+  .devices-filter-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 480px) {
+  .devices-filter-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

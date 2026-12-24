@@ -175,19 +175,27 @@ CREATE TABLE IF NOT EXISTS alarm_ai_analysis (
   PRIMARY KEY(tenant_id, alarm_id)
 );
 ALTER TABLE alarm_ai_analysis ADD COLUMN IF NOT EXISTS tenant_id text;
-WITH unambiguous_alarm_owner AS (
-  SELECT id AS alarm_id, min(tenant_id) AS tenant_id
-  FROM alarm_record
-  GROUP BY id
-  HAVING count(*)=1
-)
-UPDATE alarm_ai_analysis AS analysis
-SET tenant_id=owner.tenant_id
-FROM unambiguous_alarm_owner AS owner
-WHERE analysis.tenant_id IS NULL AND analysis.alarm_id=owner.alarm_id;
--- Preserve unmatched or ambiguous legacy rows without exposing them to a real tenant.
-UPDATE alarm_ai_analysis SET tenant_id='__legacy_orphaned__' WHERE tenant_id IS NULL;
-ALTER TABLE alarm_ai_analysis ALTER COLUMN tenant_id SET NOT NULL;
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_attribute
+    WHERE attrelid = 'alarm_ai_analysis'::regclass AND attname = 'tenant_id' AND NOT attnotnull
+  ) THEN
+    WITH unambiguous_alarm_owner AS (
+      SELECT id AS alarm_id, min(tenant_id) AS tenant_id
+      FROM alarm_record
+      GROUP BY id
+      HAVING count(*)=1
+    )
+    UPDATE alarm_ai_analysis AS analysis
+    SET tenant_id=owner.tenant_id
+    FROM unambiguous_alarm_owner AS owner
+    WHERE analysis.tenant_id IS NULL AND analysis.alarm_id=owner.alarm_id;
+    -- Preserve unmatched or ambiguous legacy rows without exposing them to a real tenant.
+    UPDATE alarm_ai_analysis SET tenant_id='__legacy_orphaned__' WHERE tenant_id IS NULL;
+    ALTER TABLE alarm_ai_analysis ALTER COLUMN tenant_id SET NOT NULL;
+  END IF;
+END $$;
 DO $$
 BEGIN
   IF EXISTS (
@@ -203,9 +211,17 @@ END $$;
 -- 告警研判按知识范围分开保存：'' 为未使用知识库的结果，其他值仅对有知识库权限的角色可见。
 -- 迁移前的结果曾检索整个租户的知识库，统一标记为 legacy-tenant-knowledge，避免被无知识库权限的角色看到。
 ALTER TABLE alarm_ai_analysis ADD COLUMN IF NOT EXISTS knowledge_scope text;
-UPDATE alarm_ai_analysis SET knowledge_scope='legacy-tenant-knowledge' WHERE knowledge_scope IS NULL;
-ALTER TABLE alarm_ai_analysis ALTER COLUMN knowledge_scope SET DEFAULT '';
-ALTER TABLE alarm_ai_analysis ALTER COLUMN knowledge_scope SET NOT NULL;
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_attribute
+    WHERE attrelid = 'alarm_ai_analysis'::regclass AND attname = 'knowledge_scope' AND NOT attnotnull
+  ) THEN
+    UPDATE alarm_ai_analysis SET knowledge_scope='legacy-tenant-knowledge' WHERE knowledge_scope IS NULL;
+    ALTER TABLE alarm_ai_analysis ALTER COLUMN knowledge_scope SET DEFAULT '';
+    ALTER TABLE alarm_ai_analysis ALTER COLUMN knowledge_scope SET NOT NULL;
+  END IF;
+END $$;
 DO $$
 BEGIN
   IF EXISTS (
@@ -263,7 +279,7 @@ CREATE TABLE IF NOT EXISTS ai_knowledge_chunk (
   tags text[] NOT NULL DEFAULT '{}', chunk_index integer NOT NULL,
   start_char integer NOT NULL, end_char integer NOT NULL, character_count integer NOT NULL,
   overlap_chars integer NOT NULL DEFAULT 0, content text NOT NULL,
-  keyword_tokens text[] NOT NULL DEFAULT '{}', dimensions integer NOT NULL,
+  dimensions integer NOT NULL,
   embedding public.vector NOT NULL,
   PRIMARY KEY (version_id, tenant_id, workflow_id, document_id, chunk_id),
   CHECK (start_char >= 0 AND end_char > start_char AND end_char-start_char=character_count),
@@ -273,7 +289,6 @@ CREATE TABLE IF NOT EXISTS ai_knowledge_chunk (
 CREATE INDEX IF NOT EXISTS ai_knowledge_chunk_scope ON ai_knowledge_chunk(version_id,tenant_id,workflow_id,lower(product_id),lower(category));
 CREATE INDEX IF NOT EXISTS ai_knowledge_chunk_document ON ai_knowledge_chunk(tenant_id,document_id);
 CREATE INDEX IF NOT EXISTS ai_knowledge_chunk_tags ON ai_knowledge_chunk USING gin(tags);
-CREATE INDEX IF NOT EXISTS ai_knowledge_chunk_keywords ON ai_knowledge_chunk USING gin(keyword_tokens);
 -- Cosine HNSW expression indexes are created for each version/dimension by
 -- the adapter, so vectors from different models never share a search index.
 
@@ -333,55 +348,75 @@ CREATE TABLE IF NOT EXISTS component_alarm_state (
 -- relational tables of migration 0005; the former platform_access document
 -- table is renamed to platform_access_legacy by migration 0006.
 
--- Platform connection fields moved from device tags to top-level body keys.
--- Existing top-level values win; the statement is idempotent.
-UPDATE device_registry SET body = (body || jsonb_strip_nulls(jsonb_build_object(
-  'connector', COALESCE(body->'connector', body->'tags'->'connector'),
-  'connectorProfileId', COALESCE(body->'connectorProfileId', body->'tags'->'connectorProfileId'),
-  'childAddress', COALESCE(body->'childAddress', body->'tags'->'childAddress'),
-  'childType', COALESCE(body->'childType', body->'tags'->'childType'),
-  'onboardingRequestHash', COALESCE(body->'onboardingRequestHash', body->'tags'->'onboardingRequestHash'))))
-  || jsonb_build_object('tags', (body->'tags') - 'connector' - 'connectorProfileId' - 'childAddress' - 'childType' - 'onboardingRequestHash')
-WHERE jsonb_typeof(body->'tags') = 'object'
-  AND body->'tags' ?| ARRAY['connector', 'connectorProfileId', 'childAddress', 'childType', 'onboardingRequestHash'];
-
--- Device roles are stored explicitly; rows saved before the role existed get the
--- role their template category implied. The statement is idempotent.
-UPDATE device_registry d SET body = jsonb_set(d.body, '{deviceRole}', to_jsonb(CASE
-  WHEN COALESCE(d.body->>'gatewayId', '') <> '' THEN 'CHILD'
-  WHEN EXISTS (SELECT 1 FROM iot_product p WHERE p.tenant_id = d.tenant_id AND p.id = d.product_id AND p.body->>'category' = 'gateway') THEN 'GATEWAY'
-  ELSE 'DIRECT' END))
-WHERE COALESCE(d.body->>'deviceRole', '') = '';
-
--- Every template on a versioned protocol has a binding, the single source of the
--- parsing version. Missing bindings are created from the template's protocol
--- reference; existing bindings are never changed.
-INSERT INTO product_protocol_binding(tenant_id,product_id,protocol_id,version,body)
-SELECT p.tenant_id, p.id, r.protocol_id, r.version,
-  jsonb_build_object('tenantId', p.tenant_id, 'productId', p.id, 'protocolId', r.protocol_id, 'version', r.version, 'updatedAt', (extract(epoch FROM now()) * 1000)::bigint)
-FROM iot_product p
-LEFT JOIN protocol_package pkg ON pkg.tenant_id = p.tenant_id AND pkg.id = p.protocol_package_id
-JOIN protocol_release r ON r.tenant_id = p.tenant_id AND r.status = 'PUBLISHED'
-  AND ((r.protocol_id || '@' || r.version) = p.protocol_package_id
-    OR (pkg.body->>'parserType' = 'go_protocol_parser' AND r.protocol_id = pkg.body->>'protocol' AND r.version = pkg.body->>'version'))
-WHERE p.protocol_package_id <> 'iot-standard@1.0.0'
-ON CONFLICT (tenant_id, product_id) DO NOTHING;
-
 -- 巡检明细按不可变任务 ID 分页存储。迁移与元数据裁剪在 Migrate 的同一事务内。
 CREATE TABLE IF NOT EXISTS health_inspection_item (
  tenant_id text NOT NULL, job_id text NOT NULL, position integer NOT NULL, body jsonb NOT NULL,
  PRIMARY KEY (tenant_id, job_id, position),
  FOREIGN KEY (tenant_id, job_id) REFERENCES health_inspection_job(tenant_id,id) ON DELETE CASCADE
 );
-INSERT INTO health_inspection_item(tenant_id,job_id,position,body)
-SELECT j.tenant_id,j.id,(i.ordinality-1)::integer,i.value
-FROM health_inspection_job j CROSS JOIN LATERAL jsonb_array_elements(
- CASE WHEN jsonb_typeof(j.body#>'{report,items}')='array' THEN j.body#>'{report,items}' ELSE '[]'::jsonb END
-) WITH ORDINALITY i(value,ordinality)
-ON CONFLICT DO NOTHING;
-UPDATE health_inspection_job SET body=jsonb_set(body,'{report}',
- ((body->'report') - 'items') || jsonb_build_object('reportId',id,'totalItems',jsonb_array_length(body#>'{report,items}')))
-WHERE jsonb_typeof(body#>'{report,items}')='array';
+
+-- Legacy one-time backfills: skipped on steady-state boots once migration 33 is applied.
+DO $$
+DECLARE
+  migrated boolean := false;
+BEGIN
+  IF to_regclass('schema_migration') IS NOT NULL THEN
+    EXECUTE 'SELECT EXISTS (SELECT 1 FROM schema_migration WHERE version >= 33)' INTO migrated;
+  END IF;
+  IF NOT migrated THEN
+    IF EXISTS (
+      SELECT 1 FROM device_registry
+      WHERE jsonb_typeof(body->'tags') = 'object'
+        AND body->'tags' ?| ARRAY['connector', 'connectorProfileId', 'childAddress', 'childType', 'onboardingRequestHash']
+    ) THEN
+      UPDATE device_registry SET body = (body || jsonb_strip_nulls(jsonb_build_object(
+        'connector', COALESCE(body->'connector', body->'tags'->'connector'),
+        'connectorProfileId', COALESCE(body->'connectorProfileId', body->'tags'->'connectorProfileId'),
+        'childAddress', COALESCE(body->'childAddress', body->'tags'->'childAddress'),
+        'childType', COALESCE(body->'childType', body->'tags'->'childType'),
+        'onboardingRequestHash', COALESCE(body->'onboardingRequestHash', body->'tags'->'onboardingRequestHash'))))
+        || jsonb_build_object('tags', (body->'tags') - 'connector' - 'connectorProfileId' - 'childAddress' - 'childType' - 'onboardingRequestHash')
+      WHERE jsonb_typeof(body->'tags') = 'object'
+        AND body->'tags' ?| ARRAY['connector', 'connectorProfileId', 'childAddress', 'childType', 'onboardingRequestHash'];
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM device_registry WHERE COALESCE(body->>'deviceRole', '') = '') THEN
+      UPDATE device_registry d SET body = jsonb_set(d.body, '{deviceRole}', to_jsonb(CASE
+        WHEN COALESCE(d.body->>'gatewayId', '') <> '' THEN 'CHILD'
+        WHEN EXISTS (SELECT 1 FROM iot_product p WHERE p.tenant_id = d.tenant_id AND p.id = d.product_id AND p.body->>'category' = 'gateway') THEN 'GATEWAY'
+        ELSE 'DIRECT' END))
+      WHERE COALESCE(d.body->>'deviceRole', '') = '';
+    END IF;
+
+    IF EXISTS (
+      SELECT 1 FROM iot_product p
+      WHERE p.protocol_package_id <> 'iot-standard@1.0.0'
+        AND NOT EXISTS (SELECT 1 FROM product_protocol_binding b WHERE b.tenant_id = p.tenant_id AND b.product_id = p.id)
+    ) THEN
+      INSERT INTO product_protocol_binding(tenant_id,product_id,protocol_id,version,body)
+      SELECT p.tenant_id, p.id, r.protocol_id, r.version,
+        jsonb_build_object('tenantId', p.tenant_id, 'productId', p.id, 'protocolId', r.protocol_id, 'version', r.version, 'updatedAt', (extract(epoch FROM now()) * 1000)::bigint)
+      FROM iot_product p
+      LEFT JOIN protocol_package pkg ON pkg.tenant_id = p.tenant_id AND pkg.id = p.protocol_package_id
+      JOIN protocol_release r ON r.tenant_id = p.tenant_id AND r.status = 'PUBLISHED'
+        AND ((r.protocol_id || '@' || r.version) = p.protocol_package_id
+          OR (pkg.body->>'parserType' = 'go_protocol_parser' AND r.protocol_id = pkg.body->>'protocol' AND r.version = pkg.body->>'version'))
+      WHERE p.protocol_package_id <> 'iot-standard@1.0.0'
+      ON CONFLICT (tenant_id, product_id) DO NOTHING;
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM health_inspection_job WHERE jsonb_typeof(body#>'{report,items}')='array') THEN
+      INSERT INTO health_inspection_item(tenant_id,job_id,position,body)
+      SELECT j.tenant_id,j.id,(i.ordinality-1)::integer,i.value
+      FROM health_inspection_job j CROSS JOIN LATERAL jsonb_array_elements(j.body#>'{report,items}') WITH ORDINALITY i(value,ordinality)
+      WHERE jsonb_typeof(j.body#>'{report,items}')='array'
+      ON CONFLICT DO NOTHING;
+      UPDATE health_inspection_job SET body=jsonb_set(body,'{report}',
+       ((body->'report') - 'items') || jsonb_build_object('reportId',id,'totalItems',jsonb_array_length(body#>'{report,items}')))
+      WHERE jsonb_typeof(body#>'{report,items}')='array';
+    END IF;
+  END IF;
+END $$;
 
 -- Cross-worker business processing: a message is claimed for a lease and only
 -- the latest claim token may record completion (fencing). Alarms and device

@@ -200,6 +200,7 @@ func (s *Server) batchDeviceOperations(w http.ResponseWriter, r *http.Request) {
 				opErr = err
 				break
 			}
+			prevUntil := dev.MaintenanceUntil
 			if in.MaintenanceMinutes > 0 {
 				dev.MaintenanceUntil = now + int64(in.MaintenanceMinutes)*60*1000
 				dev.MaintenanceReason = strings.TrimSpace(in.MaintenanceReason)
@@ -209,6 +210,11 @@ func (s *Server) batchDeviceOperations(w http.ResponseWriter, r *http.Request) {
 			}
 			dev.UpdatedAt = now
 			opErr = s.engine.Repo.SaveManagedDevice(r.Context(), dev)
+			if opErr == nil && dev.MaintenanceUntil != prevUntil {
+				if _, timingErr := s.engine.ApplyDeviceTiming(r.Context(), tenantID, dev.ProductID, dev.ID); timingErr != nil {
+					s.log.ErrorContext(r.Context(), "apply device reporting timing failed", logkey.Device, dev.ID, "error", timingErr)
+				}
+			}
 		case "delete":
 			opErr = s.engine.Repo.DeleteResource(r.Context(), tenantID, "device", devID)
 		}
@@ -455,6 +461,9 @@ func (s *Server) prepareManagedRaw(ctx context.Context, raw *model.RawMessage, d
 			isGoProtocol = rel.ParserType == parser.GoProtocolParserName
 		}
 	}
+	if protocolID == "" && (product.ProtocolPackageID == onboarding.StandardPackageID || product.ProtocolPackageID == parser.StandardProtocolID) {
+		protocolID, transport, payloadFormat = parser.StandardProtocolID, product.Transport, "json"
+	}
 	if protocolID == "" {
 		pkg, pkgErr := s.engine.Repo.GetProtocolPackage(ctx, device.TenantID, product.ProtocolPackageID)
 		if pkgErr != nil || pkg.Status != "PUBLISHED" {
@@ -463,7 +472,7 @@ func (s *Server) prepareManagedRaw(ctx context.Context, raw *model.RawMessage, d
 		protocolID, transport, payloadFormat = pkg.Protocol, pkg.Transport, pkg.PayloadFormat
 		isGoProtocol = pkg.ParserType == parser.GoProtocolParserName
 	}
-	if !isGoProtocol && (device.Connector == "HTTP" || device.Connector == "MQTT") {
+	if !isGoProtocol && raw.Source != "gateway" && (device.Connector == "HTTP" || device.Connector == "MQTT") {
 		return fmt.Errorf("standard devices must use the authenticated standard ingress endpoint")
 	}
 	raw.TenantID, raw.ProductID = device.TenantID, product.ID

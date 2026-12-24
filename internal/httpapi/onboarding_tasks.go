@@ -56,7 +56,7 @@ func (s *Server) onboardingTasks() *onboarding.TaskService {
 			return "", err
 		}
 		if !ready {
-			return "", &onboarding.EnrollError{Status: 409, Message: "请先完成设备模板的首台验证，再批量登记"}
+			return "", &onboarding.EnrollError{Status: 409, Message: "设备模板未启用或尚未绑定已发布的通信协议，暂不能批量登记"}
 		}
 		return s.onboarding.TemplateFingerprint(ctx, tenant, product)
 	}}
@@ -273,11 +273,6 @@ func (s *Server) enrichOnboardingRows(ctx context.Context, tenant, productID str
 		} else if err != nil {
 			return out, err
 		}
-		_, preparation, e := s.onboarding.TemplateRecord(ctx, tenant, productID)
-		if e != nil {
-			return out, e
-		}
-		templateSince = preparation.AppliedAt
 		if binding, e := s.engine.Repo.GetProductProtocolBinding(ctx, tenant, productID); e == nil {
 			templateSince = max(templateSince, binding.UpdatedAt)
 		} else if !errors.Is(e, model.ErrNotFound) {

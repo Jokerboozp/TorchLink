@@ -102,21 +102,38 @@ type cachedDevice struct {
 	at    time.Time
 }
 
-func (c *admissionCache) get(entries map[string]cachedAdmission, key string) (cachedAdmission, bool) {
+func (c *admissionCache) getProfile(key string) (cachedAdmission, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	v, found := entries[key]
+	v, found := c.profiles[key]
 	return v, found && time.Since(v.at) < admissionTTL
 }
 
-func (c *admissionCache) put(entries *map[string]cachedAdmission, key string, v cachedAdmission) {
+func (c *admissionCache) putProfile(key string, v cachedAdmission) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if *entries == nil || len(*entries) > 4096 {
-		*entries = map[string]cachedAdmission{}
+	if c.profiles == nil || len(c.profiles) > 4096 {
+		c.profiles = map[string]cachedAdmission{}
 	}
 	v.at = time.Now()
-	(*entries)[key] = v
+	c.profiles[key] = v
+}
+
+func (c *admissionCache) getProduct(key string) (cachedAdmission, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	v, found := c.products[key]
+	return v, found && time.Since(v.at) < admissionTTL
+}
+
+func (c *admissionCache) putProduct(key string, v cachedAdmission) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.products == nil || len(c.products) > 4096 {
+		c.products = map[string]cachedAdmission{}
+	}
+	v.at = time.Now()
+	c.products[key] = v
 }
 
 func (c *admissionCache) getBinding(key string) (model.ProductProtocolBinding, bool) {
@@ -891,15 +908,70 @@ func (s *listenerSession) frame(data []byte, datagram bool) (int, bool, error) {
 		return 0, false, errors.New("invalid protocol reply hex")
 	}
 	if response.Skip {
-		s.mu.Lock()
-		s.partial = false
-		if len(response.State) > 0 {
+		now := time.Now()
+		skipDeviceID := strings.TrimSpace(response.DeviceID)
+		if skipDeviceID != "" {
+			if sessionDeviceID != "" && skipDeviceID != sessionDeviceID {
+				return 0, false, errors.New("protocol session device identity changed")
+			}
+			device, err := s.host.owner.device(s.host.ctx, p, skipDeviceID, response.DeviceName)
+			if err != nil {
+				return 0, false, err
+			}
+			s.mu.Lock()
+			if s.closed {
+				s.mu.Unlock()
+				return 0, false, errors.New("listener stopped")
+			}
+			wasUnidentified := s.deviceID == ""
+			s.partial = false
+			s.deviceID = device.ID
+			s.lastSeen = now
 			s.state = append(json.RawMessage(nil), response.State...)
+			s.mu.Unlock()
+			if wasUnidentified {
+				s.host.owner.reportConnection(p, device.ID, true)
+			}
+			s.host.mu.Lock()
+			previous := s.host.identified[device.ID]
+			s.host.identified[device.ID] = s
+			s.host.lastError = ""
+			s.host.lastAcceptedAt = max(s.host.lastAcceptedAt, now.UnixMilli())
+			s.host.mu.Unlock()
+			if previous != nil && previous != s {
+				go previous.close()
+			}
+		} else {
+			s.mu.Lock()
+			s.partial = false
+			s.lastSeen = now
+			s.state = append(json.RawMessage(nil), response.State...)
+			s.mu.Unlock()
 		}
-		s.mu.Unlock()
 		if len(reply) > 0 {
 			if err := s.write(reply); err != nil {
 				return 0, false, err
+			}
+		}
+		if response.CorrelationID != "" {
+			s.mu.Lock()
+			ch := s.pending[response.CorrelationID]
+			cmdChild := s.commandChild
+			matched := true
+			if ch != nil && cmdChild != nil {
+				matched = false
+				for _, c := range response.Children {
+					if c.Address == cmdChild.ChildAddress && c.Type == cmdChild.ChildType {
+						matched = true
+					}
+				}
+			}
+			if ch != nil && matched {
+				delete(s.pending, response.CorrelationID)
+			}
+			s.mu.Unlock()
+			if ch != nil && matched {
+				ch <- commandResult{value: map[string]any{"status": "acknowledged", "correlationId": response.CorrelationID, "protocolId": release.ProtocolID, "protocolVersion": release.Version}}
 			}
 		}
 		return response.Consumed, false, nil
@@ -957,6 +1029,7 @@ func (s *listenerSession) frame(data []byte, datagram bool) (int, bool, error) {
 	if err := s.ingestChildren(p, device, raw, response.Children); err != nil {
 		return 0, false, err
 	}
+	now := time.Now()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -965,7 +1038,7 @@ func (s *listenerSession) frame(data []byte, datagram bool) (int, bool, error) {
 	wasUnidentified := s.deviceID == ""
 	s.partial = false
 	s.deviceID = device.ID
-	s.lastSeen = time.Now()
+	s.lastSeen = now
 	s.state = append(json.RawMessage(nil), response.State...)
 	s.mu.Unlock()
 	if wasUnidentified {
@@ -975,7 +1048,7 @@ func (s *listenerSession) frame(data []byte, datagram bool) (int, bool, error) {
 	previous := s.host.identified[device.ID]
 	s.host.identified[device.ID] = s
 	s.host.lastError = ""
-	s.host.lastAcceptedAt = max(s.host.lastAcceptedAt, s.lastSeen.UnixMilli())
+	s.host.lastAcceptedAt = max(s.host.lastAcceptedAt, now.UnixMilli())
 	s.host.mu.Unlock()
 	if previous != nil && previous != s {
 		go previous.close()
@@ -1022,7 +1095,7 @@ func (r *Listeners) device(ctx context.Context, p model.DeviceAccessProfile, id,
 	// Profile and product state is checked at most every admissionTTL per
 	// listener, not with two queries on every frame.
 	profileKey := p.TenantID + "\x00" + p.ID
-	profile, cached := r.checks.get(r.checks.profiles, profileKey)
+	profile, cached := r.checks.getProfile(profileKey)
 	if !cached || profile.config != p.Configuration() {
 		var current model.DeviceAccessProfile
 		var e error
@@ -1035,19 +1108,19 @@ func (r *Listeners) device(ctx context.Context, p model.DeviceAccessProfile, id,
 		}
 		profile = cachedAdmission{ok: e == nil && current.Enabled, config: current.Configuration()}
 		if e == nil {
-			r.checks.put(&r.checks.profiles, profileKey, profile)
+			r.checks.putProfile(profileKey, profile)
 		}
 	}
 	if !profile.ok || profile.config != p.Configuration() {
 		return model.ManagedDevice{}, errors.New("protocol access profile is disabled or changed")
 	}
 	productKey := p.TenantID + "\x00" + p.ProductID
-	product, cached := r.checks.get(r.checks.products, productKey)
+	product, cached := r.checks.getProduct(productKey)
 	if !cached {
 		current, e := r.repo.GetProduct(ctx, p.TenantID, p.ProductID)
 		product = cachedAdmission{ok: e == nil && current.Status == "ENABLED"}
 		if e == nil {
-			r.checks.put(&r.checks.products, productKey, product)
+			r.checks.putProduct(productKey, product)
 		}
 	}
 	if !product.ok {

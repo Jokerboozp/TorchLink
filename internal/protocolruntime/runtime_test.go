@@ -3,11 +3,13 @@ package protocolruntime
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -769,5 +771,106 @@ func TestProductListenerAdmission(t *testing.T) {
 	p.Port++
 	if _, err := r.device(ctx, p, "d1", ""); err == nil {
 		t.Fatal("changed listener admitted")
+	}
+}
+
+func TestAdmissionCacheConcurrentInvalidate(t *testing.T) {
+	ctx := context.Background()
+	r, _, _, p := listenerFixture(t, func(context.Context, model.RawMessage) error { return nil })
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for j := 0; j < 50; j++ {
+				if id%2 == 0 {
+					_, _ = r.device(ctx, p, "device", "")
+				} else {
+					r.ProtocolsChanged("tenant")
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+}
+
+func TestListenerSkipBindsDeviceUpdatesStateAndWakesCommand(t *testing.T) {
+	var ingested atomic.Int32
+	r, _, conn, p := listenerFixture(t, func(context.Context, model.RawMessage) error {
+		ingested.Add(1)
+		return nil
+	})
+	var lastState atomic.Value
+	r.call = func(_ context.Context, _ string, _ model.ProtocolRelease, in protocolworker.Request) (protocolworker.Response, error) {
+		if in.Operation == "encode" {
+			return protocolworker.Response{Reply: "22", CorrelationID: "ack-1", State: in.State}, nil
+		}
+		lastState.Store(string(in.State))
+		switch in.Data {
+		case "0102":
+			return protocolworker.Response{Consumed: 2, Skip: true, DeviceID: "dev-skip", Reply: "aa", State: json.RawMessage(`{"step":1}`)}, nil
+		case "0304":
+			return protocolworker.Response{Consumed: 2, Skip: true, Reply: "bb", State: nil, CorrelationID: "ack-1"}, nil
+		case "0506":
+			return protocolworker.Response{Consumed: 2, Skip: true, Reply: "cc"}, nil
+		default:
+			return protocolworker.Response{NeedMore: true}, nil
+		}
+	}
+	readByte := func(want byte) {
+		t.Helper()
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		var b [1]byte
+		if _, err := io.ReadFull(conn, b[:]); err != nil || b[0] != want {
+			t.Fatalf("read=%x want=%x err=%v", b[0], want, err)
+		}
+	}
+	// 1. Skip login frame binds deviceID and sets state without ingesting.
+	if _, err := conn.Write([]byte{0x01, 0x02}); err != nil {
+		t.Fatal(err)
+	}
+	readByte(0xaa)
+	if sessions := r.Sessions(p.TenantID, p.ID); len(sessions) != 1 || sessions[0]["deviceId"] != "dev-skip" {
+		t.Fatalf("skip frame did not bind deviceId: %+v", sessions)
+	}
+	// 2. Command waits on correlationId and is woken by a Skip ack that also clears state.
+	cmdCh := make(chan map[string]any, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		res, err := r.Command(context.Background(), p.TenantID, p.ID, "dev-skip", map[string]any{"type": "ping"})
+		if err != nil {
+			errCh <- err
+			return
+		}
+		cmdCh <- res
+	}()
+	readByte(0x22)
+	if _, err := conn.Write([]byte{0x03, 0x04}); err != nil {
+		t.Fatal(err)
+	}
+	readByte(0xbb)
+	select {
+	case err := <-errCh:
+		t.Fatalf("command failed: %v", err)
+	case res := <-cmdCh:
+		if res["status"] != "acknowledged" || res["correlationId"] != "ack-1" {
+			t.Fatalf("unexpected command result: %+v", res)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("pending command was not woken by Skip frame")
+	}
+	if got := lastState.Load(); got != `{"step":1}` {
+		t.Fatalf("state before clear = %v", got)
+	}
+	// 3. Subsequent frame observes cleared state.
+	if _, err := conn.Write([]byte{0x05, 0x06}); err != nil {
+		t.Fatal(err)
+	}
+	readByte(0xcc)
+	if got := lastState.Load(); got != "" {
+		t.Fatalf("skip did not clear state, got %q", got)
+	}
+	if ingested.Load() != 0 {
+		t.Fatalf("skip frames ingested %d raw messages", ingested.Load())
 	}
 }

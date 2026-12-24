@@ -17,9 +17,6 @@ type RetentionConfig struct {
 	At string
 	// Timezone defines the daily retention schedule time zone.
 	Timezone string
-	// RequireBackup is retained only to fail fast if an upgraded deployment
-	// still enables the removed backup-service retention gate.
-	RequireBackup bool
 	// BatchSize rows are deleted per statement, with a short pause between
 	// statements so purging never monopolizes the database.
 	BatchSize  int
@@ -40,12 +37,11 @@ type RetentionConfig struct {
 
 func loadRetention() RetentionConfig {
 	c := RetentionConfig{
-		Enabled:       boolValue("IOT_RETENTION_ENABLED", true),
-		At:            strings.TrimSpace(get("IOT_RETENTION_TIME", "03:30")),
-		Timezone:      strings.TrimSpace(get("IOT_RETENTION_TIMEZONE", get("IOT_BACKUP_TIMEZONE", "Asia/Shanghai"))),
-		RequireBackup: boolValue("IOT_RETENTION_REQUIRE_BACKUP", false),
-		BatchSize:     int(int64Value("IOT_RETENTION_BATCH_SIZE", 5000)),
-		BatchPause:    duration("IOT_RETENTION_BATCH_PAUSE", 200*time.Millisecond),
+		Enabled:    boolValue("IOT_RETENTION_ENABLED", true),
+		At:         strings.TrimSpace(get("IOT_RETENTION_TIME", "03:30")),
+		Timezone:   strings.TrimSpace(get("IOT_RETENTION_TIMEZONE", "Asia/Shanghai")),
+		BatchSize:  int(int64Value("IOT_RETENTION_BATCH_SIZE", 5000)),
+		BatchPause: duration("IOT_RETENTION_BATCH_PAUSE", 200*time.Millisecond),
 	}
 	for _, item := range []struct {
 		target   *int
@@ -87,9 +83,6 @@ func daysValue(name string, fallback int) (int, error) {
 func (c RetentionConfig) Validate() error {
 	if c.retentionError != nil {
 		return c.retentionError
-	}
-	if c.RequireBackup {
-		return fmt.Errorf("IOT_RETENTION_REQUIRE_BACKUP 已随独立备份服务移除；请确认已通过 scripts/pg-backup.sh 完成备份后关闭该开关")
 	}
 	if _, err := time.Parse("15:04", c.At); err != nil {
 		return fmt.Errorf("IOT_RETENTION_TIME must be HH:MM")

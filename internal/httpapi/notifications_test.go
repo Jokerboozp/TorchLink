@@ -63,7 +63,7 @@ func TestNotificationManagementAndRecipientScope(t *testing.T) {
 	}
 	policy := map[string]any{"id": "fire", "name": "火警升级", "enabled": true, "levels": []string{"CRITICAL"}, "stages": []any{
 		map[string]any{"delaySeconds": 0, "channelIds": []string{"ding"}, "users": []string{"all-user", "limited-user", "no-alarm-user"}},
-		map[string]any{"delaySeconds": 300, "channelIds": []string{"ding"}, "onDuty": true},
+		map[string]any{"delaySeconds": 300, "channelIds": []string{"ding"}},
 	}}
 	req("POST", "/api/v1/notifications/policies", root, policy, 200)
 	req("POST", "/api/v1/notifications/policies", root, map[string]any{"name": "bad", "enabled": true, "stages": []any{map[string]any{"delaySeconds": 5, "channelIds": []string{"ding"}}}}, 422)

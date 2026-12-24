@@ -94,22 +94,6 @@ func TestRunOnceContinuesAfterTableFailure(t *testing.T) {
 	}
 }
 
-func TestRequireBackupRefusesSilentPurge(t *testing.T) {
-	cfg := testConfig()
-	cfg.RequireBackup = true
-	if err := cfg.Validate(); err == nil {
-		t.Fatal("expected RequireBackup validation error")
-	}
-	store := &fakeStore{rows: map[string]int64{model.RetentionStandardMessages: 5}}
-	s := New(cfg, store, counters{}, slog.New(slog.NewTextHandler(io.Discard, nil)), time.UTC)
-	if _, err := s.RunOnce(context.Background()); err == nil {
-		t.Fatal("expected RunOnce to fail when RequireBackup is enabled")
-	}
-	if len(store.calls) != 0 {
-		t.Fatalf("must not purge when RequireBackup is enabled, got %d calls", len(store.calls))
-	}
-}
-
 func TestTickRunsOncePerDayAfterConfiguredTime(t *testing.T) {
 	store := &fakeStore{rows: map[string]int64{}}
 	s := New(testConfig(), store, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), time.UTC)

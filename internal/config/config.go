@@ -149,7 +149,7 @@ func load() Config {
 		CORSAllowedOrigins:          split(os.Getenv("IOT_CORS_ALLOWED_ORIGINS")),
 		DataDir:                     get("IOT_DATA_DIR", "./data"),
 		JWTSecret:                   get("IOT_JWT_SECRET", defaultJWTSecret),
-		MCPJWTSecret:                os.Getenv(aiEnvName("IOT_MCP_JWT_SECRET", "IOT_HARNESS_JWT_SECRET")),
+		MCPJWTSecret:                os.Getenv("IOT_MCP_JWT_SECRET"),
 		MetricsToken:                get("IOT_METRICS_TOKEN", ""),
 		AdminUser:                   get("IOT_ADMIN_USER", "admin"),
 		AdminPassword:               get("IOT_ADMIN_PASSWORD", defaultAdminPassword),
@@ -182,8 +182,8 @@ func load() Config {
 		AIBaseURL:                   strings.TrimRight(os.Getenv("IOT_AI_BASE_URL"), "/"),
 		AIModel:                     strings.TrimSpace(os.Getenv("IOT_AI_MODEL")),
 		AIAPIKey:                    aiAPIKey,
-		AIChatTimeout:               duration(aiEnvName("IOT_AI_CHAT_TIMEOUT", "IOT_AI_HARNESS_TIMEOUT"), 90*time.Second),
-		AIBusinessTimeout:           duration(aiEnvName("IOT_AI_BUSINESS_TIMEOUT", "IOT_AI_HARNESS_BUSINESS_TIMEOUT"), 4*time.Minute),
+		AIChatTimeout:               duration("IOT_AI_CHAT_TIMEOUT", 90*time.Second),
+		AIBusinessTimeout:           duration("IOT_AI_BUSINESS_TIMEOUT", 4*time.Minute),
 		AIDailyTokenBudget:          int64ValueOrZero("IOT_AI_DAILY_TOKEN_BUDGET", 0),
 		AIRunsPerMinute:             int64ValueOrZero("IOT_AI_RUNS_PER_MINUTE", 0),
 		EmbeddingDimensions:         int(int64Value("IOT_EMBEDDING_DIMENSIONS", 1024)),
@@ -364,14 +364,6 @@ func embeddingQueryPrompt() string {
 		return ""
 	}
 	return strings.ReplaceAll(value, `\n`, "\n")
-}
-
-// Only deployments using the previous variable names need the fallback.
-func aiEnvName(name, legacy string) string {
-	if os.Getenv(name) == "" && os.Getenv(legacy) != "" {
-		return legacy
-	}
-	return name
 }
 
 func get(name, fallback string) string {

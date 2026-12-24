@@ -116,7 +116,6 @@ func (s *Server) updateAIProviderConfig(w http.ResponseWriter, r *http.Request) 
 		problem(w, http.StatusUnprocessableEntity, "模型来源必须是 deepseek 或 openai-compatible")
 		return
 	}
-	defer s.lockAISync()()
 	current := s.aiProviderRuntime.CurrentConfig()
 	if s.aiProviderStore != nil {
 		// Another replica may have saved since this process last reconciled;
@@ -187,13 +186,7 @@ func (s *Server) updateAIProviderConfig(w http.ResponseWriter, r *http.Request) 
 	}
 	if s.aiWorkflowProvider != nil {
 		if err := s.aiWorkflowProvider.ConfigureProvider(configureCtx, candidate); err != nil {
-			// Some runtime instances may already have switched before another
-			// refused; put every path back on the previous configuration.
 			s.rollbackAIProvider(current)
-			if errors.Is(err, ports.ErrAIWorkflowRunsActive) {
-				problem(w, http.StatusConflict, "有 AI 工作流正在运行，请等待任务结束后重试；模型配置未保存，原配置继续生效")
-				return
-			}
 			problem(w, http.StatusBadGateway, "AI 工作流引擎更新失败，Provider 未切换")
 			return
 		}
