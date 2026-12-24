@@ -134,6 +134,8 @@ func (e *Engine) publishStateChange(ctx context.Context, before, after model.Dev
 		return
 	}
 	_ = e.Repo.SaveDeviceStateEvent(ctx, after)
-	payload := mustJSON(after)
-	_ = e.Realtime.Publish(ctx, fmt.Sprintf("/iot/device/state/%s/%s/%s", after.TenantID, after.ProductID, after.DeviceID), payload, 1, true)
+	if e.Realtime != nil {
+		payload := mustJSON(after)
+		_ = e.Realtime.Publish(ctx, fmt.Sprintf("/iot/device/state/%s/%s/%s", after.TenantID, after.ProductID, after.DeviceID), payload, 1, true)
+	}
 }

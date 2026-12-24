@@ -57,8 +57,13 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 		problem(w, 403, "没有切换协议的权限")
 		return
 	}
-	if _, err = s.switchProduct(r, saved.Protocol.Protocol, saved.Protocol.Version, saved.Product.ID, &saved, nil); err != nil {
-		s.fail(w, r, err, "保存产品及协议失败")
+	if saved.Protocol.Protocol != "" {
+		if _, err = s.switchProduct(r, saved.Protocol.Protocol, saved.Protocol.Version, saved.Product.ID, &saved, nil); err != nil {
+			s.fail(w, r, err, "保存产品及协议失败")
+			return
+		}
+	} else if err = s.engine.Repo.SaveProduct(r.Context(), saved.Product); err != nil {
+		s.fail(w, r, err, "保存产品失败")
 		return
 	}
 	v = saved.Product

@@ -194,6 +194,11 @@ func (s *Server) batchDeviceOperations(w http.ResponseWriter, r *http.Request) {
 			}
 			dev.UpdatedAt = now
 			opErr = s.engine.Repo.SaveManagedDevice(r.Context(), dev)
+			if opErr == nil && action == "disable" {
+				if stateErr := s.engine.MarkGatewayAndChildrenDisabled(r.Context(), dev); stateErr != nil {
+					s.log.ErrorContext(r.Context(), "mark disabled device offline failed", logkey.Device, dev.ID, "error", stateErr)
+				}
+			}
 		case "maintenance":
 			dev, err := s.engine.Repo.GetManagedDevice(r.Context(), tenantID, devID)
 			if err != nil {
@@ -210,6 +215,11 @@ func (s *Server) batchDeviceOperations(w http.ResponseWriter, r *http.Request) {
 			}
 			dev.UpdatedAt = now
 			opErr = s.engine.Repo.SaveManagedDevice(r.Context(), dev)
+			if opErr == nil && action == "disable" {
+				if stateErr := s.engine.MarkGatewayAndChildrenDisabled(r.Context(), dev); stateErr != nil {
+					s.log.ErrorContext(r.Context(), "mark disabled device offline failed", logkey.Device, dev.ID, "error", stateErr)
+				}
+			}
 			if opErr == nil && dev.MaintenanceUntil != prevUntil {
 				if _, timingErr := s.engine.ApplyDeviceTiming(r.Context(), tenantID, dev.ProductID, dev.ID); timingErr != nil {
 					s.log.ErrorContext(r.Context(), "apply device reporting timing failed", logkey.Device, dev.ID, "error", timingErr)
@@ -264,6 +274,11 @@ func (s *Server) saveManagedDevice(w http.ResponseWriter, r *http.Request) {
 	if saved.Created {
 		s.enrollCompatibleDevice(w, r, v, saved.Product, input.Trial, "device.save")
 		return
+	}
+	if v.Status == "DISABLED" {
+		if stateErr := s.engine.MarkGatewayAndChildrenDisabled(r.Context(), v); stateErr != nil {
+			s.log.ErrorContext(r.Context(), "mark disabled device offline failed", logkey.Device, v.ID, "error", stateErr)
+		}
 	}
 	if saved.TimingChanged {
 		if _, err := s.engine.ApplyDeviceTiming(r.Context(), c.TenantID, v.ProductID, v.ID); err != nil {

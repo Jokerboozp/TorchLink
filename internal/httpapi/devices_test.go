@@ -1023,3 +1023,159 @@ func TestBatchDeviceOperationsAndTagFilter(t *testing.T) {
 		t.Fatalf("dev-3 not deleted: err=%v", err)
 	}
 }
+
+func TestUpdateProductStatusKeepsLegacyProtocol(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	api := newTestAPI(t, repo, func(cfg *config.Config) {
+		cfg.JWTSecret = "test-only-secret-for-legacy-product-status"
+	})
+	root := api.login(t, "root", api.cfg.AdminPassword, "tenant_a")
+	if err := repo.SaveProduct(ctx, model.Product{
+		TenantID:          "tenant_a",
+		ID:                "product_legacy_test",
+		Name:              "测试烟感设备",
+		Category:          "smoke",
+		Transport:         "HTTP",
+		PayloadFormat:     "json",
+		ProtocolPackageID: "protocol_test_device_legacy",
+		Status:            "ENABLED",
+		CreatedAt:         1000,
+		UpdatedAt:         1000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 仅修改产品状态（不更换协议）应允许保存，不报“协议不可用”。
+	updated := api.request(t, "PUT", "/api/v1/products/product_legacy_test", root, map[string]any{
+		"id":                "product_legacy_test",
+		"name":              "测试烟感设备",
+		"category":          "smoke",
+		"transport":         "HTTP",
+		"payloadFormat":     "json",
+		"protocolPackageId": "protocol_test_device_legacy",
+		"status":            "DISABLED",
+	}, 201)
+	if updated["status"] != "DISABLED" {
+		t.Fatalf("expected DISABLED, got %+v", updated)
+	}
+	// 切换到不存在的新协议时仍应拒绝。
+	api.request(t, "PUT", "/api/v1/products/product_legacy_test", root, map[string]any{
+		"id":                "product_legacy_test",
+		"name":              "测试烟感设备",
+		"protocolPackageId": "missing@1.0.0",
+		"status":            "ENABLED",
+	}, 422)
+}
+
+func TestReplayHistoryAndAuditTrail(t *testing.T) {
+	repo := memory.NewRepository()
+	archive, err := local.NewArchive(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewPlatformRegistry(t.TempDir()), log)
+	cfg := config.Load()
+	cfg.AdminUser, cfg.AdminPassword = "root", "root-password-test"
+	cfg.AdminTenants = []string{"tenant_a", "tenant_b"}
+	cfg.JWTSecret = "test-only-secret-for-replay-history-audit"
+	cfg.DevMode = true
+	srv := New(cfg, engine, metrics.New(), log)
+	server := httptest.NewServer(srv.Handler())
+	t.Cleanup(server.Close)
+	tokenA, _ := srv.auth.IssueWithVersion("root", "tenant_a", "admin", srv.adminSessionVersion(), time.Hour)
+	tokenB, _ := srv.auth.IssueWithVersion("root", "tenant_b", "admin", srv.adminSessionVersion(), time.Hour)
+
+	task := requestJSON(t, server.Client(), "POST", server.URL+"/api/v1/raw-messages/replay", tokenA, map[string]any{
+		"mode":  "DRY_RUN",
+		"start": 1000,
+		"end":   2000,
+	}, 202)
+	taskID, _ := task["id"].(string)
+	if taskID == "" {
+		t.Fatalf("missing replay id: %+v", task)
+	}
+	listA := requestJSON(t, server.Client(), "GET", server.URL+"/api/v1/replays?limit=10", tokenA, nil, 200)
+	itemsA, _ := listA["items"].([]any)
+	if len(itemsA) != 1 || itemsA[0].(map[string]any)["id"] != taskID {
+		t.Fatalf("expected replay %s in tenant_a history: %+v", taskID, listA)
+	}
+	// 跨租户不可见。
+	listB := requestJSON(t, server.Client(), "GET", server.URL+"/api/v1/replays?limit=10", tokenB, nil, 200)
+	if len(listB["items"].([]any)) != 0 {
+		t.Fatalf("tenant_b leaked tenant_a replay history: %+v", listB)
+	}
+	// 审计日志中应保留 replay.create 记录。
+	audits, _, err := repo.ListAudits(context.Background(), ports.AuditFilter{TenantID: "tenant_a", Action: "replay.create"})
+	if err != nil || len(audits) == 0 || audits[0].TargetID != taskID {
+		t.Fatalf("expected replay.create audit log for %s: %+v %v", taskID, audits, err)
+	}
+}
+
+func TestDisableDeviceAndGatewayMarksOffline(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	archive, err := local.NewArchive(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewPlatformRegistry(t.TempDir()), log)
+	cfg := config.Load()
+	cfg.AdminUser, cfg.AdminPassword = "root", "root-password-test"
+	cfg.AdminTenants = []string{"tenant_a"}
+	cfg.JWTSecret = "test-only-secret-for-disable-device-offline"
+	cfg.DevMode = true
+	srv := New(cfg, engine, metrics.New(), log)
+	server := httptest.NewServer(srv.Handler())
+	t.Cleanup(server.Close)
+	token, _ := srv.auth.IssueWithVersion("root", "tenant_a", "admin", srv.adminSessionVersion(), time.Hour)
+
+	if err := repo.SaveProduct(ctx, model.Product{TenantID: "tenant_a", ID: "p1", Name: "模板", Status: "ENABLED", Transport: "HTTP", ProtocolPackageID: "iot-standard@1.0.0"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []model.ManagedDevice{
+		{TenantID: "tenant_a", ID: "direct-1", AccessKey: "ak-d1", ProductID: "p1", Name: "独立烟感", DeviceRole: "DIRECT", Status: "ENABLED"},
+		{TenantID: "tenant_a", ID: "gw-1", AccessKey: "ak-g1", ProductID: "p1", Name: "网关1", DeviceRole: "GATEWAY", Status: "ENABLED"},
+		{TenantID: "tenant_a", ID: "child-1", AccessKey: "ak-c1", ProductID: "p1", Name: "子设备1", DeviceRole: "CHILD", GatewayID: "gw-1", Status: "ENABLED"},
+		{TenantID: "tenant_a", ID: "child-2", AccessKey: "ak-c2", ProductID: "p1", Name: "子设备2", DeviceRole: "CHILD", GatewayID: "gw-1", Status: "ENABLED"},
+	} {
+		if err := repo.SaveManagedDevice(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.UpsertDeviceState(ctx, model.DeviceState{
+			TenantID:         "tenant_a",
+			ProductID:        "p1",
+			DeviceID:         d.ID,
+			ConnectionStatus: "CONNECTED",
+			DataStatus:       "ACTIVE",
+			BusinessStatus:   "ONLINE",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. 单台编辑停用独立设备，运行状态立即变为 OFFLINE。
+	requestJSON(t, server.Client(), "PUT", server.URL+"/api/v1/device-registry/direct-1", token, map[string]any{
+		"id":         "direct-1",
+		"productId":  "p1",
+		"name":       "独立烟感",
+		"deviceRole": "DIRECT",
+		"status":     "DISABLED",
+	}, 201)
+	if st, err := repo.GetDeviceState(ctx, "tenant_a", "direct-1"); err != nil || st.BusinessStatus != "OFFLINE" || st.ConnectionStatus != "DISCONNECTED" {
+		t.Fatalf("disabled direct device should be OFFLINE/DISCONNECTED, got %+v err=%v", st, err)
+	}
+
+	// 2. 批量停用主设备，主设备及其所有子设备运行状态均立即变为 OFFLINE。
+	requestJSON(t, server.Client(), "POST", server.URL+"/api/v1/device-registry/batch", token, map[string]any{
+		"action":    "disable",
+		"deviceIds": []string{"gw-1"},
+	}, 200)
+	for _, id := range []string{"gw-1", "child-1", "child-2"} {
+		st, err := repo.GetDeviceState(ctx, "tenant_a", id)
+		if err != nil || st.BusinessStatus != "OFFLINE" || st.ConnectionStatus != "DISCONNECTED" {
+			t.Fatalf("device %s should be OFFLINE/DISCONNECTED after gateway disable, got %+v err=%v", id, st, err)
+		}
+	}
+}

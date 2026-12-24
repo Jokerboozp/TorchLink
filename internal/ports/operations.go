@@ -35,6 +35,7 @@ type OperationsStore interface {
 	RequestReplayCancel(context.Context, string, string, int64, int64) error
 	ExpireStaleReplay(context.Context, string, int64, int64) error
 	GetReplay(context.Context, string) (model.ReplayRequest, error)
+	ListReplays(context.Context, string, int) ([]model.ReplayRequest, error)
 	SaveAudit(context.Context, model.AuditLog) error
 	ListAudits(context.Context, AuditFilter) ([]model.AuditLog, int, error)
 }

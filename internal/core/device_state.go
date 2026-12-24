@@ -5,13 +5,95 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"iot-platform/internal/logkey"
 	"iot-platform/internal/model"
 	"iot-platform/internal/ports"
 )
 
+func (e *Engine) nowMilli() int64 {
+	if e.Clock != nil {
+		return e.Clock.Now().UnixMilli()
+	}
+	return time.Now().UnixMilli()
+}
+
+func (e *Engine) deviceOrGatewayDisabled(ctx context.Context, tenant, deviceID string) bool {
+	if e.Repo == nil || tenant == "" || deviceID == "" {
+		return false
+	}
+	dev, err := e.Repo.GetManagedDevice(ctx, tenant, deviceID)
+	if err != nil {
+		return false
+	}
+	if dev.Status == "DISABLED" {
+		return true
+	}
+	if dev.GatewayID != "" {
+		if gw, gwErr := e.Repo.GetManagedDevice(ctx, tenant, dev.GatewayID); gwErr == nil && gw.Status == "DISABLED" {
+			return true
+		}
+	}
+	return false
+}
+
+// MarkDeviceDisabled transitions a disabled device (or child of a disabled gateway)
+// to OFFLINE/DISCONNECTED while preserving open ALARM state if any.
+func (e *Engine) MarkDeviceDisabled(ctx context.Context, tenant, productID, deviceID, reason string) error {
+	if e == nil || e.Repo == nil || tenant == "" || deviceID == "" {
+		return nil
+	}
+	now := e.nowMilli()
+	if reason == "" {
+		reason = "设备已停用"
+	}
+	return e.UpdateDeviceState(ctx, model.DeviceState{
+		TenantID:          tenant,
+		ProductID:         productID,
+		DeviceID:          deviceID,
+		ConnectionStatus:  "DISCONNECTED",
+		DataStatus:        "SILENT",
+		BusinessStatus:    "OFFLINE",
+		LastDisconnectAt:  now,
+		OfflineAt:         now,
+		OfflineDetectedAt: now,
+		StatusSource:      "DEVICE_DISABLED",
+		Reason:            reason,
+	})
+}
+
+// MarkGatewayAndChildrenDisabled marks the device offline and, if it is a gateway,
+// cascades offline state to all registered child devices under it.
+func (e *Engine) MarkGatewayAndChildrenDisabled(ctx context.Context, dev model.ManagedDevice) error {
+	if err := e.MarkDeviceDisabled(ctx, dev.TenantID, dev.ProductID, dev.ID, "设备已停用"); err != nil {
+		return err
+	}
+	if !dev.IsGateway() || e.Repo == nil {
+		return nil
+	}
+	for offset := 0; ; {
+		children, total, err := e.Repo.ListManagedDeviceChildren(ctx, dev.TenantID, dev.ID, 100, offset)
+		if err != nil {
+			return err
+		}
+		for _, child := range children {
+			if err := e.MarkDeviceDisabled(ctx, dev.TenantID, child.ProductID, child.ID, "所属主设备已停用"); err != nil {
+				return err
+			}
+		}
+		offset += len(children)
+		if len(children) == 0 || offset >= total {
+			break
+		}
+	}
+	return nil
+}
+
 func (e *Engine) touchState(ctx context.Context, msg model.StandardMessage) error {
+	if e.deviceOrGatewayDisabled(ctx, msg.TenantID, msg.DeviceID) {
+		return nil
+	}
 	unlock := e.lockDeviceState(msg.TenantID, msg.DeviceID)
 	defer unlock()
 	before, after, written, err := e.mutateDeviceState(ctx, msg.TenantID, msg.DeviceID, func(state *model.DeviceState, found bool) (bool, error) {

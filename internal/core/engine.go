@@ -251,6 +251,9 @@ func (e *Engine) ensureGatewayChild(ctx context.Context, raw model.RawMessage) e
 	if !gateway.IsGateway() {
 		return model.Permanent(fmt.Errorf("device %s is not configured as a gateway", gateway.ID))
 	}
+	if gateway.Status == "DISABLED" {
+		return model.Permanent(fmt.Errorf("gateway %s is disabled", gateway.ID))
+	}
 	if raw.ProductID == "" {
 		return model.Permanent(fmt.Errorf("child productId is required"))
 	}

@@ -385,6 +385,29 @@ func (r *Repository) GetReplay(ctx context.Context, id string) (model.ReplayRequ
 	}
 	return v, err
 }
+func (r *Repository) ListReplays(ctx context.Context, tenant string, limit int) ([]model.ReplayRequest, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := r.pool.Query(ctx, `SELECT body FROM replay_task WHERE tenant_id=$1 ORDER BY created_at DESC, id DESC LIMIT $2`, tenant, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.ReplayRequest{}
+	for rows.Next() {
+		var b []byte
+		var v model.ReplayRequest
+		if err = rows.Scan(&b); err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(b, &v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
 func (r *Repository) SaveAudit(ctx context.Context, v model.AuditLog) error {
 	b, _ := json.Marshal(v.Details)
 	_, err := r.pool.Exec(ctx, `INSERT INTO audit_log(id,tenant_id,actor,action,target_type,target_id,details,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, v.ID, v.TenantID, v.Actor, v.Action, v.TargetType, v.TargetID, b, v.CreatedAt)

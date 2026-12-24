@@ -194,31 +194,8 @@ func (s *Service) PrepareProduct(ctx context.Context, v model.Product, resolve f
 		}
 		v.VerificationRules = &rules
 	}
-	pkg, err := resolve(ctx, v.TenantID, v.ProtocolPackageID)
-	if err != nil {
-		return ProductSave{}, model.Invalid("协议不可用，请选择内置标准上报或已发布的协议版本")
-	}
-	if v.Transport == "" {
-		v.Transport = pkg.Transport
-	}
-	if v.PayloadFormat == "" {
-		v.PayloadFormat = pkg.PayloadFormat
-	}
-	if v.Status == "" {
-		v.Status = "ENABLED"
-	}
-	if v.Listener != nil && v.Listener.Enabled {
-		if v.Listener.Port < 1 || v.Listener.Port > 65535 {
-			return ProductSave{}, model.Invalid("监听端口必须在 1 到 65535 之间")
-		}
-		if profile, ok := v.ListenerProfile(); ok {
-			v.Listener.Network = profile.Network
-			v.Listener.Host = profile.Host
-			v.Listener.IdleTimeoutSec = profile.TimeoutMs / 1000
-		}
-	}
 	now := time.Now().UnixMilli()
-	result := ProductSave{Protocol: pkg}
+	result := ProductSave{}
 	if old, err := s.Repo.GetProduct(ctx, v.TenantID, v.ID); err == nil {
 		v.CreatedAt = old.CreatedAt
 		result.TimingChanged = old.ReportIntervalSec != v.ReportIntervalSec || old.OfflineToleranceSec != v.OfflineToleranceSec
@@ -233,6 +210,40 @@ func (s *Service) PrepareProduct(ctx context.Context, v model.Product, resolve f
 		result.Created = true
 	} else {
 		return ProductSave{}, err
+	}
+	pkg, err := resolve(ctx, v.TenantID, v.ProtocolPackageID)
+	if err != nil {
+		// 编辑已有产品且未更换协议时（如仅调整启停状态、描述或离线周期），允许保留历史协议配置。
+		if result.Previous == nil || result.Previous.ProtocolPackageID != v.ProtocolPackageID {
+			return ProductSave{}, model.Invalid("协议不可用，请选择内置标准上报或已发布的协议版本")
+		}
+		if v.Transport == "" {
+			v.Transport = result.Previous.Transport
+		}
+		if v.PayloadFormat == "" {
+			v.PayloadFormat = result.Previous.PayloadFormat
+		}
+	} else {
+		result.Protocol = pkg
+		if v.Transport == "" {
+			v.Transport = pkg.Transport
+		}
+		if v.PayloadFormat == "" {
+			v.PayloadFormat = pkg.PayloadFormat
+		}
+	}
+	if v.Status == "" {
+		v.Status = "ENABLED"
+	}
+	if v.Listener != nil && v.Listener.Enabled {
+		if v.Listener.Port < 1 || v.Listener.Port > 65535 {
+			return ProductSave{}, model.Invalid("监听端口必须在 1 到 65535 之间")
+		}
+		if profile, ok := v.ListenerProfile(); ok {
+			v.Listener.Network = profile.Network
+			v.Listener.Host = profile.Host
+			v.Listener.IdleTimeoutSec = profile.TimeoutMs / 1000
+		}
 	}
 	if v.CreatedAt == 0 {
 		v.CreatedAt = now

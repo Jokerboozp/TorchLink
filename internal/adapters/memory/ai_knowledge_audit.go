@@ -342,6 +342,26 @@ func (r *Repository) GetReplay(_ context.Context, id string) (model.ReplayReques
 	}
 	return clone(v), nil
 }
+func (r *Repository) ListReplays(_ context.Context, tenant string, limit int) ([]model.ReplayRequest, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]model.ReplayRequest, 0)
+	for _, v := range r.replays {
+		if v.TenantID == tenant {
+			out = append(out, clone(v))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt > out[j].CreatedAt
+		}
+		return out[i].ID > out[j].ID
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
 func (r *Repository) SaveAudit(_ context.Context, v model.AuditLog) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

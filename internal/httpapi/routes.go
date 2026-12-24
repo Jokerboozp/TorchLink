@@ -170,6 +170,7 @@ func (s *Server) rawMessageRoutes() {
 	s.router.GET("/api/v1/raw-messages/:id", s.authorize("viewer"), s.endpoint(s.rawDetail, "id"))
 	s.router.GET("/api/v1/raw-messages/:id/download", s.authorize("viewer"), s.endpoint(s.downloadRaw, "id"))
 	s.router.POST("/api/v1/raw-messages/replay", s.authorize("admin"), s.endpoint(s.startReplay))
+	s.router.GET("/api/v1/replays", s.authorize("viewer"), s.endpoint(s.listReplays))
 	s.router.GET("/api/v1/replays/:id", s.authorize("viewer"), s.endpoint(s.getReplay, "id"))
 	s.router.POST("/api/v1/replays/:id/cancel", s.authorize("operator"), s.endpoint(s.cancelReplay, "id"))
 }

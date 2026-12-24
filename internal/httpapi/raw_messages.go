@@ -299,6 +299,28 @@ func (s *Server) cancelReplay(w http.ResponseWriter, r *http.Request) {
 	write(w, http.StatusAccepted, map[string]any{"cancelling": true})
 }
 
+func (s *Server) listReplays(w http.ResponseWriter, r *http.Request) {
+	if devicescope.Limited(r.Context()) {
+		write(w, 200, map[string]any{"items": []model.ReplayRequest{}, "total": 0})
+		return
+	}
+	limit := 30
+	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+		if n, convErr := strconv.Atoi(rawLimit); convErr == nil && n > 0 {
+			limit = min(n, 100)
+		}
+	}
+	items, err := s.engine.Repo.ListReplays(r.Context(), claims(r).TenantID, limit)
+	if err != nil {
+		s.fail(w, r, err, "读取回放记录失败")
+		return
+	}
+	for i := range items {
+		items[i] = s.engine.RefreshReplay(r.Context(), items[i])
+	}
+	write(w, 200, map[string]any{"items": items, "total": len(items)})
+}
+
 func (s *Server) getReplay(w http.ResponseWriter, r *http.Request) {
 	v, err := s.engine.Repo.GetReplay(r.Context(), r.PathValue("id"))
 	if err != nil {

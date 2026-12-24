@@ -1191,6 +1191,7 @@ func TestRepositoryDeviceReadsFollowDeviceScope(t *testing.T) {
 		"GetDeviceAccessProfile":        "租户接入配置：平台接入点菜单仅全量范围可见",
 		"ListDeviceAccessProfiles":      "租户接入配置：平台接入点菜单仅全量范围可见",
 		"GetReplay":                     "受限范围用户直接返回不存在",
+		"ListReplays":                   "受限范围用户禁止访问且直接返回空列表",
 		"GetVideoCameraMapping":         "摄像头菜单仅全量范围可见；直播入口另按关联设备校验",
 		"ListVideoCameraMappingsPage":   "摄像头菜单仅全量范围可见",
 		"HealthInspectionPage":          "智能巡检菜单仅全量范围可见",
