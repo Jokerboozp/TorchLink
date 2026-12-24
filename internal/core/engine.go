@@ -17,6 +17,7 @@ import (
 
 	"iot-platform/internal/model"
 	"iot-platform/internal/parser"
+	"iot-platform/internal/plugin"
 	"iot-platform/internal/ports"
 	"iot-platform/internal/sites"
 )
@@ -55,6 +56,7 @@ type Engine struct {
 	KB               ports.KnowledgeBase
 	KnowledgeReindex *KnowledgeReindexer
 	Parsers          *parser.Registry
+	Plugins          *plugin.Registry
 	Clock            ports.Clock
 	Log              *slog.Logger
 	Metrics          interface{ Inc(string) }

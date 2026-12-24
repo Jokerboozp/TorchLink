@@ -231,17 +231,18 @@ type DeviceHealthItem struct {
 }
 
 type DeviceHealthReport struct {
-	Scope       InspectionScope    `json:"scope"`
-	Checks      []PluginResult     `json:"checks,omitempty"`
-	ReportID    string             `json:"reportId,omitempty"`
-	TotalItems  int                `json:"totalItems"`
-	TenantID    string             `json:"tenantId,omitempty"`
-	GeneratedAt int64              `json:"generatedAt"`
-	Summary     string             `json:"summary"`
-	AIAdvice    string             `json:"aiAdvice,omitempty"`
-	Counts      map[string]int     `json:"counts"`
-	Items       []DeviceHealthItem `json:"items"`
-	Warnings    []string           `json:"warnings,omitempty"`
+	Scope         InspectionScope    `json:"scope"`
+	Checks        []PluginResult     `json:"checks,omitempty"`
+	ReportID      string             `json:"reportId,omitempty"`
+	TriggerSource string             `json:"triggerSource,omitempty"` // "scheduled" | "manual"
+	TotalItems    int                `json:"totalItems"`
+	TenantID      string             `json:"tenantId,omitempty"`
+	GeneratedAt   int64              `json:"generatedAt"`
+	Summary       string             `json:"summary"`
+	AIAdvice      string             `json:"aiAdvice,omitempty"`
+	Counts        map[string]int     `json:"counts"`
+	Items         []DeviceHealthItem `json:"items"`
+	Warnings      []string           `json:"warnings,omitempty"`
 }
 
 // HealthInspectionJob is the durable progress and result of one inspection run.

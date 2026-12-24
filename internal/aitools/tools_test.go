@@ -20,6 +20,7 @@ import (
 	"iot-platform/internal/devicescope"
 	"iot-platform/internal/model"
 	"iot-platform/internal/parser"
+	"iot-platform/internal/plugin"
 	"iot-platform/internal/ports"
 )
 
@@ -295,5 +296,65 @@ func TestQueryKnowledgeBaseEnforcesBindingFiltersAndComponentPoints(t *testing.T
 	}
 	if len(hits) != 1 || hits[0].DocumentID != "doc-allowed" {
 		t.Fatalf("binding filters bypassed: got %+v", hits)
+	}
+}
+
+type samplePluginModule struct {
+	plugin.StaticModule
+}
+
+func (samplePluginModule) ReadOnlyTools() []plugin.ReadOnlyToolSpec {
+	return []plugin.ReadOnlyToolSpec{{
+		Name:        "query_fire_extinguisher_pressure",
+		Description: "查询灭火系统压力摘要",
+		Parameters:  []plugin.ToolParam{{Name: "zone", Type: "string", Description: "区域"}},
+		Invoke: func(_ context.Context, args map[string]any) (any, error) {
+			return map[string]any{"zone": args["zone"], "ok": true}, nil
+		},
+	}}
+}
+
+func TestPluginRegisteredReadOnlyToolAndModuleTrimming(t *testing.T) {
+	ctx := context.Background()
+	engine, _ := newTestEngine(t)
+	reg := plugin.NewRegistry([]string{"-sites", "-knowledge"})
+	for _, m := range plugin.DefaultModules() {
+		reg.RegisterModule(m)
+	}
+	reg.RegisterModule(samplePluginModule{
+		StaticModule: plugin.StaticModule{ModuleID: "hydrant-ext", ModuleName: "水系统扩展"},
+	})
+	engine.Plugins = reg
+
+	tools, err := aitools.BuildEinoTools(engine, []string{
+		aitools.ToolQuerySiteTopology,
+		aitools.ToolQueryKnowledgeBase,
+		"query_fire_extinguisher_pressure",
+	})
+	if err != nil {
+		t.Fatalf("BuildEinoTools failed: %v", err)
+	}
+	if len(tools) != 1 {
+		t.Fatalf("expected disabled builtin tools trimmed and 1 plugin tool kept, got %d", len(tools))
+	}
+	info, err := tools[0].Info(ctx)
+	if err != nil || info.Name != "query_fire_extinguisher_pressure" {
+		t.Fatalf("unexpected plugin tool info: %+v err=%v", info, err)
+	}
+	invokable := tools[0].(interface {
+		InvokableRun(context.Context, string, ...tool.Option) (string, error)
+	})
+	// Missing scope must be rejected by strict-scope gate.
+	if _, err := invokable.InvokableRun(ctx, `{"zone":"B1"}`); err == nil {
+		t.Fatal("expected unauthenticated plugin tool call to fail")
+	}
+	claims := auth.Claims{
+		TenantID: "t1", Username: "admin", TokenUse: auth.TokenWorkflowMCP, RunID: "run-plugin-1",
+		Scopes:           []string{"query_fire_extinguisher_pressure"},
+		RegisteredClaims: jwt.RegisteredClaims{Audience: jwt.ClaimStrings{auth.MCPAudience}},
+	}
+	out, err := invokable.InvokableRun(auth.ContextWithClaims(ctx, claims), `{"zone":"B1"}`)
+	if err != nil || !strings.Contains(out, `"zone":"B1"`) {
+		t.Fatalf("plugin tool run failed: out=%q err=%v", out, err)
 	}
 }

@@ -17,11 +17,11 @@ FirePulse 采用**“Go 编译期注册 + 运行期配置开关”**的双重可
 |---|---|---|---|
 | `core` | 设备、产品、协议包、规则、告警、权限（不可关闭） | `dashboard`, `alarms`, `devices`, `products`, `protocols`, `rules`, `access` | 始终启用 |
 | `raw-ingest` | 原始报文归档/回放与模拟测试 | `raw`, `integration` | `/api/v1/raw-messages*`、`/api/v1/replays*`、`/api/v1/test-devices*` 返回 404 |
-| `sites` | 单位、建筑与楼层点位 | `sites` | `/api/v1/sites*` 返回 404 |
+| `sites` | 单位、建筑与楼层点位 | `sites`, `floorplan` | `/api/v1/sites*` 返回 404，裁剪 `query_site_topology` AI 工具 |
 | `notifications` | 告警通知与升级策略 | `notifications` | 不启动通知消费与重试任务，`/api/v1/notifications*` 返回 404 |
 | `ai-diagnosis` | 云端 AI 告警原因归因与运维助手 | `ai`, `aiProviders` | 关闭研判、质量统计、规则草稿、对话和助手管理接口 |
-| `ai-inspection` | 两段式智能巡检 | `inspection` | 不启动定时巡检调度，`/api/v1/ai/health-inspection*` 返回 404 |
-| `knowledge` | 消防知识库 RAG（pgvector + pg_bigm） | `knowledge` | 不启动知识库向量索引任务，`/api/v1/knowledge*` 返回 404 |
+| `ai-inspection` | 两段式智能巡检 | `inspection`, `aiProviders` | 不启动定时巡检调度，`/api/v1/ai/health-inspection*` 返回 404，裁剪 `query_inspection_summary` AI 工具 |
+| `knowledge` | 消防知识库 RAG（pgvector + pg_bigm） | `knowledge`, `aiProviders` | 不启动知识库向量索引任务，`/api/v1/knowledge*` 返回 404，裁剪 `query_knowledge_base` AI 工具 |
 
 研判和巡检共享模型配置及运行记录，知识库可独立使用向量配置和 `GET /api/v1/ai/workflows?purpose=knowledge`。单独列出子插件会启用其父模块，只运行列出的同类子插件。显式排除父模块优先。
 
@@ -39,6 +39,7 @@ FirePulse 采用**“Go 编译期注册 + 运行期配置开关”**的双重可
 - `smoke_false_alarm`：烟感近 30 天误报率与时段特征
 - `water_system_correlation`：近 2 小时消防水系统同建筑/跨设备联动失压关联
 - `electrical_fire_trend`：剩余电流与线缆温度基线漂移分析
+- `spatial_storm_correlation`：同建筑/同楼层 10 分钟内多点并发告警空间风暴关联
 
 研判按原因置信度排序，仅引用本次提供的证据。误报判断未给出时保持未知。模型建议供人工核实，不会自动处置。首次现场核实时冻结研判快照，后续更正核实结果仍沿用原预测。首选根因命中率比较首选分类和人工分类均存在的记录，误报判断准确率排除未判断、测试及维护记录。
 
@@ -56,7 +57,10 @@ FirePulse 采用**“Go 编译期注册 + 运行期配置开关”**的双重可
 
 `GET /api/v1/ai/health-inspection/reports` 按 `page` 和 `pageSize` 分页返回历史摘要。巡检页面可切换报告、选择基准报告并对照统计。整改按报告和设备记录，操作顺序为待处理 → 处理中 → 已复查 → 已消除，复查未通过可退回处理中。每步保留处理人、时间和说明，复查与消除均需人工确认。已生成的巡检结论保持不变。
 
-配置 `IOT_INSPECTION_SCHEDULE_INTERVAL=24h` 即可开启后台定时自动巡检（最小间隔 5 分钟）。
+配置 `IOT_INSPECTION_SCHEDULE_AT=02:00`（CST 每日固定时刻，优先）或 `IOT_INSPECTION_SCHEDULE_INTERVAL=24h`（最小间隔 5 分钟）即可开启后台定时自动巡检（失败自动 15 分钟后重试一次），并在 `/api/v1/capabilities` 与前端智能巡检页面展示运行状态及「定时 / 手动」报告来源标签。
 
 ### 2.3 业务模块插件（`ModulePlugin`）
-实现 `ID() / Name() / MenuIDs()` 并在 `internal/platformapp/app.go` 注册到 `a.plugins`，即可纳入 `/api/v1/capabilities` 与 `IOT_ENABLED_PLUGINS` 统一管理。
+实现 `ID() / Name() / MenuIDs()` 并在 `internal/platformapp/app.go` 注册到 `a.plugins`，即可纳入 `/api/v1/capabilities` 与 `IOT_ENABLED_PLUGINS` 统一管理。可选实现以下两类极简 Go 扩展接口（仅在模块启用时自动生效）：
+
+- `ToolRegistrar`（`ReadOnlyTools() []ReadOnlyToolSpec`）：向进程内 Eino 与 `/mcp` 统一注册受控只读 AI 工具，自动复用租户、`devicescope`、严控范围与审计契约。
+- `JobRegistrar`（`RegisterJobs(runner JobRunner)`）：统一注册模块级后台定时/常驻任务，自动纳入优雅停机 `bgWg` 生命周期管理。

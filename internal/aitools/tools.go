@@ -13,6 +13,7 @@ import (
 	"iot-platform/internal/core"
 	"iot-platform/internal/devicescope"
 	"iot-platform/internal/model"
+	"iot-platform/internal/plugin"
 	"iot-platform/internal/ports"
 )
 
@@ -879,6 +880,47 @@ func AuditOutput(v any) any {
 		}
 	}
 	return summary
+}
+
+// BuiltinToolEnabled reports whether a built-in AI tool belongs to an active
+// module under engine.Plugins (returns true when no registry is installed).
+func BuiltinToolEnabled(engine *core.Engine, name string) bool {
+	if engine == nil || engine.Plugins == nil {
+		return true
+	}
+	switch CanonicalName(name) {
+	case ToolQuerySiteTopology:
+		return engine.Plugins.Enabled("sites")
+	case ToolQueryInspectionSummary:
+		return engine.Plugins.Enabled("ai-inspection")
+	case ToolQueryKnowledgeBase:
+		return engine.Plugins.Enabled("knowledge")
+	default:
+		return true
+	}
+}
+
+// PluginReadOnlyTools returns read-only tools registered by enabled ModulePlugins.
+func PluginReadOnlyTools(engine *core.Engine) []plugin.ReadOnlyToolSpec {
+	if engine == nil || engine.Plugins == nil {
+		return nil
+	}
+	return engine.Plugins.ActiveReadOnlyTools()
+}
+
+// InvokePluginReadOnlyTool executes a plugin-contributed read-only tool through
+// the same tenant, strict-scope and audit boundary as built-in tools.
+func InvokePluginReadOnlyTool(ctx context.Context, engine *core.Engine, opts Options, spec plugin.ReadOnlyToolSpec, args map[string]any) (any, error) {
+	if args == nil {
+		args = map[string]any{}
+	}
+	if _, err := tenantForTool(ctx, spec.Name, opts.StrictScope); err != nil {
+		recordAudit(ctx, engine, spec.Name, args, nil, err)
+		return nil, err
+	}
+	v, err := spec.Invoke(ctx, args)
+	recordAudit(ctx, engine, spec.Name, args, v, err)
+	return v, err
 }
 
 func recordAudit(ctx context.Context, engine *core.Engine, tool string, input map[string]any, v any, err error) {

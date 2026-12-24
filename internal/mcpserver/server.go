@@ -62,20 +62,24 @@ func newServer(engine *core.Engine, strictScope bool, endpoint string) http.Hand
 			return result(v, err)
 		},
 	)
-	s.AddTool(
-		mcp.NewTool(aitools.ToolQuerySiteTopology, mcp.WithDescription("查询当前授权范围内的消防单位、建筑、楼层拓扑及点位/设备分布统计")),
-		func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			v, err := aitools.QuerySiteTopology(ctx, engine, opts, aitools.SiteTopologyInput{})
-			return result(v, err)
-		},
-	)
-	s.AddTool(
-		mcp.NewTool(aitools.ToolQueryInspectionSummary, mcp.WithDescription("查询当前租户最近一次已完成的设备智能巡检报告摘要、风险统计、AI 建议与高风险设备清单（最多 15 条）")),
-		func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			v, err := aitools.QueryInspectionSummary(ctx, engine, opts, aitools.InspectionSummaryInput{})
-			return result(v, err)
-		},
-	)
+	if aitools.BuiltinToolEnabled(engine, aitools.ToolQuerySiteTopology) {
+		s.AddTool(
+			mcp.NewTool(aitools.ToolQuerySiteTopology, mcp.WithDescription("查询当前授权范围内的消防单位、建筑、楼层拓扑及点位/设备分布统计")),
+			func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				v, err := aitools.QuerySiteTopology(ctx, engine, opts, aitools.SiteTopologyInput{})
+				return result(v, err)
+			},
+		)
+	}
+	if aitools.BuiltinToolEnabled(engine, aitools.ToolQueryInspectionSummary) {
+		s.AddTool(
+			mcp.NewTool(aitools.ToolQueryInspectionSummary, mcp.WithDescription("查询当前租户最近一次已完成的设备智能巡检报告摘要、风险统计、AI 建议与高风险设备清单（最多 15 条）")),
+			func(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				v, err := aitools.QueryInspectionSummary(ctx, engine, opts, aitools.InspectionSummaryInput{})
+				return result(v, err)
+			},
+		)
+	}
 	s.AddTool(
 		mcp.NewTool(aitools.ToolQueryAlarmList, mcp.WithDescription("按状态、等级、设备和时间范围分页查询当前租户告警摘要（不含遥测明细）；需要明细时用 query_alarm_detail"), mcp.WithString("deviceId"), mcp.WithString("status"), mcp.WithString("level"), mcp.WithNumber("start"), mcp.WithNumber("end"), mcp.WithNumber("limit", mcp.Description("默认 20，最多 50")), mcp.WithNumber("offset")),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -123,18 +127,20 @@ func newServer(engine *core.Engine, strictScope bool, endpoint string) http.Hand
 			return result(v, err)
 		},
 	)
-	s.AddTool(
-		mcp.NewTool(aitools.ToolQueryKnowledgeBase, mcp.WithDescription("按当前 Agent 直接绑定的知识文档检索设备手册、SOP 与维修知识"), mcp.WithString("question", mcp.Required()), mcp.WithString("workflowId", mcp.Required()), mcp.WithNumber("limit"), mcp.WithNumber("minScore")),
-		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			v, err := aitools.QueryKnowledgeBase(ctx, engine, opts, aitools.KnowledgeBaseInput{
-				Question:   req.GetString("question", ""),
-				WorkflowID: req.GetString("workflowId", ""),
-				Limit:      req.GetInt("limit", 0),
-				MinScore:   req.GetFloat("minScore", 0),
-			})
-			return result(v, err)
-		},
-	)
+	if aitools.BuiltinToolEnabled(engine, aitools.ToolQueryKnowledgeBase) {
+		s.AddTool(
+			mcp.NewTool(aitools.ToolQueryKnowledgeBase, mcp.WithDescription("按当前 Agent 直接绑定的知识文档检索设备手册、SOP 与维修知识"), mcp.WithString("question", mcp.Required()), mcp.WithString("workflowId", mcp.Required()), mcp.WithNumber("limit"), mcp.WithNumber("minScore")),
+			func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				v, err := aitools.QueryKnowledgeBase(ctx, engine, opts, aitools.KnowledgeBaseInput{
+					Question:   req.GetString("question", ""),
+					WorkflowID: req.GetString("workflowId", ""),
+					Limit:      req.GetInt("limit", 0),
+					MinScore:   req.GetFloat("minScore", 0),
+				})
+				return result(v, err)
+			},
+		)
+	}
 	s.AddTool(
 		mcp.NewTool(aitools.ToolCreateRuleDraft, mcp.WithDescription("把你按规定格式写好的规则 JSON 保存为禁用草稿；不会启用或执行，必须由用户人工确认。格式要求："+aiprompt.RuleDraftInstructions), mcp.WithString("ruleJson", mcp.Required(), mcp.Description("规则 JSON 对象文本")), mcp.WithString("inputText", mcp.Description("用户原始需求，用于审计"))),
 		func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -145,6 +151,35 @@ func newServer(engine *core.Engine, strictScope bool, endpoint string) http.Hand
 			return result(v, err)
 		},
 	)
+	for _, spec := range aitools.PluginReadOnlyTools(engine) {
+		spec := spec
+		toolOpts := []mcp.ToolOption{mcp.WithDescription(spec.Description)}
+		for _, p := range spec.Parameters {
+			propOpts := []mcp.PropertyOption{}
+			if p.Description != "" {
+				propOpts = append(propOpts, mcp.Description(p.Description))
+			}
+			if p.Required {
+				propOpts = append(propOpts, mcp.Required())
+			}
+			switch p.Type {
+			case "number":
+				toolOpts = append(toolOpts, mcp.WithNumber(p.Name, propOpts...))
+			case "boolean":
+				toolOpts = append(toolOpts, mcp.WithBoolean(p.Name, propOpts...))
+			default:
+				toolOpts = append(toolOpts, mcp.WithString(p.Name, propOpts...))
+			}
+		}
+		s.AddTool(
+			mcp.NewTool(spec.Name, toolOpts...),
+			func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				args := req.GetArguments()
+				v, err := aitools.InvokePluginReadOnlyTool(ctx, engine, opts, spec, args)
+				return result(v, err)
+			},
+		)
+	}
 	options := []server.StreamableHTTPOption{
 		server.WithStateLess(true),
 		server.WithEndpointPath(endpoint),

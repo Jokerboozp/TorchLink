@@ -20,6 +20,26 @@ const activeCheckers = computed(() => {
   const names = list.filter(item => item?.enabled !== false).map(item => item.name || item.id)
   return names.length ? names : ['基础设备健康巡检']
 })
+const inspectionSchedule = computed(() => sessionStore.capabilities?.inspectionSchedule || null)
+function formatScheduleInterval(raw) {
+  const text = String(raw || '').trim()
+  if (!text) return ''
+  const h = text.match(/^(\d+)h(?:0m(?:0s)?)?$/)
+  if (h) return `${h[1]} 小时`
+  const m = text.match(/^(\d+)m(?:0s)?$/)
+  if (m) return `${m[1]} 分钟`
+  return text
+}
+const scheduleSummary = computed(() => {
+  const sched = inspectionSchedule.value
+  if (!sched?.enabled) return ''
+  if (sched.dailyAt) return `每日 ${sched.dailyAt} 自动巡检（CST）`
+  if (sched.interval) return `每 ${formatScheduleInterval(sched.interval)} 自动巡检`
+  return '已开启定时自动巡检'
+})
+function triggerSourceLabel(item) {
+  return item?.triggerSource === 'scheduled' ? '定时' : '手动'
+}
 const inspectionStorage = typeof window !== 'undefined' ? window.sessionStorage : null
 const inspectionIdentity = () => ({ tenant: session.tenant, user: session.user, accessVersion: permissionState.accessVersion })
 const report = ref(loadHealthInspection(inspectionStorage, inspectionIdentity()))
@@ -301,7 +321,10 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="inspection-hero-side">
-        <small>手动启动检查，不会执行设备控制</small>
+        <div class="inspection-schedule-meta">
+          <ui-tag v-if="scheduleSummary" type="info" size="small">{{ scheduleSummary }}</ui-tag>
+          <small>{{ scheduleSummary ? '支持随时手动触发，不会执行设备控制' : '手动启动检查，不会执行设备控制' }}</small>
+        </div>
         <div class="inspection-hero-actions">
           <ui-button
             v-permission="'POST /api/v1/ai/health-inspection/pdf'"
@@ -350,7 +373,7 @@ onBeforeUnmount(() => {
           v-for="h in history"
           :key="h.reportId"
           :value="h.reportId"
-          :label="formatTime(h.generatedAt) + ' · ' + scopeLabel(h.scope)"
+          :label="`[${triggerSourceLabel(h)}] ` + formatTime(h.generatedAt) + ' · ' + scopeLabel(h.scope)"
         />
       </ui-select>
       <ui-select v-model="compareId" clearable placeholder="选择对比报告">
@@ -358,7 +381,7 @@ onBeforeUnmount(() => {
           v-for="h in history.filter(h => h.reportId !== report?.reportId)"
           :key="h.reportId"
           :value="h.reportId"
-          :label="formatTime(h.generatedAt) + ' · ' + scopeLabel(h.scope)"
+          :label="`[${triggerSourceLabel(h)}] ` + formatTime(h.generatedAt) + ' · ' + scopeLabel(h.scope)"
         />
       </ui-select>
       <div>
@@ -389,7 +412,12 @@ onBeforeUnmount(() => {
     <ui-card shadow="never" class="surface-card top-gap">
       <ui-skeleton v-if="loading && !report" :rows="5" animated />
       <template v-else-if="report">
-        <p>{{ formatTime(report.generatedAt) }} · {{ scopeLabel(report.scope) }}</p>
+        <p class="inspection-report-meta">
+          <ui-tag :type="report.triggerSource === 'scheduled' ? 'info' : 'default'" size="small">{{
+            report.triggerSource === 'scheduled' ? '定时巡检' : '手动巡检'
+          }}</ui-tag>
+          <span>{{ formatTime(report.generatedAt) }} · {{ scopeLabel(report.scope) }}</span>
+        </p>
         <div v-if="comparison" class="inspection-scope">
           <span>对比 {{ formatTime(comparison.generatedAt) }} · {{ scopeLabel(comparison.scope) }}</span>
           <span
@@ -855,6 +883,19 @@ onBeforeUnmount(() => {
 }
 .cascade-badge {
   margin-left: var(--space-1);
+}
+.inspection-schedule-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.inspection-report-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
 }
 @media (max-width: 560px) {
   .findings-severity-select,

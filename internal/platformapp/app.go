@@ -123,6 +123,7 @@ func Run(forcedRole string) {
 	a.openMessaging()
 	a.buildEngine()
 	a.plugins = plugin.NewRegistry(cfg.EnabledPlugins)
+	a.engine.Plugins = a.plugins
 	aiworkflow.RegisterDefaultPlugins(a.plugins, a.engine)
 	embedding.SetLocalHosts(cfg.LocalAIHosts)
 	aiadapter.SetLocalHosts(cfg.LocalAIHosts)
@@ -669,17 +670,82 @@ func (a *app) startJobs() {
 	}
 	engine.RunSingleton(ctx, "credential-revocation", 30*time.Second, api.RetryCredentialRevocationsOnce)
 	engine.RunSingleton(ctx, "object-cleanup", 10*time.Minute, engine.CleanupObjectsOnce)
-	if cfg.InspectionScheduleInterval > 0 && a.plugins.Enabled("ai-inspection") && cfg.Runs(config.ComponentManagement) && cfg.Runs(config.ComponentAIRuntime) {
-		interval := cfg.InspectionScheduleInterval
-		if interval < 5*time.Minute {
-			interval = 5 * time.Minute
+	if a.plugins.Enabled("ai-inspection") && cfg.Runs(config.ComponentManagement) && cfg.Runs(config.ComponentAIRuntime) {
+		if cfg.InspectionScheduleAt != "" {
+			if hour, minute, err := config.ParseDailyHHMM(cfg.InspectionScheduleAt); err == nil {
+				a.log.Info("daily scheduled smart inspection enabled", "dailyAt", cfg.InspectionScheduleAt, "timezone", "Asia/Shanghai")
+				a.runBg(func() { a.runDailyInspectionSchedule(ctx, hour, minute) })
+			}
+		} else if cfg.InspectionScheduleInterval > 0 {
+			interval := cfg.InspectionScheduleInterval
+			if interval < 5*time.Minute {
+				interval = 5 * time.Minute
+			}
+			a.log.Info("scheduled smart inspection enabled", "interval", interval.String())
+			engine.RunSingleton(ctx, "smart-inspection-schedule", interval, func(jobCtx context.Context) error {
+				return a.runScheduledInspectionWithRetry(jobCtx, interval >= 30*time.Minute)
+			})
 		}
-		a.log.Info("scheduled smart inspection enabled", "interval", interval.String())
-		engine.RunSingleton(ctx, "smart-inspection-schedule", interval, func(jobCtx context.Context) error {
-			return api.RunScheduledInspectionOnce(jobCtx)
-		})
 	}
+	a.plugins.StartModuleJobs(appJobRunner{app: a})
 	a.runBg(func() { api.RunOnboardingTasks(ctx) })
+}
+
+type appJobRunner struct {
+	app *app
+}
+
+func (r appJobRunner) RunSingleton(name string, interval time.Duration, fn func(context.Context) error) {
+	r.app.engine.RunSingleton(r.app.ctx, name, interval, fn)
+}
+
+func (r appJobRunner) Go(fn func(context.Context)) {
+	r.app.runBg(func() { fn(r.app.ctx) })
+}
+
+// nextDailyScheduleTime returns the next firing instant in loc at hour:minute strictly after now.
+func nextDailyScheduleTime(now time.Time, hour, minute int, loc *time.Location) time.Time {
+	if loc == nil {
+		loc = model.ReportZone
+	}
+	local := now.In(loc)
+	next := time.Date(local.Year(), local.Month(), local.Day(), hour, minute, 0, 0, loc)
+	if !next.After(local) {
+		next = next.AddDate(0, 0, 1)
+	}
+	return next
+}
+
+func (a *app) runScheduledInspectionWithRetry(ctx context.Context, allowRetry bool) error {
+	err := a.api.RunScheduledInspectionOnce(ctx)
+	if err == nil || !allowRetry || ctx.Err() != nil {
+		return err
+	}
+	a.log.Warn("scheduled smart inspection failed; retrying once in 15m", "error", err)
+	timer := time.NewTimer(15 * time.Minute)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return a.api.RunScheduledInspectionOnce(ctx)
+	}
+}
+
+func (a *app) runDailyInspectionSchedule(ctx context.Context, hour, minute int) {
+	for {
+		next := nextDailyScheduleTime(time.Now(), hour, minute, model.ReportZone)
+		timer := time.NewTimer(time.Until(next))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		if err := a.runScheduledInspectionWithRetry(ctx, true); err != nil && ctx.Err() == nil {
+			a.log.Warn("daily scheduled smart inspection failed", "error", err)
+		}
+	}
 }
 
 func (a *app) wireAPI() {

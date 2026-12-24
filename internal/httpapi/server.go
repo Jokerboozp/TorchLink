@@ -105,6 +105,9 @@ func NewWithPlugins(cfg config.Config, engine *core.Engine, m *metrics.Registry,
 	}
 	s.ai = aiworkflow.New(engine, s)
 	s.plugins = reg
+	if engine != nil && engine.Plugins == nil {
+		engine.Plugins = reg
+	}
 	s.ai.Plugins = reg
 	s.ai.Quota = &aiQuota{server: s, now: time.Now}
 	router.Use(requestID(), s.cors(), s.security(), s.accessLog(), s.recovery(), s.pluginGate())

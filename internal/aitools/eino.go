@@ -2,14 +2,17 @@ package aitools
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/components/tool/utils"
+	"github.com/cloudwego/eino/schema"
 
 	"iot-platform/internal/aiprompt"
 	"iot-platform/internal/core"
 	"iot-platform/internal/model"
+	"iot-platform/internal/plugin"
 	"iot-platform/internal/ports"
 )
 
@@ -21,6 +24,10 @@ func BuildEinoTools(engine *core.Engine, allowedTools []string) ([]tool.BaseTool
 		return nil, fmt.Errorf("engine is required to build AI tools")
 	}
 	opts := Options{StrictScope: true}
+	pluginTools := map[string]plugin.ReadOnlyToolSpec{}
+	for _, spec := range PluginReadOnlyTools(engine) {
+		pluginTools[spec.Name] = spec
+	}
 	seen := make(map[string]bool, len(allowedTools))
 	out := make([]tool.BaseTool, 0, len(allowedTools))
 	for _, raw := range allowedTools {
@@ -29,15 +36,70 @@ func BuildEinoTools(engine *core.Engine, allowedTools []string) ([]tool.BaseTool
 			continue
 		}
 		seen[name] = true
+		if !BuiltinToolEnabled(engine, name) {
+			continue
+		}
 		t, err := buildOneEinoTool(engine, opts, name)
 		if err != nil {
 			return nil, err
+		}
+		if t == nil {
+			if spec, ok := pluginTools[name]; ok {
+				t = &pluginEinoTool{engine: engine, opts: opts, spec: spec}
+			}
 		}
 		if t != nil {
 			out = append(out, t)
 		}
 	}
 	return out, nil
+}
+
+type pluginEinoTool struct {
+	engine *core.Engine
+	opts   Options
+	spec   plugin.ReadOnlyToolSpec
+}
+
+func (t *pluginEinoTool) Info(_ context.Context) (*schema.ToolInfo, error) {
+	params := map[string]*schema.ParameterInfo{}
+	for _, p := range t.spec.Parameters {
+		dt := schema.String
+		switch p.Type {
+		case "number":
+			dt = schema.Number
+		case "boolean":
+			dt = schema.Boolean
+		}
+		params[p.Name] = &schema.ParameterInfo{
+			Type:     dt,
+			Desc:     p.Description,
+			Required: p.Required,
+		}
+	}
+	return &schema.ToolInfo{
+		Name:        t.spec.Name,
+		Desc:        t.spec.Description,
+		ParamsOneOf: schema.NewParamsOneOfByParams(params),
+	}, nil
+}
+
+func (t *pluginEinoTool) InvokableRun(ctx context.Context, argumentsInJSON string, _ ...tool.Option) (string, error) {
+	args := map[string]any{}
+	if argumentsInJSON != "" {
+		if err := json.Unmarshal([]byte(argumentsInJSON), &args); err != nil {
+			return "", fmt.Errorf("invalid tool arguments: %w", err)
+		}
+	}
+	v, err := InvokePluginReadOnlyTool(ctx, t.engine, t.opts, t.spec, args)
+	if err != nil {
+		return "", err
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
 
 func buildOneEinoTool(engine *core.Engine, opts Options, name string) (tool.BaseTool, error) {

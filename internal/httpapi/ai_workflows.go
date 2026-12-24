@@ -116,6 +116,13 @@ func (s *Server) healthInspectionPDF(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) rememberHealthInspection(ctx context.Context, tenantID, actor string, report model.DeviceHealthReport) (model.HealthInspectionJob, error) {
 	now := time.Now().UnixMilli()
+	if report.TriggerSource == "" {
+		if actor == "scheduled-inspection" {
+			report.TriggerSource = "scheduled"
+		} else {
+			report.TriggerSource = "manual"
+		}
+	}
 	job := model.HealthInspectionJob{ID: "inspection_job_" + randomHex(10), TenantID: tenantID, Actor: actor, Status: "succeeded", Stage: "completed", Message: "智能巡检已完成", Progress: 100, StartedAt: now, UpdatedAt: now, FinishedAt: now, Report: report}
 	job.Report.ReportID, job.Report.TotalItems = job.ID, len(report.Items)
 	job.Scope = report.Scope

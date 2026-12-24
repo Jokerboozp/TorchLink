@@ -10,6 +10,7 @@ import (
 	"context"
 	"iot-platform/internal/model"
 	"strings"
+	"time"
 )
 
 // ModulePlugin represents an optional platform business module (e.g. sites,
@@ -18,6 +19,42 @@ type ModulePlugin interface {
 	ID() string
 	Name() string
 	MenuIDs() []string
+}
+
+// ToolParam describes one typed parameter of a plugin-registered read-only tool.
+type ToolParam struct {
+	Name        string
+	Type        string // "string" | "number" | "boolean"
+	Description string
+	Required    bool
+}
+
+// ReadOnlyToolSpec describes a controlled read-only AI/MCP tool contributed by
+// a ModulePlugin. Implementations must respect tenant and devicescope from ctx
+// and must never mutate state or control devices.
+type ReadOnlyToolSpec struct {
+	Name        string
+	Description string
+	Parameters  []ToolParam
+	Invoke      func(ctx context.Context, args map[string]any) (any, error)
+}
+
+// ToolRegistrar is an optional extension for ModulePlugin that contributes
+// read-only AI/MCP tools when the module is enabled.
+type ToolRegistrar interface {
+	ReadOnlyTools() []ReadOnlyToolSpec
+}
+
+// JobRunner schedules background jobs bound to the host process lifecycle.
+type JobRunner interface {
+	RunSingleton(name string, interval time.Duration, fn func(context.Context) error)
+	Go(fn func(context.Context))
+}
+
+// JobRegistrar is an optional extension for ModulePlugin that registers
+// module-scoped background jobs when the module is enabled.
+type JobRegistrar interface {
+	RegisterJobs(runner JobRunner)
 }
 
 // EvidenceBlock is a single named evidence section produced by a DiagnosisProvider
@@ -263,6 +300,51 @@ func (r *Registry) ActiveInspectionCheckers() []InspectionChecker {
 		}
 	}
 	return out
+}
+
+// ActiveReadOnlyTools collects read-only AI/MCP tools contributed by enabled
+// ModulePlugins that implement ToolRegistrar.
+func (r *Registry) ActiveReadOnlyTools() []ReadOnlyToolSpec {
+	if r == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []ReadOnlyToolSpec
+	for _, m := range r.modules {
+		if m.ID() != "core" && !r.Enabled(m.ID()) {
+			continue
+		}
+		reg, ok := m.(ToolRegistrar)
+		if !ok {
+			continue
+		}
+		for _, spec := range reg.ReadOnlyTools() {
+			name := strings.TrimSpace(spec.Name)
+			if name == "" || spec.Invoke == nil || seen[name] {
+				continue
+			}
+			seen[name] = true
+			spec.Name = name
+			out = append(out, spec)
+		}
+	}
+	return out
+}
+
+// StartModuleJobs invokes RegisterJobs on enabled ModulePlugins that implement
+// JobRegistrar so background tasks automatically follow IOT_ENABLED_PLUGINS.
+func (r *Registry) StartModuleJobs(runner JobRunner) {
+	if r == nil || runner == nil {
+		return
+	}
+	for _, m := range r.modules {
+		if m.ID() != "core" && !r.Enabled(m.ID()) {
+			continue
+		}
+		if reg, ok := m.(JobRegistrar); ok {
+			reg.RegisterJobs(runner)
+		}
+	}
 }
 
 // StaticModule is a convenience ModulePlugin descriptor for built-in modules.

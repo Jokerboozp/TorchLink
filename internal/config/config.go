@@ -105,6 +105,8 @@ type Config struct {
 	DeviceSignalAlarm    bool
 	// InspectionScheduleInterval runs scheduled automatic smart inspections when > 0.
 	InspectionScheduleInterval time.Duration
+	// InspectionScheduleAt optionally runs daily smart inspection at HH:MM (CST, e.g. "02:00").
+	InspectionScheduleAt string
 	// AIAutoDiagnosisLevels enables opt-in automatic cloud AI alarm attribution
 	// for newly raised alarms matching listed levels (e.g. CRITICAL,HIGH).
 	AIAutoDiagnosisLevels []string
@@ -201,6 +203,7 @@ func load() Config {
 		DeviceSignalWindow:          duration("IOT_DEVICE_SIGNAL_WINDOW", 24*time.Hour),
 		DeviceSignalAlarm:           boolValue("IOT_DEVICE_SIGNAL_ALARM", false),
 		InspectionScheduleInterval:  duration("IOT_INSPECTION_SCHEDULE_INTERVAL", 0),
+		InspectionScheduleAt:        strings.TrimSpace(os.Getenv("IOT_INSPECTION_SCHEDULE_AT")),
 		AIAutoDiagnosisLevels:       split(os.Getenv("IOT_AI_AUTO_DIAGNOSIS_LEVELS")),
 		ModbusAllowedCIDRs:          split(get("IOT_MODBUS_ALLOWED_CIDRS", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,fc00::/7,::1/128")),
 		DevMode:                     devMode,
@@ -272,6 +275,11 @@ func (c Config) Validate() error {
 		u, err := url.Parse(origin)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 			return fmt.Errorf("gateway/node URL must be an HTTP(S) origin without credentials")
+		}
+	}
+	if c.InspectionScheduleAt != "" {
+		if _, _, err := ParseDailyHHMM(c.InspectionScheduleAt); err != nil {
+			return fmt.Errorf("IOT_INSPECTION_SCHEDULE_AT must be HH:MM (00:00..23:59): %w", err)
 		}
 	}
 	if c.ProtocolSandbox != "" && c.ProtocolSandbox != "runner" && c.ProtocolSandbox != "none" {
@@ -486,4 +494,18 @@ func duration(name string, fallback time.Duration) time.Duration {
 		return fallback
 	}
 	return v
+}
+
+// ParseDailyHHMM parses a 24-hour clock string "HH:MM" (00:00..23:59).
+func ParseDailyHHMM(raw string) (int, int, error) {
+	parts := strings.Split(strings.TrimSpace(raw), ":")
+	if len(parts) != 2 || len(parts[0]) != 2 || len(parts[1]) != 2 {
+		return 0, 0, fmt.Errorf("invalid time %q", raw)
+	}
+	hour, err1 := strconv.Atoi(parts[0])
+	minute, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil || hour < 0 || hour > 23 || minute < 0 || minute > 59 {
+		return 0, 0, fmt.Errorf("invalid time %q", raw)
+	}
+	return hour, minute, nil
 }

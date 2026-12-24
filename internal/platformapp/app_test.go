@@ -10,8 +10,33 @@ import (
 	"testing"
 	"time"
 
+	"iot-platform/internal/config"
+	"iot-platform/internal/model"
 	"iot-platform/internal/protocolrunner"
 )
+
+func TestNextDailyScheduleTimeCST(t *testing.T) {
+	h, m, err := config.ParseDailyHHMM("02:30")
+	if err != nil || h != 2 || m != 30 {
+		t.Fatalf("ParseDailyHHMM = (%d,%d,%v)", h, m, err)
+	}
+	if _, _, err := config.ParseDailyHHMM("25:00"); err == nil {
+		t.Fatal("expected invalid hour error")
+	}
+	// 2026-12-23 18:00 UTC == 2026-12-24 02:00 CST -> next 02:30 CST is same day 18:30 UTC.
+	now := time.Date(2026, 12, 23, 18, 0, 0, 0, time.UTC)
+	next := nextDailyScheduleTime(now, 2, 30, model.ReportZone)
+	want := time.Date(2026, 12, 23, 18, 30, 0, 0, time.UTC)
+	if !next.Equal(want) {
+		t.Fatalf("same-day next = %v, want %v", next.UTC(), want)
+	}
+	// 2026-12-23 18:30 UTC == 2026-12-24 02:30 CST -> rolls to next CST day.
+	nextDay := nextDailyScheduleTime(want, 2, 30, model.ReportZone)
+	wantNextDay := want.Add(24 * time.Hour)
+	if !nextDay.Equal(wantNextDay) {
+		t.Fatalf("next-day next = %v, want %v", nextDay.UTC(), wantNextDay)
+	}
+}
 
 // The container probe passes only for a live endpoint on the configured port,
 // including the wildcard listen address used in containers.
