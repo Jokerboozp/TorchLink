@@ -20,14 +20,12 @@ jobs:
     env:
       IOT_JWT_SECRET: ci-placeholder-secret-at-least-32-chars
       POSTGRES_PASSWORD: ci-placeholder-password
-      IOT_ADMIN_PASSWORD: ${{ secrets.IOT_ADMIN_PASSWORD }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: 为外部 PR 准备隔离测试密码
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+      - name: 生成本次 CI 的随机管理员密码
         run: |
           password=$(openssl rand -hex 24)
           echo "::add-mask::$password"
@@ -35,7 +33,7 @@ jobs:
 
       - name: 检查管理员密码配置
         run: |
-          test -n "$IOT_ADMIN_PASSWORD" || { echo '缺少 Actions Secret：IOT_ADMIN_PASSWORD'; exit 1; }
+          test -n "$IOT_ADMIN_PASSWORD" || { echo '未生成 CI 管理员密码'; exit 1; }
 
       - name: 构建并启动项目
         run: |
