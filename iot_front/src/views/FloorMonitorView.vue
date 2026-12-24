@@ -429,19 +429,25 @@ onBeforeUnmount(() => {
       :trap-focus="false"
     >
       <template v-if="selectedPoint">
-        <ui-descriptions :column="1" border size="small">
-          <ui-descriptions-item label="所在位置">{{
-            [currentFloorPath, selectedPoint.name].filter(Boolean).join(' · ') || '—'
-          }}</ui-descriptions-item>
-          <ui-descriptions-item label="设备编号">{{ selectedPoint.deviceId }}</ui-descriptions-item>
-          <ui-descriptions-item label="设备名称">{{ selectedPoint.deviceName || '—' }}</ui-descriptions-item>
-          <ui-descriptions-item label="实时状态">
+        <div class="detail-hero">
+          <div class="detail-hero__head">
+            <div class="detail-hero__title">
+              <strong>{{ selectedPoint.deviceName || selectedPoint.name || selectedPoint.deviceId }}</strong>
+              <small>{{ selectedPoint.deviceId }}</small>
+            </div>
             <StatusDot :tone="statusTone(selectedPoint.businessStatus)" :label="statusText(selectedPoint.businessStatus)" />
-          </ui-descriptions-item>
-          <ui-descriptions-item label="最后上报">{{
-            selectedPoint.lastSeenAt ? formatTime(selectedPoint.lastSeenAt) : '—'
-          }}</ui-descriptions-item>
-        </ui-descriptions>
+          </div>
+          <dl class="detail-kv">
+            <div>
+              <dt>所在位置</dt>
+              <dd>{{ [currentFloorPath, selectedPoint.name].filter(Boolean).join(' · ') || '—' }}</dd>
+            </div>
+            <div>
+              <dt>最后上报</dt>
+              <dd>{{ selectedPoint.lastSeenAt ? formatTime(selectedPoint.lastSeenAt) : '—' }}</dd>
+            </div>
+          </dl>
+        </div>
 
         <div v-if="selectedPoint.topAlarm" class="detail-block top-gap">
           <div class="detail-block-head">
@@ -483,15 +489,15 @@ onBeforeUnmount(() => {
 
         <div class="detail-block top-gap" v-loading="latestLoading">
           <strong>最新遥测属性</strong>
-          <ui-descriptions
+          <div
             v-if="deviceLatest?.properties && Object.keys(deviceLatest.properties).length"
-            :column="1"
-            border
-            size="small"
-            class="top-gap"
+            class="telemetry-grid top-gap"
           >
-            <ui-descriptions-item v-for="(val, key) in deviceLatest.properties" :key="key" :label="key">{{ val }}</ui-descriptions-item>
-          </ui-descriptions>
+            <div v-for="(val, key) in deviceLatest.properties" :key="key" class="telemetry-item">
+              <span class="telemetry-item__key" :title="String(key)">{{ key }}</span>
+              <strong class="telemetry-item__val">{{ val }}</strong>
+            </div>
+          </div>
           <p v-else class="muted-note">暂无最新遥测属性</p>
         </div>
 
@@ -795,6 +801,83 @@ onBeforeUnmount(() => {
   margin: 6px 0 0;
   font-size: 12px;
   color: var(--danger-text);
+}
+.detail-hero {
+  padding: 14px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.detail-hero__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.detail-hero__title {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.detail-hero__title strong {
+  color: var(--text-strong);
+  font-size: var(--font-size-md);
+  line-height: 1.4;
+}
+.detail-hero__title small {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+}
+.detail-kv {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+}
+.detail-kv > div {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  font-size: var(--font-size-sm);
+}
+.detail-kv dt {
+  color: var(--text-muted);
+}
+.detail-kv dd {
+  margin: 0;
+  color: var(--text);
+  word-break: break-word;
+}
+.telemetry-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.telemetry-item {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  min-width: 0;
+}
+.telemetry-item__key {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.telemetry-item__val {
+  color: var(--text-strong);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
 }
 .detail-block {
   padding: 12px;

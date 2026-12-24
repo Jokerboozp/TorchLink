@@ -614,7 +614,7 @@
 /* ==================== Descriptions ==================== */
 .ui-descriptions {
   display: grid;
-  grid-template-columns: repeat(var(--ui-desc-cols, 2), minmax(0, 1fr));
+  grid-template-columns: repeat(var(--desc-cols, 2), minmax(0, 1fr));
   width: 100%;
   overflow-wrap: anywhere;
   font-size: var(--font-size-sm);
