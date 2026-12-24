@@ -355,15 +355,9 @@ CREATE TABLE IF NOT EXISTS health_inspection_item (
  FOREIGN KEY (tenant_id, job_id) REFERENCES health_inspection_job(tenant_id,id) ON DELETE CASCADE
 );
 
--- Legacy one-time backfills: skipped on steady-state boots once migration 33 is applied.
+-- Legacy one-time backfills: each block checks IF EXISTS before writing.
 DO $$
-DECLARE
-  migrated boolean := false;
 BEGIN
-  IF to_regclass('schema_migration') IS NOT NULL THEN
-    EXECUTE 'SELECT EXISTS (SELECT 1 FROM schema_migration WHERE version >= 33)' INTO migrated;
-  END IF;
-  IF NOT migrated THEN
     IF EXISTS (
       SELECT 1 FROM device_registry
       WHERE jsonb_typeof(body->'tags') = 'object'
@@ -415,7 +409,6 @@ BEGIN
        ((body->'report') - 'items') || jsonb_build_object('reportId',id,'totalItems',jsonb_array_length(body#>'{report,items}')))
       WHERE jsonb_typeof(body#>'{report,items}')='array';
     END IF;
-  END IF;
 END $$;
 
 -- Cross-worker business processing: a message is claimed for a lease and only

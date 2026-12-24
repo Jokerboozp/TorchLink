@@ -656,9 +656,9 @@ func TestOfflineAutoAlarmMaintenanceAndCooldown(t *testing.T) {
 func TestRuleActiveWindowAndDurationPendingReset(t *testing.T) {
 	ctx := context.Background()
 	repo := memory.NewRepository()
-	// Local time 03:00 is outside [08:00, 18:00], 10:00 is inside.
-	outside := time.Date(2026, 6, 1, 3, 0, 0, 0, time.Local)
-	inside := time.Date(2026, 6, 1, 10, 0, 0, 0, time.Local)
+	// ReportZone (CST) 03:00 is outside [08:00, 18:00], 10:00 is inside.
+	outside := time.Date(2026, 6, 1, 3, 0, 0, 0, model.ReportZone)
+	inside := time.Date(2026, 6, 1, 10, 0, 0, 0, model.ReportZone)
 	clk := &ruleTestClock{now: outside}
 	eng := newRuleTestEngine(t, repo, clk)
 

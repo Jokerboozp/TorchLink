@@ -17,7 +17,7 @@ func TestHealthInspectionGatewayCascadeAndCriticalElevation(t *testing.T) {
 	e, repo, _ := newBusinessEngine(t, nil)
 	reg := plugin.NewRegistry(nil)
 	RegisterDefaultPlugins(reg, e.Engine)
-	e.Plugins = reg
+	e.Service.Plugins = reg
 	ctx := context.Background()
 	now := time.Now().UnixMilli()
 
@@ -127,7 +127,7 @@ func TestScopedInspectionPurityComponentPointsAndRepeatedFindingDiff(t *testing.
 	e, repo, _ := newBusinessEngine(t, nil)
 	reg := plugin.NewRegistry(nil)
 	RegisterDefaultPlugins(reg, e.Engine)
-	e.Plugins = reg
+	e.Service.Plugins = reg
 	ctx := context.Background()
 	now := time.Now().UnixMilli()
 

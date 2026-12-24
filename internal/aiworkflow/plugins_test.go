@@ -18,7 +18,7 @@ func TestFireSafetyDiagnosisProvidersAndRootCauseFeedbackLoop(t *testing.T) {
 	})
 	reg := plugin.NewRegistry(nil)
 	RegisterDefaultPlugins(reg, e.Engine)
-	e.Plugins = reg
+	e.Service.Plugins = reg
 	ctx := context.Background()
 	now := time.Now().UnixMilli()
 
@@ -71,7 +71,7 @@ func TestTwoStageInspectionCheckersScanFullFleet(t *testing.T) {
 	})
 	reg := plugin.NewRegistry(nil)
 	RegisterDefaultPlugins(reg, e.Engine)
-	e.Plugins = reg
+	e.Service.Plugins = reg
 	ctx := localAIContext(context.Background())
 	now := time.Now().UnixMilli()
 
@@ -155,7 +155,7 @@ func TestInspectionTargetsAndPartialFailures(t *testing.T) {
 	reg := plugin.NewRegistry(nil)
 	RegisterDefaultPlugins(reg, e.Engine)
 	reg.RegisterInspection(failedInspection{})
-	e.Plugins = reg
+	e.Service.Plugins = reg
 	now := time.Now().UnixMilli() + 5000
 	low, high := 0.0, 100.0
 	if err := repo.SaveProduct(ctx, model.Product{TenantID: "t", ID: "p", Category: "water_pressure", ThingModel: &model.ThingModel{Properties: []model.ThingField{{Identifier: "pressure", Min: &low, Max: &high}}}}); err != nil {
