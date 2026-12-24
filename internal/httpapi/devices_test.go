@@ -1155,7 +1155,29 @@ func TestDisableDeviceAndGatewayMarksOffline(t *testing.T) {
 		}
 	}
 
-	// 1. 单台编辑停用独立设备，运行状态立即变为 OFFLINE。
+	// 1. 单台编辑停用带活动告警的独立设备，运行状态仍应立即变为 OFFLINE（不继续显示告警中）。
+	if _, _, err := repo.UpsertAlarm(ctx, model.Alarm{
+		TenantID:        "tenant_a",
+		ID:              "alarm-direct-1",
+		DeviceID:        "direct-1",
+		RuleID:          "rule-1",
+		AlarmType:       "WATER_PRESSURE_LOW",
+		AlarmLevel:      "HIGH",
+		Status:          "ACTIVE",
+		LastTriggeredAt: time.Now().UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpsertDeviceState(ctx, model.DeviceState{
+		TenantID:         "tenant_a",
+		ProductID:        "p1",
+		DeviceID:         "direct-1",
+		ConnectionStatus: "CONNECTED",
+		DataStatus:       "ACTIVE",
+		BusinessStatus:   "ALARM",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	requestJSON(t, server.Client(), "PUT", server.URL+"/api/v1/device-registry/direct-1", token, map[string]any{
 		"id":         "direct-1",
 		"productId":  "p1",
@@ -1164,7 +1186,7 @@ func TestDisableDeviceAndGatewayMarksOffline(t *testing.T) {
 		"status":     "DISABLED",
 	}, 201)
 	if st, err := repo.GetDeviceState(ctx, "tenant_a", "direct-1"); err != nil || st.BusinessStatus != "OFFLINE" || st.ConnectionStatus != "DISCONNECTED" {
-		t.Fatalf("disabled direct device should be OFFLINE/DISCONNECTED, got %+v err=%v", st, err)
+		t.Fatalf("disabled direct device with active alarm should be OFFLINE/DISCONNECTED, got %+v err=%v", st, err)
 	}
 
 	// 2. 批量停用主设备，主设备及其所有子设备运行状态均立即变为 OFFLINE。

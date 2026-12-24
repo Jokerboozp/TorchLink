@@ -38,8 +38,8 @@ func (e *Engine) deviceOrGatewayDisabled(ctx context.Context, tenant, deviceID s
 	return false
 }
 
-// MarkDeviceDisabled transitions a disabled device (or child of a disabled gateway)
-// to OFFLINE/DISCONNECTED while preserving open ALARM state if any.
+// MarkDeviceDisabled forcefully transitions a disabled device (or child of a
+// disabled gateway) to OFFLINE/DISCONNECTED regardless of historical open alarms.
 func (e *Engine) MarkDeviceDisabled(ctx context.Context, tenant, productID, deviceID, reason string) error {
 	if e == nil || e.Repo == nil || tenant == "" || deviceID == "" {
 		return nil
@@ -48,19 +48,32 @@ func (e *Engine) MarkDeviceDisabled(ctx context.Context, tenant, productID, devi
 	if reason == "" {
 		reason = "设备已停用"
 	}
-	return e.UpdateDeviceState(ctx, model.DeviceState{
-		TenantID:          tenant,
-		ProductID:         productID,
-		DeviceID:          deviceID,
-		ConnectionStatus:  "DISCONNECTED",
-		DataStatus:        "SILENT",
-		BusinessStatus:    "OFFLINE",
-		LastDisconnectAt:  now,
-		OfflineAt:         now,
-		OfflineDetectedAt: now,
-		StatusSource:      "DEVICE_DISABLED",
-		Reason:            reason,
+	unlock := e.lockDeviceState(tenant, deviceID)
+	defer unlock()
+	before, after, written, err := e.mutateDeviceState(ctx, tenant, deviceID, func(current *model.DeviceState, found bool) (bool, error) {
+		if !found {
+			*current = model.DeviceState{
+				TenantID:  tenant,
+				ProductID: productID,
+				DeviceID:  deviceID,
+			}
+		} else if current.ProductID == "" {
+			current.ProductID = productID
+		}
+		current.ConnectionStatus = "DISCONNECTED"
+		current.DataStatus = "SILENT"
+		current.BusinessStatus = "OFFLINE"
+		current.LastDisconnectAt = now
+		current.OfflineAt = now
+		current.OfflineDetectedAt = now
+		current.StatusSource = "DEVICE_DISABLED"
+		current.Reason = reason
+		return true, nil
 	})
+	if err == nil && written {
+		e.publishStateChange(ctx, before, after)
+	}
+	return err
 }
 
 // MarkGatewayAndChildrenDisabled marks the device offline and, if it is a gateway,
@@ -165,6 +178,9 @@ func nextMessageState(state *model.DeviceState, found bool, msg model.StandardMe
 }
 
 func (e *Engine) syncDeviceBusinessStatus(ctx context.Context, tenant, product, device string) error {
+	if e.deviceOrGatewayDisabled(ctx, tenant, device) {
+		return e.MarkDeviceDisabled(ctx, tenant, product, device, "设备已停用")
+	}
 	unlock := e.lockDeviceState(tenant, device)
 	defer unlock()
 	before, after, written, err := e.mutateDeviceState(ctx, tenant, device, func(state *model.DeviceState, found bool) (bool, error) {

@@ -669,37 +669,41 @@ function rowActions(row) {
     >
   </ui-dialog>
 
-  <ui-dialog v-model="replayHistoryVisible" title="回放记录" width="min(920px, 94vw)">
+  <ui-dialog v-model="replayHistoryVisible" title="回放记录" width="min(1040px, 95vw)">
     <div class="section-toolbar">
       <span class="muted-text">保留最近 30 条原始报文回放任务记录</span>
       <ui-button size="small" :loading="replayHistoryLoading" @click="loadReplayHistory"><RefreshCw />刷新</ui-button>
     </div>
     <ui-table v-loading="replayHistoryLoading" :data="replayHistory" border empty-text="暂无回放记录">
-      <ui-table-column label="发起时间" width="160"
-        ><template #default="{ row }">{{ formatTime(row.createdAt) }}</template></ui-table-column
-      >
-      <ui-table-column prop="id" label="任务编号" min-width="180" show-overflow-tooltip />
-      <ui-table-column label="模式" width="90"
-        ><template #default="{ row }">{{ replayModeText(row.mode) }}</template></ui-table-column
-      >
-      <ui-table-column label="范围" min-width="190"
+      <ui-table-column label="发起时间 / 任务" min-width="210"
         ><template #default="{ row }"
-          ><span>{{ row.deviceId ? deviceName(row.deviceId) || row.deviceId : row.productId ? productName(row.productId) || row.productId : '当前租户' }}</span
-          ><small class="subline">{{ formatTime(row.start) }} ~ {{ formatTime(row.end) }}</small></template
+          ><div class="replay-cell-nowrap">{{ formatTime(row.createdAt) }}</div>
+          <small class="subline replay-task-id" :title="row.id">{{ row.id }}</small></template
         ></ui-table-column
       >
-      <ui-table-column label="状态" width="95"
+      <ui-table-column label="模式" width="96"
+        ><template #default="{ row }">{{ replayModeText(row.mode) }}</template></ui-table-column
+      >
+      <ui-table-column label="回放范围" min-width="280"
+        ><template #default="{ row }"
+          ><div class="replay-scope-name">
+            {{ row.deviceId ? deviceName(row.deviceId) || row.deviceId : row.productId ? productName(row.productId) || row.productId : '当前租户' }}
+          </div>
+          <small class="subline replay-cell-nowrap">{{ formatTime(row.start) }} ~ {{ formatTime(row.end) }}</small></template
+        ></ui-table-column
+      >
+      <ui-table-column label="状态" width="92"
         ><template #default="{ row }"
           ><ui-tag :type="replayStatusTag(row.status)" size="small" round>{{ replayStatusText(row.status) }}</ui-tag></template
         ></ui-table-column
       >
-      <ui-table-column label="处理结果" width="120"
+      <ui-table-column label="处理结果" width="116"
         ><template #default="{ row }"
-          ><span>已处理 {{ row.processed ?? 0 }} 条</span
+          ><span class="replay-cell-nowrap">已处理 {{ row.processed ?? 0 }} 条</span
           ><small v-if="row.failed" class="subline replay-failed-count">失败 {{ row.failed }} 条</small></template
         ></ui-table-column
       >
-      <ui-table-column label="发起人" width="100"
+      <ui-table-column label="发起人" width="96"
         ><template #default="{ row }">{{ row.createdBy || '—' }}</template></ui-table-column
       >
     </ui-table>
@@ -813,5 +817,20 @@ function rowActions(row) {
 }
 .replay-failed-count {
   color: var(--danger);
+}
+.replay-cell-nowrap {
+  white-space: nowrap;
+}
+.replay-task-id {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+.replay-scope-name {
+  font-weight: var(--font-weight-medium);
+  color: var(--text-strong);
+  word-break: break-word;
 }
 </style>

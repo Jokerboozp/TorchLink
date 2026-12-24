@@ -259,7 +259,11 @@ export function parseRealtimeAlert(topic, payload) {
   const value = String(topic || '')
   if (!data) return null
 
-  if (/\/iot\/alarm\/raised(?:\/|$)/.test(value)) return normalizeAlert(data, 'alarm', value)
+  if (/\/iot\/alarm\/raised(?:\/|$)/.test(value)) {
+    const status = upper(data.status || 'ACTIVE')
+    if (status && status !== 'ACTIVE') return null
+    return normalizeAlert(data, 'alarm', value)
+  }
   if (!value.includes('/iot/parsed/')) return null
   // The server emits separate authoritative alarms for component observations.
   if (Array.isArray(data.event?.components)) return null

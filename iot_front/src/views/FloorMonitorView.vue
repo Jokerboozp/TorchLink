@@ -1,6 +1,6 @@
 <script setup>
 import { takeNavigation } from '../router/paths'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AlertTriangle, Building2, Layers, MapPin, RefreshCw } from '@lucide/vue'
 import { api, apiBlob, formatTime, isAbort, notifyError } from '../api'
 import { alarmLevels, alarmStatuses, alarmType, label, tagType } from '../labels'
@@ -140,7 +140,11 @@ async function loadFloorMonitor() {
       const point = data.points?.find(p => p.id === target.pointId)
       if (point) {
         delete target.pointId
-        void openPoint(point)
+        // 从告警中心「平面定位」跳入时：高亮定位目标点位但不自动弹出遮挡右侧平面图的抽屉，
+        // 方便用户直接看清设备在平面图上的精确位置，再按需点击「查看详情」。
+        selectedPoint.value = point
+        drawerVisible.value = false
+        void focusSelectedElements()
       }
     }
     if (selectedPoint.value) {
@@ -170,6 +174,7 @@ async function loadFloorPlan(floorId, key) {
     const blob = await planLoader.run(signal => apiBlob(`/api/v1/sites/floors/${encodeURIComponent(floorId)}/plan`, { signal }))
     planUrl.value = URL.createObjectURL(blob)
     planKey = key
+    if (selectedPoint.value) void focusSelectedElements()
   } catch (e) {
     if (!isAbort(e)) {
       releasePlan()
@@ -177,6 +182,18 @@ async function loadFloorPlan(floorId, key) {
     }
   }
 }
+
+async function focusSelectedElements() {
+  await nextTick()
+  document.querySelector('.tree-floor-btn.active')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  document.querySelector('.plan-marker.selected')?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' })
+}
+
+const currentFloorPath = computed(() =>
+  monitor.value?.floor
+    ? [monitor.value.floor.unitName, monitor.value.floor.buildingName, monitor.value.floor.name].filter(Boolean).join(' · ')
+    : ''
+)
 
 const detailsLoader = useListLoader(latestLoading)
 async function openPoint(point) {
@@ -318,6 +335,32 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
+      <div v-if="selectedPoint" class="located-banner" role="status">
+        <div class="located-banner__info">
+          <MapPin class="located-banner__icon" />
+          <div class="located-banner__copy">
+            <strong>已定位：{{ selectedPoint.name || selectedPoint.deviceName || selectedPoint.deviceId }}</strong>
+            <span class="located-banner__meta">
+              {{ [currentFloorPath, selectedPoint.deviceName, selectedPoint.deviceId].filter(Boolean).join(' · ') }}
+            </span>
+          </div>
+          <StatusDot :tone="statusTone(selectedPoint.businessStatus)" :label="statusText(selectedPoint.businessStatus)" />
+        </div>
+        <div class="located-banner__actions">
+          <ui-button size="small" plain type="primary" @click="openPoint(selectedPoint)">查看详情</ui-button>
+          <ui-button
+            size="small"
+            @click="
+              () => {
+                selectedPoint = null
+                drawerVisible = false
+              }
+            "
+            >取消定位</ui-button
+          >
+        </div>
+      </div>
+
       <div v-if="!selectedFloorId" class="stage-empty">
         <ui-empty description="在左侧选择一个楼层查看实时设备态势" />
       </div>
@@ -361,7 +404,7 @@ onBeforeUnmount(() => {
             :key="pt.id"
             type="button"
             class="point-card"
-            :class="markerClass(pt.businessStatus)"
+            :class="[markerClass(pt.businessStatus), { selected: selectedPoint?.id === pt.id }]"
             @click="openPoint(pt)"
           >
             <div class="point-card-head">
@@ -386,7 +429,10 @@ onBeforeUnmount(() => {
       :trap-focus="false"
     >
       <template v-if="selectedPoint">
-        <ui-descriptions :column="2" border size="small">
+        <ui-descriptions :column="1" border size="small">
+          <ui-descriptions-item label="所在位置">{{
+            [currentFloorPath, selectedPoint.name].filter(Boolean).join(' · ') || '—'
+          }}</ui-descriptions-item>
           <ui-descriptions-item label="设备编号">{{ selectedPoint.deviceId }}</ui-descriptions-item>
           <ui-descriptions-item label="设备名称">{{ selectedPoint.deviceName || '—' }}</ui-descriptions-item>
           <ui-descriptions-item label="实时状态">
@@ -439,7 +485,7 @@ onBeforeUnmount(() => {
           <strong>最新遥测属性</strong>
           <ui-descriptions
             v-if="deviceLatest?.properties && Object.keys(deviceLatest.properties).length"
-            :column="2"
+            :column="1"
             border
             size="small"
             class="top-gap"
@@ -450,8 +496,8 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="drawer-footer-actions top-gap">
-          <ui-button @click="emit('navigate', 'devices', { deviceId: selectedPoint.deviceId })">查看设备详情</ui-button>
-          <ui-button type="primary" @click="drawerVisible = false">关闭</ui-button>
+          <ui-button @click="drawerVisible = false">关闭</ui-button>
+          <ui-button type="primary" @click="emit('navigate', 'devices', { deviceId: selectedPoint.deviceId })">查看设备详情</ui-button>
         </div>
       </template>
     </ui-drawer>
@@ -632,8 +678,67 @@ onBeforeUnmount(() => {
   animation: marker-pulse 1.5s infinite;
 }
 .plan-marker.selected {
-  outline: 2px solid var(--primary);
-  z-index: 5;
+  transform: translate(-50%, -50%) scale(1.16);
+  border-color: var(--warning);
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+  font-weight: var(--font-weight-semibold);
+  z-index: 10;
+  animation: marker-selected-pulse 1.4s ease-out infinite;
+}
+.located-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: 10px 14px;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  border-radius: var(--radius-md);
+}
+.located-banner__info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+.located-banner__icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--primary);
+}
+.located-banner__copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.located-banner__copy strong {
+  color: var(--text-strong);
+  font-size: var(--font-size-sm);
+}
+.located-banner__meta {
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+}
+.located-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+@keyframes marker-selected-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 70%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 16px color-mix(in srgb, var(--primary) 0%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 0%, transparent);
+  }
 }
 .marker-svg {
   width: 14px;
@@ -675,6 +780,10 @@ onBeforeUnmount(() => {
 }
 .point-card.marker-offline {
   background: var(--surface);
+}
+.point-card.selected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 30%, transparent);
 }
 .point-card-head {
   display: flex;

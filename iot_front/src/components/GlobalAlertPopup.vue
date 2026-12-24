@@ -61,7 +61,22 @@ function handleStorage(event) {
 }
 
 function handleRealtime(event) {
-  const alert = parseRealtimeAlert(event?.detail?.topic, event?.detail?.payload)
+  const topic = String(event?.detail?.topic || '')
+  const payload = event?.detail?.payload
+  if (topic.includes('/iot/alarm/')) {
+    try {
+      const data = typeof payload === 'string' ? JSON.parse(payload) : payload
+      const status = String(data?.status || '').trim().toUpperCase()
+      const alarmId = String(data?.alarmId || data?.id || '')
+      if (alarmId && status && status !== 'ACTIVE') {
+        popupAlerts.value = popupAlerts.value.filter(item => item.alarmId !== alarmId && item.id !== alarmId)
+        if (!popupAlerts.value.length) hiddenCount.value = 0
+      }
+    } catch {
+      /* 忽略非 JSON 载荷 */
+    }
+  }
+  const alert = parseRealtimeAlert(topic, payload)
   if (!alert || isDuplicate(alert)) return
 
   syncSettings()
