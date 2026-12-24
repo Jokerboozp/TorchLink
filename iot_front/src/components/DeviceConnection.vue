@@ -1,7 +1,6 @@
 <script setup>
 import { useMediaQuery } from '../composables/useMediaQuery'
 import { createClientId } from '../clientId'
-import OnboardingDiagnosis from './OnboardingDiagnosis.vue'
 import DeviceChildrenPanel from './device-connection/DeviceChildrenPanel.vue'
 import DeviceCommandsPanel from './device-connection/DeviceCommandsPanel.vue'
 import DeviceCredentialsPanel from './device-connection/DeviceCredentialsPanel.vue'
@@ -37,30 +36,7 @@ const data = ref(null),
   error = ref(''),
   selectedProfile = ref('')
 const credential = ref(null),
-  commandResult = ref(null),
-  verification = ref(null),
-  verificationBusy = ref(false)
-async function verifyDevice() {
-  if (loading.value || verificationBusy.value || !canVerify.value) return
-  const current = generation
-  verificationBusy.value = true
-  try {
-    const result = await api(`${base()}/verification`, { method: 'POST', body: '{}', signal: controller.signal })
-    if (current === generation) verification.value = result
-  } catch (cause) {
-    if (current === generation && cause.name !== 'AbortError') notifyError(cause)
-  } finally {
-    if (current === generation) verificationBusy.value = false
-  }
-}
-async function readVerification(current) {
-  try {
-    const result = await api(`${base()}/verification`, { signal: controller.signal })
-    if (current === generation) verification.value = result
-  } catch (cause) {
-    if (current === generation && cause.name !== 'AbortError') verification.value = null
-  }
-}
+  commandResult = ref(null)
 const signals = ref([])
 async function loadSignals(current) {
   try {
@@ -88,7 +64,6 @@ const lists = reactive(
 const narrow = useMediaQuery('(max-width: 640px)')
 const columns = computed(() => (narrow.value ? 1 : 2))
 // 按实际接口权限决定可用操作，不按角色名判断：自定义角色同样适用，服务端仍逐项校验。
-const canVerify = computed(() => can('menu:devices') && can('POST /api/v1/device-registry/:id/verification'))
 const canCommand = computed(() =>
   can(['POST /api/v1/device-registry/:id/commands', 'POST /api/v2/device-access-profiles/:id/devices/:deviceId/commands'])
 )
@@ -144,7 +119,6 @@ async function load() {
   controller.abort()
   controller = new AbortController()
   loading.value = true
-  verificationBusy.value = false
   error.value = ''
   try {
     const result = await api(
@@ -155,7 +129,7 @@ async function load() {
     if (!result?.device?.id) throw new Error('设备连接信息不完整，请刷新后重试。')
     data.value = result
     selectedProfile.value = result.profile?.id || ''
-    const jobs = [loadList('history'), loadList('events'), readVerification(current), loadSignals(current)]
+    const jobs = [loadList('history'), loadList('events'), loadSignals(current)]
     if (isParent.value) jobs.push(loadList('children'))
     if (result.connector === 'MQTT') jobs.push(loadList('commands'))
     await Promise.all(jobs)
@@ -267,8 +241,6 @@ watch(
     data.value = null
     selectedProfile.value = ''
     credential.value = null
-    verification.value = null
-    verificationBusy.value = false
     commandType.value = ''
     commandValues.value = {}
     newCommand()
@@ -312,16 +284,6 @@ onBeforeUnmount(() => {
         <ui-tab-pane name="info" label="实例信息">
           <section class="connection-section device-summary">
             <h3>当前接入状态</h3>
-            <OnboardingDiagnosis
-              @navigate="(page, detail) => emit('navigate', page, detail)"
-              :status="data"
-              :verification="verification"
-              :verification-busy="verificationBusy"
-              :can-verify="canVerify"
-              @refresh="load"
-              @verify="verifyDevice"
-              @raw="emit('navigate', 'raw', { deviceId: props.deviceId, rawMessageId: data.ingest?.rawMessageId })"
-            />
             <div class="connection-status-grid" role="status">
               <div>
                 <span>业务状态</span><strong>{{ label(businessStatuses, data.connection?.businessStatus) || '未知' }}</strong>
