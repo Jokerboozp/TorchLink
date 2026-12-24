@@ -268,8 +268,8 @@ onBeforeUnmount(() => {
   height: 32px;
   color: var(--primary-text);
 }
-.knowledge-upload-form :deep(.n-form-item),
-.knowledge-upload-form :deep(.n-select) {
+.knowledge-upload-form :deep(.ui-form-item),
+.knowledge-upload-form :deep(.ui-select) {
   width: 100%;
   min-width: 0;
 } /* 表单字段与选择器占据整行。 */

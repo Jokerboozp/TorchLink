@@ -155,12 +155,12 @@ defineExpose({ follow, scheduleScroll })
   display: flex;
   flex-direction: column;
 }
-.ai-chat-card :deep(.n-card-header) {
+.ai-chat-card :deep(.ui-card__header) {
   flex: none;
   padding: 14px 20px;
   border-bottom: 1px solid var(--border);
 }
-.ai-chat-card :deep(.n-card-content) {
+.ai-chat-card :deep(.ui-card__content) {
   position: relative;
   flex: 1;
   min-height: 0;
@@ -288,13 +288,10 @@ defineExpose({ follow, scheduleScroll })
 .chat-compose .ui-input {
   flex: 1;
 }
-.chat-compose :deep(.n-input) {
+.chat-compose :deep(.ui-input) {
   background-color: transparent;
+  border-color: transparent;
   box-shadow: none;
-}
-.chat-compose :deep(.n-input .n-input__border),
-.chat-compose :deep(.n-input .n-input__state-border) {
-  display: none;
 }
 .chat-compose .ui-button {
   min-width: 72px;

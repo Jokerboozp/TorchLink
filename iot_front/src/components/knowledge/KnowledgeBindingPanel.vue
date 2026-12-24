@@ -278,10 +278,10 @@ const {
 .knowledge-policy-section :deep(.ui-select) {
   width: 100%;
 }
-.knowledge-policy-section :deep(.n-radio-button) {
+.knowledge-policy-section :deep(.ui-radio-button) {
   flex: 1;
 }
-.knowledge-policy-section :deep(.n-radio-button__label) {
+.knowledge-policy-section :deep(.ui-radio-button__label) {
   width: 100%;
   padding-inline: 8px;
 }

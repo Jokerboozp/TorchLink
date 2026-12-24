@@ -992,10 +992,10 @@ function rowActions(row) {
   font-size: 12px;
   line-height: 1.6;
 }
-.rule-editor-section :deep(.n-form-item) {
+.rule-editor-section :deep(.ui-form-item) {
   min-width: 0;
 }
-.rule-editor-section :deep(.n-form-item:last-child) {
+.rule-editor-section :deep(.ui-form-item:last-child) {
   margin-bottom: 0;
 }
 .rule-action-field {
@@ -1025,7 +1025,7 @@ function rowActions(row) {
   color: var(--text);
   font-weight: 400;
 }
-.rule-field-reference :deep(.n-data-table) {
+.rule-field-reference :deep(.ui-table) {
   max-width: 100%;
 }
 .rule-reference-scroll {

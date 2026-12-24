@@ -1,7 +1,6 @@
 <script setup lang="ts">
 // 通用远程搜索下拉选择器，用于按名称或编号检索设备 / 设备模板。
 import { onBeforeUnmount, ref, watch } from 'vue'
-import { NSelect } from 'naive-ui'
 import { api, isAbort } from '../api'
 import { useListLoader } from '../composables/useListLoader'
 import { can } from '../permissions'
@@ -61,8 +60,8 @@ function onSearch(keyword: string) {
   timer = window.setTimeout(() => void search(keyword), 250)
 }
 
-function update(value: string | null) {
-  const next = value || ''
+function update(value: string | number | boolean | unknown[] | null) {
+  const next = typeof value === 'string' ? value : ''
   emit('update:modelValue', next)
   emit('change', next)
 }
@@ -85,20 +84,20 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <NSelect
+  <ui-select
     class="remote-filter-select"
-    :value="modelValue || null"
+    :model-value="modelValue || ''"
     :options="options"
     :loading="loading"
     :placeholder="placeholder"
     filterable
     remote
     clearable
-    :tag="custom"
+    :allow-create="custom"
     :aria-label="ariaLabel"
     @search="onSearch"
     @focus="options.length <= 1 && search('')"
-    @update:value="update"
+    @update:model-value="update"
   />
 </template>
 

@@ -4,7 +4,6 @@ import test from 'node:test'
 import vm from 'node:vm'
 import { computed, effectScope, nextTick, reactive, ref, watch } from 'vue'
 import { errorMessage, formatLabel, platformLabel, statusLabel, toolName, transportLabel } from '../src/presentation.js'
-import { createThemeOverrides, parseTokens, resolveToken } from '../src/theme/naiveTheme.js'
 import { consumeSSE } from '../src/sse.ts'
 import { createClientId } from '../src/clientId.js'
 import { clearAIHistory, loadAIHistory } from '../src/aiHistory.js'
@@ -550,21 +549,6 @@ test('errors give actionable Chinese feedback for network, permission and format
   assert.equal(errorMessage(new SyntaxError('Unexpected token')), '数据格式不正确，请检查括号、引号和字段值')
   assert.equal(errorMessage({ message: '设备名称不能为空' }), '设备名称不能为空')
   assert.equal(errorMessage({ status: 502 }), '服务暂时不可用，请稍后重试')
-})
-
-const tokensCss = await readFile(new URL('../src/theme/tokens.css', import.meta.url), 'utf8')
-
-test('Naive UI 主题完全由 tokens.css 生成，品牌色与设计变量一致', () => {
-  const theme = createThemeOverrides(tokensCss)
-  assert.equal(theme.common.primaryColor, resolveToken(parseTokens(tokensCss), '--primary'))
-  assert.equal(theme.common.bodyColor, resolveToken(parseTokens(tokensCss), '--bg'))
-  const values = JSON.stringify(theme)
-  assert.doesNotMatch(values, /var\(/, '主题中不能残留未解析的 CSS 变量')
-  assert.doesNotMatch(values, /undefined/)
-})
-
-test('缺失的设计变量会直接报错，而不是生成空主题', () => {
-  assert.throws(() => resolveToken(parseTokens(':root { --a: var(--missing); }'), '--a'), /未定义/)
 })
 
 function byteStream(text, chunkSize = 1) {

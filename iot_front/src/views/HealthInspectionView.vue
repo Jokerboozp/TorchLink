@@ -721,10 +721,10 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
 }
-.inspection-hero-actions :deep(.n-button) {
+.inspection-hero-actions :deep(.ui-button) {
   min-width: 112px;
 }
-.inspection-hero-actions :deep(.n-button--primary-type) {
+.inspection-hero-actions :deep(.ui-button--primary) {
   min-width: 132px;
   height: 38px;
 }
@@ -796,7 +796,7 @@ onBeforeUnmount(() => {
   .inspection-hero-side {
     justify-items: stretch;
   }
-  .inspection-hero-actions :deep(.n-button) {
+  .inspection-hero-actions :deep(.ui-button) {
     flex: 1;
     min-width: 0;
   }

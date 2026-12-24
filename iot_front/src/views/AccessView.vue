@@ -517,9 +517,9 @@ function roleActions(row) {
 .user-editor-grid > * {
   min-width: 0;
 }
-.user-editor :deep(.n-form-item),
-.user-editor :deep(.n-select),
-.user-editor :deep(.n-input) {
+.user-editor :deep(.ui-form-item),
+.user-editor :deep(.ui-select),
+.user-editor :deep(.ui-input) {
   width: 100%;
   min-width: 0;
 }
@@ -612,7 +612,7 @@ function roleActions(row) {
   font-size: 12px;
   line-height: 1.5;
 }
-.role-editor-section :deep(.n-form-item:last-child) {
+.role-editor-section :deep(.ui-form-item:last-child) {
   margin-bottom: 0;
 }
 @media (max-width: 640px) {

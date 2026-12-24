@@ -281,7 +281,7 @@ function onChartLeave() {
 .measurement-filters > * {
   max-width: 100%;
 }
-.measurement-filters .n-select {
+.measurement-filters .ui-select {
   width: min(240px, 100%);
 }
 .measurement-chart {

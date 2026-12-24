@@ -53,7 +53,7 @@ const progressLabel = computed(() =>
   justify-items: start;
   gap: 5px;
 }
-.knowledge-index-status :deep(.n-progress) {
+.knowledge-index-status :deep(.ui-progress) {
   width: 100%;
 }
 .knowledge-index-status small {

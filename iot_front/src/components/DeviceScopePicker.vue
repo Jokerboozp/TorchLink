@@ -174,7 +174,7 @@ function toggle(id, checked) {
   width: 100%;
   padding: 10px 12px;
 }
-.device-scope-list :deep(.n-checkbox__label) {
+.device-scope-list :deep(.ui-checkbox__label) {
   flex: 1;
   min-width: 0;
 }

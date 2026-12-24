@@ -452,13 +452,13 @@ onMounted(() => {
 .ai-capability-card {
   min-width: 0;
 }
-.ai-provider-config :deep(.n-form-item) {
+.ai-provider-config :deep(.ui-form-item) {
   margin-bottom: 0;
   min-width: 0;
 }
-.ai-provider-config :deep(.n-select),
-.ai-provider-config :deep(.n-input),
-.ai-provider-config :deep(.n-input-number) {
+.ai-provider-config :deep(.ui-select),
+.ai-provider-config :deep(.ui-input),
+.ai-provider-config :deep(.ui-input-number) {
   width: 100%;
   min-width: 0;
 }
@@ -534,7 +534,7 @@ onMounted(() => {
   display: flex;
   gap: 8px;
 }
-.provider-actions :deep(.n-button) {
+.provider-actions :deep(.ui-button) {
   min-width: 94px;
 }
 .provider-error {
@@ -609,7 +609,7 @@ onMounted(() => {
   font-size: 12px;
   line-height: 1.5;
 }
-.ai-provider-list :deep(.n-collapse-item__header) {
+.ai-provider-list :deep(.ui-collapse-item__trigger) {
   font-weight: 600;
 }
 .provider-name {
@@ -639,14 +639,14 @@ onMounted(() => {
   .provider-actions > div {
     width: 100%;
   }
-  .provider-actions :deep(.n-button) {
+  .provider-actions :deep(.ui-button) {
     flex: 1;
     min-width: 0;
   }
   .ai-capability-item {
     grid-template-columns: minmax(0, 1fr);
   }
-  .ai-capability-item :deep(.n-button) {
+  .ai-capability-item :deep(.ui-button) {
     justify-self: start;
   }
 }

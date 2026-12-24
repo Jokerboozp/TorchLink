@@ -604,7 +604,7 @@ onBeforeUnmount(() => {
 
 <style scoped src="./device-connection/connection-section.css"></style>
 <style scoped>
-:global(.device-connection-drawer .n-drawer-body-content-wrapper) {
+:global(.device-connection-drawer .ui-drawer__body) {
   background: var(--bg);
 }
 .device-connection {
@@ -659,7 +659,7 @@ onBeforeUnmount(() => {
   font-size: var(--font-size-xs);
   overflow-wrap: anywhere;
 }
-.device-detail-tabs :deep(.n-tabs-nav) {
+.device-detail-tabs :deep(.ui-tabs__list) {
   margin-bottom: var(--space-3);
 }
 .connection-status-grid {

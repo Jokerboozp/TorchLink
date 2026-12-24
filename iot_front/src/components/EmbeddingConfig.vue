@@ -312,9 +312,9 @@ onBeforeUnmount(loader.cancel)
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
-.embedding-grid :deep(.n-form-item),
-.embedding-grid :deep(.n-input),
-.embedding-grid :deep(.n-input-number) {
+.embedding-grid :deep(.ui-form-item),
+.embedding-grid :deep(.ui-input),
+.embedding-grid :deep(.ui-input-number) {
   min-width: 0;
   width: 100%;
 }
@@ -381,7 +381,7 @@ onBeforeUnmount(loader.cancel)
   .embedding-numbers {
     grid-template-columns: 1fr;
   }
-  .embedding-actions > div :deep(.n-button) {
+  .embedding-actions > div :deep(.ui-button) {
     width: 100%;
   }
 }

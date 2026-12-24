@@ -1,6 +1,5 @@
 /*
  * 深色主题（Deep Slate-Navy）：只覆盖颜色类变量，字号、间距、圆角沿用 tokens.css。
- * src/theme/naive.js 读取本文件生成深色 Naive UI 主题，因此只写变量声明。
  */
 :root[data-theme='dark'] {
   color-scheme: dark;

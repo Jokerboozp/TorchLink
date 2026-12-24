@@ -5,20 +5,10 @@
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-xs);
 }
-.surface-card.n-card {
-  border: 0;
+.surface-card.ui-card {
   box-shadow: var(--shadow-xs);
 }
-.surface-card.n-card > .n-card-header .n-card-header__main {
-  letter-spacing: -0.005em;
-}
-.surface-card.n-card > .n-card-header {
-  padding: var(--space-4) var(--space-5) var(--space-3);
-}
-.surface-card.n-card > .n-card-content {
-  padding: var(--space-5);
-}
-.table-card.n-card > .n-card-content {
+.table-card.ui-card > .ui-card__content {
   padding: 0;
 }
 .card-header {
@@ -103,7 +93,7 @@
 .technical-details ul {
   margin: var(--space-3) 0 var(--space-4);
 }
-.inner-card.n-card {
+.inner-card.ui-card {
   background: var(--surface-sunken);
   box-shadow: none;
 }
@@ -179,29 +169,27 @@
 
 /* 窄屏时按钮式单选组换行，不超出弹层与卡片。 */
 @media (max-width: 767px) {
-  .ui-radio-group.n-radio-group--button-group {
+  .ui-radio-group.ui-radio-group--buttons {
     display: flex;
     flex-wrap: wrap;
     row-gap: var(--space-2);
   }
 }
 @media (max-width: 767px) {
-  .ui-radio-group.segmented-choice-group.n-radio-group {
+  .ui-radio-group.segmented-choice-group {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .segmented-choice-group .n-radio-button__label {
+  .segmented-choice-group .ui-radio-button__label {
     white-space: normal;
     text-align: center;
   }
 }
 
 /* 严重 / 紧急等级标签：实色深红底反白文字，与柔和浅红的高危标签明确区分。 */
-.ui-tag.n-tag.tag-critical {
-  --n-color: var(--danger);
-  --n-text-color: var(--text-inverse);
-  --n-border: 1px solid var(--danger);
+.ui-tag.tag-critical {
   background-color: var(--danger);
+  border-color: var(--danger);
   color: var(--text-inverse);
   font-weight: var(--font-weight-semibold);
 }

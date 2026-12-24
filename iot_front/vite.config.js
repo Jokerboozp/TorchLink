@@ -66,20 +66,14 @@ function apiStartupGate(apiTarget, timeoutMs = 90000) {
   }
 }
 
-// 依赖按优先级从高到低分组（先匹配到的组优先）：组件库公共内核、数据表格、其余组件、框架、图标。
+// 依赖按优先级从高到低分组：无样式原语 Reka UI、Vue 框架、图标库。
 const vendorGroups = [
-  [
-    'naive-base',
-    /[\\/]naive-ui[\\/](es|lib)[\\/](_internal|_styles|_mixins|_utils|config-provider|styles|locales|themes)[\\/]|[\\/]node_modules[\\/](vueuc|vooks|vdirs|css-render|@css-render|seemly|evtd|treemate|async-validator|lodash-es|@juggle|highlight\.js)[\\/]/
-  ],
-  ['naive-table', /[\\/]naive-ui[\\/](es|lib)[\\/]data-table[\\/]/],
-  ['naive', /[\\/]node_modules[\\/]naive-ui[\\/]/],
+  ['reka', /[\\/]node_modules[\\/](reka-ui|@floating-ui)[\\/]/],
   ['vue', /[\\/]node_modules[\\/](vue|@vue|vue-router|pinia)[\\/]/],
   ['icons', /[\\/]node_modules[\\/]@lucide[\\/]/]
 ]
-// 日期、时间、上传控件及其日期库只随异步 heavy-controls 块加载，深色主题与日期语言包仅在启用时按需加载。
-const lazyVendor =
-  /[\\/]node_modules[\\/](mqtt|date-fns|date-fns-tz)[\\/]|[\\/]naive-ui[\\/](es|lib)[\\/](date-picker|time-picker|upload|locales[\\/]date|data-table[\\/]styles)[\\/]|[\\/]naive-ui[\\/](es|lib)[\\/](?:(?:themes|_styles[\\/]common)[\\/]dark|(?:_internal[\\/])?[^\\/]+[\\/]styles[\\/]dark)\.m?js$/
+// mqtt 仅在管理员实时通道按需加载，不并入首屏公共块。
+const lazyVendor = /[\\/]node_modules[\\/]mqtt[\\/]/
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
@@ -117,8 +111,6 @@ export default defineConfig(({ mode }) => {
               .map(([name, test], index) => ({
                 name,
                 test: id => !lazyVendor.test(id) && test.test(id),
-                // 表格依赖的输入、分页等公共控件不能被递归收入异步表格包。
-                includeDependenciesRecursively: name !== 'naive-table',
                 priority: vendorGroups.length - index
               }))
               .concat({

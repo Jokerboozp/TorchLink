@@ -1,26 +1,35 @@
-import { Comment, Fragment, defineAsyncComponent, defineComponent, h, ref } from 'vue'
-import { darkThemeOverrides, themeOverrides } from '../theme/naive.js'
-import { isDark } from '../theme/mode.js' /* 全站主题由 theme/tokens.css 生成。 */
-import { darkThemeRef, dateLocaleRef } from './naive-async.js'
+import { Comment, Fragment, computed, defineAsyncComponent, defineComponent, h, nextTick, ref, watch } from 'vue'
 import {
-  NCollapse,
-  NCollapseItem,
-  NConfigProvider,
-  NDrawer,
-  NDrawerContent,
-  NDropdown,
-  NModal,
-  NPagination,
-  NSelect,
-  NStep,
-  NSteps,
-  NTabPane,
-  NTabs,
-  zhCN
-} from 'naive-ui'
+  AccordionContent,
+  AccordionHeader,
+  AccordionItem,
+  AccordionRoot,
+  AccordionTrigger,
+  DialogClose,
+  DialogContent,
+  DialogOverlay,
+  DialogPortal,
+  DialogRoot,
+  DialogTitle,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuRoot,
+  DropdownMenuTrigger,
+  PopoverAnchor,
+  PopoverContent,
+  PopoverPortal,
+  PopoverRoot,
+  TabsContent,
+  TabsList,
+  TabsRoot,
+  TabsTrigger,
+  TooltipProvider
+} from 'reka-ui'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Loader2, Search, X } from '@lucide/vue'
+import { UiFeedbackHost } from './feedback.js'
 
 function nested(nodes, result = []) {
-  /* 展开 Vue 条件节点与列表片段。 */
   for (const node of nodes || []) {
     if (!node || node.type === Comment) continue
     if (Array.isArray(node)) {
@@ -37,7 +46,6 @@ function nested(nodes, result = []) {
 }
 
 export const UiOption = defineComponent({
-  /* 选项只供下拉框读取参数。 */
   name: 'UiOption',
   props: { label: String, value: [String, Number, Boolean], disabled: Boolean },
   setup() {
@@ -47,11 +55,14 @@ export const UiOption = defineComponent({
 
 export const UiSelect = defineComponent({
   name: 'UiSelect',
-  inheritAttrs: false /* 明确转发样式与无障碍属性。 */,
+  inheritAttrs: false,
   props: {
     modelValue: [String, Number, Boolean, Array],
+    options: Array,
     multiple: Boolean,
     filterable: Boolean,
+    remote: Boolean,
+    loading: Boolean,
     clearable: Boolean,
     disabled: Boolean,
     placeholder: String,
@@ -59,43 +70,231 @@ export const UiSelect = defineComponent({
     collapseTagsTooltip: Boolean,
     allowCreate: Boolean
   },
-  emits: ['update:modelValue', 'change'],
+  emits: ['update:modelValue', 'change', 'search', 'focus'],
   setup(props, { attrs, slots, emit }) {
+    const open = ref(false)
+    const query = ref('')
+    const searchInput = ref(null)
+
+    watch(open, value => {
+      if (value) {
+        query.value = ''
+        emit('focus')
+        if (props.filterable || props.allowCreate || props.remote) {
+          void nextTick(() => searchInput.value?.focus())
+        }
+      }
+    })
+
     return () => {
-      const booleanKey = value =>
-        value === true
-          ? '__ui_boolean_true__'
-          : value === false
-            ? '__ui_boolean_false__'
-            : value /* 布尔选项转成 Naive UI 接受的字符串键。 */
-      const restoreValue = value =>
-        value === '__ui_boolean_true__' ? true : value === '__ui_boolean_false__' ? false : value /* 对业务继续返回布尔值。 */
-      const options = nested(slots.default?.())
+      const slotOptions = nested(slots.default?.())
         .filter(node => node.type === UiOption || node.type?.name === 'UiOption')
         .map(node => ({
           label: node.props?.label ?? String(node.props?.value ?? ''),
-          value: booleanKey(node.props?.value),
-          disabled: node.props?.disabled
+          value: node.props?.value,
+          disabled: Boolean(node.props?.disabled)
         }))
-      const selected = Array.isArray(props.modelValue) ? props.modelValue.map(booleanKey) : booleanKey(props.modelValue)
-      return h(NSelect, {
-        ...attrs,
-        class: ['ui-select', attrs.class],
-        value: selected === '' ? null : selected,
-        multiple: props.multiple,
-        filterable: props.filterable,
-        clearable: props.clearable,
-        disabled: props.disabled,
-        placeholder: props.placeholder,
-        tag: props.allowCreate,
-        maxTagCount: props.collapseTags ? 'responsive' : undefined,
-        options,
-        'onUpdate:value': value => {
-          const next = value == null && !props.multiple ? '' : Array.isArray(value) ? value.map(restoreValue) : restoreValue(value)
+      const allOptions = Array.isArray(props.options) ? props.options : slotOptions
+      const selectedArray = props.multiple ? (Array.isArray(props.modelValue) ? props.modelValue : []) : []
+      const hasValue = props.multiple
+        ? selectedArray.length > 0
+        : props.modelValue !== '' && props.modelValue !== null && props.modelValue !== undefined
+
+      const labelOf = value => {
+        const hit = allOptions.find(opt => opt.value === value)
+        return hit ? hit.label : String(value)
+      }
+
+      const keyword = query.value.trim().toLowerCase()
+      const filteredOptions =
+        props.remote || !keyword
+          ? allOptions
+          : allOptions.filter(opt => String(opt.label).toLowerCase().includes(keyword) || String(opt.value).toLowerCase().includes(keyword))
+
+      const trimmedQuery = query.value.trim()
+      const canCreate =
+        props.allowCreate &&
+        trimmedQuery !== '' &&
+        !allOptions.some(opt => String(opt.value) === trimmedQuery || String(opt.label) === trimmedQuery)
+
+      const selectValue = value => {
+        if (props.multiple) {
+          const exists = selectedArray.includes(value)
+          const next = exists ? selectedArray.filter(v => v !== value) : [...selectedArray, value]
           emit('update:modelValue', next)
           emit('change', next)
+        } else {
+          emit('update:modelValue', value)
+          emit('change', value)
+          open.value = false
         }
-      }) /* 将 allow-create 对应到 Naive UI 的自由输入功能。 */
+      }
+
+      const removeTag = (value, event) => {
+        event.stopPropagation()
+        if (props.disabled) return
+        const next = selectedArray.filter(v => v !== value)
+        emit('update:modelValue', next)
+        emit('change', next)
+      }
+
+      const clearAll = event => {
+        event.stopPropagation()
+        if (props.disabled) return
+        const next = props.multiple ? [] : ''
+        emit('update:modelValue', next)
+        emit('change', next)
+      }
+
+      const { 'aria-label': ariaLabel, class: cls, style, ...restAttrs } = attrs
+
+      const renderValue = () => {
+        if (!hasValue) return h('span', { class: 'ui-select__placeholder' }, props.placeholder || '请选择')
+        if (!props.multiple) return h('span', { class: 'ui-select__value' }, labelOf(props.modelValue))
+        const visibleTags = props.collapseTags ? selectedArray.slice(0, 2) : selectedArray
+        const hiddenCount = selectedArray.length - visibleTags.length
+        return h('span', { class: 'ui-select__tags' }, [
+          ...visibleTags.map(v =>
+            h('span', { key: String(v), class: 'ui-select__tag' }, [
+              h('span', labelOf(v)),
+              !props.disabled
+                ? h(
+                    'button',
+                    { type: 'button', class: 'ui-select__tag-remove', 'aria-label': `移除 ${labelOf(v)}`, onClick: e => removeTag(v, e) },
+                    [h(X)]
+                  )
+                : null
+            ])
+          ),
+          hiddenCount > 0 ? h('span', { class: 'ui-select__tag ui-select__tag--more' }, `+${hiddenCount}`) : null
+        ])
+      }
+
+      return h(
+        PopoverRoot,
+        {
+          open: open.value,
+          'onUpdate:open': next => {
+            if (!props.disabled) open.value = next
+          }
+        },
+        {
+          default: () => [
+            h(
+              PopoverAnchor,
+              { asChild: true },
+              {
+                default: () =>
+                  h(
+                    'button',
+                    {
+                      ...restAttrs,
+                      style,
+                      type: 'button',
+                      role: 'combobox',
+                      'aria-expanded': open.value ? 'true' : 'false',
+                      'aria-label': ariaLabel || props.placeholder,
+                      disabled: props.disabled,
+                      class: ['ui-select', open.value && 'is-open', props.disabled && 'is-disabled', cls],
+                      onClick: () => {
+                        if (!props.disabled) open.value = !open.value
+                      }
+                    },
+                    [
+                      renderValue(),
+                      h('span', { class: 'ui-select__icons' }, [
+                        props.clearable && hasValue && !props.disabled
+                          ? h('span', { class: 'ui-select__clear', role: 'button', 'aria-label': '清空', onClick: clearAll }, [h(X)])
+                          : null,
+                        h(ChevronDown, { class: 'ui-select__chevron', 'aria-hidden': 'true' })
+                      ])
+                    ]
+                  )
+              }
+            ),
+            h(PopoverPortal, null, {
+              default: () =>
+                h(
+                  PopoverContent,
+                  {
+                    class: 'ui-select-popover',
+                    side: 'bottom',
+                    align: 'start',
+                    sideOffset: 4,
+                    avoidCollisions: true
+                  },
+                  {
+                    default: () => [
+                      props.filterable || props.allowCreate || props.remote
+                        ? h('div', { class: 'ui-select-popover__search' }, [
+                            h(Search, { class: 'ui-select-popover__search-icon', 'aria-hidden': 'true' }),
+                            h('input', {
+                              ref: searchInput,
+                              type: 'search',
+                              class: 'ui-select-popover__search-input',
+                              value: query.value,
+                              placeholder: props.allowCreate ? '搜索或回车输入自定义值' : '搜索选项',
+                              onInput: event => {
+                                query.value = event.target.value
+                                if (props.remote) emit('search', query.value)
+                              },
+                              onKeydown: event => {
+                                if (event.key === 'Enter' && canCreate) {
+                                  event.preventDefault()
+                                  selectValue(trimmedQuery)
+                                  query.value = ''
+                                }
+                              }
+                            })
+                          ])
+                        : null,
+                      h('div', { class: 'ui-select-popover__list', role: 'listbox' }, [
+                        props.loading
+                          ? h('div', { class: 'ui-select-popover__empty' }, [h(Loader2, { class: 'ui-spin' }), '加载中…'])
+                          : null,
+                        canCreate
+                          ? h(
+                              'button',
+                              {
+                                type: 'button',
+                                class: 'ui-select-option is-create',
+                                onClick: () => {
+                                  selectValue(trimmedQuery)
+                                  query.value = ''
+                                }
+                              },
+                              `使用「${trimmedQuery}」`
+                            )
+                          : null,
+                        ...filteredOptions.map(opt => {
+                          const selected = props.multiple ? selectedArray.includes(opt.value) : props.modelValue === opt.value
+                          return h(
+                            'button',
+                            {
+                              key: String(opt.value),
+                              type: 'button',
+                              role: 'option',
+                              'aria-selected': selected ? 'true' : 'false',
+                              disabled: opt.disabled,
+                              class: ['ui-select-option', selected && 'is-selected', opt.disabled && 'is-disabled'],
+                              onClick: () => {
+                                if (!opt.disabled) selectValue(opt.value)
+                              }
+                            },
+                            [h('span', { class: 'ui-select-option__label' }, opt.label), selected ? h(Check, { class: 'ui-select-option__check' }) : null]
+                          )
+                        }),
+                        !props.loading && !filteredOptions.length && !canCreate
+                          ? h('div', { class: 'ui-select-popover__empty' }, '无匹配选项')
+                          : null
+                      ])
+                    ]
+                  }
+                )
+            })
+          ]
+        }
+      )
     }
   }
 })
@@ -107,7 +306,6 @@ export const UiDialog = defineComponent({
     modelValue: Boolean,
     title: String,
     width: [String, Number],
-    // 默认不随遮罩点击关闭：一次误点不应丢掉填到一半的表单；只读弹窗可显式开启。
     closeOnClickModal: { type: Boolean, default: false },
     closeOnPressEscape: { type: Boolean, default: true },
     showClose: { type: Boolean, default: true },
@@ -116,26 +314,74 @@ export const UiDialog = defineComponent({
   },
   emits: ['update:modelValue', 'close', 'closed'],
   setup(props, { attrs, slots, emit }) {
-    return () =>
-      h(
-        NModal,
+    const everOpened = ref(props.modelValue)
+    watch(
+      () => props.modelValue,
+      (open, prev) => {
+        if (open) everOpened.value = true
+        if (prev && !open) emit('closed')
+      }
+    )
+    return () => {
+      const shouldMount = props.modelValue || (!props.destroyOnClose && everOpened.value)
+      const widthVal = typeof props.width === 'number' ? `${props.width}px` : props.width || 'min(680px, 94vw)'
+      return h(
+        DialogRoot,
         {
-          ...attrs,
-          class: ['ui-dialog', attrs.class],
-          show: props.modelValue,
-          preset: 'card',
-          title: props.title,
-          style: { width: props.width || 'min(680px, 94vw)', maxWidth: '94vw', ...attrs.style },
-          maskClosable: props.closeOnClickModal,
-          closeOnEsc: props.closeOnPressEscape,
-          closable: props.showClose,
-          displayDirective: props.destroyOnClose ? 'if' : 'show',
-          'onUpdate:show': value => emit('update:modelValue', value),
-          onClose: () => emit('close'),
-          onAfterLeave: () => emit('closed')
+          open: props.modelValue,
+          'onUpdate:open': value => {
+            emit('update:modelValue', value)
+            if (!value) emit('close')
+          }
         },
-        slots
+        {
+          default: () =>
+            shouldMount
+              ? h(DialogPortal, null, {
+                  default: () => [
+                    props.modelValue ? h(DialogOverlay, { class: 'ui-overlay' }) : null,
+                    h(
+                      DialogContent,
+                      {
+                        ...attrs,
+                        forceMount: !props.destroyOnClose,
+                        class: ['ui-dialog', !props.modelValue && 'is-hidden', attrs.class],
+                        style: { width: widthVal, maxWidth: '94vw', ...(attrs.style || {}) },
+                        onPointerDownOutside: event => {
+                          if (!props.closeOnClickModal) event.preventDefault()
+                        },
+                        onInteractOutside: event => {
+                          if (!props.closeOnClickModal) event.preventDefault()
+                        },
+                        onEscapeKeyDown: event => {
+                          if (!props.closeOnPressEscape) event.preventDefault()
+                        }
+                      },
+                      {
+                        default: () => [
+                          h('header', { class: 'ui-dialog__header' }, [
+                            slots.header
+                              ? slots.header()
+                              : h(DialogTitle, { class: 'ui-dialog__title' }, { default: () => props.title || '' }),
+                            props.showClose
+                              ? h(
+                                  DialogClose,
+                                  { class: 'ui-dialog__close', 'aria-label': '关闭弹窗' },
+                                  { default: () => h(X) }
+                                )
+                              : null
+                          ]),
+                          h('div', { class: 'ui-dialog__body' }, slots.default?.()),
+                          slots.footer ? h('footer', { class: 'ui-dialog__footer' }, slots.footer()) : null
+                        ]
+                      }
+                    )
+                  ]
+                })
+              : null
+        }
       )
+    }
   }
 })
 
@@ -148,29 +394,68 @@ export const UiDrawer = defineComponent({
     size: [String, Number],
     direction: String,
     closeOnClickModal: { type: Boolean, default: false },
-    withHeader: { type: Boolean, default: true }
+    withHeader: { type: Boolean, default: true },
+    showMask: { type: Boolean, default: true },
+    destroyOnClose: Boolean
   },
   emits: ['update:modelValue', 'close'],
   setup(props, { attrs, slots, emit }) {
-    return () =>
-      h(
-        NDrawer,
+    return () => {
+      const placement =
+        props.direction === 'ltr' ? 'left' : props.direction === 'ttb' ? 'top' : props.direction === 'btt' ? 'bottom' : 'right'
+      const sizeVal = typeof props.size === 'number' ? `${props.size}px` : props.size || 'min(680px, 94vw)'
+      const dimStyle = placement === 'top' || placement === 'bottom' ? { height: sizeVal } : { width: sizeVal, maxWidth: '94vw' }
+      return h(
+        DialogRoot,
         {
-          ...attrs,
-          class: ['ui-drawer', attrs.class],
-          show: props.modelValue,
-          width: props.size || 'min(680px, 94vw)',
-          placement:
-            props.direction === 'ltr' ? 'left' : props.direction === 'ttb' ? 'top' : props.direction === 'btt' ? 'bottom' : 'right',
-          maskClosable: props.closeOnClickModal,
-          'onUpdate:show': value => {
+          open: props.modelValue,
+          modal: props.showMask,
+          'onUpdate:open': value => {
             emit('update:modelValue', value)
             if (!value) emit('close')
           }
         },
-        { default: () => h(NDrawerContent, { title: props.withHeader ? props.title : undefined, closable: props.withHeader }, slots) }
+        {
+          default: () =>
+            props.modelValue
+              ? h(DialogPortal, null, {
+                  default: () => [
+                    props.showMask ? h(DialogOverlay, { class: 'ui-overlay' }) : null,
+                    h(
+                      DialogContent,
+                      {
+                        ...attrs,
+                        class: ['ui-drawer', `ui-drawer--${placement}`, !props.showMask && 'ui-drawer--floating', attrs.class],
+                        style: { ...dimStyle, ...(attrs.style || {}) },
+                        onPointerDownOutside: event => {
+                          if (!props.closeOnClickModal || !props.showMask) event.preventDefault()
+                        },
+                        onInteractOutside: event => {
+                          if (!props.closeOnClickModal || !props.showMask) event.preventDefault()
+                        }
+                      },
+                      {
+                        default: () => [
+                          props.withHeader
+                            ? h('header', { class: 'ui-drawer__header' }, [
+                                slots.header
+                                  ? slots.header()
+                                  : h(DialogTitle, { class: 'ui-drawer__title' }, { default: () => props.title || '' }),
+                                h(DialogClose, { class: 'ui-dialog__close', 'aria-label': '关闭抽屉' }, { default: () => h(X) })
+                              ])
+                            : null,
+                          h('div', { class: 'ui-drawer__body' }, slots.default?.()),
+                          slots.footer ? h('footer', { class: 'ui-drawer__footer' }, slots.footer()) : null
+                        ]
+                      }
+                    )
+                  ]
+                })
+              : null
+        }
       )
-  } /* 关闭请求直接通知使用固定 model-value 的业务页面。 */
+    }
+  }
 })
 
 export const UiPagination = defineComponent({
@@ -187,25 +472,94 @@ export const UiPagination = defineComponent({
   },
   emits: ['update:currentPage', 'update:pageSize', 'current-change', 'size-change'],
   setup(props, { attrs, emit }) {
-    return () =>
-      h(NPagination, {
-        ...attrs,
-        class: ['ui-pagination', attrs.class],
-        page: props.currentPage,
-        pageSize: props.pageSize,
-        itemCount: props.total,
-        pageSizes: props.pageSizes || [10, 20, 50, 100],
-        showSizePicker: Boolean(props.pageSizes?.length),
-        showQuickJumper: props.layout?.includes('jumper'),
-        'onUpdate:page': value => {
-          emit('update:currentPage', value)
-          emit('current-change', value)
-        },
-        'onUpdate:pageSize': value => {
-          emit('update:pageSize', value)
-          emit('size-change', value)
-        }
-      })
+    const pageCount = computed(() => Math.max(1, Math.ceil((props.total || 0) / Math.max(1, props.pageSize || 20))))
+    const go = next => {
+      const target = Math.max(1, Math.min(pageCount.value, next))
+      if (target === props.currentPage) return
+      emit('update:currentPage', target)
+      emit('current-change', target)
+    }
+    const pages = computed(() => {
+      const total = pageCount.value
+      const cur = props.currentPage
+      if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1)
+      const list = [1]
+      const start = Math.max(2, cur - 1)
+      const end = Math.min(total - 1, cur + 1)
+      if (start > 2) list.push('...')
+      for (let i = start; i <= end; i++) list.push(i)
+      if (end < total - 1) list.push('...')
+      list.push(total)
+      return list
+    })
+
+    return () => {
+      const sizes = props.pageSizes?.length ? props.pageSizes : [10, 20, 50, 100]
+      return h('nav', { ...attrs, class: ['ui-pagination', attrs.class], 'aria-label': '分页' }, [
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'ui-page-btn',
+            disabled: props.currentPage <= 1,
+            'aria-label': '上一页',
+            onClick: () => go(props.currentPage - 1)
+          },
+          [h(ChevronLeft)]
+        ),
+        ...pages.value.map((item, idx) =>
+          item === '...'
+            ? h('span', { key: `dots-${idx}`, class: 'ui-page-dots' }, '…')
+            : h(
+                'button',
+                {
+                  key: item,
+                  type: 'button',
+                  class: ['ui-page-btn', item === props.currentPage && 'is-active'],
+                  'aria-current': item === props.currentPage ? 'page' : undefined,
+                  onClick: () => go(item)
+                },
+                String(item)
+              )
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'ui-page-btn',
+            disabled: props.currentPage >= pageCount.value,
+            'aria-label': '下一页',
+            onClick: () => go(props.currentPage + 1)
+          },
+          [h(ChevronRight)]
+        ),
+        props.pageSizes?.length
+          ? h(
+              'select',
+              {
+                class: 'ui-page-size',
+                'aria-label': '每页条数',
+                value: String(props.pageSize),
+                onChange: event => {
+                  const next = Number(event.target.value)
+                  emit('update:pageSize', next)
+                  emit('size-change', next)
+                }
+              },
+              sizes.map(s => h('option', { key: s, value: String(s) }, `${s} / 页`))
+            )
+          : null
+      ])
+    }
+  }
+})
+
+export const UiTabPane = defineComponent({
+  name: 'UiTabPane',
+  inheritAttrs: false,
+  props: { name: [String, Number], label: String, disabled: Boolean, displayDirective: String },
+  setup(_, { slots }) {
+    return () => slots.default?.()
   }
 })
 
@@ -216,51 +570,89 @@ export const UiTabs = defineComponent({
   emits: ['update:modelValue', 'tab-change', 'tab-click'],
   setup(props, { attrs, slots, emit }) {
     return () => {
-      /* 把业务页签声明转换为 Naive UI 直接子节点。 */
       const panes = nested(slots.default?.())
         .filter(node => node.type === UiTabPane || node.type?.name === 'UiTabPane')
         .map(node => {
-          const { label, ...paneProps } = node.props || {}
-          return h(
-            NTabPane,
-            { ...paneProps, name: paneProps.name || label, tab: label },
-            { ...(node.children?.default ? { default: node.children.default } : {}), tab: () => label }
-          )
-        }) /* 明确提供页签标题插槽，避免空白页签。 */
+          const p = node.props || {}
+          const key = String(p.name ?? p.label ?? '')
+          return {
+            key,
+            rawKey: p.name ?? p.label ?? '',
+            label: p.label || key,
+            disabled: Boolean(p.disabled),
+            keepMounted: p.displayDirective === 'show' || p['display-directive'] === 'show',
+            render: () => node.children?.default?.()
+          }
+        })
+      const activeKey = String(props.modelValue ?? panes[0]?.key ?? '')
       return h(
-        NTabs,
+        TabsRoot,
         {
           ...attrs,
-          class: ['ui-tabs', attrs.class],
-          value: props.modelValue,
-          type: props.type === 'border-card' ? 'card' : 'line',
-          size: 'medium',
-          'onUpdate:value': value => {
-            emit('update:modelValue', value)
-            emit('tab-change', value)
-            emit('tab-click', { props: { name: value } })
+          class: ['ui-tabs', props.type === 'border-card' && 'ui-tabs--card', attrs.class],
+          modelValue: activeKey,
+          'onUpdate:modelValue': val => {
+            const matched = panes.find(p => p.key === val)
+            const next = matched ? matched.rawKey : val
+            emit('update:modelValue', next)
+            emit('tab-change', next)
+            emit('tab-click', { props: { name: next } })
           }
         },
-        { default: () => panes }
+        {
+          default: () => [
+            h(
+              TabsList,
+              { class: 'ui-tabs__list' },
+              {
+                default: () =>
+                  panes.map(pane =>
+                    h(
+                      TabsTrigger,
+                      { key: pane.key, value: pane.key, disabled: pane.disabled, class: 'ui-tabs__trigger' },
+                      { default: () => pane.label }
+                    )
+                  )
+              }
+            ),
+            ...panes.map(pane =>
+              h(
+                TabsContent,
+                {
+                  key: pane.key,
+                  value: pane.key,
+                  forceMount: pane.keepMounted ? true : undefined,
+                  class: 'ui-tabs__content'
+                },
+                { default: () => (pane.keepMounted || activeKey === pane.key ? pane.render() : null) }
+              )
+            )
+          ]
+        }
       )
     }
-  }
-})
-
-export const UiTabPane = defineComponent({
-  name: 'UiTabPane',
-  inheritAttrs: false,
-  props: { name: [String, Number], label: String, disabled: Boolean },
-  setup(props, { attrs, slots }) {
-    return () => h(NTabPane, { ...attrs, name: props.name || props.label, tab: props.label, disabled: props.disabled }, slots)
   }
 })
 
 export const UiCollapse = defineComponent({
   name: 'UiCollapse',
   inheritAttrs: false,
-  setup(_, { attrs, slots }) {
-    return () => h(NCollapse, { ...attrs, class: ['ui-collapse', attrs.class] }, slots)
+  props: { modelValue: [String, Array], accordion: Boolean },
+  emits: ['update:modelValue'],
+  setup(props, { attrs, slots, emit }) {
+    return () =>
+      h(
+        AccordionRoot,
+        {
+          ...attrs,
+          class: ['ui-collapse', attrs.class],
+          type: props.accordion ? 'single' : 'multiple',
+          collapsible: true,
+          modelValue: props.modelValue,
+          'onUpdate:modelValue': val => emit('update:modelValue', val)
+        },
+        slots
+      )
   }
 })
 
@@ -269,16 +661,33 @@ export const UiCollapseItem = defineComponent({
   inheritAttrs: false,
   props: { title: String, name: [String, Number] },
   setup(props, { attrs, slots }) {
-    return () => h(NCollapseItem, { ...attrs, title: props.title, name: props.name }, slots)
-  }
-})
-
-export const UiSteps = defineComponent({
-  name: 'UiSteps',
-  inheritAttrs: false,
-  props: { active: Number, direction: String },
-  setup(props, { attrs, slots }) {
-    return () => h(NSteps, { ...attrs, current: props.active, vertical: props.direction === 'vertical' }, slots)
+    return () =>
+      h(
+        AccordionItem,
+        { ...attrs, value: String(props.name ?? props.title ?? ''), class: ['ui-collapse-item', attrs.class] },
+        {
+          default: () => [
+            h(
+              AccordionHeader,
+              { class: 'ui-collapse-item__header' },
+              {
+                default: () =>
+                  h(
+                    AccordionTrigger,
+                    { class: 'ui-collapse-item__trigger' },
+                    {
+                      default: () => [
+                        h(ChevronRight, { class: 'ui-collapse-item__arrow', 'aria-hidden': 'true' }),
+                        h('span', slots.title ? slots.title() : props.title)
+                      ]
+                    }
+                  )
+              }
+            ),
+            h(AccordionContent, { class: 'ui-collapse-item__content' }, { default: () => slots.default?.() })
+          ]
+        }
+      )
   }
 })
 
@@ -286,8 +695,34 @@ export const UiStep = defineComponent({
   name: 'UiStep',
   inheritAttrs: false,
   props: { title: String, description: String },
+  setup() {
+    return () => null
+  }
+})
+
+export const UiSteps = defineComponent({
+  name: 'UiSteps',
+  inheritAttrs: false,
+  props: { active: { type: Number, default: 1 }, direction: String },
   setup(props, { attrs, slots }) {
-    return () => h(NStep, { ...attrs, title: props.title, description: props.description }, slots)
+    return () => {
+      const steps = nested(slots.default?.()).filter(node => node.type === UiStep || node.type?.name === 'UiStep')
+      return h(
+        'ol',
+        { ...attrs, class: ['ui-steps', props.direction === 'vertical' && 'ui-steps--vertical', attrs.class] },
+        steps.map((node, index) => {
+          const num = index + 1
+          const state = num < props.active ? 'done' : num === props.active ? 'active' : 'wait'
+          return h('li', { key: num, class: ['ui-step', `is-${state}`] }, [
+            h('span', { class: 'ui-step__num' }, state === 'done' ? h(Check) : String(num)),
+            h('div', { class: 'ui-step__body' }, [
+              h('strong', { class: 'ui-step__title' }, node.props?.title || ''),
+              node.props?.description ? h('p', { class: 'ui-step__desc' }, node.props.description) : null
+            ])
+          ])
+        })
+      )
+    }
   }
 })
 
@@ -296,14 +731,15 @@ export const UiDropdownMenu = defineComponent({
   setup() {
     return () => null
   }
-}) /* 菜单容器只供下拉组件读取。 */
+})
+
 export const UiDropdownItem = defineComponent({
   name: 'UiDropdownItem',
   props: { command: String, disabled: Boolean },
   setup() {
     return () => null
   }
-}) /* 菜单项只供下拉组件读取。 */
+})
 
 export const UiDropdown = defineComponent({
   name: 'UiDropdown',
@@ -314,20 +750,41 @@ export const UiDropdown = defineComponent({
       const menus = nested(slots.dropdown?.()).flatMap(node =>
         node.type === UiDropdownMenu || node.type?.name === 'UiDropdownMenu' ? nested(node.children?.default?.()) : [node]
       )
-      const options = menus
-        .filter(node => node.type === UiDropdownItem || node.type?.name === 'UiDropdownItem')
-        .map(node => ({
-          key: node.props?.command,
-          label: () => h('span', { class: 'ui-dropdown-label' }, node.children?.default?.() || node.props?.command),
-          disabled: node.props?.disabled
-        })) /* 图标与文字作为同一行菜单标签。 */
-      const { class: triggerClass, style: triggerStyle, ...dropdownAttrs } = attrs /* 触发器布局类不能传到弹出的菜单。 */
+      const items = menus.filter(node => node.type === UiDropdownItem || node.type?.name === 'UiDropdownItem')
+      const { class: triggerClass, style: triggerStyle } = attrs
       return h('div', { class: triggerClass, style: triggerStyle }, [
-        h(
-          NDropdown,
-          { ...dropdownAttrs, options, trigger: 'click', onSelect: key => emit('command', key) },
-          { default: () => slots.default?.() }
-        )
+        h(DropdownMenuRoot, null, {
+          default: () => [
+            h(DropdownMenuTrigger, { asChild: true }, { default: () => slots.default?.() }),
+            h(DropdownMenuPortal, null, {
+              default: () =>
+                h(
+                  DropdownMenuContent,
+                  { class: 'ui-dropdown-menu', align: 'end', sideOffset: 6 },
+                  {
+                    default: () =>
+                      items.map((node, idx) =>
+                        h(
+                          DropdownMenuItem,
+                          {
+                            key: node.props?.command ?? idx,
+                            disabled: Boolean(node.props?.disabled),
+                            class: ['ui-dropdown-item', node.props?.disabled && 'is-disabled'],
+                            onSelect: () => {
+                              if (!node.props?.disabled) emit('command', node.props?.command)
+                            }
+                          },
+                          {
+                            default: () =>
+                              h('span', { class: 'ui-dropdown-label' }, node.children?.default?.() || node.props?.command)
+                          }
+                        )
+                      )
+                  }
+                )
+            })
+          ]
+        })
       ])
     }
   }
@@ -339,15 +796,12 @@ export const UiConfigProvider = defineComponent({
   setup(_, { attrs, slots }) {
     return () =>
       h(
-        NConfigProvider,
+        TooltipProvider,
+        { delayDuration: 200 },
         {
-          ...attrs,
-          locale: zhCN,
-          dateLocale: dateLocaleRef.value,
-          theme: isDark.value ? darkThemeRef.value : null,
-          themeOverrides: isDark.value ? darkThemeOverrides : themeOverrides
-        },
-        slots
+          default: () =>
+            h('div', { ...attrs, class: ['ui-config-provider', attrs.class] }, [slots.default?.(), h(UiFeedbackHost)])
+        }
       )
   }
 })
@@ -358,7 +812,6 @@ export const UiTimePicker = heavy('UiTimePicker')
 export const UiDateRange = heavy('UiDateRange')
 export const UiDateTime = heavy('UiDateTime')
 export const UiMonth = heavy('UiMonth')
-// 页面通过模板引用调用 clearFiles；外层同步组件转发到加载后的上传控件。
 const AsyncUpload = heavy('UiUpload')
 export const UiUpload = defineComponent({
   name: 'UiUpload',

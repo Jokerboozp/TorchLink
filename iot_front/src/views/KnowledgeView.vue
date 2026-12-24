@@ -491,17 +491,13 @@ function removeDocument(row) {
 .knowledge-tabs {
   min-width: 0;
 }
-.knowledge-tabs :deep(.n-tabs-nav) {
+.knowledge-tabs :deep(.ui-tabs__list) {
   margin-bottom: 14px;
 }
-.knowledge-tabs :deep(.n-tabs-tab) {
+.knowledge-tabs :deep(.ui-tabs__trigger) {
   height: 42px;
   padding: 0 22px;
   font-size: 14px;
-}
-.knowledge-tabs :deep(.n-tabs-bar) {
-  height: 3px;
-  border-radius: 3px;
 }
 .documents-heading {
   min-width: 0;
@@ -564,9 +560,9 @@ function removeDocument(row) {
 .knowledge-status-select {
   width: 150px;
 }
-:deep(.n-card-content) {
+:deep(.ui-card__content) {
   overflow-x: hidden;
-} /* 设置  样式。 */
+}
 @media (max-width: 900px) {
   .knowledge-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));

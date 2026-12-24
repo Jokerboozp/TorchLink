@@ -85,10 +85,10 @@ const emit = defineEmits(['update:page', 'update:pageSize', 'retry'])
   font-size: var(--font-size-sm);
 }
 /* 读取失败时不显示"暂无数据"，避免把失败误认为真实为空。 */
-.data-table-card.has-error :deep(.n-data-table-empty) {
+.data-table-card.has-error :deep(.ui-table__empty) {
   display: none;
 }
-.data-table-card :deep(.n-data-table .n-data-table-th) {
+.data-table-card :deep(.ui-table .ui-table__th) {
   white-space: nowrap;
 }
 @media (max-width: 767px) {

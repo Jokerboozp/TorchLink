@@ -1,4 +1,4 @@
-/* 元素默认样式与 Naive UI 包装控件的通用补充；颜色和尺寸全部来自 theme/tokens.css。 */
+/* 元素默认样式与基础控件的通用补充；颜色和尺寸全部来自 theme/tokens.css。 */
 *,
 *::before,
 *::after {
@@ -22,7 +22,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-#app > .n-config-provider {
+#app > .ui-config-provider {
   height: 100%;
   min-height: 0;
 }
@@ -124,50 +124,7 @@ summary:focus-visible {
   display: none;
 }
 
-/* Naive UI 包装控件的补充布局（外观由主题配置决定）。 */
-.ui-form-item {
-  margin-bottom: var(--space-4);
-}
-.ui-form-inline {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-}
-.ui-form-inline .n-form-item {
-  margin-bottom: 0;
-}
-.ui-switch-field {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.ui-switch-label {
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
-}
-.ui-input,
-.ui-select {
-  min-width: 0;
-}
-.ui-input .n-input__prefix svg {
-  width: 14px;
-  height: 14px;
-  color: var(--text-muted);
-}
-.ui-button svg {
-  width: 14px;
-  height: 14px;
-  flex: none;
-}
-.ui-button .n-button__content {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.ui-descriptions {
-  overflow-wrap: anywhere;
-}
+/* 基础控件的补充布局与分段单选样式。 */
 .ui-dropdown-label {
   display: inline-flex;
   align-items: center;
@@ -179,67 +136,15 @@ summary:focus-visible {
   height: 16px;
   flex: none;
 }
-.n-dropdown-menu {
-  min-width: 132px;
-}
-.ui-upload .n-upload-dragger {
-  border-color: var(--border-strong);
-  border-radius: var(--radius-lg);
-  background: var(--surface-muted);
-}
-.ui-upload .n-upload-dragger:hover {
-  border-color: var(--border-hover);
-  background: var(--surface-sunken);
-}
 
-/* 弹窗、抽屉只让正文区域滚动，内层卡片不截断滚轮。 */
-.n-modal.ui-dialog {
-  display: flex;
-  flex-direction: column;
-  max-height: calc(100dvh - 48px);
-  overflow: hidden;
-  box-shadow: var(--shadow-lg);
-}
-.n-modal.ui-dialog > .n-card-header .n-card-header__main {
-  font-family: var(--font-sans);
-  font-size: 16px;
-  font-weight: var(--font-weight-semibold);
-}
-.n-modal.ui-dialog > .n-card-header {
-  border-bottom: 1px solid var(--border);
-}
-.n-modal.ui-dialog > .n-card-content {
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding-top: var(--space-5);
-}
-.n-modal.ui-dialog > .n-card__footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-6);
-  border-top: 1px solid var(--border);
-}
-.n-modal.ui-dialog.alarm-detail-dialog > .n-card-content > pre,
-.n-modal.ui-dialog.alarm-detail-dialog > .n-card-content > .raw-detail > pre {
-  max-height: none;
-  overflow: visible;
-}
-.n-drawer .n-drawer-body-content-wrapper {
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-
-/* 分段单选：每个选项独立成块，悬停为暖灰，选中态用主色细边和浅陶土底。 */
-.segmented-choice-group.n-radio-group {
+/* 分段单选：每个选项独立成块，悬停为浅灰，选中态用主色细边和浅蓝底。 */
+.segmented-choice-group.ui-radio-group {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   max-width: 100%;
 }
-.segmented-choice-group .n-radio-button {
+.segmented-choice-group .ui-radio-button {
   display: inline-flex;
   min-height: 32px;
   height: auto;
@@ -253,27 +158,23 @@ summary:focus-visible {
     border-color 0.16s ease,
     background-color 0.16s ease;
 }
-.segmented-choice-group .n-radio-button__state-border,
-.segmented-choice-group .n-radio-group__splitor {
-  display: none;
-}
-.segmented-choice-group .n-radio-button__label {
+.segmented-choice-group .ui-radio-button__label {
   color: var(--text-secondary);
   font-weight: var(--font-weight-medium);
 }
-.segmented-choice-group .n-radio-button:hover {
+.segmented-choice-group .ui-radio-button:hover {
   border-color: var(--border-hover);
   background: var(--surface-hover);
 }
-.segmented-choice-group .n-radio-button.n-radio-button--checked {
+.segmented-choice-group .ui-radio-button.is-checked {
   border-color: var(--primary);
   background: var(--primary-soft);
 }
-.segmented-choice-group .n-radio-button.n-radio-button--checked .n-radio-button__label {
+.segmented-choice-group .ui-radio-button.is-checked .ui-radio-button__label {
   color: var(--primary-text);
   font-weight: var(--font-weight-semibold);
 }
-.segmented-choice-group .n-radio-button:focus-within {
+.segmented-choice-group .ui-radio-button:focus-within {
   box-shadow: var(--focus-ring);
 }
 
@@ -352,9 +253,6 @@ input[type='file']:disabled {
   }
   .form-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .n-modal.ui-dialog {
-    max-height: calc(100dvh - 24px);
   }
   .ui-form-inline {
     align-items: stretch;

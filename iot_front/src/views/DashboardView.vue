@@ -454,7 +454,7 @@ onBeforeUnmount(() => {
   color: var(--text-muted);
   font-size: 12px;
 }
-.dashboard-page :deep(.n-radio-group[aria-label='告警统计时段'] .n-radio-button) {
+.dashboard-page :deep(.ui-radio-group[aria-label='告警统计时段'] .ui-radio-button) {
   min-width: 74px;
   min-height: 28px;
 }
@@ -471,10 +471,10 @@ onBeforeUnmount(() => {
 .dashboard-page :deep(.surface-card) {
   min-width: 0;
 }
-.dashboard-page :deep(.surface-card .n-card-header) {
+.dashboard-page :deep(.surface-card .ui-card__header) {
   padding: 16px 18px 12px;
 }
-.dashboard-page :deep(.surface-card .n-card-content) {
+.dashboard-page :deep(.surface-card .ui-card__content) {
   padding: 0 18px 18px;
 }
 .dashboard-page :deep(.card-header) {

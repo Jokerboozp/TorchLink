@@ -63,11 +63,8 @@ pre {
 .message-detail {
   margin-top: var(--space-3);
 }
-:deep(.n-descriptions-table) {
-  table-layout: fixed;
-}
-:deep(.n-descriptions-table-header) {
-  width: 120px;
+:deep(.ui-descriptions--bordered .ui-descriptions__cell) {
+  grid-template-columns: 120px minmax(0, 1fr);
 }
 :deep(.ui-pagination) {
   margin-top: var(--space-3);
@@ -78,7 +75,7 @@ pre {
     padding: var(--space-3);
     margin-bottom: var(--space-3);
   }
-  :deep(.n-descriptions-table-header) {
-    width: 96px;
+  :deep(.ui-descriptions--bordered .ui-descriptions__cell) {
+    grid-template-columns: 96px minmax(0, 1fr);
   }
 }
