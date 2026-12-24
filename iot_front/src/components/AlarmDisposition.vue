@@ -96,7 +96,8 @@ async function save() {
         <ui-button
           v-if="alarm.disposition && !editing && alarm.status !== 'CLOSED'"
           v-permission="'POST /api/v1/alarms/:id/disposition'"
-          text
+          plain
+          type="primary"
           size="small"
           @click="editing = true"
           >修改</ui-button

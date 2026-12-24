@@ -2,7 +2,7 @@
 import { can } from '../permissions'
 import { takeNavigation } from '../router/paths'
 // 页面统一接收父级导航事件，避免多根节点透传监听器警告。
-defineEmits(['navigate'])
+const emit = defineEmits(['navigate'])
 import { computed, onBeforeUnmount, onMounted, reactive, ref, toRef } from 'vue'
 import { UiMessage } from '../ui/feedback.js'
 import { api, formatTime, isAbort, notifyError, pretty } from '../api'
@@ -540,6 +540,13 @@ function rowActions(row) {
   return [
     { key: 'detail', label: '查看详情', loading: opening.value === row.alarmId, onClick: () => show(row.alarmId) },
     {
+      key: 'floorplan',
+      label: '平面定位',
+      permission: 'menu:floorplan',
+      hidden: !row.location?.floorId,
+      onClick: () => emit('navigate', 'floorplan', { floorId: row.location.floorId, pointId: row.location.pointId })
+    },
+    {
       key: 'ack',
       label: '确认告警',
       permission: 'POST /api/v1/alarms/:id/actions',
@@ -758,12 +765,6 @@ function selectCluster(cluster) {
             ><small v-if="row.location" class="subline">{{
               [row.location.unitName, row.location.buildingName, row.location.floorName, row.location.pointName].filter(Boolean).join(' · ')
             }}</small
-            ><ui-button
-              v-if="row.location?.floorId && can('menu:floorplan')"
-              text
-              size="small"
-              @click.stop="$emit('navigate', 'floorplan', { floorId: row.location.floorId, pointId: row.location.pointId })"
-              >平面定位</ui-button
             ><small class="subline">{{ label(alarmSources, row.source, '其他来源') }}</small></template
           ></ui-table-column
         >
@@ -948,7 +949,16 @@ function selectCluster(cluster) {
       </ui-tab-pane>
 
       <ui-tab-pane name="location" label="定位与附件">
-        <AlarmLocation v-if="detailVisible && detail && can('menu:sites')" :alarm="detail" />
+        <AlarmLocation
+          v-if="detailVisible && detail && can('menu:sites')"
+          :alarm="detail"
+          @navigate="
+            (page, target) => {
+              setDetailVisible(false)
+              emit('navigate', page, target)
+            }
+          "
+        />
         <AlarmAttachments v-if="detailVisible && detail" :alarm="detail" @updated="dispositionUpdated" />
       </ui-tab-pane>
 

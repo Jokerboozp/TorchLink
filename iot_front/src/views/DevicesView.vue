@@ -863,16 +863,18 @@ onBeforeUnmount(() => {
         >
         <ui-table-column label="操作" fixed="right" width="130" align="right"
           ><template #default="{ row }"
-            ><ui-button
-              v-permission="'POST /api/v1/discovered-devices/:id/register'"
-              size="small"
-              text
-              type="primary"
-              :loading="registering === row.deviceId"
-              :disabled="Boolean(registering)"
-              @click="register(row.deviceId)"
-              >一键登记</ui-button
-            ></template
+            ><RowActions
+              :actions="[
+                {
+                  key: 'register',
+                  label: '一键登记',
+                  permission: 'POST /api/v1/discovered-devices/:id/register',
+                  loading: registering === row.deviceId,
+                  disabled: Boolean(registering),
+                  onClick: () => register(row.deviceId)
+                }
+              ]"
+          /></template
           ></ui-table-column
         >
       </ui-table>

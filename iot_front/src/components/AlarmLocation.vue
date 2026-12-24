@@ -4,9 +4,11 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { MapPin } from '@lucide/vue'
 import { apiBlob, isAbort } from '../api'
 import { useListLoader } from '../composables/useListLoader'
+import { can } from '../permissions'
 import { errorMessage } from '../presentation'
 
 const props = defineProps({ alarm: { type: Object, required: true } })
+const emit = defineEmits(['navigate'])
 const location = computed(() => props.alarm.location || null)
 const text = computed(() =>
   [location.value?.unitName, location.value?.buildingName, location.value?.floorName, location.value?.pointName].filter(Boolean).join(' · ')
@@ -41,7 +43,18 @@ onBeforeUnmount(() => {
   <ui-card v-if="location" shadow="never" class="top-gap">
     <template #header
       ><div class="card-header">
-        <strong>告警位置</strong><small v-if="location.current" class="location-note">告警发生时设备尚未标注，显示当前标注位置</small>
+        <div>
+          <strong>告警位置</strong>
+          <small v-if="location.current" class="location-note">告警发生时设备尚未标注，显示当前标注位置</small>
+        </div>
+        <ui-button
+          v-if="location.floorId && can('menu:floorplan')"
+          size="small"
+          plain
+          type="primary"
+          @click="emit('navigate', 'floorplan', { floorId: location.floorId, pointId: location.pointId })"
+          ><MapPin />前往平面监控</ui-button
+        >
       </div></template
     >
     <p class="location-text"><MapPin />{{ text || '已关联单位' }}</p>
