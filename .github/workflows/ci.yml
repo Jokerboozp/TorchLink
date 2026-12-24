@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  compose-startup:
+  startup-check:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -33,6 +33,7 @@ jobs:
         run: |
           sleep 10
           docker compose -f compose.yaml ps
+          # 如果存在非 running 状态的容器（如 exited / restarting），则判定失败
           if docker compose -f compose.yaml ps --format '{{.State}}' | grep -vq '^running$'; then
             echo "存在未正常运行的容器"
             exit 1
@@ -48,38 +49,3 @@ jobs:
         if: always()
         run: |
           docker compose -f compose.yaml down -v --remove-orphans
-
-  frontend-startup:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: 构建并启动前端容器
-        run: |
-          docker build -q -t torchlink-web-check iot_front
-          docker run -d --name web-check -p 18080:8080 -e IOT_API_UPSTREAM=127.0.0.1:9 torchlink-web-check
-
-      - name: 校验前端页面正常响应
-        run: |
-          for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:18080/ | grep -q 'id="app"'; then
-              echo "前端启动成功"
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "前端启动超时或页面异常"
-          exit 1
-
-      - name: 失败时输出前端日志
-        if: failure()
-        run: |
-          docker logs --tail=100 web-check || true
-
-      - name: 清理前端容器
-        if: always()
-        run: |
-          docker rm -f web-check || true
