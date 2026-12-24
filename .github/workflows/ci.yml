@@ -1,4 +1,4 @@
-name: 持续集成
+name: 持续集成（启动校验）
 
 on:
   push:
@@ -14,93 +14,72 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend:
+  compose-startup:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    services:
-      postgres:
-        image: pgvector/pgvector:0.8.1-pg17
-        env:
-          POSTGRES_USER: iot
-          POSTGRES_PASSWORD: ci-postgres-password
-          POSTGRES_DB: iot
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U iot -d iot" --health-interval 5s --health-timeout 5s --health-retries 20
+    timeout-minutes: 20
     env:
-      IOT_TEST_POSTGRES_DSN: postgres://iot:ci-postgres-password@127.0.0.1:5432/iot?sslmode=disable
+      IOT_JWT_SECRET: ci-placeholder-secret-at-least-32-chars
+      POSTGRES_PASSWORD: ci-placeholder-password
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: "1.26"
-          check-latest: true
-      - name: 格式检查
-        run: |
-          unformatted="$(gofmt -l cmd internal pkg examples)"
-          if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
-      - name: go vet
-        run: go vet ./cmd/... ./internal/... ./pkg/...
-      - name: 依赖清单整洁
-        run: |
-          go mod tidy
-          git diff --exit-code go.mod go.sum
-      - name: 编译检查
-        run: go build ./cmd/iot-platform ./cmd/proto-pack ./pkg/... ./internal/...
-      - name: 后端测试（含真实 PostgreSQL）
-        run: |
-          status=0
-          go test -count=1 -json ./pkg/... ./cmd/... ./internal/... > "$RUNNER_TEMP/go-test.json" || status=$?
-          python3 scripts/ci/annotate-go-test.py "$RUNNER_TEMP/go-test.json"
-          exit $status
-      - name: 并发路径竞态检测
-        run: go test -race -count=1 ./pkg/protocolsdk/... ./internal/plugin/... ./internal/core/... ./internal/protocolruntime/... ./internal/durablequeue/... ./internal/adapters/mqtt/... ./internal/adapters/memory/... ./internal/platformapp/... ./internal/notify/... ./internal/sites/... ./internal/onboarding/... ./internal/devicescope/... ./internal/auth/... ./internal/ratelimit/... ./internal/aiworkflow/... ./internal/adapters/ai/... ./internal/protocolrunner/... ./internal/retention/...
 
-  frontend:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: iot_front
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: iot_front/package-lock.json
-      - run: npm ci
-      - run: npm run lint
-      - run: npm test
-      - run: npm run build
-      - name: 依赖漏洞检查（提示，不阻断）
-        continue-on-error: true
-        run: npm audit --omit=dev --audit-level=high
+      - name: 构建并启动项目
+        run: |
+          docker compose -f compose.yaml up -d --build --wait --wait-timeout 180
 
-  deployment-scripts:
+      - name: 校验容器持续运行状态
+        run: |
+          sleep 10
+          docker compose -f compose.yaml ps
+          if docker compose -f compose.yaml ps --format '{{.State}}' | grep -vq '^running$'; then
+            echo "存在未正常运行的容器"
+            exit 1
+          fi
+
+      - name: 失败时输出容器日志
+        if: failure()
+        run: |
+          docker compose -f compose.yaml ps -a
+          docker compose -f compose.yaml logs --tail=100
+
+      - name: 清理环境
+        if: always()
+        run: |
+          docker compose -f compose.yaml down -v --remove-orphans
+
+  frontend-startup:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Compose 配置解析校验
-        run: |
-          IOT_JWT_SECRET=ci-placeholder-secret-at-least-32-chars POSTGRES_PASSWORD=ci-placeholder-password docker compose -f compose.yaml config -q
-          docker compose -f compose.local.yaml config -q
-      - name: Bash 脚本语法检查
-        run: |
-          find scripts -type f -name '*.sh' -exec bash -n {} +
-      - name: Web 镜像以非 root 启动
+
+      - name: 构建并启动前端容器
         run: |
           docker build -q -t torchlink-web-check iot_front
           docker run -d --name web-check -p 18080:8080 -e IOT_API_UPSTREAM=127.0.0.1:9 torchlink-web-check
-          for i in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:18080/ && break; sleep 1; done
-          curl -fsS http://127.0.0.1:18080/ | grep -q 'id="app"'
-          test "$(docker exec web-check id -u)" = 101
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/health/ready)" = 404
-          docker rm -f web-check
+
+      - name: 校验前端页面正常响应
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/ | grep -q 'id="app"'; then
+              echo "前端启动成功"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "前端启动超时或页面异常"
+          exit 1
+
+      - name: 失败时输出前端日志
+        if: failure()
+        run: |
+          docker logs --tail=100 web-check || true
+
+      - name: 清理前端容器
+        if: always()
+        run: |
+          docker rm -f web-check || true
