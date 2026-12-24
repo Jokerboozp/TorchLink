@@ -561,7 +561,7 @@ onMounted(load)
   min-width: 0;
 }
 .notify-page > .ui-tabs {
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--space-4);
 }
 .notify-page > .ui-alert {
   margin-bottom: var(--space-4);

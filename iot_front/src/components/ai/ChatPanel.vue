@@ -306,6 +306,11 @@ defineExpose({ follow, scheduleScroll })
   .quick-prompts {
     flex-wrap: nowrap;
     overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .quick-prompts::-webkit-scrollbar {
+    display: none;
   }
   .quick-prompts button {
     flex: none;

@@ -655,7 +655,7 @@ onMounted(async () => {
 
 <style scoped>
 .protocols-tabs {
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--space-4);
 }
 .protocols-search {
   width: 260px;

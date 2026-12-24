@@ -239,7 +239,7 @@ function roleActions(row) {
 }
 </script>
 <template>
-  <ui-tabs v-model="tab"
+  <ui-tabs v-model="tab" class="access-tabs"
     ><ui-tab-pane label="角色管理" name="roles" /><ui-tab-pane label="用户管理" name="users" /><ui-tab-pane
       label="开放接口"
       name="apiKeys" /><ui-tab-pane label="审计日志" name="audits" /><ui-tab-pane label="权限说明" name="permissions"
@@ -471,10 +471,16 @@ function roleActions(row) {
           autocomplete="new-password"
           placeholder="至少10位，最长72字节" /></ui-form-item
       ><ui-checkbox v-model="password.mustChangePassword">下次登录须修改密码</ui-checkbox></ui-form
-    ><template #footer><ui-button type="primary" :loading="saving" @click="savePassword">重置密码</ui-button></template></ui-dialog
+    ><template #footer
+      ><ui-button :disabled="saving" @click="password.visible = false">取消</ui-button
+      ><ui-button type="primary" :loading="saving" @click="savePassword">重置密码</ui-button></template
+    ></ui-dialog
   >
 </template>
 <style scoped>
+.access-tabs {
+  margin-bottom: var(--space-4);
+}
 .access-search {
   width: 240px;
 }

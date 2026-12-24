@@ -1472,8 +1472,12 @@
 .ui-tabs__content {
   padding-top: var(--space-4);
 }
-.ui-tabs__content[data-state='inactive'] {
+.ui-tabs__content[data-state='inactive'],
+.ui-tabs__content:empty {
   display: none;
+}
+.ui-tabs__content > .top-gap:first-child {
+  margin-top: 0;
 }
 .ui-tabs--card {
   border: 1px solid var(--border);
