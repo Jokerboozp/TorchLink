@@ -711,7 +711,7 @@ function rowActions(row) {
       <ui-table-column label="联动动作" min-width="160" show-overflow-tooltip
         ><template #default="{ row }">{{ actionText(row) }}</template></ui-table-column
       >
-      <ui-table-column label="操作" width="176" fixed="right" align="right"
+      <ui-table-column label="操作" width="200" fixed="right" align="right"
         ><template #default="{ row }"><RowActions :actions="rowActions(row)" /></template
       ></ui-table-column>
       <template #empty><ui-empty :description="keyword.trim() || statusFilter ? '没有符合筛选条件的告警规则' : '暂无规则，可手动添加或使用智能生成草稿'" /></template>
@@ -832,7 +832,7 @@ function rowActions(row) {
                   <ui-option v-for="op in conditionOperators" :key="op.value" :label="op.label" :value="op.value" />
                 </ui-select>
                 <ui-input v-if="row.operator !== 'exists'" v-model="row.value" placeholder="阈值，如 80 / true" />
-                <ui-button v-if="!readonly" text type="danger" @click="visualConditions.splice(idx, 1)">删除</ui-button>
+                <ui-button v-if="!readonly" size="small" plain type="danger" @click="visualConditions.splice(idx, 1)">删除</ui-button>
               </div>
               <div v-if="!readonly" class="visual-cond-actions">
                 <ui-button size="small" @click="visualConditions.push({ field: '', operator: '>', value: '' })">添加触发条件</ui-button>
@@ -847,7 +847,7 @@ function rowActions(row) {
                   <ui-option v-for="op in conditionOperators" :key="op.value" :label="op.label" :value="op.value" />
                 </ui-select>
                 <ui-input v-if="row.operator !== 'exists'" v-model="row.value" placeholder="恢复阈值，如 60" />
-                <ui-button v-if="!readonly" text type="danger" @click="visualRecovery.splice(idx, 1)">删除</ui-button>
+                <ui-button v-if="!readonly" size="small" plain type="danger" @click="visualRecovery.splice(idx, 1)">删除</ui-button>
               </div>
               <div v-if="!readonly" class="visual-cond-actions">
                 <ui-button size="small" @click="visualRecovery.push({ field: '', operator: '<', value: '' })">添加恢复条件</ui-button>
@@ -860,7 +860,7 @@ function rowActions(row) {
                 <ui-select v-model="act.page" style="width: 200px">
                   <ui-option v-for="p in actionPages" :key="p.value" :label="`打开${p.label}`" :value="p.value" />
                 </ui-select>
-                <ui-button v-if="!readonly" text type="danger" @click="visualActions.splice(idx, 1)">删除</ui-button>
+                <ui-button v-if="!readonly" size="small" plain type="danger" @click="visualActions.splice(idx, 1)">删除</ui-button>
               </div>
               <div v-if="!readonly" class="visual-cond-actions">
                 <ui-button size="small" @click="visualActions.push({ type: 'OPEN_PAGE', page: 'alarms' })">添加联动动作</ui-button>
@@ -961,8 +961,8 @@ function rowActions(row) {
       </details>
     </ui-form>
     <template #footer
-      ><ui-button v-permission="'PUT /api/v1/rules/:id'" v-if="readonly" type="primary" @click="startEdit">编辑</ui-button
       ><ui-button @click="closeEditor">{{ readonly ? '关闭' : '取消' }}</ui-button
+      ><ui-button v-permission="'PUT /api/v1/rules/:id'" v-if="readonly" type="primary" @click="startEdit">编辑</ui-button
       ><ui-button v-permission="['POST /api/v1/rules', 'PUT /api/v1/rules/:id']" v-if="!readonly" type="primary" @click="save"
         >保存规则</ui-button
       ></template

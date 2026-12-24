@@ -624,7 +624,7 @@ function selectCluster(cluster) {
         <ui-button :type="groupBySource ? 'primary' : 'default'" plain @click="groupBySource = !groupBySource">{{
           groupBySource ? '已按同源聚合' : '同源故障聚合'
         }}</ui-button>
-        <ui-button v-if="filtered" text @click="resetFilters">重置筛选</ui-button>
+        <ui-button v-if="filtered" size="small" @click="resetFilters">重置筛选</ui-button>
       </div>
       <div class="filter-panel__actions">
         <span v-permission="'GET /api/v1/alarms/reports/monthly'" class="monthly-report"
@@ -688,7 +688,7 @@ function selectCluster(cluster) {
     <div class="alarm-batch-actions">
       <ui-button size="small" :loading="batchBusy" @click="runBatchAction('ACKED')">批量确认</ui-button>
       <ui-button size="small" type="primary" :loading="batchBusy" @click="batchDialogVisible = true">批量核实并关闭</ui-button>
-      <ui-button size="small" text @click="clearSelection">清空选择</ui-button>
+      <ui-button size="small" @click="clearSelection">清空选择</ui-button>
     </div>
   </div>
 
@@ -786,7 +786,7 @@ function selectCluster(cluster) {
             ><span v-else-if="requiresVerification(row)" class="pending-verify">待核实</span><span v-else class="subline">—</span></template
           ></ui-table-column
         >
-        <ui-table-column label="操作" fixed="right" width="200" align="right"
+        <ui-table-column label="操作" fixed="right" width="260" align="right"
           ><template #default="{ row }"><RowActions :actions="rowActions(row)" /></template
         ></ui-table-column>
       </ui-table>
@@ -887,7 +887,7 @@ function selectCluster(cluster) {
               <ol>
                 <li v-for="(cause, index) in analysis.causes" :key="index">
                   {{ cause.reason }}（{{ Math.round(cause.confidence * 100) }}%）
-                  <ui-button v-for="key in cause.evidenceKeys" :key="key" size="small" text type="primary" @click="showEvidence(key)">
+                  <ui-button v-for="key in cause.evidenceKeys" :key="key" size="small" plain type="primary" @click="showEvidence(key)">
                     {{ analysis.evidence?.find(ev => ev.key === key)?.title || key }}
                   </ui-button>
                 </li>
@@ -957,9 +957,12 @@ function selectCluster(cluster) {
       </ui-tab-pane>
     </ui-tabs>
     <template #footer
+      ><ui-button @click="setDetailVisible(false)">关闭详情</ui-button
       ><ui-button
         v-if="detailOpen && canAcknowledgeAlarm(detail.status)"
         v-permission="'POST /api/v1/alarms/:id/actions'"
+        plain
+        type="primary"
         :loading="actionPending[detail.alarmId] === 'ACKED'"
         :disabled="Boolean(actionPending[detail.alarmId])"
         @click="action(detail.alarmId, 'ACKED')"
@@ -972,7 +975,7 @@ function selectCluster(cluster) {
         :disabled="Boolean(actionPending[detail.alarmId])"
         @click="action(detail.alarmId, 'CLOSED')"
         >关闭告警</ui-button
-      ><ui-button @click="setDetailVisible(false)">关闭详情</ui-button></template
+      ></template
     >
   </ui-dialog>
   <ui-dialog v-model="batchDialogVisible" title="批量核实并关闭告警" width="min(520px, 94vw)">
@@ -1050,6 +1053,10 @@ function selectCluster(cluster) {
 .alarm-card__title small {
   color: var(--text-muted);
   font-size: var(--font-size-xs);
+}
+.alarm-card__title:hover strong {
+  color: var(--primary-text);
+  text-decoration: underline;
 }
 .alarm-card__meta {
   display: flex;

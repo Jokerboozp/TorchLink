@@ -257,7 +257,7 @@ onBeforeUnmount(() => {
     <aside class="floor-sidebar surface-card" v-loading="treeLoading">
       <div class="sidebar-head">
         <strong>楼层导航</strong>
-        <ui-button v-permission="'menu:sites'" size="small" text @click="emit('navigate', 'sites')">点位维护</ui-button>
+        <ui-button v-permission="'menu:sites'" size="small" plain type="primary" @click="emit('navigate', 'sites')">点位维护</ui-button>
       </div>
       <div v-if="!floorTree.length && !treeLoading" class="sidebar-empty">
         <p>尚未维护单位、建筑和楼层。</p>
@@ -302,7 +302,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="stage-controls">
-          <ui-radio-group v-model="statusFilter" size="small">
+          <ui-radio-group v-model="statusFilter" size="small" class="segmented-choice-group">
             <ui-radio-button value="ALL">全部</ui-radio-button>
             <ui-radio-button value="ALARM">告警</ui-radio-button>
             <ui-radio-button value="OFFLINE">离线</ui-radio-button>

@@ -457,10 +457,10 @@ function rowActions(row) {
       ></label>
       <label class="raw-filter-range">接收时间<ui-date-range v-model="filters.range" clearable aria-label="接收时间范围" /></label>
       <div class="raw-quick-time">
-        <span>最近</span><ui-button text size="small" @click="recentHours(1)">1 小时</ui-button
-        ><ui-button text size="small" @click="recentHours(24)">24 小时</ui-button
-        ><ui-button text size="small" @click="recentHours(168)">7 天</ui-button
-        ><ui-button text size="small" @click="recentHours(0)">不限时间</ui-button>
+        <span>最近</span><ui-button size="small" @click="recentHours(1)">1 小时</ui-button
+        ><ui-button size="small" @click="recentHours(24)">24 小时</ui-button
+        ><ui-button size="small" @click="recentHours(168)">7 天</ui-button
+        ><ui-button size="small" @click="recentHours(0)">不限时间</ui-button>
       </div>
     </div>
     <div v-if="expanded" class="raw-filter-grid raw-filter-advanced">
@@ -493,10 +493,10 @@ function rowActions(row) {
       ></label>
       <label>解析器<ui-input v-model="filters.parser" clearable placeholder="输入完整解析器名称" aria-label="解析器" /></label>
     </div>
-    <FilterBar class="raw-filter-actions">
+    <FilterBar plain class="raw-filter-actions">
       <ui-button type="primary" native-type="submit" :loading="loading"><Search />查询</ui-button>
       <ui-button :disabled="!hasFilters" @click="resetFilters">重置筛选</ui-button>
-      <ui-button text :aria-expanded="expanded" @click="expanded = !expanded"
+      <ui-button :type="expanded ? 'primary' : 'default'" :plain="expanded" :aria-expanded="expanded" @click="expanded = !expanded"
         ><SlidersHorizontal />{{ expanded ? '收起更多筛选' : '更多筛选' }}{{ advancedCount ? `（${advancedCount}）` : '' }}</ui-button
       >
       <template #actions>
@@ -540,7 +540,7 @@ function rowActions(row) {
         @click="cancelReplay"
         >取消回放</ui-button
       >
-      <ui-button v-else size="small" text @click="dismissReplay">隐藏</ui-button>
+      <ui-button v-else size="small" @click="dismissReplay">隐藏</ui-button>
     </div>
   </div>
   <DataTableCard
@@ -583,7 +583,7 @@ function rowActions(row) {
       ><ui-table-column label="大小" width="90"
         ><template #default="{ row }">{{ row.payloadSize }} 字节</template></ui-table-column
       >
-      <ui-table-column label="操作" fixed="right" width="110" align="right"
+      <ui-table-column label="操作" fixed="right" width="150" align="right"
         ><template #default="{ row }"><RowActions :actions="rowActions(row)" /></template
       ></ui-table-column>
     </ui-table>
@@ -649,8 +649,9 @@ function rowActions(row) {
   margin-bottom: var(--space-4);
   padding: var(--space-4);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg, 12px);
+  border-radius: var(--radius-lg);
   background: var(--surface);
+  box-shadow: var(--shadow-xs);
 }
 .raw-filter-grid {
   display: grid;

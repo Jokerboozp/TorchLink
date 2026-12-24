@@ -378,7 +378,7 @@ function removeDocument(row) {
             <ui-table-column label="上传时间" min-width="160"
               ><template #default="{ row }">{{ formatTime(row.createdAt) }}</template></ui-table-column
             >
-            <ui-table-column label="操作" width="180" align="right"
+            <ui-table-column label="操作" width="210" align="right"
               ><template #default="{ row }"><RowActions :actions="documentActions(row)" /></template
             ></ui-table-column>
             <template #empty><ui-empty :description="keyword.trim() || statusFilter ? '没有符合筛选条件的知识文档' : '还没有知识文档'" /></template>

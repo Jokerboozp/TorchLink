@@ -71,7 +71,7 @@ function remove(key) {
             :key="type"
             :label="name"
             :value="type" /></ui-select
-        ><ui-button link type="danger" @click="remove(key)">删除</ui-button>
+        ><ui-button size="small" plain type="danger" @click="remove(key)">删除</ui-button>
       </div>
       <CommandValueInput :model-value="value" :kind="typeOf(value)" :label="`${label}.${key}`" @update:model-value="set(key, $event)" />
     </div>

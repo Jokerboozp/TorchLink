@@ -10,6 +10,7 @@ import { UiMessage } from '../ui/feedback.js'
 import { alarmLevels, alarmTypes } from '../labels'
 import { channelForm, channelPayload, channelTypes, blankStage, policyForm, policyPayload, stageSummary } from '../notifications'
 import DataTableCard from '../components/layout/DataTableCard.vue'
+import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
 import StatusDot from '../components/layout/StatusDot.vue'
 import { clientPagination } from '../listPagination'
@@ -246,25 +247,23 @@ onMounted(load)
       <ui-tab-pane name="policies" label="通知策略" />
       <ui-tab-pane name="channels" label="通知渠道" />
     </ui-tabs>
-    <div class="notify-toolbar">
-      <div class="notify-toolbar-left">
-        <ui-input
-          v-model="keyword"
-          class="notify-search"
-          clearable
-          maxlength="64"
-          :placeholder="tab === 'policies' ? '搜索策略名称或关联渠道' : '搜索渠道名称、类型或地址'"
-          :aria-label="tab === 'policies' ? '搜索通知策略' : '搜索通知渠道'"
-        >
-          <template #prefix><Search /></template>
-        </ui-input>
-        <span class="notify-hint">{{
-          tab === 'policies'
-            ? '告警首次上报时按策略立即通知；超过等待时间仍未确认则逐级升级，确认、恢复或关闭后停止。'
-            : '凭据加密保存且不会回显；短信、语音可由外部系统通过 Webhook 转发。'
-        }}</span>
-      </div>
-      <div class="notify-actions">
+    <FilterBar>
+      <ui-input
+        v-model="keyword"
+        class="notify-search"
+        clearable
+        maxlength="64"
+        :placeholder="tab === 'policies' ? '搜索策略名称或关联渠道' : '搜索渠道名称、类型或地址'"
+        :aria-label="tab === 'policies' ? '搜索通知策略' : '搜索通知渠道'"
+      >
+        <template #prefix><Search /></template>
+      </ui-input>
+      <span class="notify-hint">{{
+        tab === 'policies'
+          ? '告警首次上报时按策略立即通知；超过等待时间仍未确认则逐级升级，确认、恢复或关闭后停止。'
+          : '凭据加密保存且不会回显；短信、语音可由外部系统通过 Webhook 转发。'
+      }}</span>
+      <template #actions>
         <ui-button :loading="loading" @click="load"><RefreshCw />刷新</ui-button>
         <ui-button
           v-if="tab === 'policies'"
@@ -277,8 +276,8 @@ onMounted(load)
         <ui-button v-else v-permission="'POST /api/v1/notifications/channels'" type="primary" @click="openChannel()"
           ><Plus />新增渠道</ui-button
         >
-      </div>
-    </div>
+      </template>
+    </FilterBar>
     <ui-alert
       v-if="tab === 'policies' && !loading && !channels.length && !loadError"
       type="info"
@@ -332,7 +331,7 @@ onMounted(load)
             />
             <StatusDot v-else :tone="row.enabled ? 'success' : 'neutral'" :label="row.enabled ? '启用' : '停用'" /></template
         ></ui-table-column>
-        <ui-table-column label="操作" width="140" fixed="right" align="right"
+        <ui-table-column label="操作" width="150" fixed="right" align="right"
           ><template #default="{ row }"><RowActions :actions="policyActions(row)" /></template
         ></ui-table-column>
       </ui-table>
@@ -377,7 +376,7 @@ onMounted(load)
             />
             <StatusDot v-else :tone="row.enabled ? 'success' : 'neutral'" :label="row.enabled ? '启用' : '停用'" /></template
         ></ui-table-column>
-        <ui-table-column label="操作" width="180" fixed="right" align="right"
+        <ui-table-column label="操作" width="210" fixed="right" align="right"
           ><template #default="{ row }"><RowActions :actions="channelActions(row)" /></template
         ></ui-table-column>
       </ui-table>
@@ -559,30 +558,16 @@ onMounted(load)
 <style scoped>
 .notify-page {
   display: grid;
-  gap: var(--space-4);
   min-width: 0;
 }
-.notify-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--space-3);
+.notify-page > .ui-tabs {
+  margin-bottom: var(--space-3);
 }
-.notify-toolbar-left {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  flex: 1 1 320px;
-  min-width: 0;
+.notify-page > .ui-alert {
+  margin-bottom: var(--space-4);
 }
 .notify-search {
   width: 240px;
-}
-.notify-actions {
-  display: flex;
-  gap: var(--space-2);
 }
 .notify-hint,
 .notify-subline {

@@ -220,7 +220,7 @@
   height: 14px;
 }
 
-/* 两行紧凑白底筛选卡片（设备管理、告警中心等共用，与原始报文页风格统一）。 */
+/* 两行紧凑白底筛选卡片（设备管理、告警中心等共用，与 FilterBar 风格统一）。 */
 .filter-panel {
   display: grid;
   gap: var(--space-3);
@@ -229,6 +229,14 @@
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+}
+.toolbar-divider {
+  width: 1px;
+  height: 20px;
+  margin: 0 2px;
+  background: var(--border-strong);
+  flex: none;
 }
 .filter-panel__row {
   display: flex;

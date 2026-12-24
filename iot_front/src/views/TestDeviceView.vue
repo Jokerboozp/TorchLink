@@ -327,8 +327,9 @@ onMounted(() => {
         }}
       </p>
       <template #actions>
-        <ui-button v-permission="'menu:devices'" @click="emit('navigate', 'devices')">查看设备管理</ui-button>
-        <ui-button v-permission="'menu:alarms'" @click="emit('navigate', 'alarms')">打开告警中心</ui-button>
+        <ui-button v-permission="'menu:devices'" plain type="primary" @click="emit('navigate', 'devices')">查看设备管理</ui-button>
+        <ui-button v-permission="'menu:alarms'" plain type="primary" @click="emit('navigate', 'alarms')">打开告警中心</ui-button>
+        <span class="toolbar-divider" aria-hidden="true" />
         <ui-button
           v-if="device"
           v-permission="'POST /api/v1/test-devices/provision'"

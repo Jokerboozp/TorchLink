@@ -4,6 +4,7 @@ import { reactive, ref } from 'vue'
 import { api, formatTime, notifyError } from '../../api'
 import { UiMessage } from '../../ui/feedback.js'
 import { businessStatuses, label } from '../../labels'
+import RowActions from '../layout/RowActions.vue'
 
 const props = defineProps({
   // 子设备分页列表：items、total、page、loading、error。
@@ -70,9 +71,9 @@ async function addChild() {
       <ui-table-column label="状态" min-width="95"
         ><template #default="{ row }">{{ label(businessStatuses, row.runtimeState?.businessStatus) || '未知' }}</template></ui-table-column
       >
-      <ui-table-column label="操作" width="110" fixed="right"
+      <ui-table-column label="操作" width="120" fixed="right" align="right"
         ><template #default="{ row }"
-          ><ui-button link type="primary" @click="emit('device', row.device.id)">查看子设备</ui-button></template
+          ><RowActions :actions="[{ key: 'view', label: '查看子设备', onClick: () => emit('device', row.device.id) }]" /></template
         ></ui-table-column
       >
     </ui-table>

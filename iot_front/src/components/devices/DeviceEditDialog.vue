@@ -92,7 +92,7 @@ defineEmits(['close', 'save', 'gateway-search'])
                 v-model="row.value"
                 placeholder="内容，例如一层"
                 aria-label="标签内容"
-              /><ui-button text @click="form.tags.splice(index, 1)">移除</ui-button>
+              /><ui-button size="small" plain type="danger" @click="form.tags.splice(index, 1)">移除</ui-button>
             </div>
             <ui-button size="small" @click="form.tags.push({ key: '', value: '' })">添加标签</ui-button>
           </div>

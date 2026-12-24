@@ -167,8 +167,8 @@ onBeforeUnmount(() => {
   <section v-if="popupAlerts.length" class="global-alert-popups" aria-label="实时报警通知">
     <div v-if="popupAlerts.length > 1 || hiddenCount" class="global-alert-bar">
       <span>{{ hiddenCount ? `另有 ${hiddenCount} 条提示未显示` : `${popupAlerts.length} 条实时提示` }}</span>
-      <ui-button size="small" text @click="viewAll">查看全部告警</ui-button>
-      <ui-button size="small" text @click="dismissAll">全部关闭</ui-button>
+      <ui-button size="small" plain type="primary" @click="viewAll">查看全部告警</ui-button>
+      <ui-button size="small" @click="dismissAll">全部关闭</ui-button>
     </div>
     <TransitionGroup name="global-alert" tag="div" class="global-alert-stack">
       <article

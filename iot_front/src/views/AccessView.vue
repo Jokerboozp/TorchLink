@@ -244,7 +244,7 @@ function roleActions(row) {
       label="开放接口"
       name="apiKeys" /><ui-tab-pane label="审计日志" name="audits" /><ui-tab-pane label="权限说明" name="permissions"
   /></ui-tabs>
-  <FilterBar>
+  <FilterBar v-if="tab !== 'audits'">
     <ui-input
       v-if="tab === 'users' || tab === 'roles'"
       v-model="keyword"

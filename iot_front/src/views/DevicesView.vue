@@ -543,6 +543,7 @@ onBeforeUnmount(() => {
             <ui-radio-button value="cards"><span class="view-toggle-item"><LayoutGrid />卡片</span></ui-radio-button>
             <ui-radio-button value="table"><span class="view-toggle-item"><List />列表</span></ui-radio-button>
           </ui-radio-group>
+          <span v-if="!pendingTab" class="toolbar-divider" aria-hidden="true" />
           <ui-button :loading="loading" @click="load()"><RefreshCw />刷新</ui-button>
           <ui-button v-permission="'POST /api/v1/device-registry'" @click="showRecords('drafts')">接入草稿</ui-button>
           <ui-button v-permission="'POST /api/v1/device-registry'" @click="showRecords('batches')">批量记录</ui-button>
@@ -693,7 +694,7 @@ onBeforeUnmount(() => {
             @click="runBatchAction('delete')"
             >批量删除</ui-button
           >
-          <ui-button size="small" text :disabled="batchSubmitting" @click="selectedDeviceIds = []">取消选择</ui-button>
+          <ui-button size="small" :disabled="batchSubmitting" @click="selectedDeviceIds = []">取消选择</ui-button>
         </div>
       </div>
 
@@ -787,7 +788,7 @@ onBeforeUnmount(() => {
             <ui-table-column label="最后活跃" min-width="160"
               ><template #default="{ row }">{{ formatTime(row.runtimeState?.lastSeenAt) }}</template></ui-table-column
             >
-            <ui-table-column label="操作" fixed="right" width="176" align="right"
+            <ui-table-column label="操作" fixed="right" width="220" align="right"
               ><template #default="{ row }"><RowActions :actions="rowActions(row)" /></template
             ></ui-table-column>
           </ui-table>
@@ -860,7 +861,7 @@ onBeforeUnmount(() => {
         <ui-table-column label="最后活跃" min-width="160"
           ><template #default="{ row }">{{ formatTime(row.lastSeenAt) }}</template></ui-table-column
         >
-        <ui-table-column label="操作" fixed="right" width="110" align="right"
+        <ui-table-column label="操作" fixed="right" width="130" align="right"
           ><template #default="{ row }"
             ><ui-button
               v-permission="'POST /api/v1/discovered-devices/:id/register'"
@@ -1010,6 +1011,8 @@ onBeforeUnmount(() => {
   color: var(--warning-text);
 }
 .jet-device-card__actions {
+  display: flex;
+  justify-content: flex-end;
   margin-top: auto;
   padding-top: var(--space-3);
   border-top: 1px solid var(--border);
@@ -1066,6 +1069,10 @@ onBeforeUnmount(() => {
 }
 .device-card__title strong {
   font-weight: var(--font-weight-semibold);
+}
+.device-card__title:hover strong {
+  color: var(--primary-text);
+  text-decoration: underline;
 }
 .device-card__title small {
   color: var(--text-muted);

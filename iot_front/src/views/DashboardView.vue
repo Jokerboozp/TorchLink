@@ -177,7 +177,7 @@ onBeforeUnmount(() => {
           ><template #header
             ><div class="card-header">
               <strong>最新活动告警</strong
-              ><ui-button v-permission="'menu:alarms'" text @click="emit('navigate', 'alarms')">查看全部</ui-button>
+              ><ui-button v-permission="'menu:alarms'" size="small" plain type="primary" @click="emit('navigate', 'alarms')">查看全部</ui-button>
             </div></template
           >
           <p class="chart-description">{{ alarms.length ? `当前待处理告警 · 最近 ${alarms.length} 条` : '当前待处理告警' }}</p>
@@ -199,7 +199,9 @@ onBeforeUnmount(() => {
               </p>
               <div class="alarm-footer">
                 <time>{{ formatTime(alarm.lastTriggeredAt) }}</time
-                ><ui-button text :loading="openingDetail === alarm.alarmId" @click="showDetail(alarm.alarmId)">详情</ui-button>
+                ><ui-button size="small" plain type="primary" :loading="openingDetail === alarm.alarmId" @click="showDetail(alarm.alarmId)"
+                  >详情</ui-button
+                >
               </div>
             </article>
           </div>
@@ -259,7 +261,7 @@ onBeforeUnmount(() => {
           ><template #header
             ><div class="card-header">
               <strong>设备状态</strong
-              ><ui-button v-permission="'menu:devices'" text @click="emit('navigate', 'devices')">管理设备</ui-button>
+              ><ui-button v-permission="'menu:devices'" size="small" plain type="primary" @click="emit('navigate', 'devices')">管理设备</ui-button>
             </div></template
           >
           <p class="chart-description">已登记设备的当前业务状态</p>
@@ -320,7 +322,7 @@ onBeforeUnmount(() => {
         ><template #header
           ><div class="card-header">
             <strong>产品设备分布</strong
-            ><ui-button v-permission="'menu:products'" text @click="emit('navigate', 'products')">管理产品</ui-button>
+            ><ui-button v-permission="'menu:products'" size="small" plain type="primary" @click="emit('navigate', 'products')">管理产品</ui-button>
           </div></template
         >
         <div v-if="products.length" class="horizontal-chart product-chart">

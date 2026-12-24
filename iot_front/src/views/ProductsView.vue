@@ -444,7 +444,7 @@ onMounted(async () => {
               :tone="row.status === 'DISABLED' ? 'neutral' : 'success'"
               :label="row.status === 'DISABLED' ? '停用' : '启用'" /></template
         ></ui-table-column>
-        <ui-table-column label="操作" fixed="right" width="200" align="right"
+        <ui-table-column label="操作" fixed="right" width="230" align="right"
           ><template #default="{ row }"><RowActions :actions="productActions(row)" /></template
         ></ui-table-column>
       </ui-table>
@@ -692,6 +692,8 @@ onMounted(async () => {
   min-height: 36px;
 }
 .product-card__actions {
+  display: flex;
+  justify-content: flex-end;
   margin-top: auto;
   padding-top: var(--space-3);
   border-top: 1px solid var(--border);

@@ -24,7 +24,7 @@ function run(key) {
       v-for="action in shown"
       :key="action.key"
       size="small"
-      text
+      plain
       :type="action.type === 'danger' ? 'danger' : 'primary'"
       :disabled="action.disabled"
       :loading="action.loading"
@@ -32,7 +32,9 @@ function run(key) {
       >{{ action.label }}</ui-button
     >
     <ui-dropdown v-if="folded.length" @command="run">
-      <ui-button size="small" text aria-label="更多操作" title="更多操作"><MoreHorizontal /></ui-button>
+      <ui-button size="small" class="row-actions__more" aria-label="更多操作" title="更多操作"
+        >更多<MoreHorizontal
+      /></ui-button>
       <template #dropdown>
         <ui-dropdown-menu>
           <ui-dropdown-item v-for="action in folded" :key="action.key" :command="action.key" :disabled="action.disabled">
@@ -50,8 +52,26 @@ function run(key) {
   align-items: center;
   justify-content: flex-end;
   flex-wrap: nowrap;
-  gap: var(--space-3);
+  gap: 6px;
   white-space: nowrap;
+}
+.row-actions :deep(.ui-button) {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 9px;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+.row-actions :deep(.row-actions__more) {
+  padding: 0 8px;
+  color: var(--text-secondary);
+  background: var(--surface-muted);
+  border-color: var(--border-strong);
+}
+.row-actions :deep(.row-actions__more:hover:not(:disabled)) {
+  color: var(--primary-text);
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
 }
 .row-actions__danger {
   color: var(--danger-text);

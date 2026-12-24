@@ -293,7 +293,7 @@ onMounted(() => {
                         : '可直接保存，连接测试为可选操作'
                   }}</span>
                   <div>
-                    <ui-button v-if="providerDirty && runtime.config" text :disabled="busy" @click="syncProviderForm(runtime, true)"
+                    <ui-button v-if="providerDirty && runtime.config" :disabled="busy" @click="syncProviderForm(runtime, true)"
                       >放弃修改</ui-button
                     ><ui-button v-permission="'POST /api/v1/ai/providers/test'" plain :loading="testing" @click="testProviderConfig"
                       >测试配置</ui-button

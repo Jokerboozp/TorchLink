@@ -345,50 +345,52 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div class="inspection-filters top-gap">
-      <template v-if="sessionStore.can('menu:sites')">
-        <ui-select v-model="scope.siteId" clearable filterable placeholder="全部单位" @change="scope.buildingId = ''">
-          <ui-option v-for="u in sites.units" :key="u.id" :label="u.name" :value="u.id" />
+    <section class="filter-panel top-gap" aria-label="巡检范围与历史报告">
+      <div class="inspection-filters">
+        <template v-if="sessionStore.can('menu:sites')">
+          <ui-select v-model="scope.siteId" clearable filterable placeholder="全部单位" @change="scope.buildingId = ''">
+            <ui-option v-for="u in sites.units" :key="u.id" :label="u.name" :value="u.id" />
+          </ui-select>
+          <ui-select v-model="scope.buildingId" clearable filterable placeholder="全部建筑">
+            <ui-option v-for="b in buildings" :key="b.id" :label="b.name" :value="b.id" />
+          </ui-select>
+        </template>
+        <ui-select v-model="scope.deviceCategory" clearable filterable allow-create placeholder="全部品类或输入品类代码">
+          <ui-option v-for="(name, id) in categories" :key="id" :label="name" :value="id" />
         </ui-select>
-        <ui-select v-model="scope.buildingId" clearable filterable placeholder="全部建筑">
-          <ui-option v-for="b in buildings" :key="b.id" :label="b.name" :value="b.id" />
+        <ui-select v-model="scope.checkers" multiple clearable placeholder="全部已启用检查项">
+          <ui-option v-for="c in checkers" :key="c.id" :value="c.id" :label="c.name" />
         </ui-select>
-      </template>
-      <ui-select v-model="scope.deviceCategory" clearable filterable allow-create placeholder="全部品类或输入品类代码">
-        <ui-option v-for="(name, id) in categories" :key="id" :label="name" :value="id" />
-      </ui-select>
-      <ui-select v-model="scope.checkers" multiple clearable placeholder="全部已启用检查项">
-        <ui-option v-for="c in checkers" :key="c.id" :value="c.id" :label="c.name" />
-      </ui-select>
-    </div>
-    <div v-if="history.length" class="inspection-filters top-gap">
-      <ui-select
-        :model-value="report?.reportId"
-        filterable
-        placeholder="选择历史报告"
-        :disabled="inspectionRunning"
-        @change="id => loadReportPage(1, id)"
-      >
-        <ui-option
-          v-for="h in history"
-          :key="h.reportId"
-          :value="h.reportId"
-          :label="`[${triggerSourceLabel(h)}] ` + formatTime(h.generatedAt) + ' · ' + scopeLabel(h.scope)"
-        />
-      </ui-select>
-      <ui-select v-model="compareId" clearable placeholder="选择对比报告">
-        <ui-option
-          v-for="h in history.filter(h => h.reportId !== report?.reportId)"
-          :key="h.reportId"
-          :value="h.reportId"
-          :label="`[${triggerSourceLabel(h)}] ` + formatTime(h.generatedAt) + ' · ' + scopeLabel(h.scope)"
-        />
-      </ui-select>
-      <div>
-        <ui-button size="small" :disabled="historyPage === 1 || historyLoading" @click="loadHistory(historyPage - 1)">上一页</ui-button>
-        <ui-button size="small" :disabled="!hasMore || historyLoading" @click="loadHistory(historyPage + 1)">下一页</ui-button>
       </div>
-    </div>
+      <div v-if="history.length" class="inspection-filters filter-panel__row--divider">
+        <ui-select
+          :model-value="report?.reportId"
+          filterable
+          placeholder="选择历史报告"
+          :disabled="inspectionRunning"
+          @change="id => loadReportPage(1, id)"
+        >
+          <ui-option
+            v-for="h in history"
+            :key="h.reportId"
+            :value="h.reportId"
+            :label="`[${triggerSourceLabel(h)}] ` + formatTime(h.generatedAt) + ' · ' + scopeLabel(h.scope)"
+          />
+        </ui-select>
+        <ui-select v-model="compareId" clearable placeholder="选择对比报告">
+          <ui-option
+            v-for="h in history.filter(h => h.reportId !== report?.reportId)"
+            :key="h.reportId"
+            :value="h.reportId"
+            :label="`[${triggerSourceLabel(h)}] ` + formatTime(h.generatedAt) + ' · ' + scopeLabel(h.scope)"
+          />
+        </ui-select>
+        <div>
+          <ui-button size="small" :disabled="historyPage === 1 || historyLoading" @click="loadHistory(historyPage - 1)">上一页</ui-button>
+          <ui-button size="small" :disabled="!hasMore || historyLoading" @click="loadHistory(historyPage + 1)">下一页</ui-button>
+        </div>
+      </div>
+    </section>
     <ui-alert v-if="error" class="top-gap" :title="error" type="error" :closable="false" show-icon />
 
     <ui-card v-if="progress" shadow="never" class="surface-card inspection-progress top-gap">
@@ -610,8 +612,8 @@ onBeforeUnmount(() => {
       <p>{{ actionRow?.deviceName || actionRow?.deviceId }}</p>
       <ui-input v-model="actionNote" type="textarea" :rows="4" maxlength="500" placeholder="填写处理措施、复查结果或消除依据" />
       <template #footer
-        ><ui-button size="small" @click="actionRow = null">取消</ui-button>
-        <ui-button size="small" type="primary" :loading="saving" :disabled="!actionNote.trim()" @click="submitAction"
+        ><ui-button @click="actionRow = null">取消</ui-button>
+        <ui-button type="primary" :loading="saving" :disabled="!actionNote.trim()" @click="submitAction"
           >保存</ui-button
         ></template
       >

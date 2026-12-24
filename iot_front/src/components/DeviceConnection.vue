@@ -361,7 +361,7 @@ onBeforeUnmount(() => {
               }}</ui-descriptions-item>
               <ui-descriptions-item v-if="data.profile?.collectorId" label="采集器">{{ data.profile.collectorId }}</ui-descriptions-item>
               <ui-descriptions-item v-if="data.parent" label="所属主设备"
-                ><ui-button link type="primary" @click="emit('device', data.parent.id)">{{
+                ><ui-button size="small" plain type="primary" @click="emit('device', data.parent.id)">{{
                   data.parent.name || data.parent.id
                 }}</ui-button></ui-descriptions-item
               >

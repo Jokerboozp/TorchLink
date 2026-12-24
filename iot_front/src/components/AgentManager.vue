@@ -269,7 +269,7 @@ onMounted(load)
             <ui-tag v-if="isBuiltin(row)" size="small" effect="plain">内置</ui-tag>
           </template>
         </ui-table-column>
-        <ui-table-column label="操作" fixed="right" width="170" align="right">
+        <ui-table-column label="操作" fixed="right" width="200" align="right">
           <template #default="{ row }"><RowActions :actions="rowActions(row)" /></template>
         </ui-table-column>
       </ui-table>

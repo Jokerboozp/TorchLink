@@ -83,7 +83,7 @@ function remove(att) {
         <strong>现场附件</strong>
         <template v-if="editable && attachments.length < 10">
           <input ref="input" type="file" accept="image/png,image/jpeg,application/pdf,video/mp4" hidden @change="upload" />
-          <ui-button v-permission="'POST /api/v1/alarms/:id/attachments'" text size="small" :loading="uploading" @click="input?.click()"
+          <ui-button v-permission="'POST /api/v1/alarms/:id/attachments'" plain type="primary" size="small" :loading="uploading" @click="input?.click()"
             ><Upload />上传</ui-button
           >
         </template>
@@ -100,17 +100,17 @@ function remove(att) {
           <span v-else class="attachment-name">{{ att.name }}</span>
           <small>{{ size(att.size) }} · {{ att.uploadedBy }} · {{ formatTime(att.uploadedAt) }}</small>
         </div>
-        <ui-button text size="small" title="下载" @click="save(att)"><Download /></ui-button>
+        <ui-button size="small" plain type="primary" title="下载" @click="save(att)"><Download />下载</ui-button>
         <ui-button
           v-if="editable"
           v-permission="'DELETE /api/v1/alarms/:id/attachments/:attachmentId'"
-          text
+          plain
           size="small"
           type="danger"
           title="删除"
           @click="remove(att)"
           ><Trash2
-        /></ui-button>
+        />删除</ui-button>
       </li>
     </ul>
     <ui-dialog

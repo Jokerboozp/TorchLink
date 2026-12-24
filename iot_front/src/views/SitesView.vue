@@ -342,9 +342,9 @@ onBeforeUnmount(() => {
   <FilterBar>
     <span class="site-hint">先建单位与建筑楼层，再上传平面图并标注设备；告警会带上标注位置。</span>
     <template #actions>
+      <ui-button :loading="loading" @click="load"><RefreshCw />刷新</ui-button>
       <ui-button @click="downloadTemplate"><Download />导入模板</ui-button>
       <ui-button v-permission="'POST /api/v1/sites/import'" @click="openImport"><Upload />批量导入</ui-button>
-      <ui-button :loading="loading" @click="load"><RefreshCw />刷新</ui-button>
       <ui-button v-permission="'POST /api/v1/sites/units'" type="primary" @click="openEditor('unit')"><Plus />新增单位</ui-button>
     </template>
   </FilterBar>
@@ -454,7 +454,8 @@ onBeforeUnmount(() => {
         <div v-if="selected.kind === 'floor'" class="site-plan-wrap">
           <p v-if="placing" class="site-placing" role="status">
             正在标注“{{ placing.name || placing.deviceName || placing.deviceId }}”：在平面图上点击位置，或用方向键移动十字光标后按 Enter
-            确定，<button type="button" @click="placing = null">取消</button>
+            确定
+            <ui-button size="small" @click="placing = null">取消标注</ui-button>
           </p>
           <div v-if="planLoading" class="site-plan-empty">正在加载平面图…</div>
           <div v-else-if="planError" class="site-plan-empty" role="alert">
@@ -527,7 +528,7 @@ onBeforeUnmount(() => {
                 }}<small v-if="row.floorId" class="site-subline">{{ row.x != null ? '已在平面图标注' : '未在平面图标注' }}</small></template
               ></ui-table-column
             >
-            <ui-table-column label="操作" width="190" align="right" fixed="right"
+            <ui-table-column label="操作" width="210" align="right" fixed="right"
               ><template #default="{ row }"><RowActions :actions="pointActions(row)" /></template
             ></ui-table-column>
           </ui-table>

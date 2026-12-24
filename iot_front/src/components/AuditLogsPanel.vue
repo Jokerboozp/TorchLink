@@ -4,6 +4,7 @@ import { api, isAbort, notifyError } from '../api'
 import { useListLoader } from '../composables/useListLoader'
 import DataTableCard from './layout/DataTableCard.vue'
 import FilterBar from './layout/FilterBar.vue'
+import RowActions from './layout/RowActions.vue'
 import { formatTime } from '../format.ts'
 
 interface AuditRecord {
@@ -149,9 +150,9 @@ defineExpose({ load })
           <span class="audit-preview">{{ detailsPreview(row.details) }}</span>
         </template>
       </ui-table-column>
-      <ui-table-column label="操作" width="90" fixed="right" align="right">
+      <ui-table-column label="操作" width="100" fixed="right" align="right">
         <template #default="{ row }">
-          <ui-button text type="primary" @click="detail = row">查看</ui-button>
+          <RowActions :actions="[{ key: 'view', label: '查看', onClick: () => (detail = row) }]" />
         </template>
       </ui-table-column>
     </ui-table>

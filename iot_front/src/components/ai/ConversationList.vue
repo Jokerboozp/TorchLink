@@ -67,7 +67,7 @@ onBeforeUnmount(() => request.cancel())
           <span>{{ item.title || '未命名对话' }}</span>
           <small>{{ formatTime(item.updatedAt) }} · {{ Math.ceil((item.messageCount || 0) / 2) }} 轮</small>
         </button>
-        <ui-button size="small" text :disabled="disabled" aria-label="删除对话" @click="remove(item)">删除</ui-button>
+        <ui-button size="small" plain type="danger" :disabled="disabled" aria-label="删除对话" @click="remove(item)">删除</ui-button>
       </li>
     </ul>
     <p v-else class="conversation-list__empty">{{ loading ? '正在读取…' : '暂无历史对话，提问后自动保存。' }}</p>

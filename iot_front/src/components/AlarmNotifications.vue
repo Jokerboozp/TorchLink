@@ -34,7 +34,7 @@ defineExpose({ load })
   <ui-card shadow="never" class="top-gap">
     <template #header
       ><div class="card-header">
-        <strong>通知记录</strong><ui-button text size="small" :loading="loading" @click="load">刷新</ui-button>
+        <strong>通知记录</strong><ui-button size="small" :loading="loading" @click="load">刷新</ui-button>
       </div></template
     >
     <p v-if="error" class="subline">{{ error }}</p>

@@ -112,6 +112,7 @@ function agentLabel(id) {
       </section>
     </div>
     <template #footer
+      ><ui-button @click="visible = false">关闭</ui-button
       ><ui-button
         v-if="retryable(selectedDocument)"
         v-permission="'POST /api/v1/knowledge/documents/:id/retry'"
@@ -120,7 +121,7 @@ function agentLabel(id) {
         :disabled="retrying.includes(selectedDocument.id)"
         @click="emit('retry', selectedDocument)"
         >{{ needsChunkRefresh(selectedDocument) ? '重新索引' : '重试索引' }}</ui-button
-      ><ui-button @click="visible = false">关闭</ui-button></template
+      ></template
     >
   </ui-dialog>
 </template>

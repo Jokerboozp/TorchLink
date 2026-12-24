@@ -675,7 +675,7 @@ onBeforeUnmount(() => {
         <div v-for="(row, index) in draft.labels" :key="index" class="onboarding__label-row">
           <ui-input v-model="row.key" placeholder="名称，例如楼层" aria-label="标签名称" />
           <ui-input v-model="row.value" placeholder="内容，例如一层" aria-label="标签内容" />
-          <ui-button text @click="draft.labels.splice(index, 1)">移除</ui-button>
+          <ui-button size="small" plain type="danger" @click="draft.labels.splice(index, 1)">移除</ui-button>
         </div>
         <ui-button size="small" @click="draft.labels.push({ key: '', value: '' })">添加标签</ui-button>
       </details>
@@ -699,11 +699,11 @@ onBeforeUnmount(() => {
         <p><strong>设备密钥只显示这一次</strong>请立即复制并交给现场人员，关闭或刷新页面后无法再次读取。</p>
         <div class="onboarding__kv">
           <span>AccessKey</span><code>{{ credential.accessKey }}</code
-          ><ui-button text aria-label="复制 AccessKey" @click="copy(credential.accessKey)"><Copy /></ui-button>
+          ><ui-button size="small" plain type="primary" aria-label="复制 AccessKey" @click="copy(credential.accessKey)"><Copy />复制</ui-button>
         </div>
         <div class="onboarding__kv">
           <span>Secret</span><code>{{ credential.secret }}</code
-          ><ui-button text aria-label="复制 Secret" @click="copy(credential.secret)"><Copy /></ui-button>
+          ><ui-button size="small" plain type="primary" aria-label="复制 Secret" @click="copy(credential.secret)"><Copy />复制</ui-button>
         </div>
         <ui-button size="small" type="primary" @click="credential = null">我已保存，隐藏密钥</ui-button>
       </div>

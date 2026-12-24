@@ -365,7 +365,7 @@ onMounted(async () => {
         <ui-table-column label="版本数" width="85"
           ><template #default="{ row }">{{ row.releases?.length || 0 }}</template></ui-table-column
         >
-        <ui-table-column label="操作" fixed="right" width="176" align="right"
+        <ui-table-column label="操作" fixed="right" width="200" align="right"
           ><template #default="{ row }"><RowActions :actions="protocolActions(row)" /></template
         ></ui-table-column>
       </ui-table>
@@ -451,7 +451,7 @@ onMounted(async () => {
           <ui-table-column label="创建时间" min-width="165"
             ><template #default="{ row }">{{ row.createdAt ? formatTime(row.createdAt) : '内置' }}</template></ui-table-column
           >
-          <ui-table-column label="操作" width="130" align="right"
+          <ui-table-column label="操作" width="168" align="right"
             ><template #default="{ row }"
               ><RowActions
                 :actions="[
