@@ -219,6 +219,72 @@ function editRuleDraft(message) {
   emit('navigate', 'rules', { ruleDraft: message.ruleDraft, persisted: Boolean(message.ruleDraftPersisted) })
 }
 
+const HISTORY_WIDTH_KEY = 'iot:ai-history-width'
+const DEFAULT_HISTORY_WIDTH = 250
+const MIN_HISTORY_WIDTH = 180
+const MAX_HISTORY_WIDTH = 520
+
+function loadHistoryWidth() {
+  try {
+    const raw = Number(localStorage.getItem(HISTORY_WIDTH_KEY))
+    if (Number.isFinite(raw) && raw >= MIN_HISTORY_WIDTH && raw <= MAX_HISTORY_WIDTH) return raw
+  } catch {
+    /* ignore storage errors */
+  }
+  return DEFAULT_HISTORY_WIDTH
+}
+
+const workbenchRef = ref(null)
+const historyWidth = ref(loadHistoryWidth())
+const resizing = ref(false)
+
+function clampHistoryWidth(next) {
+  const containerWidth = workbenchRef.value?.clientWidth || 0
+  const upper = containerWidth > 0 ? Math.min(MAX_HISTORY_WIDTH, Math.floor(containerWidth * 0.5)) : MAX_HISTORY_WIDTH
+  return Math.max(MIN_HISTORY_WIDTH, Math.min(Math.max(MIN_HISTORY_WIDTH, upper), Math.round(next)))
+}
+
+function saveHistoryWidth(value) {
+  try {
+    localStorage.setItem(HISTORY_WIDTH_KEY, String(value))
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+function startResize(event) {
+  if (event.button !== 0) return
+  event.preventDefault()
+  const startX = event.clientX
+  const startWidth = historyWidth.value
+  const target = event.currentTarget
+  resizing.value = true
+  target?.setPointerCapture?.(event.pointerId)
+  const onMove = e => {
+    historyWidth.value = clampHistoryWidth(startWidth + (e.clientX - startX))
+  }
+  const onUp = () => {
+    resizing.value = false
+    saveHistoryWidth(historyWidth.value)
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    window.removeEventListener('pointercancel', onUp)
+  }
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp)
+  window.addEventListener('pointercancel', onUp)
+}
+
+function resetHistoryWidth() {
+  historyWidth.value = DEFAULT_HISTORY_WIDTH
+  saveHistoryWidth(DEFAULT_HISTORY_WIDTH)
+}
+
+function stepHistoryWidth(delta) {
+  historyWidth.value = clampHistoryWidth(historyWidth.value + delta)
+  saveHistoryWidth(historyWidth.value)
+}
+
 onMounted(() => {
   return Promise.all([loadRuntime(), refreshRuleDraftStatuses()])
 })
@@ -246,7 +312,13 @@ onBeforeUnmount(() => {
   <ui-alert v-if="runtimeError" class="runtime-warning" :title="runtimeError" type="warning" :closable="false" show-icon />
 
   <AgentManager v-if="view === 'agents'" @changed="agentsChanged" />
-  <div v-else class="ai-workbench">
+  <div
+    v-else
+    ref="workbenchRef"
+    class="ai-workbench"
+    :class="{ 'is-resizing': resizing }"
+    :style="{ '--ai-history-width': `${historyWidth}px` }"
+  >
     <ConversationList
       :workflow-id="selectedWorkflowId"
       :active-id="conversationId"
@@ -255,6 +327,18 @@ onBeforeUnmount(() => {
       @open="openConversation"
       @new="newConversation"
       @deleted="conversationDeleted"
+    />
+    <div
+      class="ai-splitter"
+      role="separator"
+      tabindex="0"
+      aria-orientation="vertical"
+      aria-label="拖拽调整历史会话与对话区宽度"
+      title="拖拽调整宽度，双击恢复默认"
+      @pointerdown="startResize"
+      @dblclick="resetHistoryWidth"
+      @keydown.left.prevent="stepHistoryWidth(-20)"
+      @keydown.right.prevent="stepHistoryWidth(20)"
     />
     <ChatPanel
       ref="chatPanel"
@@ -374,15 +458,46 @@ onBeforeUnmount(() => {
   overflow: hidden;
   display: grid;
   grid-template-rows: minmax(0, 1fr);
-  grid-template-columns: minmax(200px, 250px) minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: var(--ai-history-width, 250px) 14px minmax(0, 1fr);
   align-items: stretch;
+}
+.ai-workbench.is-resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+.ai-splitter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+  touch-action: none;
+}
+.ai-splitter::before {
+  content: '';
+  width: 3px;
+  height: 44px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  transition:
+    background-color 0.15s ease,
+    height 0.15s ease;
+}
+.ai-splitter:hover::before,
+.ai-splitter:focus-visible::before,
+.ai-workbench.is-resizing .ai-splitter::before {
+  height: 72px;
+  background: var(--primary);
 }
 @media (max-width: 900px) {
   .ai-workbench {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: max-content minmax(520px, 1fr);
+    gap: 12px;
     overflow: auto;
+  }
+  .ai-splitter {
+    display: none;
   }
   .ai-workbench > .conversation-list {
     max-height: 168px;
