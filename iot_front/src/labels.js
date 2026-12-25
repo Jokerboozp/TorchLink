@@ -119,7 +119,7 @@ export const alarmStatusTones = {
   CLOSED: 'neutral',
   SUPPRESSED: 'neutral'
 }
-export const enabledStatusTones = { ENABLED: 'success', PUBLISHED: 'success', DISABLED: 'neutral', DRAFT: 'info' }
+export const enabledStatusTones = { ENABLED: 'success', PUBLISHED: 'success', DISABLED: 'warning', DRAFT: 'info' }
 export const runtimeStatusTones = {
   LISTENING: 'success',
   CONNECTED: 'success',
@@ -156,12 +156,27 @@ export function formatRuleAction(action) {
   if (typeof action === 'string') {
     const code = action.trim().toUpperCase()
     if (code === 'OPEN_PAGE') return '打开平台页面'
+    if (code === 'DISABLE_DEVICE') return '停用设备'
+    if (code === 'QUERY_DEVICE') return '查询特定设备'
+    if (code === 'DOWNLOAD_LOGS') return '下载时段日志'
     return action
   }
   const type = String(action.type || '').trim().toUpperCase()
+  const deviceLabel = action.deviceId ? action.deviceId : '触发设备'
   if (type === 'OPEN_PAGE') {
     const pageName = ruleActionPages[action.page] || action.page
     return pageName ? `打开页面 · ${pageName}` : '打开平台页面'
+  }
+  if (type === 'DISABLE_DEVICE') {
+    return `停用设备 · ${deviceLabel}`
+  }
+  if (type === 'QUERY_DEVICE') {
+    return `查询设备 · ${deviceLabel}`
+  }
+  if (type === 'DOWNLOAD_LOGS') {
+    const mins = Number(action.windowMinutes) || 30
+    const rangeText = mins >= 60 && mins % 60 === 0 ? `${mins / 60}小时` : `${mins}分钟`
+    return `下载日志 · ${deviceLabel}（近${rangeText}）`
   }
   return type || '未知联动'
 }

@@ -568,7 +568,7 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.protocols-search {
+.protocols-search.ui-input {
   width: 320px;
   max-width: 100%;
 }

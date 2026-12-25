@@ -641,7 +641,7 @@ onMounted(async () => {
             v-for="row in products"
             :key="row.id"
             class="product-card"
-            :class="{ 'is-selected': selectedProductIds.includes(row.id) }"
+            :class="{ 'is-selected': selectedProductIds.includes(row.id), 'is-disabled': row.status === 'DISABLED' }"
           >
             <header class="product-card__head">
               <div class="product-card__pick">
@@ -656,8 +656,8 @@ onMounted(async () => {
                 </div>
               </div>
               <StatusDot
-                :tone="row.status === 'DISABLED' ? 'neutral' : 'success'"
-                :label="row.status === 'DISABLED' ? '停用' : '启用'"
+                :tone="row.status === 'DISABLED' ? 'warning' : 'success'"
+                :label="row.status === 'DISABLED' ? '已停用' : '已启用'"
               />
             </header>
             <div class="product-card__badges">
@@ -706,11 +706,11 @@ onMounted(async () => {
             row.listener?.enabled ? `${(row.listener.network || 'tcp').toUpperCase()}:${row.listener.port}` : '—'
           }}</template></ui-table-column
         >
-        <ui-table-column label="状态" width="100"
+        <ui-table-column label="状态" width="108"
           ><template #default="{ row }"
             ><StatusDot
-              :tone="row.status === 'DISABLED' ? 'neutral' : 'success'"
-              :label="row.status === 'DISABLED' ? '停用' : '启用'" /></template
+              :tone="row.status === 'DISABLED' ? 'warning' : 'success'"
+              :label="row.status === 'DISABLED' ? '已停用' : '已启用'" /></template
         ></ui-table-column>
         <ui-table-column label="操作" fixed="right" width="230" align="right"
           ><template #default="{ row }"><RowActions :actions="productActions(row)" /></template
@@ -979,6 +979,9 @@ onMounted(async () => {
 .product-card:hover {
   border-color: var(--primary-border);
   box-shadow: var(--shadow-sm);
+}
+.product-card.is-disabled {
+  border-left: 3px solid var(--warning);
 }
 .product-card.is-selected {
   border-color: var(--primary);

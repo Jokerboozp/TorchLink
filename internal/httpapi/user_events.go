@@ -5,6 +5,7 @@ import (
 	"iot-platform/internal/devicescope"
 	"iot-platform/internal/model"
 	"net/http"
+	"strings"
 )
 
 // Authenticated polling re-evaluates roles and device scope on every request.
@@ -58,7 +59,12 @@ func (s *Server) userEvents(w http.ResponseWriter, r *http.Request) {
 		if wantAlarms {
 			alarms = scopedEventAlarms(r.Context(), c.TenantID, changedRows(snapshot.alarms, snapshot.alarmRevs, since, delta))
 			for _, act := range s.engine.RecentUIActions(r.Context(), c.TenantID) {
-				if act.DeviceID == "" || devicescope.Allowed(r.Context(), c.TenantID, act.DeviceID) {
+				targetDevice := strings.TrimSpace(act.Action.DeviceID)
+				if targetDevice == "" {
+					targetDevice = act.DeviceID
+				}
+				if (act.DeviceID == "" || devicescope.Allowed(r.Context(), c.TenantID, act.DeviceID)) &&
+					(targetDevice == "" || devicescope.Allowed(r.Context(), c.TenantID, targetDevice)) {
 					uiActions = append(uiActions, act)
 				}
 			}

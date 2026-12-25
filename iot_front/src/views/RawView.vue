@@ -434,7 +434,14 @@ onMounted(async () => {
   const navigation = takeNavigation()
   // 从设备、告警等页面跳转来时以跳转条件为准，不沿用上次保存的筛选与页码。
   if (Object.keys(navigation).length) {
-    filters.value = { ...emptyFilters(), deviceId: typeof navigation.deviceId === 'string' ? navigation.deviceId : '' }
+    const startMs = Number(navigation.start)
+    const endMs = Number(navigation.end)
+    const hasRange = Number.isFinite(startMs) && Number.isFinite(endMs) && startMs > 0 && endMs > startMs
+    filters.value = {
+      ...emptyFilters(),
+      deviceId: typeof navigation.deviceId === 'string' ? navigation.deviceId : '',
+      range: hasRange ? [startMs, endMs] : null
+    }
     appliedFilters.value = { ...filters.value }
     page.value = 1
   }
@@ -735,13 +742,16 @@ function rowActions(row) {
   font-size: var(--font-size-sm);
 }
 .raw-filter-grid :deep(.ui-input),
-.raw-filter-grid :deep(.ui-select),
-.raw-filter-grid :deep(.ui-date-range) {
+.raw-filter-grid :deep(.ui-select) {
   width: 100%;
   min-width: 0;
 }
+.raw-filter-grid :deep(.ui-date-range) {
+  width: 340px;
+  max-width: 100%;
+}
 .raw-filter-range {
-  grid-column: span 2;
+  grid-column: auto;
 }
 .raw-quick-time {
   display: flex;

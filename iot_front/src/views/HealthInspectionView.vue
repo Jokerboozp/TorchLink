@@ -31,9 +31,6 @@ const scheduleSummary = computed(() => {
   if (sched.interval) return `每 ${formatScheduleInterval(sched.interval)} 自动巡检`
   return '已开启定时自动巡检'
 })
-function triggerSourceLabel(item) {
-  return item?.triggerSource === 'scheduled' ? '定时' : '手动'
-}
 const inspectionStorage = typeof window !== 'undefined' ? window.sessionStorage : null
 const inspectionIdentity = () => ({ tenant: session.tenant, user: session.user, accessVersion: permissionState.accessVersion })
 const report = ref(loadHealthInspection(inspectionStorage, inspectionIdentity()))
@@ -42,16 +39,11 @@ const loading = ref(false)
 const downloading = ref(false)
 const page = ref(1)
 const pageSize = ref(10)
-const scope = ref({ siteId: '', buildingId: '', deviceCategory: '', checkers: [] })
+const scope = ref({ siteId: '', buildingId: '' })
 const sites = ref({ units: [], buildings: [] })
 const buildings = computed(() => (sites.value.buildings || []).filter(b => !scope.value.siteId || b.unitId === scope.value.siteId))
-const checkers = computed(() => (sessionStore.capabilities?.inspectionCheckers || []).filter(c => c.enabled))
 const history = ref([])
-const historyPage = ref(1)
-const hasMore = ref(false)
 const historyLoading = ref(false)
-const compareId = ref('')
-const comparison = computed(() => history.value.find(r => r.reportId === compareId.value))
 const actionTagTypes = { pending: 'warning', processing: 'info', rechecked: 'primary', resolved: 'success' }
 const actionLabels = { pending: '待处理', processing: '处理中', rechecked: '已复查', resolved: '已消除' }
 const actionRow = ref(null)
@@ -64,15 +56,12 @@ function scopeLabel(s) {
   const building = (sites.value.buildings || []).find(b => b.id === s?.buildingId)?.name || s?.buildingId
   return [unit, building, categories[s?.deviceCategory] || s?.deviceCategory].filter(Boolean).join(' / ') || '全部设备'
 }
-async function loadHistory(n = 1) {
+async function loadHistory() {
   if (historyLoading.value) return
   historyLoading.value = true
   try {
-    const res = await api(`/api/v1/ai/health-inspection/reports?page=${n}&pageSize=30`)
+    const res = await api('/api/v1/ai/health-inspection/reports?page=1&pageSize=10')
     history.value = res.items || []
-    hasMore.value = !!res.hasMore
-    historyPage.value = n
-    compareId.value = ''
   } catch (e) {
     notifyError(e)
   } finally {
@@ -265,7 +254,6 @@ async function loadReportPage(nextPage = page.value, id = report.value?.reportId
     if (view !== viewToken) return
     page.value = nextPage
     report.value = value
-    if (compareId.value === id) compareId.value = ''
     pageError.value = ''
     saveHealthInspection(inspectionStorage, inspectionIdentity(), { ...value, items: [] })
   } catch (exception) {
@@ -321,12 +309,7 @@ onBeforeUnmount(() => {
               <ui-option v-for="b in buildings" :key="b.id" :label="b.name" :value="b.id" />
             </ui-select>
           </template>
-          <ui-select v-model="scope.deviceCategory" clearable filterable allow-create placeholder="全部品类或输入品类代码">
-            <ui-option v-for="(name, id) in categories" :key="id" :label="name" :value="id" />
-          </ui-select>
-          <ui-select v-model="scope.checkers" multiple clearable placeholder="全部已启用检查项">
-            <ui-option v-for="c in checkers" :key="c.id" :value="c.id" :label="c.name" />
-          </ui-select>
+          <ui-tag v-if="scheduleSummary" type="info" size="small">{{ scheduleSummary }}</ui-tag>
         </div>
         <div class="inspection-toolbar-actions">
           <ui-button
@@ -345,38 +328,6 @@ onBeforeUnmount(() => {
             >{{ inspectionRunning ? '巡检进行中' : progress?.status === 'interrupted' ? '恢复巡检' : '立即巡检' }}</ui-button
           >
         </div>
-      </div>
-      <div v-if="history.length || scheduleSummary" class="inspection-history-row filter-panel__row--divider">
-        <template v-if="history.length">
-          <ui-select
-            :model-value="report?.reportId"
-            class="inspection-history-select"
-            filterable
-            placeholder="选择历史报告"
-            :disabled="inspectionRunning"
-            @change="id => loadReportPage(1, id)"
-          >
-            <ui-option
-              v-for="h in history"
-              :key="h.reportId"
-              :value="h.reportId"
-              :label="`[${triggerSourceLabel(h)}] ` + formatTime(h.generatedAt) + ' · ' + scopeLabel(h.scope)"
-            />
-          </ui-select>
-          <ui-select v-model="compareId" class="inspection-history-select" clearable placeholder="选择对比报告">
-            <ui-option
-              v-for="h in history.filter(h => h.reportId !== report?.reportId)"
-              :key="h.reportId"
-              :value="h.reportId"
-              :label="`[${triggerSourceLabel(h)}] ` + formatTime(h.generatedAt) + ' · ' + scopeLabel(h.scope)"
-            />
-          </ui-select>
-          <div class="inspection-history-pager">
-            <ui-button size="small" :disabled="historyPage === 1 || historyLoading" @click="loadHistory(historyPage - 1)">上一页</ui-button>
-            <ui-button size="small" :disabled="!hasMore || historyLoading" @click="loadHistory(historyPage + 1)">下一页</ui-button>
-          </div>
-        </template>
-        <ui-tag v-if="scheduleSummary" type="info" size="small" class="inspection-schedule-tag">{{ scheduleSummary }}</ui-tag>
       </div>
     </section>
     <ui-alert v-if="error" class="top-gap" :title="error" type="error" :closable="false" show-icon />
@@ -421,15 +372,6 @@ onBeforeUnmount(() => {
               >{{ c.name }} · {{ c.status === 'failed' ? c.error : c.count + ' 项' }}</span
             >
           </div>
-        </div>
-        <div v-if="comparison" class="inspection-scope inspection-compare-bar">
-          <span>对比 {{ formatTime(comparison.generatedAt) }} · {{ scopeLabel(comparison.scope) }}</span>
-          <span
-            v-for="(name, key) in { total: '设备', critical: '高风险', attention: '需关注', offline: '离线', activeAlarms: '活动告警' }"
-            :key="key"
-            >{{ name }} {{ comparison.counts?.[key] || 0 }} → {{ counts[key] || 0 }}</span
-          >
-          <small v-if="JSON.stringify(report.scope) !== JSON.stringify(comparison.scope)">两份报告巡检范围或检查项不同</small>
         </div>
         <div v-if="history.length >= 2" class="inspection-trend top-gap" aria-label="巡检健康趋势">
           <div class="inspection-trend-head">
@@ -678,18 +620,6 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 10px;
 }
-.inspection-history-select {
-  width: 280px;
-  max-width: 100%;
-}
-.inspection-history-pager {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.inspection-schedule-tag {
-  margin-left: auto;
-}
 .inspection-report-head {
   display: flex;
   align-items: center;
@@ -708,11 +638,6 @@ onBeforeUnmount(() => {
 }
 .inspection-report-meta strong {
   color: var(--text-strong);
-}
-.inspection-compare-bar {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
 }
 .inspection-scope .is-hit {
   color: var(--primary-text);

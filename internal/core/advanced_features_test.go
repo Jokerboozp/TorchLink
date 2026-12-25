@@ -106,6 +106,56 @@ func TestRuleDraftValidatesThingModelAndConflicts(t *testing.T) {
 			t.Fatalf("expected %s UI action to pass: %v", page, err)
 		}
 	}
+	for _, action := range []model.RuleAction{
+		{Type: "DISABLE_DEVICE"},
+		{Type: "DISABLE_DEVICE", DeviceID: "dev-1"},
+		{Type: "QUERY_DEVICE", DeviceID: "dev-2"},
+		{Type: "DOWNLOAD_LOGS", WindowMinutes: 30},
+		{Type: "DOWNLOAD_LOGS", DeviceID: "dev-2", WindowMinutes: 1440},
+	} {
+		draft.Actions = []model.RuleAction{action}
+		if _, _, err = engine.ValidateRuleDraft(ctx, draft); err != nil {
+			t.Fatalf("expected action %+v to pass: %v", action, err)
+		}
+	}
+	draft.Actions = []model.RuleAction{{Type: "DOWNLOAD_LOGS", WindowMinutes: 20000}}
+	if _, _, err = engine.ValidateRuleDraft(ctx, draft); err == nil {
+		t.Fatal("expected DOWNLOAD_LOGS windowMinutes > 10080 to fail")
+	}
+
+	// Verify DISABLE_DEVICE executes within the rule's tenant and marks device offline.
+	if err := repo.SaveManagedDevice(ctx, model.ManagedDevice{ID: "dev-target", TenantID: "t1", ProductID: "p1", Name: "水泵控制箱", AccessKey: "ak-t1-target", Status: "ENABLED"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SaveManagedDevice(ctx, model.ManagedDevice{ID: "dev-target", TenantID: "t2", ProductID: "p1", Name: "其他租户设备", AccessKey: "ak-t2-target", Status: "ENABLED"}); err != nil {
+		t.Fatal(err)
+	}
+	disableRule := model.AlarmRule{
+		ID: "r-disable", TenantID: "t1", Name: "过温停机", AlarmType: "HIGH_TEMPERATURE", Level: "CRITICAL",
+		Match: "all", Enabled: true,
+		Conditions: []model.RuleCondition{{Field: "temperature", Operator: ">", Value: 90}},
+		Actions:    []model.RuleAction{{Type: "DISABLE_DEVICE", DeviceID: "dev-target"}},
+	}
+	msg := model.StandardMessage{
+		MessageID: "m-disable-1", TenantID: "t1", ProductID: "p1", DeviceID: "dev-sensor",
+		MessageType: model.PropertyReport, Timestamp: engine.Clock.Now().UnixMilli(),
+		Properties: map[string]any{"temperature": 95},
+	}
+	if _, _, err := engine.raiseRuleAlarm(ctx, disableRule, msg); err != nil {
+		t.Fatalf("raiseRuleAlarm: %v", err)
+	}
+	gotT1, err := repo.GetManagedDevice(ctx, "t1", "dev-target")
+	if err != nil || gotT1.Status != "DISABLED" {
+		t.Fatalf("expected t1 dev-target DISABLED, got %+v err=%v", gotT1, err)
+	}
+	stateT1, err := repo.GetDeviceState(ctx, "t1", "dev-target")
+	if err != nil || stateT1.BusinessStatus != "OFFLINE" {
+		t.Fatalf("expected t1 dev-target state OFFLINE, got %+v err=%v", stateT1, err)
+	}
+	gotT2, err := repo.GetManagedDevice(ctx, "t2", "dev-target")
+	if err != nil || gotT2.Status != "ENABLED" {
+		t.Fatalf("expected t2 dev-target untouched ENABLED, got %+v err=%v", gotT2, err)
+	}
 }
 
 func TestOfficeKnowledgeExtractionAndChunking(t *testing.T) {

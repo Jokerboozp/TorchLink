@@ -10,16 +10,10 @@ import { useUnsavedGuard } from '../composables/unsavedGuard.js'
 const props = defineProps({ alarm: { type: Object, required: true } })
 const emit = defineEmits(['updated'])
 
-const form = reactive({ result: '', rootCauseCategory: '', rootCauseDetail: '', notes: '', arrivedAt: '' })
+const form = reactive({ result: '', rootCauseCategory: '', rootCauseDetail: '', notes: '', arrivedAt: null })
 const saving = ref(false),
   error = ref(''),
   editing = ref(false)
-const toInput = ms => {
-  if (!ms) return ''
-  const d = new Date(ms)
-  d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
-  return d.toISOString().slice(0, 16)
-}
 const formFor = alarm => {
   const d = alarm?.disposition
   return {
@@ -27,7 +21,7 @@ const formFor = alarm => {
     rootCauseCategory: d?.rootCauseCategory || '',
     rootCauseDetail: d?.rootCauseDetail || '',
     notes: d?.notes || '',
-    arrivedAt: toInput(d?.arrivedAt)
+    arrivedAt: d?.arrivedAt ? Number(d.arrivedAt) : null
   }
 }
 let baseline = ''
@@ -68,7 +62,7 @@ async function save() {
       rootCauseCategory: form.rootCauseCategory,
       rootCauseDetail: form.rootCauseDetail,
       notes: form.notes,
-      arrivedAt: form.arrivedAt ? new Date(form.arrivedAt).getTime() : 0
+      arrivedAt: form.arrivedAt ? Number(form.arrivedAt) : 0
     }
     const updated = await api(`/api/v1/alarms/${encodeURIComponent(props.alarm.alarmId)}/disposition`, {
       method: 'POST',
@@ -148,7 +142,7 @@ async function save() {
         <ui-input v-model="form.rootCauseDetail" maxlength="500" placeholder="例如：3楼走廊吊顶施工切割粉尘触发光电烟感" />
       </ui-form-item>
       <ui-form-item label="到场时间（可选）"
-        ><input v-model="form.arrivedAt" type="datetime-local" class="disposition-time"
+        ><ui-date-time v-model="form.arrivedAt" clearable placeholder="选择到场时间"
       /></ui-form-item>
       <ui-form-item label="处置说明"
         ><ui-input v-model="form.notes" type="textarea" :rows="3" maxlength="2000" placeholder="现场情况、处置措施、误报原因等"
@@ -173,13 +167,5 @@ async function save() {
   flex-wrap: wrap;
   gap: var(--space-3);
   padding-top: var(--space-1);
-}
-.disposition-time {
-  height: 32px;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  background: var(--input-bg);
-  color: var(--text-strong);
 }
 </style>

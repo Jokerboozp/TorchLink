@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { formatTime } from '../../api'
+import { formatRuleAction } from '../../labels'
 import { ruleDraftView } from '../../ruleDraftStatus'
 import MarkdownContent from '../MarkdownContent.vue'
 import ToolCallCard from '../ToolCallCard.vue'
@@ -26,7 +27,7 @@ const tokens = computed(() => {
     : null
 })
 function actionSummary(action) {
-  return action?.type === 'OPEN_PAGE' ? `打开页面 ${action.page}` : action?.type || '未知动作'
+  return formatRuleAction(action)
 }
 </script>
 

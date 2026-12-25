@@ -24,7 +24,7 @@ const PasswordChangeDialog = defineAsyncComponent(() => import('./components/Pas
 import { resetAIConversation } from './aiConversation'
 import { clearAIHistory } from './aiHistory'
 import { clearHealthInspection } from './healthInspectionState'
-import { api, notifyError, session } from './api'
+import { api, download, notifyError, session } from './api'
 import { linkablePages, router } from './router'
 import { menuGroups, pages } from './router/navigation'
 import { NAVIGATION_KEY, detailFromLocation, locationFor, pathOf } from './router/paths'
@@ -32,13 +32,13 @@ import { confirmDiscard, hasUnsaved } from './composables/unsavedGuard.js'
 import { can, permissionState } from './permissions'
 import { storeToRefs } from 'pinia'
 import { onSessionReset, useSessionStore } from './stores/session'
-import { isDark, setThemeMode, themeMode } from './theme/mode.js'
+import { isDark, setThemeMode } from './theme/mode.js'
 import { realtimeStatus, retryRealtime, startRealtime, stopRealtime } from './realtime'
 import { toRealtimeEvent } from './composables/useRealtime'
 import { useMediaQuery } from './composables/useMediaQuery'
 
 const sessionStore = useSessionStore()
-const { authenticated, identity, platformVersion } = storeToRefs(sessionStore)
+const { authenticated, identity } = storeToRefs(sessionStore)
 // 退出登录时由会话仓库统一清理：直播状态缓存与后台运行的智能助手对话。
 const unbindAIReset = onSessionReset(resetAIConversation)
 onBeforeUnmount(() => {
@@ -326,16 +326,10 @@ function logout() {
   }
 }
 
-const themeOptions = [
-  { value: 'light', label: '浅色' },
-  { value: 'dark', label: '深色' },
-  { value: 'system', label: '跟随系统' }
-]
 function toggleQuickTheme() {
   setThemeMode(isDark.value ? 'light' : 'dark')
 }
 function handleAccountCommand(command) {
-  if (command?.startsWith('theme:')) setThemeMode(command.slice(6))
   if (command === 'logout') logout()
   if (command === 'password') {
     passwordChange.value = { required: false, token: '', current: '' }
@@ -374,18 +368,79 @@ function openAlertSettings() {
   globalAlertPopup.value?.openSettings()
 }
 
+async function downloadRuleLogs(deviceId, triggeredAt, windowMinutes) {
+  if (!can('GET /api/v1/raw-messages') || !can('POST /api/v1/raw-messages/download')) {
+    UiMessage.warning('规则联动请求下载报文日志，当前账号无下载权限')
+    return
+  }
+  const mins = Math.min(10080, Math.max(1, Number(windowMinutes) || 30))
+  const anchor = Number(triggeredAt) > 0 ? Number(triggeredAt) : Date.now()
+  const start = anchor - mins * 60 * 1000
+  const end = anchor + 60 * 1000
+  const params = new URLSearchParams({
+    page: '1',
+    pageSize: '100',
+    start: String(start),
+    end: String(end)
+  })
+  if (deviceId) params.set('deviceId', deviceId)
+  try {
+    const data = await api(`/api/v1/raw-messages?${params.toString()}`)
+    const ids = (data.items || []).map(item => item.messageId).filter(Boolean)
+    if (!ids.length) {
+      UiMessage.info(`规则联动：${deviceId || '触发设备'} 近 ${mins} 分钟内暂无原始报文可下载`)
+      return
+    }
+    const stamp = new Date(anchor).toISOString().slice(0, 19).replace(/[-:T]/g, '')
+    await download('/api/v1/raw-messages/download', `告警复盘日志_${deviceId || 'all'}_${stamp}.zip`, {
+      method: 'POST',
+      body: JSON.stringify({ messageIds: ids })
+    })
+    UiMessage.success(`规则联动：已自动下载 ${ids.length} 条复盘日志到本地`)
+  } catch (error) {
+    notifyError(error)
+  }
+}
+
 function handleUIAction(payload) {
   try {
     const event = JSON.parse(payload)
     const action = event?.action || {}
-    if (action.type === 'OPEN_PAGE' && linkablePages.has(action.page)) {
+    const type = String(action.type || '').trim().toUpperCase()
+    const targetDeviceId = String(action.deviceId || event?.deviceId || '').trim()
+
+    if (type === 'DISABLE_DEVICE') {
+      UiMessage.warning(`规则联动：已自动停用设备 ${targetDeviceId || '触发设备'} 并置为离线`)
+      return
+    }
+    if (type === 'QUERY_DEVICE') {
+      if (!can('menu:devices')) return
+      if (active.value !== 'devices' && hasUnsaved()) {
+        UiMessage.warning(`规则联动请求查看设备「${targetDeviceId || '触发设备'}」，当前有未保存修改，未自动跳转`)
+        return
+      }
+      openPage('devices', targetDeviceId ? { deviceId: targetDeviceId } : null)
+      UiMessage.warning(`规则联动：已打开设备「${targetDeviceId || '触发设备'}」详情`)
+      return
+    }
+    if (type === 'DOWNLOAD_LOGS') {
+      void downloadRuleLogs(targetDeviceId, event?.triggeredAt, action.windowMinutes)
+      return
+    }
+    if (type === 'OPEN_PAGE' && linkablePages.has(action.page)) {
       // 自动跳转不能打断正在填写的表单：有未保存修改时只提示，由用户自行打开。
       if (action.page !== active.value && hasUnsaved()) {
         UiMessage.warning(`规则联动请求打开「${pages[action.page]?.title || action.page}」，当前有未保存的修改，未自动跳转`)
         return
       }
-      openPage(action.page)
-      UiMessage.warning('规则联动：已打开相关业务页面')
+      const detail =
+        action.page === 'alarms' && event?.alarmId
+          ? { alarmId: event.alarmId }
+          : (action.page === 'raw' || action.page === 'devices') && targetDeviceId
+            ? { deviceId: targetDeviceId }
+            : null
+      openPage(action.page, detail)
+      UiMessage.warning(`规则联动：已打开${pages[action.page]?.title || '业务页面'}`)
     }
   } catch {
     // 忽略格式错误或不支持的联动动作。
@@ -630,15 +685,7 @@ onBeforeUnmount(() => {
               <template #dropdown>
                 <ui-dropdown-menu>
                   <ui-dropdown-item v-if="identity.role !== 'admin'" command="password"><KeyRound />修改密码</ui-dropdown-item>
-                  <ui-dropdown-item
-                    v-for="option in themeOptions"
-                    :key="option.value"
-                    :command="`theme:${option.value}`"
-                    :disabled="themeMode === option.value"
-                    >外观：{{ option.label }}{{ themeMode === option.value ? '（当前）' : '' }}</ui-dropdown-item
-                  >
                   <ui-dropdown-item command="logout"><LogOut />退出登录</ui-dropdown-item>
-                  <ui-dropdown-item v-if="platformVersion" disabled command="version">平台版本 {{ platformVersion }}</ui-dropdown-item>
                 </ui-dropdown-menu>
               </template>
             </ui-dropdown>

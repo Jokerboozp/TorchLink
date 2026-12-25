@@ -775,7 +775,10 @@ onBeforeUnmount(() => {
             v-for="row in registry"
             :key="row.device.id"
             class="jet-device-card"
-            :class="{ 'is-selected': selectedDeviceIds.includes(row.device.id) }"
+            :class="{
+              'is-selected': selectedDeviceIds.includes(row.device.id),
+              'is-disabled': row.device.status === 'DISABLED'
+            }"
           >
             <header class="jet-device-card__head">
               <div class="jet-device-card__pick">
@@ -835,13 +838,13 @@ onBeforeUnmount(() => {
             <ui-table-column label="设备类型" min-width="120"
               ><template #default="{ row }">{{ label(categories, categoryOf(row.device.productId)) }}</template></ui-table-column
             >
-            <ui-table-column label="运行状态" width="110"
+            <ui-table-column label="运行状态" width="124"
               ><template #default="{ row }"
                 ><StatusDot
                   :tone="tone(businessStatusTones, displayBusinessStatus(row))"
                   :label="label(businessStatuses, displayBusinessStatus(row))" /></template
             ></ui-table-column>
-            <ui-table-column label="启用" width="90"
+            <ui-table-column label="启用" width="104"
               ><template #default="{ row }"
                 ><StatusDot
                   :tone="tone(enabledStatusTones, row.device.status)"
@@ -1018,6 +1021,9 @@ onBeforeUnmount(() => {
 .jet-device-card:hover {
   border-color: var(--primary-border);
   box-shadow: var(--shadow-sm);
+}
+.jet-device-card.is-disabled {
+  border-left: 3px solid var(--warning);
 }
 .jet-device-card.is-selected {
   border-color: var(--primary);

@@ -127,14 +127,58 @@ func (e *Engine) raiseRuleAlarm(ctx context.Context, rule model.AlarmRule, msg m
 	// message must still execute the rule actions. Exact duplicate messages
 	// keep the same trigger ID and trigger count and must not execute actions twice.
 	if reportChanged {
-		for _, action := range rule.Actions {
-			event := model.UIActionEvent{ID: id("ui_action"), TenantID: msg.TenantID, RuleID: rule.ID, AlarmID: saved.ID, DeviceID: msg.DeviceID, Action: action, TriggeredAt: now}
-			e.recordUIAction(event)
-			actionPayload, _ := json.Marshal(event)
-			e.publishEvent(ctx, model.TopicUIAction, event.ID, fmt.Sprintf("/iot/ui-action/%s", msg.TenantID), actionPayload)
-		}
+		e.executeRuleActions(ctx, rule, saved, msg, now)
 	}
 	return saved, created, nil
+}
+
+func (e *Engine) executeRuleActions(ctx context.Context, rule model.AlarmRule, saved model.Alarm, msg model.StandardMessage, now int64) {
+	for _, action := range rule.Actions {
+		actType := strings.ToUpper(strings.TrimSpace(action.Type))
+		targetDeviceID := strings.TrimSpace(action.DeviceID)
+		if targetDeviceID == "" {
+			targetDeviceID = msg.DeviceID
+		}
+		if actType == "DISABLE_DEVICE" && targetDeviceID != "" {
+			e.disableDeviceByRule(ctx, msg.TenantID, targetDeviceID, rule)
+		}
+		event := model.UIActionEvent{
+			ID:          id("ui_action"),
+			TenantID:    msg.TenantID,
+			RuleID:      rule.ID,
+			AlarmID:     saved.ID,
+			DeviceID:    msg.DeviceID,
+			Action:      action,
+			TriggeredAt: now,
+		}
+		e.recordUIAction(event)
+		actionPayload, _ := json.Marshal(event)
+		e.publishEvent(ctx, model.TopicUIAction, event.ID, fmt.Sprintf("/iot/ui-action/%s", msg.TenantID), actionPayload)
+	}
+}
+
+func (e *Engine) disableDeviceByRule(ctx context.Context, tenantID, deviceID string, rule model.AlarmRule) {
+	dev, err := e.Repo.GetManagedDevice(ctx, tenantID, deviceID)
+	if err != nil {
+		if e.Log != nil {
+			e.Log.Warn("rule action disable device skipped: device not found", "tenantId", tenantID, "deviceId", deviceID, "ruleId", rule.ID, "err", err)
+		}
+		return
+	}
+	if strings.EqualFold(dev.Status, "DISABLED") {
+		return
+	}
+	dev.Status = "DISABLED"
+	dev.UpdatedAt = e.Clock.Now().UnixMilli()
+	if err := e.Repo.SaveManagedDevice(ctx, dev); err != nil {
+		if e.Log != nil {
+			e.Log.Warn("rule action disable device failed", "tenantId", tenantID, "deviceId", deviceID, "ruleId", rule.ID, "err", err)
+		}
+		return
+	}
+	if err := e.MarkGatewayAndChildrenDisabled(ctx, dev); err != nil && e.Log != nil {
+		e.Log.Warn("rule action mark device disabled failed", "tenantId", tenantID, "deviceId", deviceID, "ruleId", rule.ID, "err", err)
+	}
 }
 
 const (

@@ -66,7 +66,7 @@ const open = ref(false)
   width: 180px;
 }
 .filter-bar__filters :deep(.ui-input) {
-  width: 240px;
+  width: 280px;
 }
 @media (max-width: 767px) {
   .filter-bar {

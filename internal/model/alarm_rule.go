@@ -39,8 +39,10 @@ type RuleCondition struct {
 }
 
 type RuleAction struct {
-	Type string `json:"type"`
-	Page string `json:"page,omitempty"`
+	Type          string `json:"type"`
+	Page          string `json:"page,omitempty"`
+	DeviceID      string `json:"deviceId,omitempty"`
+	WindowMinutes int64  `json:"windowMinutes,omitempty"`
 }
 
 type AlarmRule struct {

@@ -54,10 +54,22 @@ func (e *Engine) ValidateRuleDraft(ctx context.Context, rule model.AlarmRule) ([
 		"ai":          true,
 	}
 	for _, action := range rule.Actions {
-		switch strings.ToUpper(strings.TrimSpace(action.Type)) {
+		actType := strings.ToUpper(strings.TrimSpace(action.Type))
+		switch actType {
 		case "OPEN_PAGE":
 			if !allowedPages[strings.ToLower(strings.TrimSpace(action.Page))] {
 				return nil, nil, fmt.Errorf("OPEN_PAGE action page %q is not allowed", action.Page)
+			}
+		case "DISABLE_DEVICE", "QUERY_DEVICE":
+			if len(strings.TrimSpace(action.DeviceID)) > 128 {
+				return nil, nil, fmt.Errorf("%s action deviceId is too long", actType)
+			}
+		case "DOWNLOAD_LOGS":
+			if len(strings.TrimSpace(action.DeviceID)) > 128 {
+				return nil, nil, fmt.Errorf("DOWNLOAD_LOGS action deviceId is too long")
+			}
+			if action.WindowMinutes < 0 || action.WindowMinutes > 7*24*60 {
+				return nil, nil, fmt.Errorf("DOWNLOAD_LOGS action windowMinutes must be between 0 and 10080")
 			}
 		default:
 			return nil, nil, fmt.Errorf("rule action type %q is not allowed", action.Type)
