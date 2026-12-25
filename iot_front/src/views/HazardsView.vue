@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ClipboardCheck, RefreshCw, Search, Trash2 } from '@lucide/vue'
+import { ChevronRight, ClipboardCheck, History, RefreshCw, Search, Trash2, User } from '@lucide/vue'
 import { UiMessage } from '../ui/feedback.js'
 import { api, formatTime, isAbort, notifyError } from '../api'
 import { confirmDelete } from '../deleteAction'
@@ -48,8 +48,22 @@ const actionRow = ref(null)
 const actionNote = ref('')
 const actionTarget = ref('')
 const saving = ref(false)
+const historyDeviceId = ref('')
 
 const statusOf = row => row.actions?.at(-1)?.status || 'pending'
+const latestActionOf = row => row.actions?.at(-1) || null
+const historyRow = computed(() => (report.value?.items || []).find(item => item.deviceId === historyDeviceId.value) || null)
+
+function openHistory(row) {
+  historyDeviceId.value = row.deviceId
+}
+
+function startActionFromHistory(status) {
+  if (!historyRow.value) return
+  const target = historyRow.value
+  historyDeviceId.value = ''
+  startAction(target, status)
+}
 
 function cascadeEvidence(row) {
   const list = Array.isArray(row?.evidence) ? row.evidence : []
@@ -302,7 +316,7 @@ onBeforeUnmount(() => {
             <span class="inspection-findings">{{ (row.findings || []).join('；') }}</span>
           </template>
         </ui-table-column>
-        <ui-table-column label="隐患整改" width="220" fixed="right">
+        <ui-table-column label="隐患整改" width="268" fixed="right">
           <template #default="{ row }">
             <div v-if="row.severity !== 'INFO'" class="remediation-cell">
               <div class="remediation-cell__row">
@@ -320,12 +334,25 @@ onBeforeUnmount(() => {
                   </template>
                 </div>
               </div>
-              <details v-if="row.actions?.length" class="remediation-history">
-                <summary>处理记录（{{ row.actions.length }}）</summary>
-                <p v-for="(a, i) in row.actions" :key="i">
-                  {{ formatTime(a.at) }} · {{ a.actor }} · {{ actionLabels[a.status] }} · {{ a.note }}
-                </p>
-              </details>
+              <button
+                v-if="row.actions?.length"
+                type="button"
+                class="remediation-log-trigger"
+                :title="`点击查看全部 ${row.actions.length} 条处理记录`"
+                @click="openHistory(row)"
+              >
+                <span class="remediation-log-trigger__head">
+                  <span class="remediation-log-trigger__label">
+                    <History class="remediation-log-trigger__icon" />
+                    处理记录
+                    <span class="remediation-log-trigger__count">{{ row.actions.length }}</span>
+                  </span>
+                  <ChevronRight class="remediation-log-trigger__arrow" />
+                </span>
+                <span v-if="latestActionOf(row)" class="remediation-log-trigger__preview">
+                  {{ latestActionOf(row).actor }}：{{ latestActionOf(row).note }}
+                </span>
+              </button>
             </div>
             <span v-else class="remediation-empty">—</span>
           </template>
@@ -360,6 +387,76 @@ onBeforeUnmount(() => {
         <ui-button type="primary" :loading="saving" :disabled="!actionNote.trim()" @click="submitAction">保存</ui-button>
       </template>
     </ui-dialog>
+
+    <ui-dialog
+      :model-value="!!historyRow"
+      title="隐患整改处理记录"
+      width="560px"
+      @update:model-value="
+        v => {
+          if (!v) historyDeviceId = ''
+        }
+      "
+    >
+      <template v-if="historyRow">
+        <div class="remediation-modal-head">
+          <div class="remediation-modal-head__info">
+            <strong class="remediation-modal-head__name">{{ historyRow.deviceName || historyRow.deviceId }}</strong>
+            <span class="remediation-modal-head__meta">{{ historyRow.deviceId }} · {{ historyRow.productId }}</span>
+          </div>
+          <div class="remediation-modal-head__status">
+            <ui-tag size="small" round :type="actionTagTypes[statusOf(historyRow)] || 'info'">
+              {{ actionLabels[statusOf(historyRow)] }}
+            </ui-tag>
+            <span class="remediation-modal-head__total">共 {{ historyRow.actions?.length || 0 }} 条</span>
+          </div>
+        </div>
+        <ol class="remediation-timeline">
+          <li
+            v-for="(item, index) in historyRow.actions || []"
+            :key="`${item.at}-${index}`"
+            class="remediation-timeline__item"
+            :class="`is-${item.status || 'info'}`"
+          >
+            <span class="remediation-timeline__dot" aria-hidden="true" />
+            <div class="remediation-timeline__card">
+              <div class="remediation-timeline__top">
+                <div class="remediation-timeline__badges">
+                  <ui-tag size="small" round :type="actionTagTypes[item.status] || 'info'">
+                    {{ actionLabels[item.status] || item.status }}
+                  </ui-tag>
+                  <span class="remediation-timeline__step">第 {{ index + 1 }} 步</span>
+                  <span class="remediation-timeline__actor"><User class="remediation-timeline__actor-icon" />{{ item.actor }}</span>
+                </div>
+                <time class="remediation-timeline__time">{{ formatTime(item.at) }}</time>
+              </div>
+              <p class="remediation-timeline__note">{{ item.note }}</p>
+            </div>
+          </li>
+        </ol>
+      </template>
+      <template #footer>
+        <div class="remediation-modal-footer">
+          <div
+            v-if="historyRow && statusOf(historyRow) !== 'resolved'"
+            v-permission="'POST /api/v1/ai/health-inspection/reports/:jobId/actions'"
+            class="remediation-modal-footer__actions"
+          >
+            <ui-button v-if="statusOf(historyRow) === 'pending'" plain type="primary" @click="startActionFromHistory('processing')"
+              >开始处理</ui-button
+            >
+            <ui-button v-if="statusOf(historyRow) === 'processing'" plain type="primary" @click="startActionFromHistory('rechecked')"
+              >登记复查</ui-button
+            >
+            <template v-if="statusOf(historyRow) === 'rechecked'">
+              <ui-button plain type="primary" @click="startActionFromHistory('resolved')">确认消除</ui-button>
+              <ui-button @click="startActionFromHistory('processing')">继续处理</ui-button>
+            </template>
+          </div>
+          <ui-button @click="historyDeviceId = ''">关闭</ui-button>
+        </div>
+      </template>
+    </ui-dialog>
   </div>
 </template>
 
@@ -385,7 +482,7 @@ onBeforeUnmount(() => {
 }
 .remediation-cell {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 .remediation-cell__row {
   display: flex;
@@ -399,16 +496,214 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 6px;
 }
-.remediation-history {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-.remediation-history summary {
+.remediation-log-trigger {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--primary-border);
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+  color: var(--text);
+  text-align: left;
   cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
 }
-.remediation-history p {
-  margin: 4px 0 0;
-  line-height: 1.5;
+.remediation-log-trigger:hover {
+  background: var(--primary-soft-hover);
+  border-color: var(--primary);
+}
+.remediation-log-trigger__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.remediation-log-trigger__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--primary-text);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  line-height: 1.2;
+}
+.remediation-log-trigger__icon,
+.remediation-log-trigger__arrow {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+.remediation-log-trigger__arrow {
+  color: var(--primary-text);
+  opacity: 0.75;
+}
+.remediation-log-trigger__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--text-inverse);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+.remediation-log-trigger__preview {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.35;
+}
+.remediation-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+}
+.remediation-modal-head__info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.remediation-modal-head__name {
+  color: var(--text-strong);
+  font-size: var(--font-size-md);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.remediation-modal-head__meta {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+.remediation-modal-head__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.remediation-modal-head__total {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+.remediation-timeline {
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 2px 4px 2px 0;
+  max-height: 54vh;
+  overflow-y: auto;
+  display: grid;
+  gap: 12px;
+}
+.remediation-timeline__item {
+  position: relative;
+  padding-left: 22px;
+}
+.remediation-timeline__item::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 18px;
+  bottom: -14px;
+  width: 2px;
+  background: var(--border);
+}
+.remediation-timeline__item:last-child::before {
+  display: none;
+}
+.remediation-timeline__dot {
+  position: absolute;
+  left: 1px;
+  top: 12px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--info);
+  box-shadow: 0 0 0 3px var(--surface);
+}
+.remediation-timeline__item.is-rechecked .remediation-timeline__dot {
+  background: var(--primary);
+}
+.remediation-timeline__item.is-resolved .remediation-timeline__dot {
+  background: var(--success);
+}
+.remediation-timeline__card {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+}
+.remediation-timeline__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.remediation-timeline__badges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.remediation-timeline__step {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+}
+.remediation-timeline__actor {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+}
+.remediation-timeline__actor-icon {
+  width: 12px;
+  height: 12px;
+}
+.remediation-timeline__time {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+.remediation-timeline__note {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: var(--font-size-sm);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.remediation-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+.remediation-modal-footer__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
 }
 .remediation-empty {
   color: var(--text-muted);
