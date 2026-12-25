@@ -376,11 +376,17 @@ func TestRetentionDaysAcceptZeroAndRejectInvalid(t *testing.T) {
 	t.Setenv("IOT_RETENTION_STANDARD_DAYS", "0")
 	t.Setenv("IOT_RETENTION_RESERVATION_DAYS", "3")
 	c := loadRetention()
-	if c.StandardDays != 0 || c.ReservationDays != 3 || c.RawDays != 180 || !c.Enabled {
+	if c.StandardDays != 0 || c.ReservationDays != 3 || c.RawDays != 7 || c.AuditDays != 7 || !c.Enabled {
 		t.Fatalf("retention %+v", c)
 	}
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
+	}
+	t.Setenv("IOT_RETENTION_RAW_DAYS", "30")
+	t.Setenv("IOT_RETENTION_AUDIT_DAYS", "365")
+	capped := loadRetention()
+	if capped.RawDays != 7 || capped.AuditDays != 7 {
+		t.Fatalf("raw and audit retention must be capped at 7 days: %+v", capped)
 	}
 	t.Setenv("IOT_RETENTION_RAW_DAYS", "-1")
 	if err := loadRetention().Validate(); err == nil {

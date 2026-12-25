@@ -49,9 +49,9 @@ func loadRetention() RetentionConfig {
 		fallback int
 	}{
 		{&c.AlarmDays, "IOT_RETENTION_ALARM_DAYS", 1095},
-		{&c.AuditDays, "IOT_RETENTION_AUDIT_DAYS", 1095},
+		{&c.AuditDays, "IOT_RETENTION_AUDIT_DAYS", 7},
 		{&c.StandardDays, "IOT_RETENTION_STANDARD_DAYS", 90},
-		{&c.RawDays, "IOT_RETENTION_RAW_DAYS", 180},
+		{&c.RawDays, "IOT_RETENTION_RAW_DAYS", 7},
 		{&c.StateEventDays, "IOT_RETENTION_STATE_EVENT_DAYS", 90},
 		{&c.AILogDays, "IOT_RETENTION_AI_LOG_DAYS", 180},
 		{&c.ReservationDays, "IOT_RETENTION_RESERVATION_DAYS", 7},
@@ -62,6 +62,13 @@ func loadRetention() RetentionConfig {
 			c.retentionError = err
 		}
 		*item.target = value
+	}
+	// 原始报文与审计日志最多保留 7 天，超期由后台清理任务自动删除。
+	if c.RawDays == 0 || c.RawDays > 7 {
+		c.RawDays = 7
+	}
+	if c.AuditDays == 0 || c.AuditDays > 7 {
+		c.AuditDays = 7
 	}
 	return c
 }
