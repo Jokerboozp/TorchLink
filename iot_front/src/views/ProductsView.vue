@@ -7,7 +7,7 @@ import { confirmClose, trackDialogForm } from '../composables/unsavedGuard.js'
 import { api, apiAll, notifyError } from '../api'
 import { createClientId } from '../clientId'
 import { confirmDelete } from '../deleteAction'
-import { categories, label } from '../labels'
+import { categories, enabledStatuses, enabledStatusTones, label, tone } from '../labels'
 import { can } from '../permissions'
 import { UiMessage, UiMessageBox } from '../ui/feedback'
 import { LayoutGrid, List, Plus, RefreshCw, RotateCcw, Search } from '@lucide/vue'
@@ -129,7 +129,7 @@ async function fetchAffectedDevices(productIds) {
   let total = 0
   const seen = new Set()
   for (const pid of productIds) {
-    const res = await api(`/api/v1/device-registry?productId=${encodeURIComponent(pid)}&page=1&pageSize=100`).catch(() => ({
+    const res = await api(`/api/v1/device-registry?productId=${encodeURIComponent(pid)}&status=ENABLED&page=1&pageSize=100`).catch(() => ({
       items: [],
       total: 0
     }))
@@ -472,9 +472,40 @@ function removeProduct(row) {
   })
 }
 
+async function toggleProductStatus(row) {
+  if (batchSubmitting.value) return
+  const disabling = row.status !== 'DISABLED'
+  if (disabling) {
+    batchSubmitting.value = true
+    let affected
+    try {
+      affected = await fetchAffectedDevices([row.id])
+    } finally {
+      batchSubmitting.value = false
+    }
+    if (affected.total > 0) {
+      disableConfirm.mode = 'batch'
+      disableConfirm.productIds = [row.id]
+      disableConfirm.total = affected.total
+      disableConfirm.devices = affected.devices
+      disableConfirmOpen.value = true
+      return
+    }
+  }
+  await executeBatchAction(disabling ? 'disable' : 'enable', [row.id])
+}
+
 function productActions(row) {
+  const isDisabled = row.status === 'DISABLED'
   return [
     { key: 'edit', label: '编辑与协议', permission: 'PUT /api/v1/products/:id', onClick: () => openEdit(row) },
+    {
+      key: isDisabled ? 'enable' : 'disable',
+      label: isDisabled ? '启用' : '停用',
+      type: isDisabled ? 'primary' : 'warning',
+      permission: 'PUT /api/v1/products/:id',
+      onClick: () => toggleProductStatus(row)
+    },
     {
       key: 'devices',
       label: '设备台账',
