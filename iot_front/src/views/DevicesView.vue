@@ -57,7 +57,7 @@ async function showRecords(kind = 'drafts', page = 1) {
   recordsError.value = ''
   try {
     const result = await recordsLoader.run(signal =>
-      api(`/api/v1/onboarding/${kind}?limit=20&offset=${(page - 1) * 20}${kind === 'drafts' ? '&purpose=device' : ''}`, { signal })
+      api(`/api/v1/onboarding/${kind}?limit=10&offset=${(page - 1) * 10}${kind === 'drafts' ? '&purpose=device' : ''}`, { signal })
     )
     recordsTotal.value = result.total || 0
     records.value = (result.items || []).filter(row => kind !== 'drafts' || !String(recordBody(row).step || '').startsWith('preparation:'))
@@ -411,6 +411,9 @@ async function copyCredential() {
 function hasReported(row) {
   return Number(row.runtimeState?.lastSeenAt || 0) > 0
 }
+function displayBusinessStatus(row) {
+  return row?.device?.status === 'DISABLED' ? 'OFFLINE' : row?.runtimeState?.businessStatus || 'NEVER_SEEN'
+}
 function openRaw(id) {
   emit('navigate', 'raw', { deviceId: id })
 }
@@ -650,9 +653,9 @@ onBeforeUnmount(() => {
         ></ui-table
       >
       <ui-pagination
-        v-if="recordsTotal > 20"
+        v-if="recordsTotal > 10"
         :current-page="recordsPage"
-        :page-size="20"
+        :page-size="10"
         :total="recordsTotal"
         layout="prev,pager,next"
         @current-change="page => showRecords(recordKind, page)"
@@ -734,8 +737,8 @@ onBeforeUnmount(() => {
                 </button>
               </div>
               <StatusDot
-                :tone="tone(businessStatusTones, row.runtimeState?.businessStatus || 'NEVER_SEEN')"
-                :label="label(businessStatuses, row.runtimeState?.businessStatus || 'NEVER_SEEN')"
+                :tone="tone(businessStatusTones, displayBusinessStatus(row))"
+                :label="label(businessStatuses, displayBusinessStatus(row))"
               />
             </header>
             <div class="jet-device-card__badges">
@@ -782,8 +785,8 @@ onBeforeUnmount(() => {
             <ui-table-column label="运行状态" width="110"
               ><template #default="{ row }"
                 ><StatusDot
-                  :tone="tone(businessStatusTones, row.runtimeState?.businessStatus || 'NEVER_SEEN')"
-                  :label="label(businessStatuses, row.runtimeState?.businessStatus || 'NEVER_SEEN')" /></template
+                  :tone="tone(businessStatusTones, displayBusinessStatus(row))"
+                  :label="label(businessStatuses, displayBusinessStatus(row))" /></template
             ></ui-table-column>
             <ui-table-column label="启用" width="90"
               ><template #default="{ row }"
@@ -825,8 +828,8 @@ onBeforeUnmount(() => {
             </div>
             <div class="device-card__meta">
               <StatusDot
-                :tone="tone(businessStatusTones, row.runtimeState?.businessStatus || 'NEVER_SEEN')"
-                :label="label(businessStatuses, row.runtimeState?.businessStatus || 'NEVER_SEEN')"
+                :tone="tone(businessStatusTones, displayBusinessStatus(row))"
+                :label="label(businessStatuses, displayBusinessStatus(row))"
               />
               <span>{{ productName(row.device.productId) }}</span>
               <span v-if="roleOf(row.device) !== 'DIRECT'">{{ relation(row) }}</span>

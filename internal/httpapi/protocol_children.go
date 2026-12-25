@@ -4,6 +4,7 @@ import (
 	"iot-platform/internal/devicescope"
 	"iot-platform/internal/model"
 	"net/http"
+	"strings"
 )
 
 // Register a child only through a configured parent mapping. The repository
@@ -64,7 +65,8 @@ func (s *Server) getProductProtocolBinding(w http.ResponseWriter, r *http.Reques
 
 func (s *Server) deviceChildren(w http.ResponseWriter, r *http.Request) {
 	tenant, parent := claims(r).TenantID, r.PathValue("id")
-	if _, err := s.engine.Repo.GetManagedDevice(r.Context(), tenant, parent); err != nil {
+	gateway, err := s.engine.Repo.GetManagedDevice(r.Context(), tenant, parent)
+	if err != nil {
 		problem(w, 404, "主设备不存在")
 		return
 	}
@@ -99,13 +101,15 @@ func (s *Server) deviceChildren(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err, "")
 		return
 	}
+	gatewayDisabled := strings.EqualFold(gateway.Status, "DISABLED")
 	out := []map[string]any{}
 	for _, d := range items {
 		row := map[string]any{"device": d}
 		if binding, ok := bindings[d.ProductID]; ok {
 			row["binding"] = binding
 		}
-		if state, ok := states[d.ID]; ok {
+		state, hasState := states[d.ID]
+		if state, ok := normalizeDisabledRuntimeState(d, gatewayDisabled, state, hasState); ok {
 			row["runtimeState"] = state
 		}
 		if product, ok := products[d.ProductID]; ok {

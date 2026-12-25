@@ -19,6 +19,11 @@ func (e *Engine) nowMilli() int64 {
 	return time.Now().UnixMilli()
 }
 
+// DeviceOrGatewayDisabled reports whether the device or its parent gateway is DISABLED.
+func (e *Engine) DeviceOrGatewayDisabled(ctx context.Context, tenant, deviceID string) bool {
+	return e.deviceOrGatewayDisabled(ctx, tenant, deviceID)
+}
+
 func (e *Engine) deviceOrGatewayDisabled(ctx context.Context, tenant, deviceID string) bool {
 	if e.Repo == nil || tenant == "" || deviceID == "" {
 		return false
@@ -235,6 +240,9 @@ func (e *Engine) UpdateDeviceState(ctx context.Context, state model.DeviceState)
 // timing and identity fields when incoming fields are zero and respecting open
 // alarms), version-checked against concurrent writers.
 func (e *Engine) updateDeviceState(ctx context.Context, state model.DeviceState) error {
+	if e.deviceOrGatewayDisabled(ctx, state.TenantID, state.DeviceID) {
+		return e.MarkDeviceDisabled(ctx, state.TenantID, state.ProductID, state.DeviceID, "设备已停用")
+	}
 	before, after, written, err := e.mutateDeviceState(ctx, state.TenantID, state.DeviceID, func(current *model.DeviceState, found bool) (bool, error) {
 		next := state
 		if found {
@@ -315,6 +323,22 @@ func (e *Engine) ScanOffline(ctx context.Context) error {
 					return false, nil
 				}
 				deadline := s.OfflineDeadline()
+				if e.deviceOrGatewayDisabled(ctx, s.TenantID, s.DeviceID) {
+					if s.BusinessStatus == "OFFLINE" && s.ConnectionStatus == "DISCONNECTED" && s.DataStatus == "SILENT" && s.StatusSource == "DEVICE_DISABLED" && s.OfflineRetryAt == 0 {
+						return false, nil
+					}
+					s.ConnectionStatus = "DISCONNECTED"
+					s.DataStatus = "SILENT"
+					s.BusinessStatus = "OFFLINE"
+					s.OfflineAt = deadline
+					s.OfflineDetectedAt = now
+					s.OfflineRetryAt = 0
+					s.StatusSource = "DEVICE_DISABLED"
+					if s.Reason == "" {
+						s.Reason = "设备已停用"
+					}
+					return true, nil
+				}
 				offlineStatus := s.OfflineStatus()
 				hasAlarm := strings.EqualFold(s.BusinessStatus, "ALARM")
 				if !hasAlarm {
@@ -366,7 +390,7 @@ func (e *Engine) ScanOffline(ctx context.Context) error {
 				}
 				return true, nil
 			})
-			if err == nil && written && after.BusinessStatus == "OFFLINE" && after.OfflineRetryAt == 0 && after.Reason != "所属主设备离线" {
+			if err == nil && written && after.BusinessStatus == "OFFLINE" && after.OfflineRetryAt == 0 && after.Reason != "所属主设备离线" && after.StatusSource != "DEVICE_DISABLED" {
 				if alarmErr := e.maybeRaiseOfflineAlarm(ctx, after, now); alarmErr != nil {
 					if e.Log != nil {
 						e.Log.Warn("raise offline timeout alarm failed; scheduling retry", logkey.Tenant, after.TenantID, logkey.Device, after.DeviceID, "error", alarmErr)

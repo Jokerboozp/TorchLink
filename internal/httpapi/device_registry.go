@@ -80,6 +80,7 @@ func (s *Server) deviceRegistry(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	parents := map[string]map[string]string{}
+	parentDisabled := map[string]bool{}
 	if len(gatewayIDs) > 0 {
 		gwItems, _, gwErr := s.engine.Repo.ListManagedDevicesFiltered(r.Context(), ports.DeviceFilter{
 			TenantID:        tenantID,
@@ -89,11 +90,17 @@ func (s *Server) deviceRegistry(w http.ResponseWriter, r *http.Request) {
 		if gwErr == nil {
 			for _, parent := range gwItems {
 				parents[parent.ID] = map[string]string{"id": parent.ID, "name": parent.Name}
+				if strings.EqualFold(parent.Status, "DISABLED") {
+					parentDisabled[parent.ID] = true
+				}
 			}
 		} else {
 			for _, gwID := range gatewayIDs {
 				if parent, getErr := s.engine.Repo.GetManagedDevice(r.Context(), tenantID, gwID); getErr == nil {
 					parents[gwID] = map[string]string{"id": parent.ID, "name": parent.Name}
+					if strings.EqualFold(parent.Status, "DISABLED") {
+						parentDisabled[gwID] = true
+					}
 				}
 			}
 		}
@@ -105,12 +112,36 @@ func (s *Server) deviceRegistry(w http.ResponseWriter, r *http.Request) {
 		if parent := parents[v.GatewayID]; parent != nil {
 			row["parent"] = parent
 		}
-		if state, ok := states[v.ID]; ok {
+		state, hasState := states[v.ID]
+		if state, ok := normalizeDisabledRuntimeState(v, parentDisabled[v.GatewayID], state, hasState); ok {
 			row["runtimeState"] = state
 		}
 		out = append(out, row)
 	}
 	writeList(w, 200, out, total, pagination, nil)
+}
+
+func normalizeDisabledRuntimeState(dev model.ManagedDevice, parentDisabled bool, state model.DeviceState, hasState bool) (model.DeviceState, bool) {
+	if !strings.EqualFold(dev.Status, "DISABLED") && !parentDisabled {
+		return state, hasState
+	}
+	if !hasState {
+		state = model.DeviceState{
+			TenantID:  dev.TenantID,
+			ProductID: dev.ProductID,
+			DeviceID:  dev.ID,
+		}
+	}
+	state.BusinessStatus = "OFFLINE"
+	state.ConnectionStatus = "DISCONNECTED"
+	state.DataStatus = "SILENT"
+	state.StatusSource = "DEVICE_DISABLED"
+	if parentDisabled && !strings.EqualFold(dev.Status, "DISABLED") {
+		state.Reason = "所属主设备已停用"
+	} else if state.Reason == "" || state.Reason == "存在活动告警" {
+		state.Reason = "设备已停用"
+	}
+	return state, true
 }
 
 const maxBatchDeviceOps = 100

@@ -580,14 +580,18 @@ func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
 		dev := deviceInfo[p.DeviceID]
 		st := deviceStates[p.DeviceID]
 		status := strings.ToUpper(strings.TrimSpace(st.BusinessStatus))
-		if status == "ALARM" && byPoint[key].Count == 0 {
-			status = "ONLINE"
-			if st.DataStatus == "SILENT" {
-				status = st.OfflineStatus()
+		if strings.EqualFold(dev.Status, "DISABLED") || s.engine.DeviceOrGatewayDisabled(r.Context(), tenant, p.DeviceID) {
+			status = "OFFLINE"
+		} else {
+			if status == "ALARM" && byPoint[key].Count == 0 {
+				status = "ONLINE"
+				if st.DataStatus == "SILENT" {
+					status = st.OfflineStatus()
+				}
 			}
-		}
-		if byPoint[key].Count > 0 {
-			status = "ALARM"
+			if byPoint[key].Count > 0 {
+				status = "ALARM"
+			}
 		}
 		switch status {
 		case "ALARM":

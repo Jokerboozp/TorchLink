@@ -41,6 +41,15 @@ func (s *Server) deviceLatest(w http.ResponseWriter, r *http.Request) {
 		problem(w, 404, "device state not found")
 		return
 	}
+	if s.engine.DeviceOrGatewayDisabled(r.Context(), tenant, device) {
+		v.BusinessStatus = "OFFLINE"
+		v.ConnectionStatus = "DISCONNECTED"
+		v.DataStatus = "SILENT"
+		v.StatusSource = "DEVICE_DISABLED"
+		if v.Reason == "" || v.Reason == "存在活动告警" {
+			v.Reason = "设备已停用"
+		}
+	}
 	out := map[string]any{"state": v}
 	if latest, latestErr := s.engine.Repo.GetLatestMessage(r.Context(), tenant, device); latestErr == nil {
 		out["latestMessage"] = latest
