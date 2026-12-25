@@ -211,32 +211,43 @@ onMounted(() => {
               </div></template
             >
             <template v-if="isAdmin">
-              <ui-form label-position="top" :model="providerForm" :disabled="busy">
-                <section class="config-section">
-                  <div class="config-section-heading">
-                    <span>01</span>
-                    <div><strong>选择模型来源</strong><small>默认使用 DeepSeek，也可连接其他 OpenAI 兼容 API</small></div>
+              <ui-form label-position="top" :model="providerForm" :disabled="busy" class="provider-form">
+                <div class="config-field-grid">
+                  <div>
+                    <ui-form-item label="模型来源"
+                      ><ui-select v-model="providerForm.provider" class="provider-select" @change="providerChanged"
+                        ><ui-option v-for="item in providerOptions" :key="item.id" :label="item.label" :value="item.id" /></ui-select
+                    ></ui-form-item>
+                    <p class="provider-field-hint">{{ selectedProviderOption.description }}</p>
                   </div>
-                  <ui-form-item label="模型来源"
-                    ><ui-select v-model="providerForm.provider" class="provider-select" @change="providerChanged"
-                      ><ui-option v-for="item in providerOptions" :key="item.id" :label="item.label" :value="item.id" /></ui-select
-                  ></ui-form-item>
-                  <p class="provider-description">{{ selectedProviderOption.description }}</p>
-                </section>
-                <section class="config-section">
-                  <div class="config-section-heading">
-                    <span>02</span>
-                    <div><strong>填写连接信息</strong><small>地址必须能从平台服务器访问</small></div>
+                  <div>
+                    <ui-form-item label="模型名称"
+                      ><ui-input
+                        v-model="providerForm.model"
+                        :placeholder="providerForm.provider === 'deepseek' ? '例如 deepseek-chat' : '填写 API 服务支持的模型名称'"
+                    /></ui-form-item>
                   </div>
-                  <ui-form-item label="服务地址"
-                    ><ui-input
-                      v-model="providerForm.baseUrl"
-                      :placeholder="providerForm.provider === 'deepseek' ? 'https://api.deepseek.com' : 'https://API 服务地址/v1'"
-                  /></ui-form-item>
-                  <p v-if="providerForm.provider === 'openai-compatible'" class="provider-field-hint">
-                    填写 API 服务提供方的兼容地址，通常以 /v1 结尾。
-                  </p>
-                  <ui-form-item class="cloud-key-field" label="接口密钥"
+                </div>
+                <div class="config-field-grid">
+                  <div>
+                    <ui-form-item label="服务地址"
+                      ><ui-input
+                        v-model="providerForm.baseUrl"
+                        :placeholder="providerForm.provider === 'deepseek' ? 'https://api.deepseek.com' : 'https://API 服务地址/v1'"
+                    /></ui-form-item>
+                    <p v-if="providerForm.provider === 'openai-compatible'" class="provider-field-hint">
+                      填写兼容 API 地址（通常以 /v1 结尾），须可从平台服务器访问。
+                    </p>
+                  </div>
+                  <div>
+                    <ui-form-item label="最大输出词元"
+                      ><ui-input-number v-model="providerForm.maxTokens" :min="128" :max="8192" :step="128" controls-position="right"
+                    /></ui-form-item>
+                    <p class="provider-field-hint">单次回复上限，范围 128–8192。</p>
+                  </div>
+                </div>
+                <div class="config-key-block">
+                  <ui-form-item label="接口密钥"
                     ><ui-input
                       v-model="providerForm.apiKey"
                       type="password"
@@ -247,26 +258,7 @@ onMounted(() => {
                   <p v-if="runtime.config?.apiKeyConfigured && providerForm.provider === activeProvider" class="provider-field-hint">
                     已保存密钥，留空测试或保存会继续使用。
                   </p>
-                </section>
-                <section class="config-section">
-                  <div class="config-section-heading">
-                    <span>03</span>
-                    <div><strong>设置模型与输出</strong><small>选择实际可用的模型，设置助手回复长度</small></div>
-                  </div>
-                  <div class="config-field-grid">
-                    <ui-form-item label="模型名称"
-                      ><ui-input
-                        v-model="providerForm.model"
-                        :placeholder="providerForm.provider === 'deepseek' ? '例如 deepseek-chat' : '填写 API 服务支持的模型名称'"
-                    /></ui-form-item>
-                    <div>
-                      <ui-form-item label="最大输出词元"
-                        ><ui-input-number v-model="providerForm.maxTokens" :min="128" :max="8192" :step="128" controls-position="right"
-                      /></ui-form-item>
-                      <p class="provider-field-hint">智能助手单次回复上限，范围 128–8192。</p>
-                    </div>
-                  </div>
-                </section>
+                </div>
                 <div class="provider-actions">
                   <span :class="{ ready: testResult?.success }">{{
                     testResult?.success
@@ -403,65 +395,32 @@ onMounted(() => {
   width: 100%;
   min-width: 0;
 }
-.config-section {
-  min-width: 0;
-  padding: 3px 0 17px;
-  margin-bottom: 17px;
-  border-bottom: 1px solid var(--border);
-}
-.config-section-heading {
-  display: flex;
-  align-items: start;
-  gap: 11px;
-  margin-bottom: 14px;
-}
-.config-section-heading > span {
-  flex: none;
+.provider-form {
   display: grid;
-  place-items: center;
-  width: 27px;
-  height: 27px;
-  color: var(--primary-text);
-  background: var(--primary-soft);
-  border: 1px solid var(--primary-border);
-  border-radius: 7px;
-  font-size: 12px;
-  font-weight: 700;
+  gap: 14px;
 }
-.config-section-heading > div {
-  display: grid;
-  gap: 2px;
-}
-.config-section-heading strong {
-  color: var(--text-strong);
-  font-size: 14px;
-}
-.config-section-heading small {
+.provider-field-hint {
+  margin: 5px 0 0;
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1.5;
 }
-.provider-description,
-.provider-field-hint {
-  margin: 7px 0 0;
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.6;
-}
 .config-field-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
+  gap: 14px;
   align-items: start;
 }
-.cloud-key-field {
-  margin-top: 13px;
+.config-key-block {
+  min-width: 0;
 }
 .provider-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
 }
 .provider-actions > span {
   color: var(--text-secondary);
