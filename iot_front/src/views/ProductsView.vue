@@ -26,7 +26,8 @@ const productPage = ref(1)
 const productPageSize = ref(10)
 const productTotal = ref(0)
 const selectedProductIds = ref([])
-const batchSubmitting = ref(false)
+const batchAction = ref('')
+const batchSubmitting = computed(() => Boolean(batchAction.value))
 const loadError = ref('')
 const keyword = ref('')
 const viewMode = ref('cards')
@@ -128,11 +129,15 @@ async function fetchAffectedDevices(productIds) {
   const devices = []
   let total = 0
   const seen = new Set()
-  for (const pid of productIds) {
-    const res = await api(`/api/v1/device-registry?productId=${encodeURIComponent(pid)}&status=ENABLED&page=1&pageSize=100`).catch(() => ({
-      items: [],
-      total: 0
-    }))
+  const results = await Promise.all(
+    productIds.map(pid =>
+      api(`/api/v1/device-registry?productId=${encodeURIComponent(pid)}&status=ENABLED&page=1&pageSize=100`).catch(() => ({
+        items: [],
+        total: 0
+      }))
+    )
+  )
+  for (const res of results) {
     total += Number(res.total || (res.items || []).length)
     for (const row of res.items || []) {
       const dev = row.device || row
@@ -150,7 +155,7 @@ async function fetchAffectedDevices(productIds) {
 
 async function executeBatchAction(action, ids) {
   const meta = batchActionLabels[action]
-  batchSubmitting.value = true
+  batchAction.value = action
   try {
     const res = await api('/api/v1/products/batch', {
       method: 'POST',
@@ -172,7 +177,7 @@ async function executeBatchAction(action, ids) {
   } catch (error) {
     notifyError(error)
   } finally {
-    batchSubmitting.value = false
+    batchAction.value = ''
   }
 }
 
@@ -180,12 +185,12 @@ async function runBatchAction(action) {
   const ids = [...selectedProductIds.value]
   if (!ids.length || batchSubmitting.value) return
   if (action === 'disable') {
-    batchSubmitting.value = true
+    batchAction.value = 'disable'
     let affected
     try {
       affected = await fetchAffectedDevices(ids)
     } finally {
-      batchSubmitting.value = false
+      batchAction.value = ''
     }
     if (affected.total > 0) {
       disableConfirm.mode = 'batch'
@@ -193,6 +198,12 @@ async function runBatchAction(action) {
       disableConfirm.total = affected.total
       disableConfirm.devices = affected.devices
       disableConfirmOpen.value = true
+      return
+    }
+    const allAlreadyDisabled = ids.every(id => products.value.find(p => p.id === id)?.status === 'DISABLED')
+    if (allAlreadyDisabled) {
+      UiMessage.info('所选设备模板及关联设备均已处于停用状态')
+      selectedProductIds.value = []
       return
     }
   }
@@ -476,12 +487,12 @@ async function toggleProductStatus(row) {
   if (batchSubmitting.value) return
   const disabling = row.status !== 'DISABLED'
   if (disabling) {
-    batchSubmitting.value = true
+    batchAction.value = 'disable'
     let affected
     try {
       affected = await fetchAffectedDevices([row.id])
     } finally {
-      batchSubmitting.value = false
+      batchAction.value = ''
     }
     if (affected.total > 0) {
       disableConfirm.mode = 'batch'
@@ -583,14 +594,16 @@ onMounted(async () => {
           <ui-button
             v-if="can('PUT /api/v1/products/:id')"
             size="small"
-            :disabled="batchSubmitting"
+            :loading="batchAction === 'enable'"
+            :disabled="batchSubmitting && batchAction !== 'enable'"
             @click="runBatchAction('enable')"
             >批量启用</ui-button
           >
           <ui-button
             v-if="can('PUT /api/v1/products/:id')"
             size="small"
-            :disabled="batchSubmitting"
+            :loading="batchAction === 'disable'"
+            :disabled="batchSubmitting && batchAction !== 'disable'"
             @click="runBatchAction('disable')"
             >批量停用</ui-button
           >
@@ -598,7 +611,8 @@ onMounted(async () => {
             v-if="can('DELETE /api/v1/products/:id')"
             size="small"
             type="danger"
-            :loading="batchSubmitting"
+            :loading="batchAction === 'delete'"
+            :disabled="batchSubmitting && batchAction !== 'delete'"
             @click="runBatchAction('delete')"
             >批量删除</ui-button
           >

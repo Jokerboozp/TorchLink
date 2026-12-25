@@ -99,7 +99,8 @@ function maintenanceText(device) {
 const filters = reactive({ category: '', productId: '', status: '', q: '', runtime: '', tag: '' })
 const viewMode = ref('table')
 const selectedDeviceIds = ref([])
-const batchSubmitting = ref(false)
+const batchAction = ref('')
+const batchSubmitting = computed(() => Boolean(batchAction.value))
 const products = ref([])
 const registry = ref([]),
   registryTotal = ref(0),
@@ -178,7 +179,7 @@ async function runBatchAction(action, options = {}) {
     cancelButtonText: '取消'
   })
   if (!ok) return
-  batchSubmitting.value = true
+  batchAction.value = action
   try {
     const body = { action, deviceIds: ids }
     if (action === 'maintenance') {
@@ -202,7 +203,7 @@ async function runBatchAction(action, options = {}) {
   } catch (error) {
     notifyError(error)
   } finally {
-    batchSubmitting.value = false
+    batchAction.value = ''
   }
 }
 function handleBatchMaintenance(command) {
@@ -679,19 +680,23 @@ onBeforeUnmount(() => {
           <ui-button
             v-if="can('PUT /api/v1/device-registry/:id')"
             size="small"
-            :disabled="batchSubmitting"
+            :loading="batchAction === 'enable'"
+            :disabled="batchSubmitting && batchAction !== 'enable'"
             @click="runBatchAction('enable')"
             >批量启用</ui-button
           >
           <ui-button
             v-if="can('PUT /api/v1/device-registry/:id')"
             size="small"
-            :disabled="batchSubmitting"
+            :loading="batchAction === 'disable'"
+            :disabled="batchSubmitting && batchAction !== 'disable'"
             @click="runBatchAction('disable')"
             >批量停用</ui-button
           >
           <ui-dropdown v-if="can('PUT /api/v1/device-registry/:id')" trigger="click" @command="handleBatchMaintenance">
-            <ui-button size="small" :disabled="batchSubmitting">批量检修<ChevronDown /></ui-button>
+            <ui-button size="small" :loading="batchAction === 'maintenance'" :disabled="batchSubmitting && batchAction !== 'maintenance'"
+              >批量检修<ChevronDown
+            /></ui-button>
             <template #dropdown>
               <ui-dropdown-menu>
                 <ui-dropdown-item command="60">进入检修（60 分钟）</ui-dropdown-item>
@@ -704,7 +709,8 @@ onBeforeUnmount(() => {
             v-if="can('DELETE /api/v1/device-registry/:id')"
             size="small"
             type="danger"
-            :loading="batchSubmitting"
+            :loading="batchAction === 'delete'"
+            :disabled="batchSubmitting && batchAction !== 'delete'"
             @click="runBatchAction('delete')"
             >批量删除</ui-button
           >
