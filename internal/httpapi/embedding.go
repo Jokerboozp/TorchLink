@@ -53,12 +53,13 @@ func (s *Server) embeddingCandidate(w http.ResponseWriter, r *http.Request) (por
 	if decode(w, r, &in) != nil {
 		return ports.EmbeddingConfig{}, false
 	}
-	cfg := ports.EmbeddingConfig{BaseURL: in.BaseURL, Model: in.Model, Dimensions: in.Dimensions, BatchSize: in.BatchSize, QueryInstruction: in.QueryInstruction, TimeoutSeconds: in.TimeoutSeconds, APIKey: s.embeddingRuntime.CurrentConfig().APIKey}
+	current := s.embeddingRuntime.CurrentConfig()
+	cfg := ports.EmbeddingConfig{BaseURL: in.BaseURL, Model: in.Model, Dimensions: in.Dimensions, BatchSize: in.BatchSize, QueryInstruction: in.QueryInstruction, TimeoutSeconds: in.TimeoutSeconds}
 	if strings.TrimSpace(in.APIKey) != "" {
 		cfg.APIKey = in.APIKey
-	}
-	if in.ClearAPIKey {
-		cfg.APIKey = ""
+	} else if !in.ClearAPIKey && sameProviderURL(in.BaseURL, current.BaseURL) {
+		// The stored key is only ever sent to the address it was saved for.
+		cfg.APIKey = current.APIKey
 	}
 	cfg = embedding.NormalizeConfig(cfg)
 	if _, err := embedding.ClientForConfig(cfg); err != nil {

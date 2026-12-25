@@ -76,12 +76,8 @@ func (s *Server) listRaw(w http.ResponseWriter, r *http.Request) {
 	}
 	messages, err := s.engine.Repo.GetStandardMessagesByRawIDs(r.Context(), c.TenantID, ids)
 	if err != nil {
-		messages = map[string]model.StandardMessage{}
-		for _, id := range ids {
-			if message, getErr := s.engine.Repo.GetStandardMessageByRaw(r.Context(), c.TenantID, id); getErr == nil {
-				messages[id] = message
-			}
-		}
+		s.fail(w, r, err, "")
+		return
 	}
 	for i := range items {
 		if message, ok := messages[items[i].MessageID]; ok {

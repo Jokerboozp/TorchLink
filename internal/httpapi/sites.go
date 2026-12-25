@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"iot-platform/internal/core"
 	"iot-platform/internal/model"
@@ -314,6 +315,7 @@ func (s *Server) uploadFloorPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	floor, previous, err := s.sites.SetFloorPlan(r.Context(), c.TenantID, c.Username, id, version, plan)
 	if err != nil {
+		s.engine.DeleteObjectLater(r.Context(), sitePlanBucket, floorPlanKey(c.TenantID, id, plan))
 		s.siteError(w, r, err)
 		return
 	}
@@ -326,6 +328,7 @@ func (s *Server) uploadFloorPlan(w http.ResponseWriter, r *http.Request) {
 
 // readUpload reads the multipart "file" field of at most limit bytes.
 func readUpload(w http.ResponseWriter, r *http.Request, limit int64, tooLarge string) ([]byte, string, bool) {
+	extendReadDeadline(w, 2*time.Minute)
 	r.Body = http.MaxBytesReader(w, r.Body, limit+(1<<20))
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		var maxErr *http.MaxBytesError
@@ -366,6 +369,7 @@ func (s *Server) writeFloorPlan(w http.ResponseWriter, r *http.Request, tenant s
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	w.Header().Set("ETag", `"`+floor.Plan.SHA256+`"`)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	_, _ = io.Copy(w, io.LimitReader(reader, maxSitePlan))
 }
 
@@ -394,20 +398,17 @@ func (s *Server) alarmLocationPlan(w http.ResponseWriter, r *http.Request) {
 		problem(w, 404, "告警不存在")
 		return
 	}
-	location := alarm.Location
-	if location == nil {
-		state, err := s.sites.Snapshot(r.Context(), tenant)
-		if err == nil {
-			location = sites.Locate(state, alarm.DeviceID, alarm.ComponentID)
-		}
-	}
-	if location == nil || location.FloorID == "" {
-		problem(w, 404, "告警没有楼层位置")
-		return
-	}
 	state, err := s.sites.Snapshot(r.Context(), tenant)
 	if err != nil {
 		s.siteError(w, r, err)
+		return
+	}
+	location := alarm.Location
+	if location == nil {
+		location = sites.Locate(state, alarm.DeviceID, alarm.ComponentID)
+	}
+	if location == nil || location.FloorID == "" {
+		problem(w, 404, "告警没有楼层位置")
 		return
 	}
 	for _, floor := range state.Floors {
@@ -589,10 +590,13 @@ func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
 	for start := 0; start < len(missingGateways); start += 500 {
 		end := min(start+500, len(missingGateways))
 		batch := missingGateways[start:end]
-		if gws, _, err := s.unscopedRepo().ListManagedDevicesFiltered(r.Context(), ports.DeviceFilter{TenantID: tenant, RestrictDevices: true, DeviceIDs: batch}, len(batch), 0); err == nil {
-			for _, gw := range gws {
-				deviceInfo[gw.ID] = gw
-			}
+		gws, _, gwErr := s.unscopedRepo().ListManagedDevicesFiltered(r.Context(), ports.DeviceFilter{TenantID: tenant, RestrictDevices: true, DeviceIDs: batch}, len(batch), 0)
+		if gwErr != nil {
+			s.siteError(w, r, gwErr)
+			return
+		}
+		for _, gw := range gws {
+			deviceInfo[gw.ID] = gw
 		}
 	}
 	floorCounts := map[string]int{}

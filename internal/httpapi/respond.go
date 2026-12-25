@@ -54,10 +54,7 @@ func claims(r *http.Request) auth.Claims {
 	return v
 }
 
-func tenant(c auth.Claims, requested string) string {
-	if requested == "" || requested == c.TenantID {
-		return c.TenantID
-	}
+func tenant(c auth.Claims, _ string) string {
 	return c.TenantID
 }
 
@@ -251,6 +248,10 @@ func oneOf(value string, allowed ...string) bool {
 // Long operations keep their own execution limit, with a short extra window
 // to deliver the result or timeout error. Ordinary routes retain the server's
 // 60-second write deadline; streaming handlers manage their own deadlines.
+func extendReadDeadline(w http.ResponseWriter, budget time.Duration) {
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(budget))
+}
+
 func extendWriteDeadline(w http.ResponseWriter, r *http.Request, budget time.Duration) {
 	deadline := time.Now().Add(budget)
 	if parent, ok := r.Context().Deadline(); ok && parent.Before(deadline) {

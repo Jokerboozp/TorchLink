@@ -62,25 +62,41 @@ func TestEmbeddingConfigurationPermissionsSecretsAndIndependentTest(t *testing.T
 	if rerank, _ := view["rerank"].(map[string]any); rerank["enabled"] != true || rerank["local"] != true || rerank["model"] != bundledRerankModel {
 		t.Fatalf("bundled reranker not shown: %s", raw)
 	}
-	candidate := map[string]any{"baseUrl": "https://other-embedding.example/v1", "model": "other-model", "dimensions": 768, "batchSize": 8, "timeoutSeconds": 30, "apiKey": ""}
-	requestJSON(t, server.Client(), "PUT", server.URL+"/api/v1/ai/embedding-config", viewer, candidate, 403)
+	// Updating settings for the same base URL with a blank key preserves the stored secret.
+	sameHost := map[string]any{"baseUrl": "https://embedding.example/v1/", "model": "other-model", "dimensions": 768, "batchSize": 8, "timeoutSeconds": 30, "apiKey": ""}
+	requestJSON(t, server.Client(), "PUT", server.URL+"/api/v1/ai/embedding-config", viewer, sameHost, 403)
 	if runtime.updates != 0 {
 		t.Fatal("unauthorized configuration changed runtime")
 	}
-	saved := requestJSON(t, server.Client(), "PUT", server.URL+"/api/v1/ai/embedding-config", admin, candidate, 200)
+	saved := requestJSON(t, server.Client(), "PUT", server.URL+"/api/v1/ai/embedding-config", admin, sameHost, 200)
 	if runtime.config.APIKey != "private-embedding-credential" || saved["dimensions"] != float64(768) {
-		t.Fatal("blank key did not preserve server credential")
+		t.Fatal("blank key on same base URL did not preserve server credential")
 	}
-	candidate["clearAPIKey"] = true
-	requestJSON(t, server.Client(), "PUT", server.URL+"/api/v1/ai/embedding-config", admin, candidate, 200)
+	// Changing baseUrl with a blank key must never forward or copy the previous host's secret.
+	otherHost := map[string]any{"baseUrl": "https://other-embedding.example/v1", "model": "other-model", "dimensions": 768, "batchSize": 8, "timeoutSeconds": 30, "apiKey": ""}
+	before := runtime.updates
+	tested := requestJSON(t, server.Client(), "POST", server.URL+"/api/v1/ai/embedding-test", admin, otherHost, 200)
+	if tested["success"] != false || runtime.updates != before {
+		t.Fatalf("cross-host test must require explicit key without changing config: %v", tested)
+	}
+	requestJSON(t, server.Client(), "PUT", server.URL+"/api/v1/ai/embedding-config", admin, otherHost, 200)
+	if runtime.config.APIKey != "" {
+		t.Fatal("switching baseUrl leaked previous server credential into new config")
+	}
+	// Restore a key and verify explicit clear still removes it on the same host.
+	otherHost["apiKey"] = "new-host-secret"
+	requestJSON(t, server.Client(), "PUT", server.URL+"/api/v1/ai/embedding-config", admin, otherHost, 200)
+	if runtime.config.APIKey != "new-host-secret" {
+		t.Fatal("explicit key was not saved")
+	}
+	otherHost["apiKey"] = ""
+	otherHost["clearAPIKey"] = true
+	requestJSON(t, server.Client(), "PUT", server.URL+"/api/v1/ai/embedding-config", admin, otherHost, 200)
 	if runtime.config.APIKey != "" {
 		t.Fatal("explicit credential clear ignored")
 	}
-	before := runtime.updates
-	tested := requestJSON(t, server.Client(), "POST", server.URL+"/api/v1/ai/embedding-test", admin, candidate, 200)
-	if tested["success"] != false || runtime.updates != before {
-		t.Fatal("connection diagnostic changed configuration")
-	}
+	before = runtime.updates
+	candidate := otherHost
 	candidate["dimensions"] = 4096
 	requestJSON(t, server.Client(), "PUT", server.URL+"/api/v1/ai/embedding-config", admin, candidate, 422)
 	candidate["dimensions"] = 768

@@ -248,6 +248,7 @@ func (s *Server) knowledgeUpload(w http.ResponseWriter, r *http.Request) {
 		problem(w, 503, "knowledge base disabled")
 		return
 	}
+	extendReadDeadline(w, 2*time.Minute)
 	r.Body = http.MaxBytesReader(w, r.Body, maxDocumentBytes+(1<<20))
 	if err := r.ParseMultipartForm(1 << 20); err != nil {
 		var maxErr *http.MaxBytesError
@@ -269,7 +270,15 @@ func (s *Server) knowledgeUpload(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxDocumentBytes+1))
 	if err != nil {
-		problem(w, 400, err.Error())
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			problem(w, http.StatusRequestEntityTooLarge, "document exceeds 32 MiB")
+			return
+		}
+		if s.log != nil {
+			s.log.WarnContext(r.Context(), "read uploaded knowledge document failed", "error", err)
+		}
+		problem(w, 400, "读取上传文件失败，请重试")
 		return
 	}
 	if len(data) > maxDocumentBytes {

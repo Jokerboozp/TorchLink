@@ -56,6 +56,7 @@ func (s *Server) uploadProtocolPackageV2(w http.ResponseWriter, r *http.Request)
 	}
 	ctx, cancel := responseContext(w, r, 15*time.Minute)
 	defer cancel()
+	extendReadDeadline(w, 5*time.Minute)
 	r = r.WithContext(ctx)
 	r.Body = http.MaxBytesReader(w, r.Body, maxProtocolPackageV2+(1<<20))
 	if err := r.ParseMultipartForm(maxProtocolPackageV2 + 1<<20); err != nil {
