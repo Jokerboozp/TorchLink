@@ -1,8 +1,9 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ClipboardCheck, RefreshCw, Search } from '@lucide/vue'
+import { ClipboardCheck, RefreshCw, Search, Trash2 } from '@lucide/vue'
 import { UiMessage } from '../ui/feedback.js'
 import { api, formatTime, isAbort, notifyError } from '../api'
+import { confirmDelete } from '../deleteAction'
 import { useListLoader } from '../composables/useListLoader'
 import { takeNavigation } from '../router/paths'
 import DataTableCard from '../components/layout/DataTableCard.vue'
@@ -133,6 +134,17 @@ async function init(preferredReportId = '') {
   }
 }
 
+async function removeSelectedReport() {
+  const id = selectedReportId.value
+  if (!id) return
+  await confirmDelete({
+    label: `${formatTime(report.value?.generatedAt)} 巡检记录`,
+    path: `/api/v1/ai/health-inspection/reports/${encodeURIComponent(id)}`,
+    warning: '删除后该次巡检记录及其明细和整改记录将一并清除，不可恢复。',
+    onDeleted: () => init()
+  })
+}
+
 function startAction(row, status) {
   actionRow.value = row
   actionNote.value = ''
@@ -214,6 +226,14 @@ onBeforeUnmount(() => {
       </ui-input>
       <template #actions>
         <ui-button :loading="loading" @click="selectedReportId ? loadReportPage() : init()"><RefreshCw />刷新</ui-button>
+        <ui-button
+          v-if="selectedReportId"
+          v-permission="'DELETE /api/v1/ai/health-inspection/reports/:jobId'"
+          plain
+          type="danger"
+          @click="removeSelectedReport"
+          ><Trash2 />删除记录</ui-button
+        >
         <ui-button v-if="sessionStore.can('menu:inspection')" type="primary" plain @click="emit('navigate', 'inspection')"
           ><ClipboardCheck />前往智能巡检</ui-button
         >

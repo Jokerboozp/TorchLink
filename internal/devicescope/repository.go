@@ -562,3 +562,10 @@ func (r *Repository) AppendInspectionAction(ctx context.Context, tenant, id stri
 	}
 	return r.Repository.AppendInspectionAction(ctx, tenant, id, position, device, revision, action)
 }
+
+func (r *Repository) DeleteHealthInspectionReport(ctx context.Context, tenant, id string) error {
+	if scope, ok := FromContext(ctx); ok && (!scope.All || scope.Tenant != tenant) {
+		return ErrDenied
+	}
+	return r.Repository.DeleteHealthInspectionReport(ctx, tenant, id)
+}

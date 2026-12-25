@@ -1,15 +1,16 @@
 <script setup>
 const emit = defineEmits(['navigate'])
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Wrench } from '@lucide/vue'
+import { Trash2, Wrench } from '@lucide/vue'
 import { UiMessage } from '../ui/feedback.js'
 import { api, download, formatTime, isAbort, notifyError, session } from '../api'
+import { confirmDelete } from '../deleteAction'
 import { useListLoader } from '../composables/useListLoader'
 import { categories } from '../labels'
 import MarkdownContent from '../components/MarkdownContent.vue'
 import { permissionState } from '../permissions'
 import { useSessionStore } from '../stores/session'
-import { loadHealthInspection, saveHealthInspection } from '../healthInspectionState'
+import { clearHealthInspection, loadHealthInspection, saveHealthInspection } from '../healthInspectionState'
 
 const sessionStore = useSessionStore()
 const inspectionSchedule = computed(() => sessionStore.capabilities?.inspectionSchedule || null)
@@ -182,6 +183,26 @@ async function loadReportSummary(id = report.value?.reportId || progress.value?.
   }
 }
 
+async function removeCurrentReport() {
+  const id = report.value?.reportId
+  if (!id || inspectionRunning.value) return
+  await confirmDelete({
+    label: `${formatTime(report.value.generatedAt)} 巡检记录`,
+    path: `/api/v1/ai/health-inspection/reports/${encodeURIComponent(id)}`,
+    warning: '删除后该次巡检报告及其关联的设备巡检明细与整改记录将一并清除，不可恢复。',
+    onDeleted: async () => {
+      await loadHistory()
+      const next = history.value.find(h => h.reportId !== id)
+      if (next?.reportId) {
+        await loadReportSummary(next.reportId)
+      } else {
+        report.value = null
+        clearHealthInspection(inspectionStorage, inspectionIdentity())
+      }
+    }
+  })
+}
+
 async function downloadPDF() {
   if (!report.value || downloading.value || inspectionRunning.value) return
   downloading.value = true
@@ -285,6 +306,15 @@ onBeforeUnmount(() => {
             }}</ui-tag>
             <strong>{{ formatTime(report.generatedAt) }}</strong>
             <span>{{ scopeLabel(report.scope) }}</span>
+            <ui-button
+              v-permission="'DELETE /api/v1/ai/health-inspection/reports/:jobId'"
+              size="small"
+              plain
+              type="danger"
+              :disabled="inspectionRunning"
+              @click="removeCurrentReport"
+              ><Trash2 />删除记录</ui-button
+            >
           </div>
           <div class="inspection-scope">
             <span

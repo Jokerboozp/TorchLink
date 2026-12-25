@@ -26,6 +26,7 @@ type AIStore interface {
 	InspectionHistory(ctx context.Context, tenant string, limit, offset int) ([]model.DeviceHealthReport, error)
 	AppendInspectionAction(ctx context.Context, tenant, jobID string, position int, deviceID string, revision int, action model.InspectionAction) (bool, error)
 	HealthInspectionPage(context.Context, string, string, int, int) (model.HealthInspectionJob, error)
+	DeleteHealthInspectionReport(ctx context.Context, tenant, jobID string) error
 	// CreateAlarmAnalysisJob returns false while a job for the same alarm and
 	// knowledge scope is running; finished jobs of that alarm and scope are
 	// replaced, so only the newest result is kept.

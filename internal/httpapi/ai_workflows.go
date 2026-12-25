@@ -194,6 +194,26 @@ func (s *Server) inspectionHistory(w http.ResponseWriter, r *http.Request) {
 	write(w, 200, map[string]any{"items": items[:min(page.PageSize, len(items))], "hasMore": len(items) > page.PageSize})
 }
 
+func (s *Server) deleteInspectionReport(w http.ResponseWriter, r *http.Request) {
+	tenant, id := claims(r).TenantID, strings.TrimSpace(r.PathValue("jobId"))
+	if id == "" {
+		problem(w, 422, "巡检记录编号不能为空")
+		return
+	}
+	err := s.engine.Repo.DeleteHealthInspectionReport(r.Context(), tenant, id)
+	switch {
+	case errors.Is(err, devicescope.ErrDenied):
+		scopeDenied(w, r, "无权删除巡检记录")
+	case errors.Is(err, model.ErrNotFound):
+		problem(w, 404, "巡检记录不存在")
+	case err != nil:
+		problem(w, 422, err.Error())
+	default:
+		s.audit(r, "health-inspection.delete", "health-inspection", id, nil)
+		write(w, 200, map[string]any{"deleted": true, "jobId": id})
+	}
+}
+
 func (s *Server) inspectionAction(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Position int    `json:"position"`

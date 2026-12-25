@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -215,6 +216,31 @@ func (r *Repository) InspectionHistory(ctx context.Context, tenant string, limit
 		out = append(out, v)
 	}
 	return out, rows.Err()
+}
+
+func (r *Repository) DeleteHealthInspectionReport(ctx context.Context, tenant, id string) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var status string
+	if err = tx.QueryRow(ctx, `SELECT status FROM health_inspection_job WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenant, id).Scan(&status); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if status == "running" {
+		return fmt.Errorf("巡检任务正在执行中，无法删除")
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM health_inspection_item WHERE tenant_id=$1 AND job_id=$2`, tenant, id); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM health_inspection_job WHERE tenant_id=$1 AND id=$2`, tenant, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // The findings stay immutable. Appending to the action log uses the observed

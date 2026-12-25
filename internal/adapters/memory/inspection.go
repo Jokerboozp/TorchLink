@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"fmt"
 	"iot-platform/internal/model"
 	"sort"
 )
@@ -87,6 +88,23 @@ func (r *Repository) InspectionHistory(ctx context.Context, tenant string, limit
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+func (r *Repository) DeleteHealthInspectionReport(_ context.Context, tenant, id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	list := r.inspectionJobs[tenant]
+	for i, job := range list {
+		if job.ID != id {
+			continue
+		}
+		if job.Status == "running" {
+			return fmt.Errorf("巡检任务正在执行中，无法删除")
+		}
+		r.inspectionJobs[tenant] = append(list[:i], list[i+1:]...)
+		return nil
+	}
+	return ErrNotFound
 }
 func (r *Repository) AppendInspectionAction(ctx context.Context, tenant, id string, position int, device string, revision int, action model.InspectionAction) (bool, error) {
 	r.mu.Lock()

@@ -144,6 +144,7 @@ var exactRouteActions = map[string]string{
 	"POST /api/v1/alarms/batch-actions":                        "批量处置告警",
 	"POST /api/v1/knowledge/seeds/fire-safety":                 "导入内置消防排查知识包",
 	"GET /api/v1/ai/health-inspection/reports":                 "查询历史巡检报告",
+	"DELETE /api/v1/ai/health-inspection/reports/:jobId":       "删除巡检记录",
 	"POST /api/v1/ai/health-inspection/reports/:jobId/actions": "登记隐患整改与复查",
 	"POST /api/v1/ai/reports":                                  "生成运维报告",
 	"GET " + alarmExportPath:                                   "导出告警",
