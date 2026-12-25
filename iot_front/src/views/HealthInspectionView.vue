@@ -1,13 +1,11 @@
 <script setup>
-// 页面统一接收父级导航事件，避免多根节点透传监听器警告。
-defineEmits(['navigate'])
+const emit = defineEmits(['navigate'])
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Search } from '@lucide/vue'
+import { Wrench } from '@lucide/vue'
 import { UiMessage } from '../ui/feedback.js'
 import { api, download, formatTime, isAbort, notifyError, session } from '../api'
 import { useListLoader } from '../composables/useListLoader'
-import DataTableCard from '../components/layout/DataTableCard.vue'
-import { categories, businessStatuses, inspectionSeverities, label, tagType } from '../labels'
+import { categories } from '../labels'
 import MarkdownContent from '../components/MarkdownContent.vue'
 import { permissionState } from '../permissions'
 import { useSessionStore } from '../stores/session'
@@ -37,20 +35,11 @@ const report = ref(loadHealthInspection(inspectionStorage, inspectionIdentity())
 const progress = ref(null)
 const loading = ref(false)
 const downloading = ref(false)
-const page = ref(1)
-const pageSize = ref(10)
 const scope = ref({ siteId: '', buildingId: '' })
 const sites = ref({ units: [], buildings: [] })
 const buildings = computed(() => (sites.value.buildings || []).filter(b => !scope.value.siteId || b.unitId === scope.value.siteId))
 const history = ref([])
 const historyLoading = ref(false)
-const actionTagTypes = { pending: 'warning', processing: 'info', rechecked: 'primary', resolved: 'success' }
-const actionLabels = { pending: '待处理', processing: '处理中', rechecked: '已复查', resolved: '已消除' }
-const actionRow = ref(null)
-const actionNote = ref('')
-const actionTarget = ref('')
-const saving = ref(false)
-const statusOf = row => row.actions?.at(-1)?.status || 'pending'
 function scopeLabel(s) {
   const unit = (sites.value.units || []).find(u => u.id === s?.siteId)?.name || s?.siteId
   const building = (sites.value.buildings || []).find(b => b.id === s?.buildingId)?.name || s?.buildingId
@@ -68,38 +57,6 @@ async function loadHistory() {
     historyLoading.value = false
   }
 }
-function startAction(row, status) {
-  actionRow.value = row
-  actionNote.value = ''
-  actionTarget.value = status
-}
-async function submitAction() {
-  if (saving.value || !actionRow.value || !actionNote.value.trim()) return
-  const row = actionRow.value
-  const index = report.value.items.findIndex(r => r.deviceId === row.deviceId)
-  if (index < 0) return
-  saving.value = true
-  try {
-    await api(`/api/v1/ai/health-inspection/reports/${encodeURIComponent(report.value.reportId)}/actions`, {
-      method: 'POST',
-      body: JSON.stringify({
-        position: (page.value - 1) * pageSize.value + index,
-        deviceId: row.deviceId,
-        revision: row.actions?.length || 0,
-        status: actionTarget.value,
-        note: actionNote.value
-      })
-    })
-    actionRow.value = null
-    await loadReportPage()
-    UiMessage.success('整改记录已保存')
-  } catch (e) {
-    notifyError(e)
-  } finally {
-    saving.value = false
-  }
-}
-const pageError = ref('')
 const pageLoading = ref(false)
 const pageLoader = useListLoader(pageLoading)
 const error = ref('')
@@ -109,41 +66,12 @@ const progressStatus = computed(() =>
 )
 const inspectionRunning = computed(() => loading.value || progress.value?.status === 'running')
 const counts = computed(() => report.value?.counts || {})
-const findingSeverity = ref('')
-const findingKeyword = ref('')
-const severityFilterOptions = [
-  { value: 'CRITICAL', label: '严重' },
-  { value: 'HIGH', label: '高风险' },
-  { value: 'MEDIUM', label: '关注' },
-  { value: 'LOW', label: '低风险' },
-  { value: 'INFO', label: '正常' }
-]
-function cascadeEvidence(row) {
-  const list = Array.isArray(row?.evidence) ? row.evidence : []
-  const hit = list.find(ev => ev && ev.category === 'gateway_cascade')
-  if (!hit) return null
-  if (Number(hit.affectedChildren) > 0) {
-    return { badge: `级联影响 ${hit.affectedChildren} 台子设备`, note: '主设备离线导致下挂子设备级联失联' }
-  }
-  if (hit.gatewayId) {
-    return { badge: '主设备级联离线', note: `所属主设备 ${hit.gatewayId} 离线，建议优先排查网关` }
-  }
-  return { badge: '网关级联影响', note: '' }
-}
-const filteredReportItems = computed(() => {
-  const items = report.value?.items || []
-  const sev = findingSeverity.value
-  const q = findingKeyword.value.trim().toLowerCase()
-  if (!sev && !q) return items
-  return items.filter(row => {
-    if (sev && String(row.severity || '').toUpperCase() !== sev) return false
-    if (!q) return true
-    const haystack = [row.deviceName, row.deviceId, row.productId, ...(row.findings || []), ...(row.repeatedFindings || [])]
-      .join(' ')
-      .toLowerCase()
-    return haystack.includes(q)
+function openHazards(severity = '') {
+  emit('navigate', 'hazards', {
+    ...(report.value?.reportId ? { reportId: report.value.reportId } : {}),
+    ...(severity ? { severity } : {})
   })
-})
+}
 let progressTimer = 0
 let viewToken = 0
 
@@ -181,10 +109,8 @@ function handleProgress(value, token, announce = false) {
   stopProgressPolling()
   if (value.status === 'succeeded' && value.report) {
     report.value = value.report
-    page.value = 1
-    pageError.value = ''
     saveHealthInspection(inspectionStorage, inspectionIdentity(), value.report)
-    void loadReportPage(1)
+    void loadReportSummary(value.report.reportId)
     void loadHistory()
     if (announce && previous?.status === 'running') UiMessage.success('设备健康巡检已完成')
   }
@@ -241,23 +167,18 @@ async function run() {
   }
 }
 
-async function loadReportPage(nextPage = page.value, id = report.value?.reportId || progress.value?.jobId) {
+async function loadReportSummary(id = report.value?.reportId || progress.value?.jobId) {
   if (!id) return
   const view = viewToken
-  const size = pageSize.value
   try {
     const value = await pageLoader.run(signal =>
-      api(`/api/v1/ai/health-inspection/reports/${encodeURIComponent(id)}?limit=${size}&offset=${(nextPage - 1) * size}`, {
-        signal
-      })
+      api(`/api/v1/ai/health-inspection/reports/${encodeURIComponent(id)}?limit=1&offset=0`, { signal })
     )
     if (view !== viewToken) return
-    page.value = nextPage
     report.value = value
-    pageError.value = ''
     saveHealthInspection(inspectionStorage, inspectionIdentity(), { ...value, items: [] })
   } catch (exception) {
-    if (!isAbort(exception) && view === viewToken) pageError.value = exception.message || '巡检明细读取失败'
+    if (!isAbort(exception) && view === viewToken) error.value = exception.message || '巡检报告读取失败'
   }
 }
 
@@ -312,6 +233,7 @@ onBeforeUnmount(() => {
           <ui-tag v-if="scheduleSummary" type="info" size="small">{{ scheduleSummary }}</ui-tag>
         </div>
         <div class="inspection-toolbar-actions">
+          <ui-button v-if="sessionStore.can('menu:hazards')" plain @click="openHazards()"><Wrench />隐患整改</ui-button>
           <ui-button
             v-permission="'POST /api/v1/ai/health-inspection/pdf'"
             v-if="report"
@@ -386,7 +308,7 @@ onBeforeUnmount(() => {
               class="trend-col"
               :class="{ active: h.reportId === report?.reportId }"
               :title="`${formatTime(h.generatedAt)} · 正常 ${h.counts?.healthy || 0} / 关注 ${h.counts?.attention || 0} / 高风险 ${h.counts?.critical || 0} / 离线 ${h.counts?.offline || 0}`"
-              @click="loadReportPage(1, h.reportId)"
+              @click="loadReportSummary(h.reportId)"
             >
               <span class="trend-bar-track">
                 <span
@@ -411,31 +333,16 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="inspection-counts top-gap">
-          <button type="button" class="count-tile" :class="{ 'is-active': !findingSeverity }" @click="findingSeverity = ''">
+          <button type="button" class="count-tile" @click="openHazards()">
             <span>设备总数</span><strong>{{ counts.total || 0 }}</strong>
           </button>
-          <button
-            type="button"
-            class="count-tile healthy"
-            :class="{ 'is-active': findingSeverity === 'INFO' }"
-            @click="findingSeverity = findingSeverity === 'INFO' ? '' : 'INFO'"
-          >
+          <button type="button" class="count-tile healthy" @click="openHazards('INFO')">
             <span>状态正常</span><strong>{{ counts.healthy || 0 }}</strong>
           </button>
-          <button
-            type="button"
-            class="count-tile attention"
-            :class="{ 'is-active': findingSeverity === 'MEDIUM' }"
-            @click="findingSeverity = findingSeverity === 'MEDIUM' ? '' : 'MEDIUM'"
-          >
+          <button type="button" class="count-tile attention" @click="openHazards('MEDIUM')">
             <span>需关注</span><strong>{{ counts.attention || 0 }}</strong>
           </button>
-          <button
-            type="button"
-            class="count-tile critical"
-            :class="{ 'is-active': findingSeverity === 'HIGH' }"
-            @click="findingSeverity = findingSeverity === 'HIGH' ? '' : 'HIGH'"
-          >
+          <button type="button" class="count-tile critical" @click="openHazards('HIGH')">
             <span>高风险</span><strong>{{ counts.critical || 0 }}</strong>
           </button>
           <div class="count-tile offline">
@@ -463,129 +370,6 @@ onBeforeUnmount(() => {
         <p>点击上方“立即巡检”开始检查，结果会显示在这里。</p>
       </div>
     </ui-card>
-
-    <DataTableCard
-      v-if="report"
-      class="top-gap"
-      :title="
-        findingSeverity || findingKeyword.trim()
-          ? `设备巡检明细 · 筛选 ${filteredReportItems.length} / ${(report.items || []).length} 条`
-          : '设备巡检明细'
-      "
-      :error="pageError"
-      :page="page"
-      :page-size="pageSize"
-      :page-sizes="[10, 20, 50, 100]"
-      :total="report.totalItems || 0"
-      @retry="loadReportPage()"
-      @update:page="loadReportPage"
-      @update:page-size="
-        value => {
-          pageSize = value
-          loadReportPage(1)
-        }
-      "
-    >
-      <div class="findings-filter-bar">
-        <ui-select v-model="findingSeverity" class="findings-severity-select" clearable placeholder="全部等级" aria-label="按等级筛选巡检明细">
-          <ui-option v-for="opt in severityFilterOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
-        </ui-select>
-        <ui-input
-          v-model="findingKeyword"
-          class="findings-keyword-input"
-          clearable
-          maxlength="128"
-          placeholder="搜索设备名称、编号或隐患结论"
-          aria-label="搜索巡检明细"
-        >
-          <template #prefix><Search /></template>
-        </ui-input>
-      </div>
-      <ui-table
-        v-loading="pageLoading"
-        :data="filteredReportItems"
-        stripe
-        :empty-text="findingSeverity || findingKeyword.trim() ? '当前页没有符合筛选条件的巡检明细' : '暂无巡检明细'"
-        ><ui-table-column label="设备" min-width="190"
-          ><template #default="{ row }"
-            ><b>{{ row.deviceName || row.deviceId }}</b
-            ><small class="subline">{{ row.deviceId }} · {{ row.productId }}</small></template
-          ></ui-table-column
-        ><ui-table-column label="业务状态" width="130"
-          ><template #default="{ row }"
-            ><ui-tag :type="tagType(row.businessStatus)" round>{{
-              label(businessStatuses, row.businessStatus, row.businessStatus)
-            }}</ui-tag></template
-          ></ui-table-column
-        ><ui-table-column label="最近上报" min-width="170"
-          ><template #default="{ row }">{{ formatTime(row.lastSeenAt) }}</template></ui-table-column
-        ><ui-table-column label="活动告警" width="100"
-          ><template #default="{ row }">{{ row.activeAlarmCount }}</template></ui-table-column
-        ><ui-table-column label="巡检结论" min-width="280"
-          ><template #default="{ row }"
-            ><ui-tag
-              :type="tagType(row.severity)"
-              :class="{ 'tag-critical': String(row.severity || '').toUpperCase() === 'CRITICAL' }"
-              size="small"
-              round
-              >{{ label(inspectionSeverities, String(row.severity || '').toUpperCase(), '未分级') }}</ui-tag
-            ><ui-tag v-if="cascadeEvidence(row)" type="warning" size="small" round class="cascade-badge">{{
-              cascadeEvidence(row).badge
-            }}</ui-tag
-            ><small v-if="cascadeEvidence(row)?.note" class="subline">{{ cascadeEvidence(row).note }}</small
-            ><small v-if="row.repeatedFindings?.length" class="subline"
-              >与上次巡检重复 {{ row.repeatedFindings.length }} 项 · {{ row.repeatedFindings.join('；') }}</small
-            ><span class="inspection-findings">{{ (row.findings || []).join('；') }}</span></template
-          ></ui-table-column
-        ><ui-table-column label="隐患整改" width="220" fixed="right">
-          <template #default="{ row }">
-            <div v-if="row.severity !== 'INFO'" class="remediation-cell">
-              <div class="remediation-cell__row">
-                <ui-tag size="small" round :type="actionTagTypes[statusOf(row)] || 'info'">{{ actionLabels[statusOf(row)] }}</ui-tag>
-                <div v-permission="'POST /api/v1/ai/health-inspection/reports/:jobId/actions'" class="remediation-cell__actions">
-                  <ui-button v-if="statusOf(row) === 'pending'" size="small" plain type="primary" @click="startAction(row, 'processing')"
-                    >开始处理</ui-button
-                  >
-                  <ui-button v-if="statusOf(row) === 'processing'" size="small" plain type="primary" @click="startAction(row, 'rechecked')"
-                    >登记复查</ui-button
-                  >
-                  <template v-if="statusOf(row) === 'rechecked'"
-                    ><ui-button size="small" plain type="primary" @click="startAction(row, 'resolved')">确认消除</ui-button>
-                    <ui-button size="small" @click="startAction(row, 'processing')">继续处理</ui-button></template
-                  >
-                </div>
-              </div>
-              <details v-if="row.actions?.length" class="remediation-history">
-                <summary>处理记录（{{ row.actions.length }}）</summary>
-                <p v-for="(a, i) in row.actions" :key="i">
-                  {{ formatTime(a.at) }} · {{ a.actor }} · {{ actionLabels[a.status] }} · {{ a.note }}
-                </p>
-              </details>
-            </div>
-            <span v-else class="remediation-empty">—</span>
-          </template>
-        </ui-table-column></ui-table
-      >
-    </DataTableCard>
-    <ui-dialog
-      :model-value="!!actionRow"
-      :title="'隐患整改 · ' + (actionLabels[actionTarget] || '')"
-      width="440px"
-      @update:model-value="
-        v => {
-          if (!v) actionRow = null
-        }
-      "
-    >
-      <p>{{ actionRow?.deviceName || actionRow?.deviceId }}</p>
-      <ui-input v-model="actionNote" type="textarea" :rows="4" maxlength="500" placeholder="填写处理措施、复查结果或消除依据" />
-      <template #footer
-        ><ui-button @click="actionRow = null">取消</ui-button>
-        <ui-button type="primary" :loading="saving" :disabled="!actionNote.trim()" @click="submitAction"
-          >保存</ui-button
-        ></template
-      >
-    </ui-dialog>
   </div>
 </template>
 

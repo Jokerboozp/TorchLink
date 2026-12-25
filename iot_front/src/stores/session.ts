@@ -61,6 +61,7 @@ export const useSessionStore = defineStore('session', () => {
       return false
     }
     if (items.value.includes('*')) return true
+    if (permission === 'menu:hazards' && items.value.includes('menu:inspection')) return true
     return items.value.includes(permission)
   }
 

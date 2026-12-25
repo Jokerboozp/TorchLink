@@ -15,7 +15,8 @@ import {
   Megaphone,
   Network,
   ShieldCheck,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Wrench
 } from '@lucide/vue'
 import { pageGuide } from '../pageGuide.js'
 
@@ -37,6 +38,7 @@ const pageIcons: Record<string, Component> = {
   floorplan: MapIcon,
   alarms: Bell,
   inspection: ClipboardCheck,
+  hazards: Wrench,
   raw: FileText,
   rules: SlidersHorizontal,
   notifications: Megaphone,
@@ -69,6 +71,6 @@ export const menuGroups: MenuGroup[] = [
   { label: '运行监控', items: ['dashboard', 'floorplan', 'alarms', 'rules', 'notifications'] },
   { label: '设备与场所', items: ['sites', 'products', 'devices'] },
   { label: '协议与调试', items: ['protocols', 'raw', 'integration'] },
-  { label: '智能运维', items: ['ai', 'inspection', 'knowledge'] },
+  { label: '智能运维', items: ['ai', 'inspection', 'hazards', 'knowledge'] },
   { label: '系统管理', items: ['aiProviders', 'access'] }
 ]

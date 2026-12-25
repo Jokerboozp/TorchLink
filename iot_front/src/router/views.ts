@@ -23,6 +23,7 @@ export const pageViews: Record<string, RouteComponent> = {
   integration: lazyView(() => import('../views/TestDeviceView.vue')),
   alarms: lazyView(() => import('../views/AlarmsView.vue')),
   inspection: lazyView(() => import('../views/HealthInspectionView.vue')),
+  hazards: lazyView(() => import('../views/HazardsView.vue')),
   raw: lazyView(() => import('../views/RawView.vue')),
   rules: lazyView(() => import('../views/RulesView.vue')),
   notifications: lazyView(() => import('../views/NotificationsView.vue')),
