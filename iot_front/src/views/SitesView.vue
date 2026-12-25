@@ -2,7 +2,7 @@
 // 单位建筑：维护单位、建筑、楼层与平面图，在平面图上标注设备或部件位置。
 // 告警生成时记录位置快照；按单位授权的用户可见该单位下已标注的设备。
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRef, watch } from 'vue'
-import { Plus, RefreshCw, Upload, Download, MapPin, Monitor } from '@lucide/vue'
+import { ChevronDown, ChevronRight, Download, MapPin, Monitor, Plus, RefreshCw, Upload } from '@lucide/vue'
 import { api, apiBlob, download, isAbort, notifyError } from '../api'
 import { useListLoader } from '../composables/useListLoader'
 import { useDeviceSearch } from '../composables/useDeviceSearch'
@@ -32,6 +32,42 @@ const kinds = {
   point: { path: 'points', label: '设备点位' }
 }
 const tree = computed(() => siteTree(data))
+const expandedUnits = ref(new Set())
+const expandedBuildings = ref(new Set())
+const hasExpanded = computed(() => expandedUnits.value.size > 0 || expandedBuildings.value.size > 0)
+function isUnitOpen(id) {
+  return expandedUnits.value.has(id)
+}
+function isBuildingOpen(id) {
+  return expandedBuildings.value.has(id)
+}
+function toggleUnit(id) {
+  const next = new Set(expandedUnits.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  expandedUnits.value = next
+}
+function toggleBuilding(id) {
+  const next = new Set(expandedBuildings.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  expandedBuildings.value = next
+}
+function collapseAllTree() {
+  expandedUnits.value = new Set()
+  expandedBuildings.value = new Set()
+}
+function expandPathForSelection() {
+  if (selected.kind === 'building') {
+    const b = data.buildings.find(item => item.id === selected.id)
+    if (b?.unitId) expandedUnits.value = new Set([...expandedUnits.value, b.unitId])
+  } else if (selected.kind === 'floor') {
+    const f = data.floors.find(item => item.id === selected.id)
+    const b = f ? data.buildings.find(item => item.id === f.buildingId) : null
+    if (b?.unitId) expandedUnits.value = new Set([...expandedUnits.value, b.unitId])
+    if (b?.id) expandedBuildings.value = new Set([...expandedBuildings.value, b.id])
+  }
+}
 const unit = computed(() => data.units.find(item => item.id === (selected.kind === 'unit' ? selected.id : building.value?.unitId)))
 const building = computed(() =>
   data.buildings.find(item => item.id === (selected.kind === 'building' ? selected.id : floor.value?.buildingId))
@@ -49,7 +85,7 @@ const visiblePoints = computed(() =>
 // 资料接口一次返回全部单位、建筑、楼层和点位；左侧树需要全部资料，点位表在前端分页。
 // 选中的节点与点位表页码在刷新或切换菜单后恢复。
 const pointPage = ref(1),
-  pointPageSize = ref(20)
+  pointPageSize = ref(10)
 usePageState('sites', { kind: toRef(selected, 'kind'), id: toRef(selected, 'id'), page: pointPage, pageSize: pointPageSize })
 const { paged: shownPoints, total: pointTotal } = clientPagination(visiblePoints, pointPage, pointPageSize)
 const floorPoints = computed(() => (floor.value ? data.points.filter(point => point.floorId === floor.value.id) : []))
@@ -68,6 +104,7 @@ async function load() {
     })
     if (selected.kind && !data[`${selected.kind}s`]?.some(item => item.id === selected.id)) Object.assign(selected, { kind: '', id: '' })
     if (!selected.kind && data.units.length) Object.assign(selected, { kind: 'unit', id: data.units[0].id })
+    expandPathForSelection()
   } catch (error) {
     if (!isAbort(error)) loadError.value = errorMessage(error)
   }
@@ -76,6 +113,13 @@ function select(kind, id) {
   if (selected.kind !== kind || selected.id !== id) pointPage.value = 1
   Object.assign(selected, { kind, id })
   placing.value = null
+  if (kind === 'unit') {
+    toggleUnit(id)
+  } else if (kind === 'building') {
+    const b = data.buildings.find(item => item.id === id)
+    if (b?.unitId && !expandedUnits.value.has(b.unitId)) expandedUnits.value = new Set([...expandedUnits.value, b.unitId])
+    toggleBuilding(id)
+  }
 }
 
 // 资料编辑
@@ -354,27 +398,56 @@ onBeforeUnmount(() => {
   </div>
   <div class="site-layout">
     <nav class="site-tree" aria-label="单位建筑">
+      <div v-if="tree.length" class="site-tree-head">
+        <span>单位与建筑</span>
+        <ui-button v-if="hasExpanded" size="small" @click="collapseAllTree">全部收起</ui-button>
+      </div>
       <p v-if="!tree.length && !loading" class="site-empty">暂无单位，点击“新增单位”或批量导入。</p>
       <div v-for="u in tree" :key="u.id" class="site-tree-unit">
-        <button type="button" :class="{ active: selected.kind === 'unit' && selected.id === u.id }" @click="select('unit', u.id)">
-          <strong>{{ u.name }}</strong
-          ><small>{{ u.deviceCount }} 台设备</small>
+        <button
+          type="button"
+          class="site-tree-node"
+          :class="{ active: selected.kind === 'unit' && selected.id === u.id }"
+          :aria-expanded="isUnitOpen(u.id) ? 'true' : 'false'"
+          @click="select('unit', u.id)"
+        >
+          <span class="site-tree-label">
+            <ChevronDown v-if="isUnitOpen(u.id)" class="site-tree-caret" />
+            <ChevronRight v-else class="site-tree-caret" />
+            <strong>{{ u.name }}</strong>
+          </span>
+          <small>{{ u.buildings.length }} 栋 · {{ u.deviceCount }} 台</small>
         </button>
-        <div v-for="b in u.buildings" :key="b.id" class="site-tree-building">
-          <button type="button" :class="{ active: selected.kind === 'building' && selected.id === b.id }" @click="select('building', b.id)">
-            {{ b.name }}
-          </button>
-          <button
-            v-for="f in b.floors"
-            :key="f.id"
-            type="button"
-            class="site-tree-floor"
-            :class="{ active: selected.kind === 'floor' && selected.id === f.id }"
-            @click="select('floor', f.id)"
-          >
-            {{ floorLabel(f) }}<small v-if="f.plan">平面图</small>
-          </button>
-        </div>
+        <template v-if="isUnitOpen(u.id)">
+          <div v-for="b in u.buildings" :key="b.id" class="site-tree-building">
+            <button
+              type="button"
+              class="site-tree-node"
+              :class="{ active: selected.kind === 'building' && selected.id === b.id }"
+              :aria-expanded="isBuildingOpen(b.id) ? 'true' : 'false'"
+              @click="select('building', b.id)"
+            >
+              <span class="site-tree-label">
+                <ChevronDown v-if="isBuildingOpen(b.id)" class="site-tree-caret" />
+                <ChevronRight v-else class="site-tree-caret" />
+                <span>{{ b.name }}</span>
+              </span>
+              <small>{{ b.floors.length }} 层</small>
+            </button>
+            <template v-if="isBuildingOpen(b.id)">
+              <button
+                v-for="f in b.floors"
+                :key="f.id"
+                type="button"
+                class="site-tree-floor"
+                :class="{ active: selected.kind === 'floor' && selected.id === f.id }"
+                @click="select('floor', f.id)"
+              >
+                <span>{{ floorLabel(f) }}</span><small v-if="f.plan">平面图</small>
+              </button>
+            </template>
+          </div>
+        </template>
       </div>
     </nav>
 
@@ -615,6 +688,29 @@ onBeforeUnmount(() => {
 .site-tree small {
   color: var(--text-muted);
   font-size: 12px;
+}
+.site-tree-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+.site-tree-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.site-tree-caret {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--text-muted);
 }
 .site-tree-building {
   padding-left: var(--space-3);
