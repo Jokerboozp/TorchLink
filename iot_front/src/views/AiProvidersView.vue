@@ -6,7 +6,6 @@ import { UiMessage } from '../ui/feedback.js'
 import { api, apiAll, isAbort } from '../api'
 import { useListLoader } from '../composables/useListLoader'
 import { useUnsavedGuard } from '../composables/unsavedGuard.js'
-import AiWorkflowRuns from '../components/AiWorkflowRuns.vue'
 import AiRunHistory from '../components/AiRunHistory.vue'
 import EmbeddingConfig from '../components/EmbeddingConfig.vue'
 
@@ -317,10 +316,9 @@ onMounted(() => {
       <ui-tab-pane v-if="can('menu:knowledge') && can('GET /api/v1/ai/embedding-config')" name="embedding" label="向量服务">
         <EmbeddingConfig />
       </ui-tab-pane>
-      <ui-tab-pane v-if="hasChat && (can('GET /api/v1/ai/runs') || can('GET /api/v1/ai/runs/history'))" name="runs" label="运行监控">
+      <ui-tab-pane v-if="hasChat && can('GET /api/v1/ai/runs/history')" name="runs" label="运行监控">
         <div class="ai-runs-pane">
-          <AiWorkflowRuns v-if="can('GET /api/v1/ai/runs')" />
-          <AiRunHistory v-if="can('GET /api/v1/ai/runs/history')" />
+          <AiRunHistory />
         </div>
       </ui-tab-pane>
     </ui-tabs>

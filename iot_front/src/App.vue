@@ -21,6 +21,7 @@ import {
 import { UiMessage } from './ui/feedback.js'
 const GlobalAlertPopup = defineAsyncComponent(() => import('./components/GlobalAlertPopup.vue'))
 const PasswordChangeDialog = defineAsyncComponent(() => import('./components/PasswordChangeDialog.vue'))
+const TopbarWorkflowRuns = defineAsyncComponent(() => import('./components/TopbarWorkflowRuns.vue'))
 import { resetAIConversation } from './aiConversation'
 import { clearAIHistory } from './aiHistory'
 import { clearHealthInspection } from './healthInspectionState'
@@ -716,6 +717,7 @@ onBeforeUnmount(() => {
             >
               <component :is="isDark ? Sun : Moon" /><span>{{ isDark ? '浅色' : '深色' }}</span>
             </button>
+            <TopbarWorkflowRuns v-if="permissionState.ready && can('GET /api/v1/ai/runs')" />
             <button v-if="can('menu:alarms')" class="topbar-button" type="button" aria-label="告警提醒设置" @click="openAlertSettings">
               <Settings2 /><span>告警提醒</span>
             </button>
