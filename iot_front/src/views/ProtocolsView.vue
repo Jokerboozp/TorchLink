@@ -5,7 +5,7 @@ import ProtocolPackageUpload from '../components/ProtocolPackageUpload.vue'
 import ProtocolPreviewPanel from '../components/ProtocolPreviewPanel.vue'
 import { transportLabel, statusLabel } from '../presentation'
 import { computed, onMounted, ref, watch } from 'vue'
-import { categories, label, parsers, runtimeStatusTones, tone } from '../labels'
+import { categories, label, parsers } from '../labels'
 import { UiMessage } from '../ui/feedback.js'
 import { api, download, formatTime, isAbort, notifyError, pretty } from '../api'
 import { useListLoader } from '../composables/useListLoader'
@@ -18,7 +18,6 @@ import StatusDot from '../components/layout/StatusDot.vue'
 import { can } from '../permissions'
 
 const protocols = ref([])
-const activeTab = ref('packages')
 const keyword = ref('')
 const protocolPage = ref(1)
 const protocolPageSize = ref(10)
@@ -47,29 +46,6 @@ watch(
     protocolPage.value = Math.min(protocolPage.value, Math.max(1, Math.ceil(total / protocolPageSize.value)))
   }
 )
-const connectors = ref([])
-const connectorsLoading = ref(false)
-const connectorsError = ref('')
-const connectorsLoaded = ref(false)
-const connectorsLoader = useListLoader(connectorsLoading)
-const listenerConnectors = computed(() => connectors.value.filter(item => Boolean(item?.profile)))
-async function loadConnectors() {
-  try {
-    const res = await connectorsLoader.run(signal => api('/api/v1/connectors', { signal }))
-    connectors.value = Array.isArray(res?.items) ? res.items : []
-    connectorsError.value = ''
-    connectorsLoaded.value = true
-  } catch (error) {
-    if (!isAbort(error)) connectorsError.value = error?.message || '协议监听运行态加载失败'
-  }
-}
-watch(activeTab, value => {
-  if (value === 'connectors' && !connectorsLoaded.value) void loadConnectors()
-})
-function refreshActiveTab() {
-  if (activeTab.value === 'connectors') return loadConnectors()
-  return load()
-}
 const loading = ref(false)
 const result = ref(null)
 const uploading = ref(false)
@@ -275,16 +251,8 @@ onMounted(async () => {
 
 <template>
   <div>
-    <ui-tabs v-model="activeTab" class="protocols-tabs">
-      <ui-tab-pane name="packages" label="协议包列表" />
-      <ui-tab-pane
-        name="connectors"
-        :label="connectorsLoaded ? `协议监听运行态 · ${listenerConnectors.length}` : '协议监听运行态'"
-      />
-    </ui-tabs>
     <FilterBar>
       <ui-input
-        v-if="activeTab === 'packages'"
         v-model="keyword"
         class="protocols-search"
         clearable
@@ -294,22 +262,14 @@ onMounted(async () => {
       >
         <template #prefix><Search /></template>
       </ui-input>
-      <span v-else class="protocols-runtime-hint">展示已启用的产品与通道 TCP/UDP 端口监听运行状态与活跃连接数。</span>
       <template #actions>
-        <ui-button :loading="activeTab === 'connectors' ? connectorsLoading : loading" @click="refreshActiveTab"
-          ><RefreshCw />刷新</ui-button
-        >
-        <ui-button
-          v-if="activeTab === 'packages'"
-          v-permission="'POST /api/v2/protocols/packages'"
-          type="primary"
-          @click="uploadOpen = true"
+        <ui-button :loading="loading" @click="load"><RefreshCw />刷新</ui-button>
+        <ui-button v-permission="'POST /api/v2/protocols/packages'" type="primary" @click="uploadOpen = true"
           ><Upload />上传协议包 (.zip)</ui-button
         >
       </template>
     </FilterBar>
     <DataTableCard
-      v-if="activeTab === 'packages'"
       :title="`协议包管理 · ${filteredProtocols.length} 个协议 · ${releaseCount} 个版本`"
       :error="loadError"
       @retry="load()"
@@ -368,52 +328,6 @@ onMounted(async () => {
         <ui-table-column label="操作" fixed="right" width="200" align="right"
           ><template #default="{ row }"><RowActions :actions="protocolActions(row)" /></template
         ></ui-table-column>
-      </ui-table>
-    </DataTableCard>
-
-    <DataTableCard
-      v-else
-      :title="`协议监听运行态 · ${listenerConnectors.length} 个监听实例`"
-      :error="connectorsError"
-      @retry="loadConnectors()"
-    >
-      <ui-table
-        :data="listenerConnectors"
-        :loading="connectorsLoading"
-        empty-text="当前没有已配置的 TCP/UDP 协议监听，可在产品配置中开启端口监听"
-      >
-        <ui-table-column label="监听实例" min-width="220">
-          <template #default="{ row }">
-            <b>{{ row.productName || row.profile?.productId || row.profile?.id || '未命名监听' }}</b>
-            <small class="subline">{{
-              row.productName
-                ? row.profile?.productId || row.profile?.id
-                : row.profile?.id && row.profile?.id !== row.profile?.productId
-                  ? row.profile.id
-                  : ''
-            }}</small>
-          </template>
-        </ui-table-column>
-        <ui-table-column label="网络与端口" width="190">
-          <template #default="{ row }">
-            <code>{{ String(row.profile?.network || row.type || 'TCP').toUpperCase() }}://{{ row.profile?.host || '0.0.0.0' }}:{{ row.profile?.port || '—' }}</code>
-          </template>
-        </ui-table-column>
-        <ui-table-column label="运行状态" min-width="180">
-          <template #default="{ row }">
-            <StatusDot
-              :tone="tone(runtimeStatusTones, row.profile?.runtimeStatus || 'STOPPED')"
-              :label="statusText(row.profile?.runtimeStatus || 'STOPPED')"
-            />
-            <small v-if="row.profile?.lastError" class="subline connector-error-text">{{ row.profile.lastError }}</small>
-          </template>
-        </ui-table-column>
-        <ui-table-column label="活跃会话" width="100" align="right">
-          <template #default="{ row }">{{ row.sessions?.length || 0 }}</template>
-        </ui-table-column>
-        <ui-table-column label="关联设备" width="100" align="right">
-          <template #default="{ row }">{{ row.recentDevices?.length || 0 }}</template>
-        </ui-table-column>
       </ui-table>
     </DataTableCard>
 
@@ -654,19 +568,9 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.protocols-tabs {
-  margin-bottom: var(--space-4);
-}
 .protocols-search {
   width: 320px;
   max-width: 100%;
-}
-.protocols-runtime-hint {
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
-}
-.connector-error-text {
-  color: var(--danger-text);
 }
 .versions-summary {
   margin: 0 0 var(--space-3);

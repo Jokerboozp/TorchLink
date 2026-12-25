@@ -37,13 +37,6 @@ const providerForm = reactive({
 })
 const loader = useListLoader(loading)
 
-const capabilityLabels = {
-  chat: '对话',
-  'alarm-analysis': '告警研判',
-  'rule-draft': '规则草稿',
-  'json-output': 'JSON 输出',
-  fallback: '降级响应'
-}
 const capabilities = [
   { title: '智能告警研判', description: '告警详情中的风险分析、原因判断和人工处置建议。', page: 'alarms', label: '告警中心' },
   { title: '智能助手对话', description: '通过受控工具查询设备、告警、趋势和运维知识。', page: 'ai', label: '智能助手' },
@@ -73,14 +66,6 @@ const candidateFingerprint = computed(() =>
 
 function providerLabel(provider) {
   return providerOptions.find(item => item.id === provider)?.label || (provider === 'disabled' ? '未启用' : provider) || '未配置'
-}
-
-function providerDescription(item) {
-  return providerOptions.find(option => option.id === item?.id)?.description || item?.description || '模型服务插件'
-}
-
-function capabilityLabel(value) {
-  return capabilityLabels[value] || '扩展能力'
 }
 
 // 记录最近一次从服务端同步到表单的内容；用户改过表单后，“刷新状态”只更新上方生效配置，不覆盖正在编辑的内容。
@@ -336,38 +321,6 @@ onMounted(() => {
             </div>
           </ui-card>
         </div>
-
-        <ui-card shadow="never" class="surface-card ai-provider-list"
-          ><ui-collapse
-            ><ui-collapse-item title="可用模型服务 · 查看来源与支持能力" name="providers"
-              ><ui-table v-loading="loading" :data="runtime.items || []" stripe>
-                <ui-table-column label="模型服务" min-width="190"
-                  ><template #default="{ row }"
-                    ><div class="provider-name">
-                      <strong>{{ providerLabel(row.id) }}</strong
-                      ><ui-tag v-if="row.id === activeProvider" size="small" type="success" effect="plain">使用中</ui-tag>
-                    </div></template
-                  ></ui-table-column
-                >
-                <ui-table-column label="说明" min-width="270"
-                  ><template #default="{ row }">{{ providerDescription(row) }}</template></ui-table-column
-                >
-                <ui-table-column label="默认模型" min-width="150"
-                  ><template #default="{ row }">{{ row.defaultModel || '由配置决定' }}</template></ui-table-column
-                >
-                <ui-table-column label="支持能力" min-width="240"
-                  ><template #default="{ row }"
-                    ><div class="provider-capabilities">
-                      <ui-tag v-for="capability in row.capabilities || []" :key="capability" size="small" effect="plain">{{
-                        capabilityLabel(capability)
-                      }}</ui-tag>
-                    </div></template
-                  ></ui-table-column
-                >
-              </ui-table></ui-collapse-item
-            ></ui-collapse
-          ></ui-card
-        >
       </ui-tab-pane>
       <ui-tab-pane v-if="can('menu:knowledge') && can('GET /api/v1/ai/embedding-config')" name="embedding" label="向量服务">
         <EmbeddingConfig />
@@ -386,9 +339,6 @@ onMounted(() => {
 .ai-runs-pane {
   display: grid;
   gap: 16px;
-}
-.ai-provider-list {
-  margin-top: 16px;
 }
 .ai-management-page {
   display: grid;
@@ -600,19 +550,6 @@ onMounted(() => {
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1.5;
-}
-.ai-provider-list :deep(.ui-collapse-item__trigger) {
-  font-weight: 600;
-}
-.provider-name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.provider-capabilities {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
 }
 @media (max-width: 980px) {
   .ai-management-grid {

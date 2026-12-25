@@ -186,53 +186,26 @@ onBeforeUnmount(loader.cancel)
 </script>
 
 <template>
-  <ui-card class="surface-card embedding-config" shadow="never" v-loading="loading">
-    <template #header
-      ><div class="embedding-heading">
-        <div>
-          <strong>知识库 Embedding</strong
-          ><small
-            >独立于对话模型，将知识分片转换为向量；知识与索引保存在 PostgreSQL /
-            pgvector。默认使用随平台部署的本地向量服务（bge-m3），也可改用外部 HTTPS API。</small
-          >
+  <div class="embedding-layout" v-loading="loading">
+    <ui-card class="surface-card embedding-config" shadow="never">
+      <template #header
+        ><div class="card-header">
+          <div>
+            <strong>知识库 Embedding 配置</strong>
+            <small>将知识分片转换为向量并存入 PostgreSQL / pgvector</small>
+          </div>
+          <ui-button v-if="canRead" size="small" plain :loading="loading" :disabled="saving || testing" @click="load">刷新配置</ui-button>
+        </div></template
+      >
+      <ui-alert v-if="loadError" class="embedding-alert" :title="loadError" type="error" :closable="false" show-icon />
+      <ui-form label-position="top" :model="form" :disabled="busy || (!canSave && !canTest) || Boolean(loadError)">
+        <div class="embedding-grid">
+          <ui-form-item label="服务地址"
+            ><ui-input v-model="form.baseUrl" placeholder="本地服务地址，或 https://API 服务地址/v1"
+          /></ui-form-item>
+          <ui-form-item label="模型名称"><ui-input v-model="form.model" placeholder="填写服务支持的向量模型名称" /></ui-form-item>
         </div>
-        <ui-button v-if="canRead" size="small" plain :loading="loading" :disabled="saving || testing" @click="load">刷新配置</ui-button>
-      </div></template
-    >
-    <ui-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
-    <div v-if="config && !loadError" class="embedding-status">
-      <div class="embedding-bundled">
-        <span class="embedding-label">向量计算</span
-        ><ui-tag :type="config.local ? 'success' : 'info'" effect="light">{{ config.local ? '本地向量服务' : '外部 API' }}</ui-tag
-        ><small v-if="bundled">本地服务：{{ bundled.model }}，{{ bundled.dimensions }} 维，无需接口密钥。</small
-        ><small v-else>本部署未启用本地向量服务（IOT_EMBEDDING_URL 指向外部 API），按部署文档启用后可在此切换。</small
-        ><ui-button v-if="bundled && canSave && !usingBundled" size="small" plain :disabled="busy" @click="useBundled"
-          >切换为本地向量服务</ui-button
-        >
-      </div>
-      <div v-if="rerank" class="embedding-bundled">
-        <span class="embedding-label">检索重排</span
-        ><ui-tag :type="rerank.enabled ? 'success' : 'warning'" effect="light">{{
-          !rerank.enabled ? '未启用' : rerank.local ? '本地重排服务' : '外部重排 API'
-        }}</ui-tag
-        ><small
-          >{{
-            !rerank.enabled
-              ? '检索结果按向量与关键词得分排序。'
-              : rerank.model
-                ? `${rerank.model}，对检索候选按相关性重新排序。`
-                : `外部地址 ${rerank.baseUrl}。`
-          }}由部署配置 IOT_RERANK_URL 决定，修改后重启平台生效。</small
-        >
-      </div>
-    </div>
-    <ui-form label-position="top" :model="form" :disabled="busy || (!canSave && !canTest) || Boolean(loadError)">
-      <div class="embedding-grid">
-        <ui-form-item label="Embedding 服务地址"
-          ><ui-input v-model="form.baseUrl" placeholder="本地服务地址，或 https://API 服务地址/v1"
-        /></ui-form-item>
-        <ui-form-item label="Embedding 模型"><ui-input v-model="form.model" placeholder="填写服务支持的向量模型名称" /></ui-form-item>
-        <div>
+        <div class="embedding-key-row">
           <ui-form-item label="接口密钥"
             ><ui-input
               v-model="form.apiKey"
@@ -242,110 +215,176 @@ onBeforeUnmount(loader.cancel)
               :disabled="form.clearAPIKey"
               placeholder="外部 API 填写 API Key；留空沿用已保存的密钥"
           /></ui-form-item>
-          <p class="embedding-hint">
-            {{
+          <div class="embedding-key-meta">
+            <span>{{
               usingBundled
-                ? '本地向量服务无需接口密钥。'
+                ? '本地向量服务无需接口密钥'
                 : config?.apiKeyConfigured
-                  ? '已保存密钥，页面不会显示密钥内容。'
-                  : '尚未保存接口密钥。'
-            }}
-          </p>
-          <ui-checkbox v-model="form.clearAPIKey" :disabled="!config?.apiKeyConfigured">保存时清除已存密钥</ui-checkbox>
+                  ? '已保存密钥（留空沿用）'
+                  : '尚未保存接口密钥'
+            }}</span>
+            <ui-checkbox v-if="config?.apiKeyConfigured" v-model="form.clearAPIKey">保存时清除密钥</ui-checkbox>
+          </div>
         </div>
         <div class="embedding-numbers">
           <ui-form-item label="向量维度"><ui-input-number v-model="form.dimensions" :min="1" :step="1" /></ui-form-item
           ><ui-form-item label="每批分片数"><ui-input-number v-model="form.batchSize" :min="1" :step="1" /></ui-form-item
           ><ui-form-item label="调用超时（秒）"><ui-input-number v-model="form.timeoutSeconds" :min="1" :step="1" /></ui-form-item>
         </div>
-        <ui-form-item class="embedding-query" label="查询向量指令（可选）"
-          ><ui-input v-model="form.queryInstruction" type="textarea" :rows="2" placeholder="模型要求查询前缀时填写；文档分片不附加此指令"
-        /></ui-form-item>
+        <details class="embedding-advanced" :open="Boolean(form.queryInstruction)">
+          <summary>高级：查询向量指令（可选）</summary>
+          <ui-form-item label="查询前缀指令"
+            ><ui-input
+              v-model="form.queryInstruction"
+              type="textarea"
+              :rows="2"
+              placeholder="模型要求查询前缀时填写；文档分片不附加此指令"
+          /></ui-form-item>
+        </details>
+        <div class="embedding-actions">
+          <small>{{ canSave ? '可直接保存，连接测试为可选操作' : '当前账号仅可查看配置' }}</small>
+          <div>
+            <ui-button v-if="canTest" plain :loading="testing" :disabled="busy || Boolean(loadError)" @click="testConnection"
+              >测试连接</ui-button
+            ><ui-button v-if="canSave" type="primary" :loading="saving" :disabled="busy || Boolean(loadError)" @click="save"
+              >保存配置</ui-button
+            >
+          </div>
+        </div>
+      </ui-form>
+      <ui-alert v-if="error" class="embedding-result" :title="error" type="error" :closable="false" show-icon />
+      <div v-if="result" class="embedding-result">
+        <ui-tag :type="result.success ? 'success' : 'danger'" size="small">{{ result.success ? '连接测试通过' : '连接测试失败' }}</ui-tag
+        ><span v-if="result.success">返回 {{ result.dimensions }} 维向量</span
+        ><span v-if="result.latencyMs != null">耗时 {{ result.latencyMs }} ms</span><small>{{ result.message }}</small>
       </div>
-      <p class="embedding-hint">
-        向量维度应与 API 实际输出一致。改变服务地址、模型、维度或查询指令会重建知识索引，保存前会再次确认，进度可在知识库查看。
-      </p>
-      <div class="embedding-actions">
-        <small>{{ canSave ? '可直接保存，连接测试为可选操作。' : '当前账号可查看配置。' }}</small>
-        <div>
-          <ui-button v-if="canTest" plain :loading="testing" :disabled="busy || Boolean(loadError)" @click="testConnection"
-            >测试 Embedding</ui-button
-          ><ui-button v-if="canSave" type="primary" :loading="saving" :disabled="busy || Boolean(loadError)" @click="save"
-            >保存 Embedding 配置</ui-button
+    </ui-card>
+
+    <ui-card class="surface-card embedding-side" shadow="never">
+      <template #header
+        ><div class="embedding-side-title"><strong>服务状态</strong><small>向量计算与检索重排运行概览</small></div></template
+      >
+      <div v-if="config && !loadError" class="embedding-status-list">
+        <div class="embedding-status-item">
+          <div class="embedding-status-head">
+            <strong>向量计算</strong>
+            <ui-tag :type="config.local ? 'success' : 'info'" size="small" effect="light">{{
+              config.local ? '本地服务' : '外部 API'
+            }}</ui-tag>
+          </div>
+          <p v-if="bundled" class="embedding-status-metric">{{ bundled.model }} · {{ bundled.dimensions }} 维</p>
+          <small>{{ bundled ? '随平台部署，无需接口密钥' : '当前使用外部向量 API（IOT_EMBEDDING_URL）' }}</small>
+          <ui-button
+            v-if="bundled && canSave && !usingBundled"
+            size="small"
+            plain
+            class="embedding-switch-btn"
+            :disabled="busy"
+            @click="useBundled"
+            >切换为本地向量服务</ui-button
           >
         </div>
+        <div v-if="rerank" class="embedding-status-item">
+          <div class="embedding-status-head">
+            <strong>检索重排</strong>
+            <ui-tag :type="rerank.enabled ? 'success' : 'warning'" size="small" effect="light">{{
+              !rerank.enabled ? '未启用' : rerank.local ? '本地服务' : '外部 API'
+            }}</ui-tag>
+          </div>
+          <p v-if="rerank.enabled && (rerank.model || rerank.baseUrl)" class="embedding-status-metric">
+            {{ rerank.model || rerank.baseUrl }}
+          </p>
+          <small>{{
+            rerank.enabled
+              ? '按相关性对候选分片重排（IOT_RERANK_URL，修改后重启生效）'
+              : '按向量与关键词得分排序，可在部署中配置 IOT_RERANK_URL 启用'
+          }}</small>
+        </div>
       </div>
-    </ui-form>
-    <ui-alert v-if="error" class="embedding-result" :title="error" type="error" :closable="false" show-icon />
-    <div v-if="result" class="embedding-result">
-      <ui-tag :type="result.success ? 'success' : 'danger'">{{ result.success ? '连接测试通过' : '连接测试失败' }}</ui-tag
-      ><span v-if="result.success">返回 {{ result.dimensions }} 维向量</span
-      ><span v-if="result.latencyMs != null">耗时 {{ result.latencyMs }} 毫秒</span><small>{{ result.message }}</small>
-    </div>
-  </ui-card>
+      <div class="embedding-rebuild-note">
+        <strong>索引重建说明</strong>
+        <small>修改服务地址、模型、维度或查询指令会重建知识索引，保存前将二次确认，重建期间不影响旧索引检索。</small>
+      </div>
+    </ui-card>
+  </div>
 </template>
 
 <style scoped>
-.embedding-config {
+.embedding-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 330px);
+  gap: 16px;
+  align-items: start;
   min-width: 0;
 }
-.embedding-heading,
-.embedding-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
+.embedding-config,
+.embedding-side {
+  min-width: 0;
 }
-.embedding-heading > div {
-  display: grid;
-  gap: 4px;
+.embedding-alert {
+  margin-bottom: var(--space-3);
 }
-.embedding-heading small,
-.embedding-actions small,
-.embedding-hint {
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.6;
+.embedding-config :deep(.ui-form-item) {
+  margin-bottom: 0;
+  min-width: 0;
+}
+.embedding-config :deep(.ui-input),
+.embedding-config :deep(.ui-input-number) {
+  min-width: 0;
+  width: 100%;
 }
 .embedding-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 14px;
+  margin-bottom: 14px;
 }
-.embedding-grid :deep(.ui-form-item),
-.embedding-grid :deep(.ui-input),
-.embedding-grid :deep(.ui-input-number) {
-  min-width: 0;
-  width: 100%;
+.embedding-key-row {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.embedding-key-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
 }
 .embedding-numbers {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-.embedding-query {
-  grid-column: 1 / -1;
-}
-.embedding-hint {
-  margin: 5px 0 10px;
-}
-.embedding-status {
-  display: grid;
-  gap: 8px;
+  gap: 12px;
   margin-bottom: 14px;
 }
-.embedding-bundled {
+.embedding-advanced {
+  margin-bottom: 14px;
+  padding: 8px 12px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.embedding-advanced summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: var(--font-weight-medium);
+}
+.embedding-advanced[open] summary {
+  margin-bottom: 10px;
+}
+.embedding-actions {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
 }
-.embedding-label {
-  color: var(--text-muted);
-  font-size: 12px;
-  min-width: 56px;
-}
-.embedding-bundled small {
+.embedding-actions small {
   color: var(--text-muted);
   font-size: 12px;
 }
@@ -358,31 +397,80 @@ onBeforeUnmount(loader.cancel)
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  margin-top: 14px;
+  margin-top: 12px;
   font-size: 12px;
 }
-@media (max-width: 760px) {
-  .embedding-grid {
+.embedding-side-title {
+  display: grid;
+  gap: 3px;
+}
+.embedding-side-title small {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.embedding-status-list {
+  display: grid;
+  gap: 12px;
+}
+.embedding-status-item {
+  display: grid;
+  gap: 4px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.embedding-status-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.embedding-status-head strong {
+  font-size: 13px;
+  color: var(--text-strong);
+}
+.embedding-status-metric {
+  margin: 2px 0 0;
+  color: var(--primary-text);
+  font-size: 13px;
+  font-weight: var(--font-weight-semibold);
+  word-break: break-all;
+}
+.embedding-status-item small,
+.embedding-rebuild-note small {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.embedding-switch-btn {
+  justify-self: start;
+  margin-top: 6px;
+}
+.embedding-rebuild-note {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+}
+.embedding-rebuild-note strong {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+@media (max-width: 980px) {
+  .embedding-layout {
     grid-template-columns: 1fr;
   }
-  .embedding-heading,
+}
+@media (max-width: 600px) {
+  .embedding-grid,
+  .embedding-numbers {
+    grid-template-columns: 1fr;
+  }
   .embedding-actions {
     align-items: stretch;
     flex-direction: column;
   }
-  .embedding-actions > div {
-    flex-wrap: wrap;
-  }
-  .embedding-query {
-    grid-column: auto;
-  }
-}
-@media (max-width: 420px) {
-  .embedding-numbers {
-    grid-template-columns: 1fr;
-  }
   .embedding-actions > div :deep(.ui-button) {
-    width: 100%;
+    flex: 1;
   }
 }
 </style>
