@@ -1,7 +1,7 @@
 <script setup>
 import { takeNavigation } from '../router/paths'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { AlertTriangle, Building2, Layers, MapPin, RefreshCw } from '@lucide/vue'
+import { AlertTriangle, Building2, ChevronDown, ChevronRight, Layers, MapPin, RefreshCw } from '@lucide/vue'
 import { api, apiBlob, formatTime, isAbort, notifyError } from '../api'
 import { alarmLevels, alarmStatuses, alarmType, label, tagType } from '../labels'
 import { can } from '../permissions'
@@ -22,6 +22,8 @@ function resetZoom() {
   zoom.value = 1
 }
 function onPlanWheel(e) {
+  if (!e.ctrlKey && !e.metaKey) return
+  e.preventDefault()
   const step = e.deltaY < 0 ? 0.25 : -0.25
   adjustZoom(step)
 }
@@ -41,6 +43,41 @@ const units = ref([])
 const buildings = ref([])
 const floors = ref([])
 const selectedFloorId = ref('')
+const expandedUnits = ref(new Set())
+const expandedBuildings = ref(new Set())
+
+function toggleUnit(id) {
+  const next = new Set(expandedUnits.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  expandedUnits.value = next
+}
+
+function toggleBuilding(id) {
+  const next = new Set(expandedBuildings.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  expandedBuildings.value = next
+}
+
+function collapseAll() {
+  expandedUnits.value = new Set()
+  expandedBuildings.value = new Set()
+}
+
+function expandPathForFloor(floorId) {
+  const floor = floors.value.find(f => f.id === floorId)
+  if (!floor) return
+  const bld = buildings.value.find(b => b.id === floor.buildingId)
+  const nextB = new Set(expandedBuildings.value)
+  nextB.add(floor.buildingId)
+  expandedBuildings.value = nextB
+  if (bld?.unitId) {
+    const nextU = new Set(expandedUnits.value)
+    nextU.add(bld.unitId)
+    expandedUnits.value = nextU
+  }
+}
 const statusFilter = ref('ALL')
 const monitor = ref(null)
 const planUrl = ref('')
@@ -119,6 +156,7 @@ async function loadTree() {
       const preferred = floors.value.find(f => f.id === target.floorId) || floors.value.find(f => f.plan) || floors.value[0]
       selectedFloorId.value = preferred.id
     }
+    if (selectedFloorId.value) expandPathForFloor(selectedFloorId.value)
   } catch (e) {
     notifyError(e)
   } finally {
@@ -238,7 +276,8 @@ async function ackTopAlarm() {
   }
 }
 
-watch(selectedFloorId, () => {
+watch(selectedFloorId, id => {
+  if (id) expandPathForFloor(id)
   detailsLoader.cancel()
   drawerVisible.value = false
   selectedPoint.value = null
@@ -274,7 +313,10 @@ onBeforeUnmount(() => {
     <aside class="floor-sidebar surface-card" v-loading="treeLoading">
       <div class="sidebar-head">
         <strong>楼层导航</strong>
-        <ui-button v-permission="'menu:sites'" size="small" plain type="primary" @click="emit('navigate', 'sites')">点位维护</ui-button>
+        <div class="sidebar-head-actions">
+          <ui-button v-if="expandedUnits.size || expandedBuildings.size" size="small" text @click="collapseAll">全部收起</ui-button>
+          <ui-button v-permission="'menu:sites'" size="small" plain type="primary" @click="emit('navigate', 'sites')">点位维护</ui-button>
+        </div>
       </div>
       <div v-if="!floorTree.length && !treeLoading" class="sidebar-empty">
         <p>尚未维护单位、建筑和楼层。</p>
@@ -282,22 +324,48 @@ onBeforeUnmount(() => {
       </div>
       <div v-else class="tree-scroll">
         <div v-for="u in floorTree" :key="u.id" class="tree-unit">
-          <div class="tree-unit-title"><Building2 class="tree-icon" />{{ u.name }}</div>
-          <div v-for="b in u.buildings" :key="b.id" class="tree-building">
-            <div class="tree-building-title"><Layers class="tree-icon" />{{ b.name }}</div>
-            <button
-              v-for="f in b.floors"
-              :key="f.id"
-              type="button"
-              class="tree-floor-btn"
-              :class="{ active: f.id === selectedFloorId }"
-              @click="selectedFloorId = f.id"
-            >
-              <span>{{ f.name }}</span>
-              <small v-if="monitor?.floorCounts?.[f.id]">{{ monitor.floorCounts[f.id] }} 条告警</small
-              ><small v-else-if="f.plan">有图</small>
-            </button>
-          </div>
+          <button
+            type="button"
+            class="tree-toggle-btn tree-unit-title"
+            :aria-expanded="expandedUnits.has(u.id)"
+            @click="toggleUnit(u.id)"
+          >
+            <ChevronDown v-if="expandedUnits.has(u.id)" class="tree-caret" />
+            <ChevronRight v-else class="tree-caret" />
+            <Building2 class="tree-icon" />
+            <span class="tree-label">{{ u.name }}</span>
+            <small class="tree-count">{{ u.buildings.length }} 栋</small>
+          </button>
+          <template v-if="expandedUnits.has(u.id)">
+            <div v-for="b in u.buildings" :key="b.id" class="tree-building">
+              <button
+                type="button"
+                class="tree-toggle-btn tree-building-title"
+                :aria-expanded="expandedBuildings.has(b.id)"
+                @click="toggleBuilding(b.id)"
+              >
+                <ChevronDown v-if="expandedBuildings.has(b.id)" class="tree-caret" />
+                <ChevronRight v-else class="tree-caret" />
+                <Layers class="tree-icon" />
+                <span class="tree-label">{{ b.name }}</span>
+                <small class="tree-count">{{ b.floors.length }} 层</small>
+              </button>
+              <template v-if="expandedBuildings.has(b.id)">
+                <button
+                  v-for="f in b.floors"
+                  :key="f.id"
+                  type="button"
+                  class="tree-floor-btn"
+                  :class="{ active: f.id === selectedFloorId }"
+                  @click="selectedFloorId = f.id"
+                >
+                  <span>{{ f.name }}</span>
+                  <small v-if="monitor?.floorCounts?.[f.id]">{{ monitor.floorCounts[f.id] }} 条告警</small
+                  ><small v-else-if="f.plan">有图</small>
+                </button>
+              </template>
+            </div>
+          </template>
         </div>
       </div>
     </aside>
@@ -336,9 +404,9 @@ onBeforeUnmount(() => {
         </div>
         <div class="stage-controls">
           <template v-if="planUrl">
-            <ui-button size="small" :disabled="zoom <= 1" @click="adjustZoom(-0.5)">缩小</ui-button>
-            <ui-button size="small" :disabled="zoom === 1" title="重置为 100%" @click="resetZoom">{{ Math.round(zoom * 100) }}%</ui-button>
-            <ui-button size="small" :disabled="zoom >= 4" @click="adjustZoom(0.5)">放大</ui-button>
+            <ui-button size="small" :disabled="zoom <= 1" title="缩小（支持 Ctrl + 滚轮缩放）" @click="adjustZoom(-0.5)">缩小</ui-button>
+            <ui-button size="small" :disabled="zoom === 1" title="重置为 100%（支持 Ctrl + 滚轮缩放）" @click="resetZoom">{{ Math.round(zoom * 100) }}%</ui-button>
+            <ui-button size="small" :disabled="zoom >= 4" title="放大（支持 Ctrl + 滚轮缩放）" @click="adjustZoom(0.5)">放大</ui-button>
           </template>
           <ui-button size="small" :loading="monitorLoading" @click="loadFloorMonitor"><RefreshCw />刷新</ui-button>
         </div>
@@ -380,7 +448,7 @@ onBeforeUnmount(() => {
         @pointerdown="startDrag"
         @pointermove="moveDrag"
         @lostpointercapture="drag = null"
-        @wheel.prevent="onPlanWheel"
+        @wheel="onPlanWheel"
         v-loading="planLoading"
       >
         <div class="plan-canvas" :style="{ width: zoom * 100 + '%' }">
@@ -536,28 +604,66 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
+}
+.sidebar-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 .tree-scroll {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
+}
+.tree-toggle-btn {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 5px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.15s ease;
+}
+.tree-toggle-btn:hover {
+  background: var(--surface-hover);
 }
 .tree-unit-title,
 .tree-building-title {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   font-size: 13px;
   font-weight: 600;
   color: var(--text-strong);
 }
+.tree-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tree-count {
+  flex: none;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-subtle);
+}
+.tree-caret {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--text-subtle);
+}
 .tree-building {
-  margin-left: 10px;
-  margin-top: 6px;
+  margin-left: 12px;
+  margin-top: 3px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 .tree-building-title {
   font-weight: 500;
@@ -566,6 +672,7 @@ onBeforeUnmount(() => {
 .tree-icon {
   width: 14px;
   height: 14px;
+  flex: none;
 }
 .tree-floor-btn {
   display: flex;
@@ -704,7 +811,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 .plan-canvas-wrap {
-  max-height: 65vh;
+  max-height: calc(100vh - 220px);
   cursor: grab;
   overflow: auto;
   border: 1px solid var(--border-strong);
