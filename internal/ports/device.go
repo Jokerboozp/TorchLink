@@ -12,9 +12,10 @@ import (
 type DeviceStore interface {
 	DeviceRegistry
 	DeviceChildren
-	ProtocolDeviceRegistration
 	DeviceCredentials
 	DeviceCommands
+	RegisterProtocolDevice(context.Context, model.DeviceAccessProfile, string, string) (model.ManagedDevice, bool, error)
+	RegisterProtocolChild(context.Context, model.DeviceAccessProfile, string, model.ChildIdentity) (model.ManagedDevice, bool, error)
 }
 
 // DeviceRegistry reads and writes device registrations.
@@ -37,13 +38,6 @@ type DeviceChildren interface {
 	CountManagedDeviceChildren(context.Context, string, []string) (map[string]int, error)
 	// A nil child scope means all; a non-nil empty scope means none.
 	CountManagedDeviceChildrenForDevices(context.Context, string, []string, []string) (map[string]int, error)
-}
-
-// ProtocolDeviceRegistration registers devices and children first seen on a
-// protocol connection.
-type ProtocolDeviceRegistration interface {
-	RegisterProtocolDevice(context.Context, model.DeviceAccessProfile, string, string) (model.ManagedDevice, bool, error)
-	RegisterProtocolChild(context.Context, model.DeviceAccessProfile, string, model.ChildIdentity) (model.ManagedDevice, bool, error)
 }
 
 // DeviceCredentials changes device credentials and tracks the revocation of

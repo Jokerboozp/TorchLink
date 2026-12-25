@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"bytes"
-	"container/list"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,7 +23,6 @@ import (
 	"iot-platform/internal/core"
 	"iot-platform/internal/metrics"
 	"iot-platform/internal/model"
-	"iot-platform/internal/onboarding"
 	"iot-platform/internal/parser"
 	"iot-platform/internal/ports"
 )
@@ -356,103 +354,8 @@ func TestPageItemsHandlesInvalidAndOverflowingBounds(t *testing.T) {
 	}
 }
 
-func TestSplitGatewayHTTPFlow(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+func TestMetricsEndpointRequiresTokenWhenConfigured(t *testing.T) {
 	repo := memory.NewRepository()
-	archive, err := local.NewArchive(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	bus := local.NewBus()
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	// Separate engines, shared test repository and queue. Only the API consumes Raw.
-	gatewayEngine := core.New(devicescope.Wrap(repo), archive, bus, local.NewRealtime(), parser.NewPlatformRegistry(t.TempDir()), log)
-	apiEngine := core.New(devicescope.Wrap(repo), archive, bus, local.NewRealtime(), parser.NewPlatformRegistry(t.TempDir()), log)
-	if err = apiEngine.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	cfg := config.Load()
-	cfg.JWTSecret = "split-gateway-test-signing-secret"
-	cfg.ProcessRole = "gateway"
-	gateway := New(cfg, gatewayEngine, metrics.New(), log)
-	upstream := httptest.NewServer(gateway.Handler())
-	defer upstream.Close()
-	cfg.ProcessRole, cfg.AccessGatewayURL = "api", upstream.URL
-	api := New(cfg, apiEngine, metrics.New(), log)
-	token, err := api.auth.Issue("tester", "tenant", "admin", nil, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	call := func(handler http.Handler, method, path string, body any, auth string, credential model.DeviceCredential) *httptest.ResponseRecorder {
-		b, err := json.Marshal(body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		r := httptest.NewRequest(method, path, bytes.NewReader(b))
-		r.Header.Set("Content-Type", "application/json")
-		if auth != "" {
-			r.Header.Set("Authorization", "Bearer "+auth)
-		}
-		r.Header.Set("X-Device-Key", credential.AccessKey)
-		r.Header.Set("X-Device-Secret", credential.Secret)
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		return w
-	}
-	payload := json.RawMessage(`{"id":"sample","timestamp":1788850000000,"data":{"temperature":42}}`)
-	q := onboarding.EnrollRequest{RequestID: "req-split", NewProduct: &onboarding.NewProduct{ID: "product", Name: "产品", ProtocolPackageID: onboarding.StandardPackageID, Transport: "HTTP"}, Device: onboarding.EnrollDevice{ID: "device", Name: "设备"}, Connection: onboarding.EnrollConnection{Mode: onboarding.ModeStandard}}
-	if r := call(gateway.Handler(), "POST", "/api/v1/auth/login", nil, "", model.DeviceCredential{}); r.Code != 404 {
-		t.Fatal("gateway exposed login", r.Code)
-	}
-	if r := call(gateway.Handler(), "GET", "/metrics", nil, "", model.DeviceCredential{}); r.Code != 200 || !strings.Contains(r.Body.String(), "raw_archive_success_total") {
-		t.Fatal("gateway metrics are not scrapeable per instance", r.Code)
-	}
-	if r := call(api.Handler(), "POST", "/api/v1/onboarding", q, "", model.DeviceCredential{}); r.Code != 401 {
-		t.Fatal("forward bypassed auth", r.Code)
-	}
-	if r := call(api.Handler(), "GET", "/api/v1/onboarding/preflight?protocolPackageId="+onboarding.StandardPackageID, nil, token, model.DeviceCredential{}); r.Code != 200 {
-		t.Fatal("preflight forwarding", r.Code, r.Body.String())
-	}
-	saved := call(api.Handler(), "POST", "/api/v1/onboarding", q, token, model.DeviceCredential{})
-	var result onboarding.EnrollResult
-	if saved.Code != 201 || json.Unmarshal(saved.Body.Bytes(), &result) != nil {
-		t.Fatal("save", saved.Code, saved.Body.String())
-	}
-	ingest := call(api.Handler(), "POST", "/api/v1/device-ingest/standard/tenant/product/device/property", payload, "", result.Credential)
-	if ingest.Code != 202 {
-		t.Fatal("ingest", ingest.Code, ingest.Body.String())
-	}
-	var accepted struct {
-		MessageID string `json:"messageId"`
-	}
-	_ = json.Unmarshal(ingest.Body.Bytes(), &accepted)
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		msg, err := repo.GetStandardMessageByRaw(ctx, "tenant", accepted.MessageID)
-		if err == nil {
-			if msg.Properties["temperature"] != float64(42) {
-				t.Fatal("decoded wrong value")
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("API consumer did not parse gateway raw", err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if r := call(api.Handler(), "GET", "/api/v1/device-registry/device/connection", nil, token, model.DeviceCredential{}); r.Code != 200 {
-		t.Fatal("connection forwarding", r.Code)
-	}
-	upstream.Close()
-	if r := call(api.Handler(), "GET", "/api/v1/onboarding/preflight?productId=product", nil, token, model.DeviceCredential{}); r.Code != 503 {
-		t.Fatal("unavailable gateway falsely succeeded", r.Code)
-	}
-}
-
-func TestExecutionRouteUsesTenantLeaseAndPreservesAuth(t *testing.T) {
-	repo := memory.NewRepository()
-	ctx := context.Background()
 	archive, err := local.NewArchive(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -460,120 +363,23 @@ func TestExecutionRouteUsesTenantLeaseAndPreservesAuth(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewPlatformRegistry(t.TempDir()), log)
 	cfg := config.Load()
-	cfg.ProcessRole = "gateway"
-	cfg.AccessCoordination = true
-	cfg.AccessNodeURL = "http://local"
-	cfg.JWTSecret = "routing-shared-test-secret"
+	cfg.MetricsToken = strings.Repeat("m", 32)
 	server := New(cfg, engine, metrics.New(), log)
-	token, err := server.auth.Issue("operator", "tenant", "operator", nil, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var received bool
-	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+token || r.Header.Get("X-Iot-Gateway-Hops") != "1" {
-			t.Error("forward lost auth or routing bound")
-		}
-		received = true
-		w.WriteHeader(202)
-	}))
-	defer remote.Close()
-	if _, ok, err := repo.AcquireExecutionLease(ctx, "tenant", "profile/profile", "remote", remote.URL, time.Minute); err != nil || !ok {
-		t.Fatal(err)
-	}
-	if err := repo.SaveManagedDevice(ctx, model.ManagedDevice{TenantID: "tenant", ID: "device", ConnectorProfileID: "profile"}); err != nil {
-		t.Fatal(err)
-	}
-	r := httptest.NewRequest("POST", "/api/v1/device-registry/device/commands", nil)
-	r.Header.Set("Authorization", "Bearer "+token)
-	w := httptest.NewRecorder()
-	server.Handler().ServeHTTP(w, r)
-	if w.Code != 202 || !received {
-		t.Fatal("did not reach owning runtime", w.Code)
-	}
-	other, err := server.auth.Issue("operator", "other-tenant", "operator", nil, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.Header.Set("Authorization", "Bearer "+other)
-	received = false
-	if target := server.executionTarget(r); target != "" {
-		t.Fatal("cross tenant routed", target)
-	}
-	r.Header.Set("Authorization", "Bearer "+token)
-	r.Header.Set("X-Iot-Gateway-Hops", "2")
-	w = httptest.NewRecorder()
-	server.Handler().ServeHTTP(w, r)
-	if w.Code != 503 || received {
-		t.Fatal("route loop not bounded", w.Code)
-	}
-}
 
-func TestWorkerRolesServeOnlyHealthAndMetrics(t *testing.T) {
-	repo := memory.NewRepository()
-	archive, err := local.NewArchive(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	noAuth := httptest.NewRecorder()
+	server.Handler().ServeHTTP(noAuth, httptest.NewRequest("GET", "/metrics", nil))
+	if noAuth.Code != http.StatusUnauthorized {
+		t.Fatal("metrics served without the configured token", noAuth.Code)
 	}
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	for _, role := range []string{config.RoleParser, config.RoleProcessor, config.RoleJobs} {
-		engine := core.New(devicescope.Wrap(repo), archive, local.NewBus(), local.NewRealtime(), parser.NewPlatformRegistry(t.TempDir()), log)
-		cfg := config.Load()
-		cfg.ProcessRole, cfg.InstanceID = role, role+"-1"
-		registry := metrics.New()
-		registry.SetProcessInfo(role, cfg.InstanceID, "dev")
-		server := New(cfg, engine, registry, log)
-		if got := len(server.router.Routes()); got != 3 {
-			t.Fatalf("%s worker registered %d routes, want only health/metrics (3)", role, got)
-		}
-		if server.ai != nil || server.logins != nil || server.events != nil {
-			t.Fatalf("%s worker initialized management-only subsystems", role)
-		}
-		if role == config.RoleJobs {
-			if server.onboarding == nil {
-				t.Fatalf("jobs worker missing required background services")
-			}
-		} else if server.onboarding != nil {
-			t.Fatalf("%s worker initialized jobs-only services", role)
-		}
-		call := func(path string) *httptest.ResponseRecorder {
-			w := httptest.NewRecorder()
-			server.Handler().ServeHTTP(w, httptest.NewRequest("GET", path, nil))
-			return w
-		}
-		if w := call("/api/v1/devices"); w.Code != 404 {
-			t.Fatal(role, "worker served a business route", w.Code)
-		}
-		if w := call("/metrics"); w.Code != 200 || !strings.Contains(w.Body.String(), `process_info{role="`+role+`",instance="`+role+`-1",version="dev"} 1`) {
-			t.Fatal(role, "worker metrics not attributable", w.Code)
-		}
-		if role == config.RoleJobs {
-			// With a metrics token only a matching bearer token may scrape.
-			server.cfg.MetricsToken = strings.Repeat("m", 32)
-			r := httptest.NewRequest("GET", "/metrics", nil)
-			r.Header.Set("Authorization", "Bearer "+strings.Repeat("x", 32))
-			for _, w := range []*httptest.ResponseRecorder{call("/metrics"), serve(server, r)} {
-				if w.Code != http.StatusUnauthorized {
-					t.Fatal("metrics served without the configured token", w.Code)
-				}
-			}
-			r.Header.Set("Authorization", "Bearer "+server.cfg.MetricsToken)
-			if w := serve(server, r); w.Code != 200 {
-				t.Fatal("metrics rejected the configured token", w.Code)
-			}
-		}
-		w := call("/health/ready")
-		var ready struct {
-			Role   string            `json:"role"`
-			Checks map[string]string `json:"checks"`
-		}
-		_ = json.Unmarshal(w.Body.Bytes(), &ready)
-		if ready.Role != role {
-			t.Fatal(role, "readiness does not name the role", w.Body.String())
-		}
-		if _, ok := ready.Checks["knowledge"]; ok {
-			t.Fatal(role, "readiness checks an unused dependency")
-		}
+	wrong := httptest.NewRequest("GET", "/metrics", nil)
+	wrong.Header.Set("Authorization", "Bearer "+strings.Repeat("x", 32))
+	if w := serve(server, wrong); w.Code != http.StatusUnauthorized {
+		t.Fatal("metrics accepted wrong token", w.Code)
+	}
+	good := httptest.NewRequest("GET", "/metrics", nil)
+	good.Header.Set("Authorization", "Bearer "+cfg.MetricsToken)
+	if w := serve(server, good); w.Code != 200 {
+		t.Fatal("metrics rejected the configured token", w.Code)
 	}
 }
 
@@ -679,39 +485,5 @@ func TestReadinessChecksRequiredDependenciesConcurrently(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > readinessTimeout+2*time.Second {
 		t.Fatalf("checks did not run concurrently: %s", elapsed)
-	}
-}
-
-func TestReverseProxyCacheReusesAndBoundsEntries(t *testing.T) {
-	cache := &reverseProxyCache{
-		capacity: 2,
-		entries:  make(map[string]*list.Element, 2),
-		order:    list.New(),
-	}
-	if _, err := cache.get("ftp://bad-host", "err"); err == nil {
-		t.Fatal("expected invalid scheme rejected")
-	}
-	if _, err := cache.get("http://user:pass@127.0.0.1:8080", "err"); err == nil {
-		t.Fatal("expected userinfo rejected")
-	}
-	p1, err := cache.get("http://127.0.0.1:8081", "unavailable")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p2, err := cache.get("http://127.0.0.1:8081", "unavailable")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p1 != p2 {
-		t.Fatal("expected reverse proxy instance to be reused for same origin")
-	}
-	if _, err := cache.get("http://127.0.0.1:8082", "unavailable"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := cache.get("http://127.0.0.1:8083", "unavailable"); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(cache.entries); got != 2 {
-		t.Fatalf("expected proxy cache bounded at 2, got %d", got)
 	}
 }

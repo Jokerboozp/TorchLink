@@ -215,29 +215,22 @@ func (notLocalCommander) Command(context.Context, string, string, string, map[st
 	return nil, protocolruntime.ErrListenerNotLocal
 }
 
-// A command for a listener this replica does not run says how to route it
-// instead of returning the runtime's internal error.
+// A command for a listener that is not running returns an actionable 503 error.
 func TestProtocolCommandWithoutLocalListenerIsActionable(t *testing.T) {
-	for _, coordination := range []bool{false, true} {
-		repo := memory.NewRepository()
-		if err := repo.SaveDeviceAccessProfile(context.Background(), model.DeviceAccessProfile{ID: "listen", TenantID: "tenant-a", ProductID: "p", Mode: "listener", Network: "tcp", Enabled: true}); err != nil {
-			t.Fatal(err)
-		}
-		api := New(config.Config{DevMode: true, AccessCoordination: coordination}, &core.Engine{Repo: devicescope.Wrap(repo)}, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
-		api.SetProtocolListeners(notLocalCommander{})
-		server := newTestHTTPServer(api)
-		admin, err := api.auth.IssueWithVersion("admin", "tenant-a", "admin", api.adminSessionVersion(), time.Hour)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want, keyword := http.StatusConflict, "IOT_ACCESS_COORDINATION"
-		if coordination {
-			want, keyword = http.StatusServiceUnavailable, "没有在任何接入副本上运行"
-		}
-		body := requestJSON(t, server.Client(), "POST", server.URL+"/api/v2/device-access-profiles/listen/devices/d1/commands", admin, map[string]any{"type": "read", "confirmed": true}, want)
-		if detail, _ := body["detail"].(string); !strings.Contains(detail, keyword) {
-			t.Fatalf("coordination=%v detail=%q", coordination, detail)
-		}
-		server.Close()
+	repo := memory.NewRepository()
+	if err := repo.SaveDeviceAccessProfile(context.Background(), model.DeviceAccessProfile{ID: "listen", TenantID: "tenant-a", ProductID: "p", Mode: "listener", Network: "tcp", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	api := New(config.Config{DevMode: true}, &core.Engine{Repo: devicescope.Wrap(repo)}, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	api.SetProtocolListeners(notLocalCommander{})
+	server := newTestHTTPServer(api)
+	defer server.Close()
+	admin, err := api.auth.IssueWithVersion("admin", "tenant-a", "admin", api.adminSessionVersion(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := requestJSON(t, server.Client(), "POST", server.URL+"/api/v2/device-access-profiles/listen/devices/d1/commands", admin, map[string]any{"type": "read", "confirmed": true}, http.StatusServiceUnavailable)
+	if detail, _ := body["detail"].(string); !strings.Contains(detail, "监听当前未运行") {
+		t.Fatalf("detail=%q", detail)
 	}
 }

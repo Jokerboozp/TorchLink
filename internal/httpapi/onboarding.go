@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"iot-platform/internal/connector"
 	"iot-platform/internal/model"
 	"iot-platform/internal/onboarding"
 	"net/http"
@@ -172,8 +171,28 @@ func (s *Server) disableDeviceCredential(w http.ResponseWriter, r *http.Request)
 	write(w, 200, map[string]any{"disabled": true, "revocation": v})
 }
 
+type connectorCapabilities struct {
+	Preview          bool `json:"preview"`
+	ReadOnce         bool `json:"readOnce"`
+	Listener         bool `json:"listener"`
+	DeviceCredential bool `json:"deviceCredential"`
+	Command          bool `json:"command"`
+}
+
+type connectorDescription struct {
+	Type         string                `json:"type"`
+	Name         string                `json:"name"`
+	Supported    bool                  `json:"supported"`
+	Capabilities connectorCapabilities `json:"capabilities"`
+}
+
 func (s *Server) connectorTypes(w http.ResponseWriter, r *http.Request) {
-	write(w, 200, map[string]any{"items": connector.Types()})
+	write(w, 200, map[string]any{"items": []connectorDescription{
+		{"MQTT", "MQTT 标准设备", true, connectorCapabilities{Preview: true, DeviceCredential: true, Command: true}},
+		{"HTTP", "HTTP 标准上报", true, connectorCapabilities{Preview: true, DeviceCredential: true}},
+		{"TCP", "TCP 设备", true, connectorCapabilities{Preview: true, Listener: true, Command: true}},
+		{"UDP", "UDP 设备", true, connectorCapabilities{Preview: true, Listener: true, Command: true}},
+	}})
 }
 
 func publicEndpoint(value string) string {

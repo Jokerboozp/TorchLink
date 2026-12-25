@@ -49,10 +49,6 @@ func TestRouteMetadataIntegrity(t *testing.T) {
 		if meta.CatalogAction && (meta.Menu == "" || meta.Action == "") {
 			t.Fatalf("catalog route %s missing menu or action: %+v", key, meta)
 		}
-		concrete := strings.NewReplacer(":id", "x", ":deviceId", "d", ":tenantId", "t", ":productId", "p", ":kind", "property", ":version", "v1").Replace(r.Path)
-		if meta.AccessGateway != accessRoute(concrete) {
-			t.Fatalf("accessRoute mismatch for %s (%s): meta=%v concrete=%v", key, concrete, meta.AccessGateway, accessRoute(concrete))
-		}
 	}
 	for key := range exactRouteActions {
 		if _, ok := api.routeMeta[key]; !ok {

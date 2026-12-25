@@ -1,4 +1,4 @@
-package rawstore
+package platformapp
 
 import (
 	"context"
@@ -9,29 +9,17 @@ import (
 	"iot-platform/internal/ports"
 )
 
-const PostgreSQLBucket = "postgres"
+const postgresRawBucket = "postgres"
 
-type Config struct {
-	PostgreSQL ports.RawMessageDatabase
-	Legacy     ports.RawMessageReader
-}
-
-// Store persists raw messages directly to PostgreSQL and falls back to the
-// optional legacy reader for historical archive indices stored outside
+// rawMessageStore persists raw messages directly to PostgreSQL and falls back
+// to the optional legacy reader for historical archive indices stored outside
 // PostgreSQL.
-type Store struct {
+type rawMessageStore struct {
 	postgres ports.RawMessageDatabase
 	legacy   ports.RawMessageReader
 }
 
-func New(cfg Config) *Store {
-	return &Store{
-		postgres: cfg.PostgreSQL,
-		legacy:   cfg.Legacy,
-	}
-}
-
-func (s *Store) PutRaw(ctx context.Context, value model.RawMessage) (model.RawArchiveIndex, error) {
+func (s *rawMessageStore) PutRaw(ctx context.Context, value model.RawMessage) (model.RawArchiveIndex, error) {
 	if s.postgres == nil {
 		return model.RawArchiveIndex{}, fmt.Errorf("postgres raw message store is not configured")
 	}
@@ -45,7 +33,7 @@ func (s *Store) PutRaw(ctx context.Context, value model.RawMessage) (model.RawAr
 		DeviceID:      value.DeviceID,
 		Protocol:      value.Protocol,
 		PayloadFormat: value.PayloadFormat,
-		ObjectBucket:  PostgreSQLBucket,
+		ObjectBucket:  postgresRawBucket,
 		ObjectKey:     value.MessageID,
 		PayloadHash:   value.PayloadHash(),
 		PayloadSize:   len(value.Payload),
@@ -54,8 +42,8 @@ func (s *Store) PutRaw(ctx context.Context, value model.RawMessage) (model.RawAr
 	}, nil
 }
 
-func (s *Store) GetRaw(ctx context.Context, index model.RawArchiveIndex) (model.RawMessage, error) {
-	if index.ObjectBucket == "" || index.ObjectBucket == PostgreSQLBucket {
+func (s *rawMessageStore) GetRaw(ctx context.Context, index model.RawArchiveIndex) (model.RawMessage, error) {
+	if index.ObjectBucket == "" || index.ObjectBucket == postgresRawBucket {
 		if s.postgres == nil {
 			return model.RawMessage{}, fmt.Errorf("postgres raw message store is not configured")
 		}

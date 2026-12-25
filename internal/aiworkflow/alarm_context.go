@@ -96,32 +96,76 @@ func (e *Service) buildAlarmContext(ctx context.Context, alarm model.Alarm) alar
 		}
 		c.blocks["rule"] = block
 	}
-	if history := e.alarmPropertyHistory(ctx, alarm, product, ruleFields); len(history) > 0 {
+	var (
+		history        []map[string]any
+		siteAlarms     map[string]any
+		dispositions   map[string]any
+		similarItems   []map[string]any
+		hasSimilar     bool
+		signals        []map[string]any
+		domainEvidence []plugin.EvidenceBlock
+		providers      []model.PluginResult
+	)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		history = e.alarmPropertyHistory(ctx, alarm, product, ruleFields)
+	}()
+	if alarm.Location != nil {
+		c.blocks["location"] = alarm.Location
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			siteAlarms = e.alarmsNearby(ctx, alarm)
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		dispositions = e.alarmDispositionHistory(ctx, alarm)
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if similar, err := e.engine.Repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: alarm.TenantID, DeviceID: alarm.DeviceID, AlarmType: alarm.AlarmType, Summary: true, Limit: alarmContextSimilarAlarms + 1}); err == nil {
+			items := []map[string]any{}
+			for _, item := range similar {
+				if item.ID != alarm.ID && item.AlarmType == alarm.AlarmType && len(items) < alarmContextSimilarAlarms {
+					items = append(items, alarmSummary(item, false))
+				}
+			}
+			similarItems, hasSimilar = items, true
+		}
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		signals = e.deviceSignalsContext(ctx, alarm.TenantID, alarm.DeviceID)
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		domainEvidence, providers = e.collectDomainEvidence(ctx, alarm, product)
+	}()
+	wg.Wait()
+
+	if len(history) > 0 {
 		c.blocks["propertyHistory"] = history
 		c.symptoms = alarmSymptoms(history)
 	}
-	if alarm.Location != nil {
-		c.blocks["location"] = alarm.Location
-		if alarms := e.alarmsNearby(ctx, alarm); alarms != nil {
-			c.blocks["siteAlarms"] = alarms
-		}
+	if siteAlarms != nil {
+		c.blocks["siteAlarms"] = siteAlarms
 	}
-	if history := e.alarmDispositionHistory(ctx, alarm); history != nil {
-		c.blocks["dispositionHistory"] = history
+	if dispositions != nil {
+		c.blocks["dispositionHistory"] = dispositions
 	}
-	if similar, err := e.engine.Repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: alarm.TenantID, DeviceID: alarm.DeviceID, AlarmType: alarm.AlarmType, Summary: true, Limit: alarmContextSimilarAlarms + 1}); err == nil {
-		items := []map[string]any{}
-		for _, item := range similar {
-			if item.ID != alarm.ID && item.AlarmType == alarm.AlarmType && len(items) < alarmContextSimilarAlarms {
-				items = append(items, alarmSummary(item, false))
-			}
-		}
-		c.blocks["similarAlarms"] = items
+	if hasSimilar {
+		c.blocks["similarAlarms"] = similarItems
 	}
-	if signals := e.deviceSignalsContext(ctx, alarm.TenantID, alarm.DeviceID); signals != nil {
+	if signals != nil {
 		c.blocks["deviceSignals"] = signals
 	}
-	domainEvidence, providers := e.collectDomainEvidence(ctx, alarm, product)
 	c.providers = providers
 	if len(domainEvidence) > 0 {
 		c.blocks["domainEvidence"] = domainEvidence
@@ -359,9 +403,6 @@ func alarmSummary(a model.Alarm, details bool) map[string]any {
 	if details && len(a.Details) > 0 {
 		kept := map[string]any{}
 		for key, value := range a.Details {
-			if key == "videoEvent" || key == "latestVideoEvent" || key == "videoConfirmation" {
-				continue
-			}
 			if jsonSize(value) <= 512 {
 				kept[key] = value
 			}

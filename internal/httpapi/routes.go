@@ -100,13 +100,6 @@ func (s *Server) deviceIngestRoutes() {
 	s.router.POST("/api/v1/device-ingest/:deviceId", s.endpoint(s.deviceIngest, "deviceId"))
 }
 
-// workerRoutes registers only health and metrics probes for worker-only roles.
-func (s *Server) workerRoutes() {
-	s.probeRoutes()
-	s.router.NoRoute(func(c *routerContext) { ginProblem(c, http.StatusNotFound, "route not found") })
-	s.router.NoMethod(func(c *routerContext) { ginProblem(c, http.StatusMethodNotAllowed, "method not allowed") })
-}
-
 func (s *Server) probeRoutes() {
 	s.router.GET("/health/live", s.endpoint(func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, map[string]string{"status": "ok", "version": version.Version})

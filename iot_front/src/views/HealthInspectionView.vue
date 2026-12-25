@@ -222,15 +222,21 @@ async function downloadPDF() {
 }
 
 onMounted(async () => {
-  await loadProgress()
-  if (!history.value.length) void loadHistory()
+  const tasks = [
+    loadProgress().then(() => {
+      if (!history.value.length) void loadHistory()
+    })
+  ]
   if (sessionStore.can('menu:sites')) {
-    try {
-      sites.value = await api('/api/v1/sites')
-    } catch (e) {
-      notifyError(e)
-    }
+    tasks.push(
+      api('/api/v1/sites')
+        .then(data => {
+          sites.value = data
+        })
+        .catch(notifyError)
+    )
   }
+  await Promise.all(tasks)
 })
 onBeforeUnmount(() => {
   viewToken += 1

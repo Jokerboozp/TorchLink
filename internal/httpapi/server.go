@@ -84,9 +84,6 @@ func NewWithPlugins(cfg config.Config, engine *core.Engine, m *metrics.Registry,
 	}
 	router := newRouter()
 	router.HandleMethodNotAllowed = true
-	if cfg.IsWorkerRole() {
-		return newWorkerServer(cfg, engine, m, log, router)
-	}
 	s := &Server{
 		cfg:            cfg,
 		engine:         engine,
@@ -124,25 +121,7 @@ func newOnboardingService(cfg config.Config, engine *core.Engine) *onboarding.Se
 	return svc
 }
 
-func newWorkerServer(cfg config.Config, engine *core.Engine, m *metrics.Registry, log *slog.Logger, router *routerEngine) *Server {
-	s := &Server{
-		cfg:     cfg,
-		engine:  engine,
-		sites:   siteService(engine),
-		auth:    auth.New(cfg.JWTSecret),
-		metrics: m,
-		log:     log,
-		router:  router,
-	}
-	if cfg.Runs(config.ComponentJobs) {
-		s.onboarding = newOnboardingService(cfg, engine)
-	}
-	router.Use(requestID(), s.recovery())
-	s.workerRoutes()
-	return s
-}
-
-func (s *Server) Handler() http.Handler { return s.roleHandler() }
+func (s *Server) Handler() http.Handler { return s.router }
 
 // mcpIssuer verifies workflow MCP credentials with the issuer the engine
 // signs them with, or with one built from the same key when none is installed.
@@ -236,12 +215,8 @@ func (s *Server) adminSessionVersion() int64 {
 const readinessTimeout = 3 * time.Second
 
 func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
-	// Each role is ready when the dependencies of its own components are.
-	required := map[string]func(context.Context) error{"repository": s.engine.Repo.Health, "eventBus": s.engine.Bus.Health, "realtime": s.engine.Realtime.Health}
-	if s.cfg.Runs(config.ComponentAccess) || s.cfg.Runs(config.ComponentParser) || s.cfg.Runs(config.ComponentManagement) {
-		required["archive"] = s.engine.Archive.Health
-	}
-	if s.engine.KB != nil && s.cfg.Runs(config.ComponentManagement) {
+	required := map[string]func(context.Context) error{"repository": s.engine.Repo.Health, "eventBus": s.engine.Bus.Health, "realtime": s.engine.Realtime.Health, "archive": s.engine.Archive.Health}
+	if s.engine.KB != nil {
 		required["knowledge"] = s.engine.KB.Health
 	}
 	type result struct {
@@ -278,9 +253,5 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 			s.metrics.Set(metrics.Series("readiness_ok", "dependency", res.name), ok)
 		}
 	}
-	role := s.cfg.ProcessRole
-	if role == "" {
-		role = config.RoleCombined
-	}
-	write(w, status, map[string]any{"status": map[bool]string{false: "ok", true: "degraded"}[degraded], "checks": checks, "durationsMs": durations, "role": role, "instance": s.cfg.InstanceID})
+	write(w, status, map[string]any{"status": map[bool]string{false: "ok", true: "degraded"}[degraded], "checks": checks, "durationsMs": durations, "role": "combined", "instance": s.cfg.InstanceID})
 }

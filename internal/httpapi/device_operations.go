@@ -21,9 +21,7 @@ func (s *Server) SetRateLimiter(l ratelimit.Limiter) {
 	if s.onboarding != nil {
 		s.onboarding.Limiter = l
 	}
-	if !s.cfg.IsWorkerRole() {
-		s.logins = newLoginLimiter(l)
-	}
+	s.logins = newLoginLimiter(l)
 }
 
 // RetryCredentialRevocationsOnce retries pending broker revocations once.

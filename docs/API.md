@@ -60,6 +60,7 @@
 | `GET` | `/api/v1/ai/health-inspection/progress/:jobId` | 智能巡检 | — |
 | `GET` | `/api/v1/ai/health-inspection/progress` | 智能巡检 | — |
 | `POST` | `/api/v1/ai/health-inspection/reports/:jobId/actions` | 智能巡检 | 登记隐患整改与复查 |
+| `DELETE` | `/api/v1/ai/health-inspection/reports/:jobId` | 智能巡检 | 删除巡检记录 |
 | `GET` | `/api/v1/ai/health-inspection/reports/:jobId` | 智能巡检 | — |
 | `GET` | `/api/v1/ai/health-inspection/reports` | 智能巡检 | — |
 | `POST` | `/api/v1/ai/health-inspection/run` | 智能巡检 | 执行巡检 |

@@ -53,11 +53,7 @@ func storeProtocolVariants(root, directory string, artifact map[string]any, entr
 		created = append(created, path)
 		relative, _ := filepath.Rel(root, path)
 		digest := sha256.Sum256(data)
-		validation := "UNTESTED"
-		if build, ok := artifact["build"].(map[string]any); ok && build["kind"] == "go-source" {
-			validation = "COMPILED"
-		}
-		variants[platform] = map[string]any{"platform": platform, "path": filepath.ToSlash(relative), "sha256": hex.EncodeToString(digest[:]), "size": len(data), "validation": validation, "testCases": 0}
+		variants[platform] = map[string]any{"platform": platform, "path": filepath.ToSlash(relative), "sha256": hex.EncodeToString(digest[:]), "size": len(data), "validation": "UNTESTED", "testCases": 0}
 	}
 	bundle := protocolworker.SampleBundle{Cases: entries["samples/cases.json"], Operations: entries["samples/operations.json"]}
 	data, err := json.Marshal(bundle)

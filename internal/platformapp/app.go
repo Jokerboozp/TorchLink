@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -24,14 +23,12 @@ import (
 	"iot-platform/internal/adapters/memory"
 	mqttadapter "iot-platform/internal/adapters/mqtt"
 	"iot-platform/internal/adapters/postgres"
-	"iot-platform/internal/adapters/rawstore"
 	"iot-platform/internal/aiworkflow"
 	"iot-platform/internal/auth"
 	"iot-platform/internal/config"
 	"iot-platform/internal/core"
 	"iot-platform/internal/devicescope"
 	"iot-platform/internal/httpapi"
-	"iot-platform/internal/idgen"
 	"iot-platform/internal/logctx"
 	"iot-platform/internal/metrics"
 	"iot-platform/internal/model"
@@ -81,7 +78,7 @@ func useProtocolRunner(cfg config.Config, log *slog.Logger) {
 	}
 }
 
-func Run(forcedRole string) {
+func Run() {
 	envFile := flag.String("env-file", "", "load a KEY=VALUE configuration file (existing environment variables take precedence)")
 	flag.Parse()
 	logLevel := new(slog.LevelVar)
@@ -106,9 +103,6 @@ func Run(forcedRole string) {
 		return
 	}
 	cfg := config.Load()
-	if forcedRole != "" {
-		cfg.ProcessRole = forcedRole
-	}
 	fatal(log, "validate configuration", cfg.Validate())
 	useProtocolRunner(cfg, log)
 	a := &app{cfg: cfg, log: log}
@@ -160,7 +154,7 @@ type app struct {
 	repo         ports.Repository
 	postgresRepo *postgres.Repository
 	stores       stores
-	limits       *ratelimit.Cluster
+	limits       *ratelimit.Local
 	archive      ports.Archive
 
 	bus         ports.EventBus
@@ -220,15 +214,13 @@ func (a *app) openStorage() {
 			MaxConnLifetime:   cfg.PostgresMaxConnLifetime,
 			HealthCheckPeriod: cfg.PostgresHealthCheckPeriod,
 			ConnectTimeout:    cfg.PostgresConnectTimeout,
-			ReadDSN:           cfg.PostgresReadDSN,
-			MaxReplicaLag:     cfg.PostgresMaxReplicaLag,
 		})
 		fatal(log, "initialize postgres", err)
 		r.SetAISecretKey(cfg.JWTSecret)
 		a.repo, a.postgresRepo = r, r
 		log.Info("repository enabled", "adapter", "postgres")
 	}
-	a.limits = ratelimit.NewCluster(int(cfg.ClusterInstances))
+	a.limits = ratelimit.NewLocal()
 	a.stores = storesOf(a.repo)
 	archive, err := local.NewArchive(filepath.Join(cfg.DataDir, "objects"))
 	fatal(log, "initialize local archive", err)
@@ -305,9 +297,7 @@ func (a *app) connectMQTT() {
 	mqttConnection, err := mqttadapter.NewDurableWithCredentials(cfg.MQTTBroker, mqttInboxDir(cfg), credentials)
 	fatal(log, "connect mqtt", err)
 	a.mqttClient = mqttConnection
-	if cfg.Runs(config.ComponentAccess) {
-		a.registry.Set("mqtt_ingress_enabled", 1)
-	}
+	a.registry.Set("mqtt_ingress_enabled", 1)
 	registry, emqxAdmin := a.registry, a.emqxAdmin
 	var lastDropped int64 = -1
 	tick := 0
@@ -340,9 +330,6 @@ func (a *app) connectMQTT() {
 		}
 		lastDropped = dropped
 	})
-	if cfg.AccessCoordination {
-		fatal(log, "configure shared MQTT ingestion", a.mqttClient.ConfigureSharedSubscriptions("iot-access"))
-	}
 	a.realtime = a.mqttClient
 	log.Info("realtime enabled", "adapter", "mqtt")
 }
@@ -359,8 +346,8 @@ func (a *app) buildEngine() {
 	a.deps.SignalOptions = core.DeviceSignalOptions{Window: cfg.DeviceSignalWindow, RaiseAlarms: cfg.DeviceSignalAlarm}
 	a.mcpTokens = auth.New(auth.MCPSecret(cfg.JWTSecret, cfg.MCPJWTSecret))
 	a.deps.MCPTokens = a.mcpTokens
-	a.registry.SetProcessInfo(cfg.ProcessRole, cfg.InstanceID, version.Version)
-	log.Info("platform build", "version", version.Version, "revision", version.Commit(), "role", cfg.ProcessRole)
+	a.registry.SetProcessInfo("combined", cfg.InstanceID, version.Version)
+	log.Info("platform build", "version", version.Version, "revision", version.Commit())
 	if a.lagBus != nil && cfg.IngestMaxBacklog > 0 {
 		a.watchBacklog()
 	}
@@ -368,10 +355,10 @@ func (a *app) buildEngine() {
 	if reader, ok := a.archive.(ports.RawMessageReader); ok {
 		legacyRaw = reader
 	}
-	a.deps.RawStore = rawstore.New(rawstore.Config{
-		PostgreSQL: a.stores.postgresRaw,
-		Legacy:     legacyRaw,
-	})
+	a.deps.RawStore = &rawMessageStore{
+		postgres: a.stores.postgresRaw,
+		legacy:   legacyRaw,
+	}
 	a.deps.Metrics = a.registry
 }
 
@@ -423,9 +410,6 @@ func (a *app) watchBacklog() {
 
 func (a *app) startAI() {
 	cfg, log := a.cfg, a.log
-	if !cfg.Runs(config.ComponentAIRuntime) {
-		return
-	}
 	aiPlugins := aiadapter.NewProviderRegistry()
 	a.deps.AIPlugins = aiPlugins
 	providerID := cfg.AIProvider
@@ -499,7 +483,7 @@ func (a *app) startAI() {
 
 func (a *app) startKnowledge() {
 	cfg, log, postgresRepo := a.cfg, a.log, a.postgresRepo
-	if !cfg.Runs(config.ComponentManagement) || postgresRepo == nil {
+	if postgresRepo == nil {
 		a.deps.KB = knowledge.NewLocal()
 		return
 	}
@@ -549,16 +533,16 @@ func (a *app) startAPI() {
 	log := a.log
 	cfg := a.cfg
 	components := core.Components{
-		Parser:        cfg.Runs(config.ComponentParser),
-		Processor:     cfg.Runs(config.ComponentProcessor),
-		Jobs:          cfg.Runs(config.ComponentJobs),
+		Parser:        true,
+		Processor:     true,
+		Jobs:          true,
 		OfflineScan:   cfg.OfflineScan,
 		DeviceSignals: cfg.DeviceSignalInterval,
 	}
 	fatal(log, "install engine dependencies", a.engine.Install(a.deps))
 	a.api = httpapi.NewWithPlugins(cfg, a.engine, a.registry, log, a.plugins)
 	a.api.SetRateLimiter(a.limits)
-	if cfg.Notify.Enabled && a.plugins.Enabled("notifications") && (cfg.Runs(config.ComponentManagement) || cfg.Runs(config.ComponentJobs)) {
+	if cfg.Notify.Enabled && a.plugins.Enabled("notifications") {
 		var store notify.Store = notify.NewMemoryStore()
 		if a.postgresRepo != nil {
 			store = a.postgresRepo.NotificationStore()
@@ -567,20 +551,17 @@ func (a *app) startAPI() {
 		fatal(log, "initialize alarm notifications", err)
 		notifications := &notify.Service{Store: store, Directory: a.api.NotificationDirectory(), Cipher: cipher, Sender: notify.NewSender(cfg.Notify.AllowedCIDRs), Metrics: a.registry, Log: log, WebURL: cfg.Notify.WebURL}
 		a.api.SetNotifications(notifications)
-		if cfg.Runs(config.ComponentJobs) {
-			fatal(log, "subscribe alarm notifications", a.bus.Subscribe(a.ctx, model.TopicAlarmReported, model.GroupAlarmNotifications, notifications.HandleReported))
-			fatal(log, "subscribe alarm recovery notifications", a.bus.Subscribe(a.ctx, model.TopicAlarmRecovered, model.GroupAlarmRecoveryNotifications, notifications.HandleRecovered))
-			a.runBg(func() { notifications.Run(a.ctx, 2*time.Second) })
-		}
+		fatal(log, "subscribe alarm notifications", a.bus.Subscribe(a.ctx, model.TopicAlarmReported, model.GroupAlarmNotifications, notifications.HandleReported))
+		fatal(log, "subscribe alarm recovery notifications", a.bus.Subscribe(a.ctx, model.TopicAlarmRecovered, model.GroupAlarmRecoveryNotifications, notifications.HandleRecovered))
+		a.runBg(func() { notifications.Run(a.ctx, 2*time.Second) })
 	}
-	if a.plugins.Enabled("ai-diagnosis") && cfg.Runs(config.ComponentManagement) {
+	if a.plugins.Enabled("ai-diagnosis") {
 		if len(cfg.AIAutoDiagnosisLevels) > 0 {
 			fatal(log, "subscribe auto alarm diagnosis", a.bus.Subscribe(a.ctx, model.TopicAlarmRaised, "ai-auto-diagnosis", a.api.StartAutoAlarmAnalysis))
 		}
 		fatal(log, "subscribe rule alarm diagnosis", a.bus.Subscribe(a.ctx, model.TopicUIAction, "ai-rule-diagnosis", a.api.HandleRuleDiagnosisAction))
 	}
 	fatal(log, "start engine", a.engine.StartWith(a.ctx, components))
-	log.Info("process role started", "role", cfg.ProcessRole, "instance", cfg.InstanceID, "parser", components.Parser, "processor", components.Processor, "jobs", components.Jobs, "access", cfg.Runs(config.ComponentAccess), "management", cfg.Runs(config.ComponentManagement))
 }
 
 func (a *app) startAccess() {
@@ -589,28 +570,18 @@ func (a *app) startAccess() {
 		_, _, err := engine.IngestRaw(c, raw)
 		return err
 	}
-	if cfg.Runs(config.ComponentAccess) || cfg.Runs(config.ComponentManagement) {
-		var coordinator *protocolruntime.Coordinator
-		if cfg.AccessCoordination && cfg.Runs(config.ComponentAccess) {
-			coordinator = protocolruntime.NewCoordinator(repo, cfg.InstanceID+"-"+strconv.Itoa(os.Getpid())+"-"+idgen.NewString(), cfg.AccessNodeURL)
-			a.runBg(func() { coordinator.Run(a.ctx) })
-		}
-		listeners := protocolruntime.NewListeners(repo, cfg.DataDir, ingest, log)
-		a.protocolListeners = listeners
-		listeners.SetAllowedCIDRs(cfg.ModbusAllowedCIDRs)
-		listeners.SetMaxSessions(int(cfg.ProtocolListenerMaxSessions))
-		a.every(5*time.Second, func() {
-			a.registry.Set("protocol_listener_rejected_total", float64(listeners.RejectedSessions()))
-			a.registry.Set("protocol_listener_dropped_frames_total", float64(listeners.DroppedFrames()))
-		})
-		listeners.SetConnectionReporter(engine.ReportConnection)
-		listeners.SetCoordinator(coordinator)
-		if cfg.Runs(config.ComponentAccess) {
-			listeners.Start(a.ctx)
-			log.Info("protocol listeners enabled", "transports", []string{"TCP", "UDP"})
-		}
-	}
-	if cfg.Runs(config.ComponentAccess) && a.mqttClient != nil {
+	listeners := protocolruntime.NewListeners(repo, cfg.DataDir, ingest, log)
+	a.protocolListeners = listeners
+	listeners.SetAllowedCIDRs(cfg.ModbusAllowedCIDRs)
+	listeners.SetMaxSessions(int(cfg.ProtocolListenerMaxSessions))
+	a.every(5*time.Second, func() {
+		a.registry.Set("protocol_listener_rejected_total", float64(listeners.RejectedSessions()))
+		a.registry.Set("protocol_listener_dropped_frames_total", float64(listeners.DroppedFrames()))
+	})
+	listeners.SetConnectionReporter(engine.ReportConnection)
+	listeners.Start(a.ctx)
+	log.Info("protocol listeners enabled", "transports", []string{"TCP", "UDP"})
+	if a.mqttClient != nil {
 		standardIngress := a.api.Onboarding()
 		fatal(log, "subscribe standard mqtt", a.mqttClient.SubscribeStandard(func(c context.Context, tenant, product, device, kind string, payload []byte) error {
 			raw, err := standardIngress.PrepareStandard(c, tenant, product, device, kind, "MQTT", payload)
@@ -650,17 +621,11 @@ func (a *app) storageStats() {
 		a.registry.Set("postgres_pool_empty_acquire_total", float64(st.EmptyAcquireCount()))
 		a.registry.Set("postgres_pool_acquire_seconds_total", st.AcquireDuration().Seconds())
 	}
-	if pg, ok := a.stores.postgresRaw.(*postgres.Repository); ok {
-		if lag, usable := pg.ReplicaLag(); lag >= 0 || usable {
-			a.registry.Set("postgres_replica_lag_ms", float64(lag))
-			a.registry.Set("postgres_replica_reads", map[bool]float64{true: 1, false: 0}[usable])
-		}
-	}
 }
 
 func (a *app) startJobs() {
 	cfg, ctx, engine, api := a.cfg, a.ctx, a.engine, a.api
-	if cfg.Runs(config.ComponentJobs) && a.postgresRepo != nil {
+	if a.postgresRepo != nil {
 		location, err := time.LoadLocation(cfg.Retention.Timezone)
 		if err != nil {
 			location = time.Local
@@ -668,12 +633,9 @@ func (a *app) startJobs() {
 		purger := retention.New(cfg.Retention, a.postgresRepo, a.registry, a.log, location)
 		engine.RunSingleton(ctx, "retention", 10*time.Minute, purger.Tick)
 	}
-	if !cfg.Runs(config.ComponentJobs) {
-		return
-	}
 	engine.RunSingleton(ctx, "credential-revocation", 30*time.Second, api.RetryCredentialRevocationsOnce)
 	engine.RunSingleton(ctx, "object-cleanup", 10*time.Minute, engine.CleanupObjectsOnce)
-	if a.plugins.Enabled("ai-inspection") && cfg.Runs(config.ComponentManagement) && cfg.Runs(config.ComponentAIRuntime) {
+	if a.plugins.Enabled("ai-inspection") {
 		if cfg.InspectionScheduleAt != "" {
 			if hour, minute, err := config.ParseDailyHHMM(cfg.InspectionScheduleAt); err == nil {
 				a.log.Info("daily scheduled smart inspection enabled", "dailyAt", cfg.InspectionScheduleAt, "timezone", "Asia/Shanghai")
@@ -752,10 +714,7 @@ func (a *app) runDailyInspectionSchedule(ctx context.Context, hour, minute int) 
 }
 
 func (a *app) wireAPI() {
-	cfg, api := a.cfg, a.api
-	if cfg.IsWorkerRole() {
-		return
-	}
+	api := a.api
 	if a.mqttClient != nil {
 		api.SetMQTTHealth(a.mqttClient.Probe)
 	}
@@ -823,14 +782,10 @@ func fatal(log *slog.Logger, msg string, err error) {
 }
 
 func mqttInboxDir(cfg config.Config) string {
-	role := cfg.ProcessRole
-	if role == "" {
-		role = config.RoleCombined
-	}
 	if cfg.InstanceIDExplicit {
-		return filepath.Join(cfg.DataDir, "mqtt-inbox", role, cfg.InstanceID)
+		return filepath.Join(cfg.DataDir, "mqtt-inbox", "combined", cfg.InstanceID)
 	}
-	return filepath.Join(cfg.DataDir, "mqtt-inbox", role)
+	return filepath.Join(cfg.DataDir, "mqtt-inbox", "combined")
 }
 
 func positiveOr(value int64, fallback int) int {

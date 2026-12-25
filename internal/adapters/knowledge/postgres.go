@@ -186,6 +186,10 @@ func (p *Postgres) indexBatch(ctx context.Context, inputs []ports.KnowledgeIndex
 			return err
 		}
 	}
+	batch := &pgx.Batch{}
+	const upsertChunkSQL = `INSERT INTO ai_knowledge_chunk(version_id,tenant_id,workflow_id,document_id,chunk_id,product_id,category,tags,chunk_index,start_char,end_char,character_count,overlap_chars,content,dimensions,embedding)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::public.vector)
+			ON CONFLICT(version_id,tenant_id,workflow_id,document_id,chunk_id) DO UPDATE SET product_id=excluded.product_id,category=excluded.category,tags=excluded.tags,chunk_index=excluded.chunk_index,start_char=excluded.start_char,end_char=excluded.end_char,character_count=excluded.character_count,overlap_chars=excluded.overlap_chars,content=excluded.content,dimensions=excluded.dimensions,embedding=excluded.embedding`
 	for i, input := range inputs {
 		count := len([]rune(texts[i]))
 		if input.CharacterCount > 0 && input.CharacterCount != count {
@@ -198,13 +202,18 @@ func (p *Postgres) indexBatch(ctx context.Context, inputs []ports.KnowledgeIndex
 		if start < 0 || end-start != count || input.OverlapChars < 0 || input.OverlapChars > count {
 			return errors.New("knowledge chunk has invalid character positions")
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO ai_knowledge_chunk(version_id,tenant_id,workflow_id,document_id,chunk_id,product_id,category,tags,chunk_index,start_char,end_char,character_count,overlap_chars,content,dimensions,embedding)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::public.vector)
-			ON CONFLICT(version_id,tenant_id,workflow_id,document_id,chunk_id) DO UPDATE SET product_id=excluded.product_id,category=excluded.category,tags=excluded.tags,chunk_index=excluded.chunk_index,start_char=excluded.start_char,end_char=excluded.end_char,character_count=excluded.character_count,overlap_chars=excluded.overlap_chars,content=excluded.content,dimensions=excluded.dimensions,embedding=excluded.embedding`,
+		batch.Queue(upsertChunkSQL,
 			versionID, input.TenantID, input.WorkflowID, input.DocumentID, input.ChunkID, strings.TrimSpace(input.ProductID), strings.TrimSpace(input.Category), normalizedValues(input.Tags), max(input.ChunkIndex, 1), start, end, count, input.OverlapChars, texts[i], p.options.Dimensions, vectorLiteral(vectors[i]))
-		if err != nil {
+	}
+	br := tx.SendBatch(ctx, batch)
+	for range inputs {
+		if _, err = br.Exec(); err != nil {
+			_ = br.Close()
 			return fmt.Errorf("write knowledge chunk: %w", err)
 		}
+	}
+	if err = br.Close(); err != nil {
+		return fmt.Errorf("write knowledge chunk: %w", err)
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return err

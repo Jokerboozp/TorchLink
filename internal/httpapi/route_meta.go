@@ -23,7 +23,6 @@ type routeMetadata struct {
 	Action        string
 	ProtectedRead bool
 	CatalogAction bool
-	AccessGateway bool
 }
 
 var menuNames = map[string]string{
@@ -44,46 +43,6 @@ var menuNames = map[string]string{
 	"notifications": "告警通知",
 	"sites":         "单位建筑",
 	"floorplan":     "平面监控",
-}
-
-// accessRouteRule describes paths owned by the access gateway process when
-// api and gateway roles are deployed separately.
-type accessRouteRule struct {
-	exact  string
-	prefix string
-	suffix string
-}
-
-var accessGatewayRules = []accessRouteRule{
-	{prefix: "/api/v1/device-ingest/"},
-	{exact: "/api/v1/device-mqtt/token"},
-	{exact: "/api/v1/connectors"},
-	{exact: "/api/v1/onboarding"},
-	{exact: "/api/v1/onboarding/preflight"},
-	{prefix: "/api/v1/device-registry/", suffix: "/connection"},
-	{prefix: "/api/v1/device-registry/", suffix: "/commands"},
-	{prefix: "/api/v2/device-access-profiles/", suffix: "/commands"},
-	{prefix: "/api/v2/device-access-profiles/", suffix: "/sessions"},
-	{prefix: "/api/v2/device-access-profiles/", suffix: "/test"},
-}
-
-func accessRoute(path string) bool {
-	for _, rule := range accessGatewayRules {
-		if rule.exact != "" {
-			if path == rule.exact {
-				return true
-			}
-			continue
-		}
-		if rule.prefix != "" && !strings.HasPrefix(path, rule.prefix) {
-			continue
-		}
-		if rule.suffix != "" && !strings.HasSuffix(path, rule.suffix) {
-			continue
-		}
-		return true
-	}
-	return false
 }
 
 // Read-only lookups needed by related pages without granting mutation rights.
@@ -358,7 +317,6 @@ func (s *Server) buildRouteMeta() {
 			Action:        action,
 			ProtectedRead: protRead,
 			CatalogAction: catalog,
-			AccessGateway: accessRoute(r.Path),
 		}
 	}
 	s.routeMeta = index

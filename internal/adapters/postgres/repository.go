@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -16,15 +17,38 @@ var schema string
 
 var ErrNotFound = model.ErrNotFound
 
+// PoolOptions tune the PostgreSQL connection pool.
+type PoolOptions struct {
+	MaxConns          int32
+	MaxConnLifetime   time.Duration
+	HealthCheckPeriod time.Duration
+	ConnectTimeout    time.Duration
+}
+
+func applyPoolOptions(config *pgxpool.Config, dsn string, o PoolOptions) {
+	if o.MaxConns > 0 && !strings.Contains(dsn, "pool_max_conns") {
+		config.MaxConns = o.MaxConns
+	}
+	if o.MaxConnLifetime > 0 {
+		config.MaxConnLifetime = o.MaxConnLifetime
+	}
+	if o.HealthCheckPeriod > 0 {
+		config.HealthCheckPeriod = o.HealthCheckPeriod
+	}
+	if o.ConnectTimeout > 0 {
+		config.ConnConfig.ConnectTimeout = o.ConnectTimeout
+	}
+}
+
 type Repository struct {
-	pool    *pgxpool.Pool
-	replica *replica
-	stop    context.CancelFunc
+	pool *pgxpool.Pool
 	// marks batches raw_archive_index bookkeeping; nil writes directly.
 	marks *rawMarks
 	// aiSecretKey encrypts AI provider API keys stored in ai_model_config.
 	aiSecretKey []byte
 }
+
+func (r *Repository) reader() *pgxpool.Pool { return r.pool }
 
 // standardColumns encodes the stored body, properties, event and tags.
 func (r *Repository) standardColumns(v model.StandardMessage) (body, props, event, tags []byte) {
@@ -107,27 +131,5 @@ func NewWithOptions(ctx context.Context, dsn string, o PoolOptions) (*Repository
 		return nil, err
 	}
 	r.marks = newRawMarks(r)
-	if o.ReadDSN != "" {
-		readConfig, err := pgxpool.ParseConfig(o.ReadDSN)
-		if err != nil {
-			pool.Close()
-			return nil, err
-		}
-		applyPoolOptions(readConfig, o.ReadDSN, PoolOptions{MaxConns: max(o.MaxConns/2, 2), MaxConnLifetime: o.MaxConnLifetime, HealthCheckPeriod: o.HealthCheckPeriod, ConnectTimeout: o.ConnectTimeout})
-		readPool, err := pgxpool.NewWithConfig(ctx, readConfig)
-		if err != nil {
-			pool.Close()
-			return nil, err
-		}
-		maxLag := o.MaxReplicaLag
-		if maxLag <= 0 {
-			maxLag = 5 * time.Second
-		}
-		r.replica = &replica{pool: readPool, maxLag: maxLag}
-		watchCtx, cancel := context.WithCancel(context.Background())
-		r.stop = cancel
-		r.replica.sample(ctx)
-		go r.replica.watch(watchCtx)
-	}
 	return r, nil
 }

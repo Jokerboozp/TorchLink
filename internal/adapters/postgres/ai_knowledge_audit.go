@@ -560,12 +560,6 @@ func (r *Repository) Close() error {
 	if r.marks != nil {
 		r.marks.close()
 	}
-	if r.stop != nil {
-		r.stop()
-	}
-	if r.replica != nil {
-		r.replica.pool.Close()
-	}
 	r.pool.Close()
 	return nil
 }

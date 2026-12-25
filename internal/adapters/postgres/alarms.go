@@ -276,7 +276,7 @@ func (r *Repository) ListAlarms(ctx context.Context, f ports.AlarmFilter) ([]mod
 	args = append(args, limit, f.Offset)
 	projection := "body"
 	if f.Summary {
-		projection = "body - 'details' - 'cameras'"
+		projection = "body - 'details'"
 	}
 	rows, err := r.pool.Query(ctx, fmt.Sprintf(`SELECT %s FROM alarm_record%s ORDER BY last_triggered_at DESC,id DESC LIMIT $%d OFFSET $%d`, projection, where, len(args)-1, len(args)), args...)
 	if err != nil {

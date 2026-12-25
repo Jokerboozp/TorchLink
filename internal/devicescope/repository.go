@@ -569,3 +569,41 @@ func (r *Repository) DeleteHealthInspectionReport(ctx context.Context, tenant, i
 	}
 	return r.Repository.DeleteHealthInspectionReport(ctx, tenant, id)
 }
+
+func redactRuleActions(ctx context.Context, tenant string, rules []model.AlarmRule) []model.AlarmRule {
+	if !Limited(ctx) {
+		return rules
+	}
+	out := make([]model.AlarmRule, len(rules))
+	copy(out, rules)
+	for i := range out {
+		if len(out[i].Actions) == 0 {
+			continue
+		}
+		actions := make([]model.RuleAction, len(out[i].Actions))
+		copy(actions, out[i].Actions)
+		for j := range actions {
+			if actions[j].DeviceID != "" && !Allowed(ctx, tenant, actions[j].DeviceID) {
+				actions[j].DeviceID = ""
+			}
+		}
+		out[i].Actions = actions
+	}
+	return out
+}
+
+func (r *Repository) ListRules(ctx context.Context, tenant string) ([]model.AlarmRule, error) {
+	rules, err := r.Repository.ListRules(ctx, tenant)
+	if err != nil {
+		return nil, err
+	}
+	return redactRuleActions(ctx, tenant, rules), nil
+}
+
+func (r *Repository) ListRulesPage(ctx context.Context, tenant string, limit, offset int) ([]model.AlarmRule, int, error) {
+	rules, total, err := r.Repository.ListRulesPage(ctx, tenant, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	return redactRuleActions(ctx, tenant, rules), total, nil
+}

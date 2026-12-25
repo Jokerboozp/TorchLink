@@ -127,76 +127,16 @@ func TestExplicitConfigValueCanBeValidatedWithoutEnvironmentProvenance(t *testin
 	}
 }
 
-func TestSplitRolesRequireSharedDependencies(t *testing.T) {
-	cfg := Config{DevMode: true, ProcessRole: "api"}
-	if cfg.Validate() == nil {
-		t.Fatal("split mode accepted process-local storage")
-	}
-	cfg.PostgresDSN = "test-dsn"
-	if cfg.Validate() == nil {
-		t.Fatal("API accepted missing gateway")
-	}
-	cfg.AccessGatewayURL = "http://gateway:8080"
-	cfg.EmbeddingURL = "https://api.example.com/v1"
-	if err := cfg.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	cfg.AccessGatewayURL = "http://user:password@gateway:8080"
-	if cfg.Validate() == nil {
-		t.Fatal("gateway URL accepted inline credentials")
-	}
-	cfg.AccessGatewayURL = ""
-	cfg.ProcessRole = "gateway"
-	if err := cfg.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	cfg.ProcessRole = "other"
-	if cfg.Validate() == nil {
-		t.Fatal("unknown role accepted")
-	}
-	// Worker roles need PostgreSQL.
-	for _, role := range []string{RoleParser, RoleProcessor, RoleJobs} {
-		worker := Config{DevMode: true, ProcessRole: role, PostgresDSN: "dsn"}
-		if err := worker.Validate(); err != nil {
-			t.Fatal(role, err)
-		}
-		worker.PostgresDSN = ""
-		if worker.Validate() == nil {
-			t.Fatal(role, "accepted process-local storage")
-		}
-	}
-	if (Config{DevMode: true, ProcessRole: RoleParser, PostgresDSN: "dsn", InstanceID: "bad id!"}).Validate() == nil {
+func TestInstanceIDValidationAndDefaults(t *testing.T) {
+	if (Config{DevMode: true, InstanceID: "bad id!"}).Validate() == nil {
 		t.Fatal("invalid instance ID accepted")
 	}
-}
-
-func TestRoleComponents(t *testing.T) {
-	type want struct{ access, management, parser, processor, jobs, aiRuntime bool }
-	cases := map[string]struct {
-		cfg  Config
-		want want
-	}{
-		"combined":     {Config{ProcessRole: RoleCombined}, want{true, true, true, true, true, true}},
-		"default":      {Config{}, want{true, true, true, true, true, true}},
-		"api embedded": {Config{ProcessRole: RoleAPI, APIEmbeddedWorkers: true}, want{false, true, true, true, true, true}},
-		"api only":     {Config{ProcessRole: RoleAPI}, want{false, true, false, false, false, true}},
-		"gateway":      {Config{ProcessRole: RoleGateway, APIEmbeddedWorkers: true}, want{true, false, false, false, false, false}},
-		"parser":       {Config{ProcessRole: RoleParser}, want{false, false, true, false, false, false}},
-		"processor":    {Config{ProcessRole: RoleProcessor}, want{false, false, false, true, false, false}},
-		"jobs":         {Config{ProcessRole: RoleJobs}, want{false, false, false, false, true, false}},
-	}
-	for name, c := range cases {
-		got := want{c.cfg.Runs(ComponentAccess), c.cfg.Runs(ComponentManagement), c.cfg.Runs(ComponentParser), c.cfg.Runs(ComponentProcessor), c.cfg.Runs(ComponentJobs), c.cfg.Runs(ComponentAIRuntime)}
-		if got != c.want {
-			t.Errorf("%s: got %+v want %+v", name, got, c.want)
-		}
-	}
 	t.Setenv("IOT_INSTANCE_ID", "")
-	if cfg := Load(); !cfg.APIEmbeddedWorkers || cfg.InstanceIDExplicit || cfg.InstanceID == "" {
+	if cfg := Load(); cfg.InstanceIDExplicit || cfg.InstanceID == "" {
 		t.Fatalf("defaults must keep existing deployments unchanged: %+v", cfg)
 	}
-	t.Setenv("IOT_INSTANCE_ID", "gw-2")
-	if cfg := Load(); cfg.InstanceID != "gw-2" || !cfg.InstanceIDExplicit {
+	t.Setenv("IOT_INSTANCE_ID", "node-2")
+	if cfg := Load(); cfg.InstanceID != "node-2" || !cfg.InstanceIDExplicit {
 		t.Fatal("explicit instance ID ignored")
 	}
 }
@@ -242,11 +182,7 @@ func TestProductionConfigAllowsCustomAdminPasswords(t *testing.T) {
 func TestEmbeddedEinoRoleConfiguration(t *testing.T) {
 	cfg := Config{DevMode: true}
 	if err := cfg.Validate(); err != nil {
-		t.Fatalf("combined role must not require an external runtime: %v", err)
-	}
-	gateway := Config{DevMode: true, ProcessRole: "gateway", PostgresDSN: "dsn"}
-	if err := gateway.Validate(); err != nil {
-		t.Fatalf("access gateway validation failed: %v", err)
+		t.Fatalf("combined process must not require an external runtime: %v", err)
 	}
 }
 
@@ -398,24 +334,6 @@ func TestRetentionDaysAcceptZeroAndRejectInvalid(t *testing.T) {
 	}
 }
 
-func TestProtocolSandboxModes(t *testing.T) {
-	base := Config{DevMode: true}
-	required := base
-	required.ProtocolSandbox = "runner"
-	if err := required.Validate(); err == nil {
-		t.Fatal("a required runner without a socket was accepted")
-	}
-	required.ProtocolRunnerSocket = "/run/torchlink/runner.sock"
-	if err := required.Validate(); err != nil {
-		t.Fatal(err)
-	}
-	bad := base
-	bad.ProtocolSandbox = "docker"
-	if err := bad.Validate(); err == nil {
-		t.Fatal("unknown sandbox mode accepted")
-	}
-}
-
 // Development mode skips the production secret checks, so a process started
 // without IOT_DEV_MODE must run in production mode.
 func TestUnsetDevModeMeansProduction(t *testing.T) {
@@ -433,10 +351,9 @@ func TestUnsetDevModeMeansProduction(t *testing.T) {
 // variable instead of silently running with the default.
 func TestInvalidTypedValuesAreReported(t *testing.T) {
 	cases := map[string]string{
-		"IOT_API_EMBEDDED_WORKERS": "no",
 		"IOT_NOTIFY_ENABLED":       "off",
 		"IOT_AI_CHAT_TIMEOUT":      "90",
-		"IOT_CLUSTER_INSTANCES":    "two",
+		"IOT_CONSUMER_CONCURRENCY": "two",
 		"IOT_INGEST_MAX_BACKLOG":   "-1",
 	}
 	for name, value := range cases {
@@ -500,17 +417,6 @@ func TestSecretsAreReadFromFiles(t *testing.T) {
 	err := ApplySecretFiles()
 	if err == nil || !strings.Contains(err.Error(), "IOT_AI_API_KEY") || !strings.Contains(err.Error(), "IOT_BACKUP_ADMIN_TOKEN_FILE") {
 		t.Fatalf("conflicting or missing secret files accepted: %v", err)
-	}
-}
-
-func TestReadDSNInheritsPassword(t *testing.T) {
-	t.Setenv("IOT_DEV_MODE", "true")
-	t.Setenv("IOT_POSTGRES_DSN", "postgres://iot@db:5432/iot")
-	t.Setenv("IOT_POSTGRES_READ_DSN", "postgres://iot@replica:5432/iot")
-	t.Setenv("IOT_POSTGRES_PASSWORD", "secret-pass")
-	cfg := Load()
-	if !strings.Contains(cfg.PostgresReadDSN, "secret-pass") {
-		t.Fatalf("PostgresReadDSN missing password: %q", cfg.PostgresReadDSN)
 	}
 }
 

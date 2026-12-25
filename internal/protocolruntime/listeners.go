@@ -38,7 +38,6 @@ type listenerCall func(context.Context, string, model.ProtocolRelease, protocolw
 // only acknowledges an incoming frame after the ingest callback succeeds.
 type Listeners struct {
 	allowedCIDRs       []string
-	coordinator        *Coordinator
 	connectionMu       sync.Mutex
 	connectionCounts   map[string]int
 	connectionReporter func(context.Context, string, string, string, bool, int64) error
@@ -311,8 +310,6 @@ func NewListeners(repo Store, root string, ingest IngestFunc, log *slog.Logger) 
 	return &Listeners{repo: repo, root: root, ingest: ingest, log: log, call: protocolworker.Call, workers: make(chan struct{}, 32), hosts: make(map[string]*protocolListener), failures: make(map[string]string)}
 }
 
-func (r *Listeners) SetCoordinator(c *Coordinator) { r.coordinator = c }
-
 func (r *Listeners) Start(ctx context.Context) {
 	r.once.Do(func() {
 		go func() {
@@ -390,13 +387,6 @@ func (r *Listeners) reconcile(ctx context.Context) {
 			continue
 		}
 		executionCtx := ctx
-		if r.coordinator != nil {
-			var owned bool
-			executionCtx, owned = r.coordinator.Claim(ctx, p)
-			if !owned {
-				continue
-			}
-		}
 		p.Network = strings.ToLower(strings.TrimSpace(p.Network))
 		key := listenerKey(p.TenantID, p.ID)
 		wanted[key] = true
@@ -1012,11 +1002,6 @@ func (s *listenerSession) frame(data []byte, datagram bool) (int, bool, error) {
 	}
 	raw.ReceivedAt = receivedAt
 	raw.Normalize(time.Now())
-	if c := s.host.owner.coordinator; c != nil {
-		if err := c.Validate(s.host.ctx, s.host.snapshot()); err != nil {
-			return 0, false, err
-		}
-	}
 	if err := s.host.owner.ingest(s.host.ctx, raw); err != nil {
 		if !errors.Is(err, model.ErrPermanent) && s.host.ctx.Err() == nil {
 			s.mu.Lock()
@@ -1271,11 +1256,6 @@ func (r *Listeners) sendSessionCommand(ctx context.Context, s *listenerSession, 
 	release, stateSnapshot, err := s.prepareRelease(ctx, p)
 	if err != nil {
 		return true, nil, err
-	}
-	if c := r.coordinator; c != nil {
-		if err := c.Validate(ctx, p); err != nil {
-			return true, nil, err
-		}
 	}
 	response, childRelease, err := s.encodeCommand(ctx, p, release, stateSnapshot, sessionDeviceID, child, command)
 	if err != nil {

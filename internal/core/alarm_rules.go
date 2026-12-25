@@ -74,21 +74,18 @@ func (e *Engine) ruleInCooldown(ctx context.Context, rule model.AlarmRule, devic
 }
 
 func (e *Engine) activeAlarmTriggerCount(ctx context.Context, tenant, deviceID, ruleID string) (int, bool, error) {
-	for _, status := range []string{"ACTIVE", "ACKED"} {
-		alarms, err := e.Repo.ListAlarms(ctx, ports.AlarmFilter{
-			TenantID: tenant,
-			DeviceID: deviceID,
-			RuleID:   ruleID,
-			Status:   status,
-			Summary:  true,
-			Limit:    1,
-		})
-		if err != nil {
-			return 0, false, err
-		}
-		if len(alarms) > 0 {
-			return alarms[0].TriggerCount, true, nil
-		}
+	alarms, err := e.Repo.ListAlarms(ctx, ports.AlarmFilter{
+		TenantID: tenant,
+		DeviceID: deviceID,
+		RuleID:   ruleID,
+		Summary:  true,
+		Limit:    1,
+	})
+	if err != nil || len(alarms) == 0 {
+		return 0, false, err
+	}
+	if alarms[0].Status == "ACTIVE" || alarms[0].Status == "ACKED" {
+		return alarms[0].TriggerCount, true, nil
 	}
 	return 0, false, nil
 }

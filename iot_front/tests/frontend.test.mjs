@@ -134,14 +134,6 @@ test('health inspection report survives menu-driven view recreation and stays te
   assert.equal(values.has(healthInspectionStorageKey(session)), false)
 })
 
-test('alarm acknowledgement action is unavailable after the alarm is acknowledged', async () => {
-  const actions = await import('../src/alarmActions.js')
-  assert.equal(actions.canAcknowledgeAlarm('ACTIVE'), true)
-  assert.equal(actions.canAcknowledgeAlarm('ACKED'), false)
-  assert.equal(actions.canAcknowledgeAlarm('CLOSED'), false)
-  assert.equal(actions.canCloseAlarm('ACKED'), true)
-})
-
 test('AI history keeps the latest messages when the browser storage is full', async () => {
   const { loadAIHistory, saveAIHistory } = await import('../src/aiHistory.js')
   const values = new Map()

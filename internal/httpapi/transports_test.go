@@ -58,6 +58,7 @@ func TestStandardMQTTLiveBroker(t *testing.T) {
 	defer platform.Close()
 	repo := memory.NewRepository()
 	root := t.TempDir()
+	t.Cleanup(func() { parser.StopResidentWorkers(root) })
 	archive, e := local.NewArchive(root)
 	if e != nil {
 		t.Fatal(e)
@@ -483,6 +484,7 @@ func TestTCPParentChildPackageChain(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	root := t.TempDir()
+	t.Cleanup(func() { parser.StopResidentWorkers(root) })
 	repo := memory.NewRepository()
 	archive, err := local.NewArchive(root)
 	if err != nil {

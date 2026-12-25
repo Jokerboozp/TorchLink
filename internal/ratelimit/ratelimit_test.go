@@ -31,30 +31,3 @@ func TestLocalFixedWindow(t *testing.T) {
 		t.Fatal("reset kept count")
 	}
 }
-
-func TestClusterDividesBudgetByInstances(t *testing.T) {
-	ctx := context.Background()
-	single := NewCluster(1)
-	allowed := 0
-	for i := 0; i < 30; i++ {
-		if ok, _ := single.Allow(ctx, "k", 20, time.Minute); ok {
-			allowed++
-		}
-	}
-	if allowed != 20 {
-		t.Fatal("single process must keep the full budget", allowed)
-	}
-	localCluster := NewCluster(4)
-	allowed = 0
-	for i := 0; i < 30; i++ {
-		if ok, _ := localCluster.Allow(ctx, "k", 20, time.Minute); ok {
-			allowed++
-		}
-	}
-	if allowed != 5 {
-		t.Fatalf("local multi-instance cluster allowed %d, want 5", allowed)
-	}
-	if n, _, _ := localCluster.Hits(ctx, "k", time.Minute); n != 20 {
-		t.Fatalf("local multi-instance cluster hits=%d, want 20", n)
-	}
-}

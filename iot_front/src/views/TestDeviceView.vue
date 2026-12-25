@@ -217,8 +217,11 @@ async function sendTemplate(kind) {
       alarms = [],
       note = ''
     try {
-      rawDetail = await loadRawDetail(messageId)
-      const alarmData = await api(`/api/v1/alarms?deviceId=${encodeURIComponent(device.value.id)}&limit=20`)
+      const [detail, alarmData] = await Promise.all([
+        loadRawDetail(messageId),
+        api(`/api/v1/alarms?deviceId=${encodeURIComponent(device.value.id)}&limit=20`)
+      ])
+      rawDetail = detail
       alarms = relatedAlarmsFor(alarmData.items, kind, messageId, since)
     } catch (error) {
       note = error?.message || String(error)

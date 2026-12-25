@@ -238,7 +238,7 @@ func (e *Engine) ensureGatewayChild(ctx context.Context, raw model.RawMessage) e
 		return nil
 	}
 	// Registration mismatches cannot be fixed by retrying the same message,
-	// so they are marked permanent: the MQTT inbox quarantines them and Kafka
+	// so they are marked permanent: the MQTT inbox quarantines them and PG Bus
 	// dead-letters them instead of blocking later messages behind them.
 	// Repository failures stay transient and are retried.
 	gateway, err := e.Repo.GetManagedDevice(ctx, raw.TenantID, raw.GatewayID)

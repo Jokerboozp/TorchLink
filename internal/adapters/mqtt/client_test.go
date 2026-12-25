@@ -18,7 +18,6 @@ import (
 	"github.com/eclipse/paho.mqtt.golang/packets"
 	"github.com/gorilla/websocket"
 
-	"iot-platform/internal/connector"
 	"iot-platform/internal/model"
 )
 
@@ -206,7 +205,7 @@ func TestProbeHandshake(t *testing.T) {
 			if code == 0 && err != nil {
 				t.Fatal(err)
 			}
-			if code != 0 && !errors.Is(err, connector.ErrAuthentication) {
+			if code != 0 && !errors.Is(err, ErrAuthentication) {
 				t.Fatalf("code %d: %v", code, err)
 			}
 			if err := <-done; err != nil && !errors.Is(err, io.EOF) {

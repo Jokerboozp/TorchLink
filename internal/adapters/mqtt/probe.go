@@ -8,8 +8,10 @@ import (
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
-	"iot-platform/internal/connector"
 )
+
+// ErrAuthentication reports credentials rejected by the MQTT broker.
+var ErrAuthentication = errors.New("MQTT broker rejected credentials")
 
 // Probe verifies current platform credentials with an independent clean session.
 // It neither replaces the live subscription client nor publishes device data.
@@ -34,7 +36,7 @@ func (c *Client) Probe(ctx context.Context) error {
 	}
 	if token.Error() != nil {
 		if ack, ok := token.(*mqtt.ConnectToken); ok && (ack.ReturnCode() == 4 || ack.ReturnCode() == 5) {
-			return connector.ErrAuthentication
+			return ErrAuthentication
 		}
 		return token.Error()
 	}

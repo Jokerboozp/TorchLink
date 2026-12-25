@@ -51,51 +51,25 @@ type AlarmFilter struct {
 	AlarmTypes []string
 }
 
-// ObjectCleanupStore queues object storage files whose records are gone,
-// so a Jobs task deletes them even when the first delete failed.
-type ObjectCleanupStore interface {
-	EnqueueObjectCleanup(ctx context.Context, bucket, key string) error
-	PendingObjectCleanups(ctx context.Context, limit int) ([]model.ObjectRef, error)
-	FinishObjectCleanup(ctx context.Context, bucket, key string) error
-}
-
-// AlarmReportStore aggregates and streams alarms for statistics and exports
-// without a row limit.
-type AlarmReportStore interface {
-	AlarmDispositionStats(context.Context, AlarmFilter) (model.AlarmDispositionStats, error)
-	AlarmBreakdown(context.Context, AlarmFilter) (model.AlarmBreakdown, error)
-	// EachAlarm calls fn for every matching alarm, newest first, reading in
-	// batches; Limit and Offset are ignored. An error from fn stops the scan.
-	EachAlarm(context.Context, AlarmFilter, func(model.Alarm) error) error
-	// AlarmOverviewCounts counts matching alarms by status, level and source;
-	// Recent counts those last triggered at or after since.
-	AlarmOverviewCounts(ctx context.Context, f AlarmFilter, since int64) (model.AlarmOverview, error)
-	// AIAnalysisOutcomes counts verified alarms by the AI risk level they had
-	// when verified, the verification result and the prompt version; an empty
-	// promptVersion matches every version.
-	AIAnalysisOutcomes(ctx context.Context, f AlarmFilter, promptVersion string) ([]model.AIAnalysisOutcome, error)
-}
-
-// DeviceOverviewStore counts registered devices and their states in the
-// store. With restrict, only deviceIDs are counted.
-type DeviceOverviewStore interface {
-	DeviceOverviewCounts(ctx context.Context, tenant string, restrict bool, deviceIDs []string) (model.DeviceOverview, error)
-}
-
 // Repository is the platform store: the domain stores below plus resource
-// deletion and lifecycle. Callers should depend on the smallest domain store
-// they use.
+// deletion, overview/report queries, object cleanup and lifecycle.
 type Repository interface {
 	DeleteResource(context.Context, string, string, string) error
 	// DeleteDedicatedProfile removes a disabled poll/dial profile and clears
 	// its target device's matching reference in the same transaction.
 	DeleteDedicatedProfile(ctx context.Context, tenant, profileID, deviceID string) error
 	DeleteProtocolRelease(context.Context, string, string, string) error
+	EnqueueObjectCleanup(ctx context.Context, bucket, key string) error
+	PendingObjectCleanups(ctx context.Context, limit int) ([]model.ObjectRef, error)
+	FinishObjectCleanup(ctx context.Context, bucket, key string) error
+	AlarmDispositionStats(context.Context, AlarmFilter) (model.AlarmDispositionStats, error)
+	AlarmBreakdown(context.Context, AlarmFilter) (model.AlarmBreakdown, error)
+	EachAlarm(context.Context, AlarmFilter, func(model.Alarm) error) error
+	AlarmOverviewCounts(ctx context.Context, f AlarmFilter, since int64) (model.AlarmOverview, error)
+	AIAnalysisOutcomes(ctx context.Context, f AlarmFilter, promptVersion string) ([]model.AIAnalysisOutcome, error)
+	DeviceOverviewCounts(ctx context.Context, tenant string, restrict bool, deviceIDs []string) (model.DeviceOverview, error)
 	AccessStore
 	SiteStore
-	AlarmReportStore
-	DeviceOverviewStore
-	ObjectCleanupStore
 	OnboardingStore
 	DeviceStore
 	ProductStore

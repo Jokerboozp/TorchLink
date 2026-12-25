@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,7 +17,11 @@ import (
 const (
 	defaultJWTSecret     = "change-me-in-production"
 	defaultAdminPassword = "admin123"
+	// RoleProtocolRunner executes uploaded protocol binaries in an isolated container.
+	RoleProtocolRunner = "protocol-runner"
 )
+
+var instanceIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
 type Config struct {
 	// InstanceID names this process in metrics, leases and durable paths.
@@ -24,16 +29,8 @@ type Config struct {
 	// InstanceIDExplicit is true when IOT_INSTANCE_ID was set; only then do
 	// durable per-instance paths (MQTT inbox) include the ID.
 	InstanceIDExplicit bool
-	// ClusterInstances is the replica count used to split rate-limit budgets (1 = single process).
-	ClusterInstances int64
-	// APIEmbeddedWorkers keeps parser/processor/jobs inside the api role.
-	APIEmbeddedWorkers bool
 	// EnabledPlugins lists enabled optional/AI plugins (comma-separated, empty = defaults).
 	EnabledPlugins     []string
-	AccessCoordination bool
-	AccessNodeURL      string
-	ProcessRole        string
-	AccessGatewayURL   string
 	HTTPAddr           string
 	CORSAllowedOrigins []string
 	DataDir            string
@@ -46,12 +43,10 @@ type Config struct {
 	AdminPassword string
 	AdminTenants  []string
 	PostgresDSN   string
-	// Postgres pool and replica tuning (see postgres.PoolOptions).
+	// Postgres pool tuning (see postgres.PoolOptions).
 	PostgresMaxConnLifetime   time.Duration
 	PostgresHealthCheckPeriod time.Duration
 	PostgresConnectTimeout    time.Duration
-	PostgresReadDSN           string
-	PostgresMaxReplicaLag     time.Duration
 	// MQTTDeviceTokenTTL is the lifetime of standard MQTT/HTTP device tokens.
 	MQTTDeviceTokenTTL time.Duration
 	// IngestMaxBacklog pauses new raw ingest while the parser plus storage
@@ -67,24 +62,22 @@ type Config struct {
 	ConsumerMaxBlock time.Duration
 	// ProtocolRunnerSocket is the optional protocol runner's Unix socket.
 	ProtocolRunnerSocket string
-	// ProtocolSandbox is "runner", "none" or empty.
-	ProtocolSandbox     string
-	EMQXAPIURL          string
-	EMQXAPIKey          string
-	EMQXAPISecret       string
-	MQTTBroker          string
-	MQTTUsername        string
-	MQTTPassword        string
-	MQTTToolUsername    string
-	MQTTWebSocketURL    string
-	MQTTPublicURL       string
-	DeviceHTTPPublicURL string
-	AIProvider          string
-	AIBaseURL           string
-	AIModel             string
-	AIAPIKey            string
-	AIChatTimeout       time.Duration
-	AIBusinessTimeout   time.Duration
+	EMQXAPIURL           string
+	EMQXAPIKey           string
+	EMQXAPISecret        string
+	MQTTBroker           string
+	MQTTUsername         string
+	MQTTPassword         string
+	MQTTToolUsername     string
+	MQTTWebSocketURL     string
+	MQTTPublicURL        string
+	DeviceHTTPPublicURL  string
+	AIProvider           string
+	AIBaseURL            string
+	AIModel              string
+	AIAPIKey             string
+	AIChatTimeout        time.Duration
+	AIBusinessTimeout    time.Duration
 	// AIDailyTokenBudget caps input+output tokens per tenant per day (0: unlimited).
 	AIDailyTokenBudget   int64
 	AIRunsPerMinute      int64
@@ -140,13 +133,7 @@ func load() Config {
 	return Config{
 		InstanceID:                  instance,
 		InstanceIDExplicit:          explicitInstance,
-		ClusterInstances:            int64Value("IOT_CLUSTER_INSTANCES", 1),
-		APIEmbeddedWorkers:          boolValue("IOT_API_EMBEDDED_WORKERS", true),
 		EnabledPlugins:              split(os.Getenv("IOT_ENABLED_PLUGINS")),
-		AccessCoordination:          boolValue("IOT_ACCESS_COORDINATION", false),
-		AccessNodeURL:               strings.TrimRight(os.Getenv("IOT_ACCESS_NODE_URL"), "/"),
-		ProcessRole:                 strings.ToLower(get("IOT_PROCESS_ROLE", "combined")),
-		AccessGatewayURL:            strings.TrimRight(os.Getenv("IOT_ACCESS_GATEWAY_URL"), "/"),
 		HTTPAddr:                    get("IOT_HTTP_ADDR", ":8081"),
 		CORSAllowedOrigins:          split(os.Getenv("IOT_CORS_ALLOWED_ORIGINS")),
 		DataDir:                     get("IOT_DATA_DIR", "./data"),
@@ -160,12 +147,9 @@ func load() Config {
 		PostgresMaxConnLifetime:     duration("IOT_POSTGRES_MAX_CONN_LIFETIME", 30*time.Minute),
 		PostgresHealthCheckPeriod:   duration("IOT_POSTGRES_HEALTH_CHECK_PERIOD", 15*time.Second),
 		PostgresConnectTimeout:      duration("IOT_POSTGRES_CONNECT_TIMEOUT", 5*time.Second),
-		PostgresReadDSN:             postgresDSN(os.Getenv("IOT_POSTGRES_READ_DSN")),
-		PostgresMaxReplicaLag:       duration("IOT_POSTGRES_MAX_REPLICA_LAG", 5*time.Second),
 		ConsumerConcurrency:         int64Value("IOT_CONSUMER_CONCURRENCY", 16),
 		ConsumerMaxBlock:            duration("IOT_CONSUMER_MAX_BLOCK", 30*time.Minute),
 		ProtocolRunnerSocket:        strings.TrimSpace(get("IOT_PROTOCOL_RUNNER_SOCKET", "")),
-		ProtocolSandbox:             strings.ToLower(strings.TrimSpace(get("IOT_PROTOCOL_SANDBOX", ""))),
 		PostgresMaxConns:            int64Value("IOT_POSTGRES_MAX_CONNS", 64),
 		ProtocolListenerMaxSessions: int64Value("IOT_PROTOCOL_LISTENER_MAX_SESSIONS", 20000),
 		MQTTDeviceTokenTTL:          duration("IOT_MQTT_DEVICE_TOKEN_TTL", 24*time.Hour),
@@ -225,11 +209,8 @@ func (c Config) Validate() error {
 			return err
 		}
 	}
-	if c.AccessCoordination && (c.PostgresDSN == "" || c.AccessNodeURL == "") {
-		return fmt.Errorf("access coordination requires PostgreSQL and IOT_ACCESS_NODE_URL")
-	}
-	if err := c.validateRole(); err != nil {
-		return err
+	if c.InstanceID != "" && !instanceIDPattern.MatchString(c.InstanceID) {
+		return fmt.Errorf("IOT_INSTANCE_ID must be 1-64 letters, digits, '.', '_' or '-'")
 	}
 	if c.ConsumerMaxBlock < 0 || c.ConsumerMaxBlock > 24*time.Hour {
 		return fmt.Errorf("IOT_CONSUMER_MAX_BLOCK must be between 0 and 24h (0 uses the default 30m)")
@@ -249,10 +230,10 @@ func (c Config) Validate() error {
 	if c.ProtocolListenerMaxSessions < 0 || c.ProtocolListenerMaxSessions > 100000 {
 		return fmt.Errorf("IOT_PROTOCOL_LISTENER_MAX_SESSIONS must be between 1 and 100000 (0 uses the default 20000)")
 	}
-	if c.Runs(ComponentManagement) && !c.DevMode && c.PostgresDSN == "" {
+	if !c.DevMode && c.PostgresDSN == "" {
 		return fmt.Errorf("IOT_POSTGRES_DSN is required for the persistent PostgreSQL knowledge index")
 	}
-	if c.Runs(ComponentManagement) && c.pluginEnabled("knowledge") && (!c.DevMode || c.PostgresDSN != "" || c.EmbeddingURL != "") {
+	if c.pluginEnabled("knowledge") && (!c.DevMode || c.PostgresDSN != "" || c.EmbeddingURL != "") {
 		if c.EmbeddingURL == "" {
 			return fmt.Errorf("IOT_EMBEDDING_URL is required for the PostgreSQL knowledge index")
 		}
@@ -268,25 +249,10 @@ func (c Config) Validate() error {
 	if (c.EmbeddingDimensions != 0 && (c.EmbeddingDimensions < 1 || c.EmbeddingDimensions > 2000)) || (c.EmbeddingBatchSize != 0 && (c.EmbeddingBatchSize < 1 || c.EmbeddingBatchSize > 100)) {
 		return fmt.Errorf("embedding dimensions must be 1..2000 and batch size 1..100")
 	}
-	for _, origin := range []string{c.AccessGatewayURL, c.AccessNodeURL} {
-		if origin == "" {
-			continue
-		}
-		u, err := url.Parse(origin)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-			return fmt.Errorf("gateway/node URL must be an HTTP(S) origin without credentials")
-		}
-	}
 	if c.InspectionScheduleAt != "" {
 		if _, _, err := ParseDailyHHMM(c.InspectionScheduleAt); err != nil {
 			return fmt.Errorf("IOT_INSPECTION_SCHEDULE_AT must be HH:MM (00:00..23:59): %w", err)
 		}
-	}
-	if c.ProtocolSandbox != "" && c.ProtocolSandbox != "runner" && c.ProtocolSandbox != "none" {
-		return fmt.Errorf("IOT_PROTOCOL_SANDBOX must be runner or none")
-	}
-	if c.ProtocolSandbox == "runner" && c.ProtocolRunnerSocket == "" {
-		return fmt.Errorf("IOT_PROTOCOL_SANDBOX=runner requires IOT_PROTOCOL_RUNNER_SOCKET")
 	}
 	if c.DevMode {
 		return nil
@@ -508,4 +474,25 @@ func ParseDailyHHMM(raw string) (int, int, error) {
 		return 0, 0, fmt.Errorf("invalid time %q", raw)
 	}
 	return hour, minute, nil
+}
+
+// instanceID is IOT_INSTANCE_ID or a sanitized host name. explicit reports
+// whether it was configured; only an explicit ID changes durable paths, so
+// existing single-instance data directories keep working.
+func instanceID() (id string, explicit bool) {
+	if v := strings.TrimSpace(os.Getenv("IOT_INSTANCE_ID")); v != "" {
+		return v, true
+	}
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		return "local", false
+	}
+	host = strings.Trim(regexp.MustCompile(`[^A-Za-z0-9_.-]+`).ReplaceAllString(host, "-"), "-.")
+	if len(host) > 64 {
+		host = host[:64]
+	}
+	if host == "" {
+		return "local", false
+	}
+	return host, false
 }

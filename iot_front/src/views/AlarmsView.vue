@@ -12,8 +12,9 @@ import { usePageState } from '../composables/usePageState.js'
 import { confirmClose } from '../composables/unsavedGuard.js'
 import DeviceFilterSelect from '../components/DeviceFilterSelect.vue'
 import { confirmDelete } from '../deleteAction'
-import { canAcknowledgeAlarm, canCloseAlarm } from '../alarmActions'
 import { alarmNavigation, alarmQuery } from '../alarmNavigation'
+const canAcknowledgeAlarm = status => status === 'ACTIVE'
+const canCloseAlarm = status => status === 'ACTIVE' || status === 'ACKED'
 import {
   alarmLevel,
   alarmLevels,
