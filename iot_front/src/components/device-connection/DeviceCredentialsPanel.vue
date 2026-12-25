@@ -19,10 +19,10 @@ const emit = defineEmits(['disable', 'rotate'])
     <div class="section-actions">
       <ui-button
         v-permission="'DELETE /api/v1/device-registry/:id/credentials'"
-        :disabled="loading || actionBusy || !data.credentialEnabled"
+        :disabled="disabled || !data.credentialEnabled"
         @click="emit('disable')"
         >禁用凭据</ui-button
-      ><ui-button v-permission="'POST /api/v1/device-registry/:id/credentials'" :disabled="loading || actionBusy" @click="emit('rotate')"
+      ><ui-button v-permission="'POST /api/v1/device-registry/:id/credentials'" :disabled="disabled" @click="emit('rotate')"
         >重新生成凭据</ui-button
       >
     </div>
