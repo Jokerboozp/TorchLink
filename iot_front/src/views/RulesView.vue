@@ -24,7 +24,6 @@ import { usePagedList } from '../composables/usePagedList'
 const rules = ref([])
 const dialog = ref(false)
 const draftDialog = ref(false)
-const readonly = ref(false)
 const loading = ref(false)
 const prompt = ref('')
 const draft = ref(null)
@@ -417,17 +416,7 @@ function open(value) {
   visualActions.value = Array.isArray(value?.actions) ? value.actions.map(normalizeVisualAction) : []
   trialDevice.value = ''
   trial.value = null
-  readonly.value = false
   dialog.value = true
-}
-
-function view(value) {
-  open(value)
-  readonly.value = true
-}
-
-function startEdit() {
-  readonly.value = false
 }
 
 const trialDevice = ref('')
@@ -604,7 +593,6 @@ onMounted(async () => {
 })
 function rowActions(row) {
   return [
-    { key: 'view', label: '详情', onClick: () => view(row) },
     { key: 'edit', label: '编辑', permission: 'PUT /api/v1/rules/:id', onClick: () => open(row) },
     { key: 'delete', label: '删除', type: 'danger', permission: 'DELETE /api/v1/rules/:id', onClick: () => remove(row.id) }
   ]
@@ -720,13 +708,13 @@ function rowActions(row) {
 
   <ui-dialog
     :model-value="dialog"
-    :title="readonly ? `规则详情 · ${form.name}` : form.id ? `编辑规则 · ${form.name}` : '手动添加规则'"
+    :title="form.id ? `编辑规则 · ${form.name}` : '手动添加规则'"
     width="min(740px, 94vw)"
     destroy-on-close
     @update:model-value="value => value || closeEditor()"
   >
-    <ui-form :model="form" label-position="top" :disabled="readonly" class="rule-editor-form">
-      <div v-if="!readonly && !form.id" class="rule-preset-bar">
+    <ui-form :model="form" label-position="top" class="rule-editor-form">
+      <div v-if="!form.id" class="rule-preset-bar">
         <span class="rule-preset-bar__label">快速预设</span>
         <ui-select
           v-model="selectedPreset"
@@ -781,7 +769,7 @@ function rowActions(row) {
           </div>
         </div>
 
-        <ui-form-item v-if="!readonly && productFields.length" label="从模板物模型快速填入">
+        <ui-form-item v-if="productFields.length" label="从模板物模型快速填入">
           <ui-select v-model="fieldPick" filterable placeholder="选择属性或事件，追加一条触发条件" @update:model-value="insertField">
             <ui-option
               v-for="item in productFields"
@@ -800,9 +788,9 @@ function rowActions(row) {
             </ui-select>
             <ui-input v-if="row.operator !== 'exists'" v-model="row.value" placeholder="阈值，如 80 / true" />
             <span v-else class="visual-cond-placeholder">无需阈值</span>
-            <ui-button v-if="!readonly" size="small" plain type="danger" @click="visualConditions.splice(idx, 1)">删除</ui-button>
+            <ui-button size="small" plain type="danger" @click="visualConditions.splice(idx, 1)">删除</ui-button>
           </div>
-          <div v-if="!readonly" class="visual-cond-actions">
+          <div class="visual-cond-actions">
             <ui-button size="small" @click="visualConditions.push({ field: '', operator: '>', value: '' })">+ 添加条件</ui-button>
           </div>
         </div>
@@ -811,7 +799,7 @@ function rowActions(row) {
       <section class="rule-editor-section">
         <div class="rule-editor-heading">
           <h3>命中后联动动作（可选）</h3>
-          <ui-button v-if="!readonly && visualActions.length < 4" size="small" @click="addVisualAction">+ 添加联动</ui-button>
+          <ui-button v-if="visualActions.length < 4" size="small" @click="addVisualAction">+ 添加联动</ui-button>
         </div>
         <div v-if="!visualActions.length" class="rule-empty-inline">
           未配置联动动作。可组合添加现场管控（平面定位、检修静默、停用设备、查询关联设备、自动 AI 归因）与复盘取证（自动留存证据包、下载日志、查看时段报文）。
@@ -852,7 +840,7 @@ function rowActions(row) {
                 <ui-option v-for="opt in logWindowOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
               </ui-select>
 
-              <ui-button v-if="!readonly" size="small" plain type="danger" class="visual-action-remove" @click="visualActions.splice(idx, 1)"
+              <ui-button size="small" plain type="danger" class="visual-action-remove" @click="visualActions.splice(idx, 1)"
                 >删除</ui-button
               >
             </div>
@@ -876,9 +864,9 @@ function rowActions(row) {
                 </ui-select>
                 <ui-input v-if="row.operator !== 'exists'" v-model="row.value" placeholder="恢复阈值，如 60" />
                 <span v-else class="visual-cond-placeholder">无需阈值</span>
-                <ui-button v-if="!readonly" size="small" plain type="danger" @click="visualRecovery.splice(idx, 1)">删除</ui-button>
+                <ui-button size="small" plain type="danger" @click="visualRecovery.splice(idx, 1)">删除</ui-button>
               </div>
-              <div v-if="!readonly" class="visual-cond-actions">
+              <div class="visual-cond-actions">
                 <ui-button size="small" @click="visualRecovery.push({ field: '', operator: '<', value: '' })">+ 添加恢复条件</ui-button>
               </div>
             </div>
@@ -910,11 +898,8 @@ function rowActions(row) {
       </details>
     </ui-form>
     <template #footer
-      ><ui-button @click="closeEditor">{{ readonly ? '关闭' : '取消' }}</ui-button
-      ><ui-button v-permission="'PUT /api/v1/rules/:id'" v-if="readonly" type="primary" @click="startEdit">编辑</ui-button
-      ><ui-button v-permission="['POST /api/v1/rules', 'PUT /api/v1/rules/:id']" v-if="!readonly" type="primary" @click="save"
-        >保存规则</ui-button
-      ></template
+      ><ui-button @click="closeEditor">取消</ui-button
+      ><ui-button v-permission="['POST /api/v1/rules', 'PUT /api/v1/rules/:id']" type="primary" @click="save">保存规则</ui-button></template
     >
   </ui-dialog>
 </template>
