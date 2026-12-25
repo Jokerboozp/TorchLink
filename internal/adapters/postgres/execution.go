@@ -19,14 +19,6 @@ func (r *Repository) AcquireExecutionLease(ctx context.Context, tenant, resource
 	}
 	return v, err == nil, err
 }
-func (r *Repository) GetExecutionLease(ctx context.Context, tenant, resource string) (model.ExecutionLease, error) {
-	var v model.ExecutionLease
-	err := r.pool.QueryRow(ctx, `SELECT tenant_id,resource,owner,endpoint,token,(extract(epoch FROM expires_at)*1000)::bigint FROM execution_lease WHERE tenant_id=$1 AND resource=$2 AND expires_at>clock_timestamp()`, tenant, resource).Scan(&v.TenantID, &v.Resource, &v.Owner, &v.Endpoint, &v.Token, &v.ExpiresAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		err = ErrNotFound
-	}
-	return v, err
-}
 func (r *Repository) ReleaseExecutionLease(ctx context.Context, v model.ExecutionLease) error {
 	_, err := r.pool.Exec(ctx, `UPDATE execution_lease SET expires_at=to_timestamp(0) WHERE tenant_id=$1 AND resource=$2 AND owner=$3 AND token=$4`, v.TenantID, v.Resource, v.Owner, v.Token)
 	return err

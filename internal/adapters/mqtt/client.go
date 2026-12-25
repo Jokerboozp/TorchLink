@@ -27,7 +27,6 @@ type Client struct {
 	routes       map[string]ingressHandler
 	filters      map[string]byte
 	reconnecting atomic.Bool
-	sharedGroup  string
 	broker       string
 	clientID     string
 	credentials  mqtt.CredentialsProvider
@@ -249,21 +248,6 @@ func (c *Client) enqueue(topic string, job func()) bool {
 		c.logger().Error("MQTT ingress busy: leaving delivery unacknowledged for session redelivery", "topic", topic)
 		return false
 	}
-}
-
-// ConfigureSharedSubscriptions is called before registering subscriptions.
-func (c *Client) ConfigureSharedSubscriptions(group string) error {
-	if group == "" || len(group) > 64 || strings.ContainsAny(group, "/+#\x00") {
-		return fmt.Errorf("invalid MQTT shared subscription group")
-	}
-	c.sharedGroup = group
-	return nil
-}
-func (c *Client) subscription(topic string) string {
-	if c.sharedGroup == "" {
-		return topic
-	}
-	return "$share/" + c.sharedGroup + "/" + topic
 }
 
 func (c *Client) SubscriptionCount() int64 {

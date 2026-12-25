@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -464,4 +465,39 @@ func maxInt64(left, right int64) int64 {
 		return left
 	}
 	return right
+}
+
+// runEstimate is this process's moving estimate of how long one run takes
+// (alarm analysis, health inspection), shown as remaining time while a run is
+// in progress. Run state itself is kept in the repository.
+type runEstimate struct {
+	mu       sync.RWMutex
+	ms       int64
+	fallback time.Duration
+}
+
+func newRunEstimate(fallback time.Duration) *runEstimate {
+	return &runEstimate{ms: fallback.Milliseconds(), fallback: fallback}
+}
+
+func (e *runEstimate) get() int64 {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if e.ms <= 0 {
+		return e.fallback.Milliseconds()
+	}
+	return e.ms
+}
+
+func (e *runEstimate) observe(elapsed int64) {
+	if elapsed <= 0 {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	current := e.ms
+	if current <= 0 {
+		current = e.fallback.Milliseconds()
+	}
+	e.ms = min(max((current*3+elapsed)/4, 5000), 180000)
 }

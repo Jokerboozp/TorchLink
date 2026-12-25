@@ -12,6 +12,7 @@ import (
 	"iot-platform/internal/logkey"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"iot-platform/internal/devicescope"
@@ -37,73 +38,92 @@ func (s *Server) deviceRegistry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deviceIDs := make([]string, 0, len(items))
-	for _, item := range items {
-		deviceIDs = append(deviceIDs, item.ID)
-	}
-	childCounts, err := s.engine.Repo.CountManagedDeviceChildren(r.Context(), tenantID, deviceIDs)
-	if err != nil {
-		s.fail(w, r, err, "")
-		return
-	}
 	productIDs := make([]string, 0, len(items))
-	for _, item := range items {
-		productIDs = append(productIDs, item.ProductID)
-	}
-	products, err := s.engine.Repo.GetProductsByIDs(r.Context(), tenantID, productIDs)
-	if err != nil {
-		products = map[string]model.Product{}
-		for _, id := range productIDs {
-			if product, getErr := s.engine.Repo.GetProduct(r.Context(), tenantID, id); getErr == nil {
-				products[id] = product
-			}
-		}
-	}
-	states, err := s.engine.Repo.GetDeviceStatesByIDs(r.Context(), tenantID, deviceIDs)
-	if err != nil {
-		states = map[string]model.DeviceState{}
-		for _, id := range deviceIDs {
-			if state, getErr := s.engine.Repo.GetDeviceState(r.Context(), tenantID, id); getErr == nil {
-				states[id] = state
-			}
-		}
-	}
-	// Parents may be on another page; batch-resolve their names within the caller's scope.
 	gatewaySet := make(map[string]struct{})
 	gatewayIDs := make([]string, 0)
-	for _, v := range items {
-		if v.GatewayID == "" {
-			continue
-		}
-		if _, seen := gatewaySet[v.GatewayID]; !seen {
-			gatewaySet[v.GatewayID] = struct{}{}
-			gatewayIDs = append(gatewayIDs, v.GatewayID)
+	for _, item := range items {
+		deviceIDs = append(deviceIDs, item.ID)
+		productIDs = append(productIDs, item.ProductID)
+		if item.GatewayID != "" {
+			if _, seen := gatewaySet[item.GatewayID]; !seen {
+				gatewaySet[item.GatewayID] = struct{}{}
+				gatewayIDs = append(gatewayIDs, item.GatewayID)
+			}
 		}
 	}
-	parents := map[string]map[string]string{}
-	parentDisabled := map[string]bool{}
-	if len(gatewayIDs) > 0 {
-		gwItems, _, gwErr := s.engine.Repo.ListManagedDevicesFiltered(r.Context(), ports.DeviceFilter{
-			TenantID:        tenantID,
-			RestrictDevices: true,
-			DeviceIDs:       gatewayIDs,
-		}, len(gatewayIDs), 0)
-		if gwErr == nil {
-			for _, parent := range gwItems {
-				parents[parent.ID] = map[string]string{"id": parent.ID, "name": parent.Name}
-				if strings.EqualFold(parent.Status, "DISABLED") {
-					parentDisabled[parent.ID] = true
+	var (
+		childCounts    map[string]int
+		childErr       error
+		products       map[string]model.Product
+		states         map[string]model.DeviceState
+		parents        = map[string]map[string]string{}
+		parentDisabled = map[string]bool{}
+		wg             sync.WaitGroup
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		childCounts, childErr = s.engine.Repo.CountManagedDeviceChildren(r.Context(), tenantID, deviceIDs)
+	}()
+	go func() {
+		defer wg.Done()
+		var prodErr error
+		products, prodErr = s.engine.Repo.GetProductsByIDs(r.Context(), tenantID, productIDs)
+		if prodErr != nil {
+			products = map[string]model.Product{}
+			for _, id := range productIDs {
+				if product, getErr := s.engine.Repo.GetProduct(r.Context(), tenantID, id); getErr == nil {
+					products[id] = product
 				}
 			}
-		} else {
-			for _, gwID := range gatewayIDs {
-				if parent, getErr := s.engine.Repo.GetManagedDevice(r.Context(), tenantID, gwID); getErr == nil {
-					parents[gwID] = map[string]string{"id": parent.ID, "name": parent.Name}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		var stErr error
+		states, stErr = s.engine.Repo.GetDeviceStatesByIDs(r.Context(), tenantID, deviceIDs)
+		if stErr != nil {
+			states = map[string]model.DeviceState{}
+			for _, id := range deviceIDs {
+				if state, getErr := s.engine.Repo.GetDeviceState(r.Context(), tenantID, id); getErr == nil {
+					states[id] = state
+				}
+			}
+		}
+	}()
+	if len(gatewayIDs) > 0 {
+		// Parents may be on another page; batch-resolve their names within the caller's scope.
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			gwItems, _, gwErr := s.engine.Repo.ListManagedDevicesFiltered(r.Context(), ports.DeviceFilter{
+				TenantID:        tenantID,
+				RestrictDevices: true,
+				DeviceIDs:       gatewayIDs,
+			}, len(gatewayIDs), 0)
+			if gwErr == nil {
+				for _, parent := range gwItems {
+					parents[parent.ID] = map[string]string{"id": parent.ID, "name": parent.Name}
 					if strings.EqualFold(parent.Status, "DISABLED") {
-						parentDisabled[gwID] = true
+						parentDisabled[parent.ID] = true
+					}
+				}
+			} else {
+				for _, gwID := range gatewayIDs {
+					if parent, getErr := s.engine.Repo.GetManagedDevice(r.Context(), tenantID, gwID); getErr == nil {
+						parents[gwID] = map[string]string{"id": parent.ID, "name": parent.Name}
+						if strings.EqualFold(parent.Status, "DISABLED") {
+							parentDisabled[gwID] = true
+						}
 					}
 				}
 			}
-		}
+		}()
+	}
+	wg.Wait()
+	if childErr != nil {
+		s.fail(w, r, childErr, "")
+		return
 	}
 	out := make([]map[string]any, 0, len(items))
 	for _, v := range items {

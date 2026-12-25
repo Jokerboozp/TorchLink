@@ -321,11 +321,9 @@ func (s *Server) accessSaveUser(w http.ResponseWriter, r *http.Request) {
 	if in.UnitIDs, unitsValid = s.validUnitGrants(w, r, in.DeviceScope, in.UnitIDs); !unitsValid {
 		return
 	}
-	for _, id := range in.DeviceIDs {
-		if _, err := s.unscopedRepo().GetManagedDevice(r.Context(), claims(r).TenantID, id); err != nil {
-			problem(w, 422, "授权设备不存在或不属于当前租户")
-			return
-		}
+	if !s.validDeviceGrants(r.Context(), claims(r).TenantID, in.DeviceIDs) {
+		problem(w, 422, "授权设备不存在或不属于当前租户")
+		return
 	}
 	if id := r.PathValue("id"); id != "" {
 		in.Username = id
@@ -484,11 +482,9 @@ func (s *Server) accessSaveRole(w http.ResponseWriter, r *http.Request) {
 	if role.UnitIDs, unitsValid = s.validUnitGrants(w, r, role.DeviceScope, role.UnitIDs); !unitsValid {
 		return
 	}
-	for _, id := range role.DeviceIDs {
-		if _, err := s.unscopedRepo().GetManagedDevice(r.Context(), claims(r).TenantID, id); err != nil {
-			problem(w, 422, "设备不存在或不属于当前租户")
-			return
-		}
+	if !s.validDeviceGrants(r.Context(), claims(r).TenantID, role.DeviceIDs) {
+		problem(w, 422, "设备不存在或不属于当前租户")
+		return
 	}
 
 	if role.Permissions == nil {
@@ -666,6 +662,36 @@ func (s *Server) knownPermissionsFor(_ string) map[string]bool {
 		known[item.ID] = true
 	}
 	return known
+}
+
+func (s *Server) validDeviceGrants(ctx context.Context, tenantID string, ids []string) bool {
+	if len(ids) == 0 {
+		return true
+	}
+	unique := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			return false
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	for start := 0; start < len(unique); start += 500 {
+		batch := unique[start:min(start+500, len(unique))]
+		found, _, err := s.unscopedRepo().ListManagedDevicesFiltered(ctx, ports.DeviceFilter{
+			TenantID:        tenantID,
+			RestrictDevices: true,
+			DeviceIDs:       batch,
+		}, len(batch), 0)
+		if err != nil || len(found) != len(batch) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) validPermissionsFor(tenantID string, values []string) bool {

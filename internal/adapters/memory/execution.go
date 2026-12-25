@@ -34,15 +34,6 @@ func (r *Repository) AcquireExecutionLease(ctx context.Context, tenant, resource
 	r.leases[k] = v
 	return v, true, nil
 }
-func (r *Repository) GetExecutionLease(_ context.Context, tenant, resource string) (model.ExecutionLease, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	v, ok := r.leases[key(tenant, resource)]
-	if !ok || v.ExpiresAt <= time.Now().UnixMilli() {
-		return v, ErrNotFound
-	}
-	return v, nil
-}
 func (r *Repository) ReleaseExecutionLease(_ context.Context, lease model.ExecutionLease) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

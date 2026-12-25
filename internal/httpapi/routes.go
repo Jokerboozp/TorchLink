@@ -3,6 +3,7 @@ package httpapi
 import (
 	"io"
 	"net/http"
+	"time"
 
 	"iot-platform/internal/mcpserver"
 	"iot-platform/internal/version"
@@ -266,4 +267,32 @@ func (s *Server) mcpRoutes() {
 	s.router.DELETE("/mcp", s.authorize("viewer"), mcpHandler)
 	workflowMCPHandler := wrapHTTPHandler(mcpserver.NewWorkflow(s.engine))
 	s.router.POST("/mcp/workflow", s.authorizeWorkflowMCP(), workflowMCPHandler)
+}
+
+// capabilities returns the enabled modules, menus, diagnosis providers, and
+// inspection checkers for dynamic frontend navigation trimming.
+func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
+	caps := s.plugins.Capabilities()
+	scheduleInterval := ""
+	if s.cfg.InspectionScheduleInterval > 0 {
+		interval := s.cfg.InspectionScheduleInterval
+		if interval < 5*time.Minute {
+			interval = 5 * time.Minute
+		}
+		scheduleInterval = interval.String()
+	}
+	scheduleEnabled := s.plugins.Enabled("ai-inspection") && (s.cfg.InspectionScheduleAt != "" || s.cfg.InspectionScheduleInterval > 0)
+	write(w, http.StatusOK, map[string]any{
+		"modules":            caps.Modules,
+		"enabledMenus":       caps.EnabledMenus,
+		"diagnosisProviders": caps.DiagnosisProviders,
+		"inspectionCheckers": caps.InspectionCheckers,
+		"protocolMode":       "go-sdk-v2",
+		"aiConfigured":       s.ai != nil && s.engine.AIWorkflows != nil,
+		"inspectionSchedule": map[string]any{
+			"enabled":  scheduleEnabled,
+			"dailyAt":  s.cfg.InspectionScheduleAt,
+			"interval": scheduleInterval,
+		},
+	})
 }

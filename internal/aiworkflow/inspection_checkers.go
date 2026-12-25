@@ -194,10 +194,29 @@ type degradationTrendChecker struct{ engine *core.Engine }
 func (c *degradationTrendChecker) ID() string   { return "degradation_trend" }
 func (c *degradationTrendChecker) Name() string { return "电池/水压/漏电劣化趋势巡检" }
 func (c *degradationTrendChecker) Check(ctx context.Context, req plugin.InspectionRequest) ([]plugin.InspectionFinding, error) {
-	fleet := req.Page
 	var findings []plugin.InspectionFinding
 	since7d := req.Now - int64(7*24*time.Hour/time.Millisecond)
-	for _, item := range fleet {
+	addFinding := func(item plugin.InspectionDevice, severity, summary string, evidence map[string]any) {
+		findings = append(findings, plugin.InspectionFinding{
+			CheckerID:      c.ID(),
+			Severity:       severity,
+			Category:       "degradation_trend",
+			DeviceID:       item.Device.ID,
+			DeviceName:     item.Device.Name,
+			ProductID:      item.Device.ProductID,
+			DeviceCategory: item.Product.Category,
+			Summary:        summary,
+			Evidence:       evidence,
+		})
+	}
+	trendStart := func(item plugin.InspectionDevice, key string) (float64, bool) {
+		pts := readings(item, key, since7d, 27)
+		if len(pts) < 3 || pts[len(pts)-1]["ts"].(int64)-pts[0]["ts"].(int64) < 86400000 {
+			return 0, false
+		}
+		return toFloat(pts[0]["value"])
+	}
+	for _, item := range req.Page {
 		latest := map[string]any{}
 		for _, m := range item.Samples.Messages {
 			for k, v := range m.Properties {
@@ -205,116 +224,44 @@ func (c *degradationTrendChecker) Check(ctx context.Context, req plugin.Inspecti
 			}
 		}
 		for _, key := range []string{"battery_pct", "battery"} {
-			if v, ok := toFloat(latest[key]); ok && v >= 0 {
-				if v == 0 {
-					findings = append(findings, plugin.InspectionFinding{
-						CheckerID:      c.ID(),
-						Severity:       "HIGH",
-						Category:       "degradation_trend",
-						DeviceID:       item.Device.ID,
-						DeviceName:     item.Device.Name,
-						ProductID:      item.Device.ProductID,
-						DeviceCategory: item.Product.Category,
-						Summary:        "电池电量耗尽（0.0%），请立即现场更换电池或核查供电",
-						Evidence:       map[string]any{"property": key, "value": v},
-					})
-				} else if v < 20 {
-					findings = append(findings, plugin.InspectionFinding{
-						CheckerID:      c.ID(),
-						Severity:       "MEDIUM",
-						Category:       "degradation_trend",
-						DeviceID:       item.Device.ID,
-						DeviceName:     item.Device.Name,
-						ProductID:      item.Device.ProductID,
-						DeviceCategory: item.Product.Category,
-						Summary:        fmt.Sprintf("电池电量偏低（%.1f%%），建议安排现场更换", v),
-						Evidence:       map[string]any{"property": key, "value": v},
-					})
-				} else if pts := readings(item, key, since7d, 27); len(pts) >= 3 && pts[len(pts)-1]["ts"].(int64)-pts[0]["ts"].(int64) >= 86400000 {
-					if oldest, okO := toFloat(pts[0]["value"]); okO && oldest-v >= 15 {
-						findings = append(findings, plugin.InspectionFinding{
-							CheckerID:      c.ID(),
-							Severity:       "MEDIUM",
-							Category:       "degradation_trend",
-							DeviceID:       item.Device.ID,
-							DeviceName:     item.Device.Name,
-							ProductID:      item.Device.ProductID,
-							DeviceCategory: item.Product.Category,
-							Summary:        fmt.Sprintf("电池近 7 天电量快速衰减（%.1f%% → %.1f%%），存在供电劣化风险", oldest, v),
-							Evidence:       map[string]any{"property": key, "start": oldest, "latest": v, "drop": oldest - v},
-						})
-					}
-				}
-				break
+			v, ok := toFloat(latest[key])
+			if !ok || v < 0 {
+				continue
 			}
+			switch {
+			case v == 0:
+				addFinding(item, "HIGH", "电池电量耗尽（0.0%），请立即现场更换电池或核查供电", map[string]any{"property": key, "value": v})
+			case v < 20:
+				addFinding(item, "MEDIUM", fmt.Sprintf("电池电量偏低（%.1f%%），建议安排现场更换", v), map[string]any{"property": key, "value": v})
+			default:
+				if oldest, okO := trendStart(item, key); okO && oldest-v >= 15 {
+					addFinding(item, "MEDIUM", fmt.Sprintf("电池近 7 天电量快速衰减（%.1f%% → %.1f%%），存在供电劣化风险", oldest, v), map[string]any{"property": key, "start": oldest, "latest": v, "drop": oldest - v})
+				}
+			}
+			break
 		}
 		if v, ok := toFloat(latest["pressure_kpa"]); ok && v >= 0 {
 			if v < 150 {
-				findings = append(findings, plugin.InspectionFinding{
-					CheckerID:      c.ID(),
-					Severity:       "HIGH",
-					Category:       "degradation_trend",
-					DeviceID:       item.Device.ID,
-					DeviceName:     item.Device.Name,
-					ProductID:      item.Device.ProductID,
-					DeviceCategory: item.Product.Category,
-					Summary:        fmt.Sprintf("消防管网静压偏低（%.1f kPa），存在管网微漏或稳压不足风险", v),
-					Evidence:       map[string]any{"property": "pressure_kpa", "value": v},
-				})
-			} else if pts := readings(item, "pressure_kpa", since7d, 27); len(pts) >= 3 && pts[len(pts)-1]["ts"].(int64)-pts[0]["ts"].(int64) >= 86400000 {
-				if oldest, okO := toFloat(pts[0]["value"]); okO && oldest > 0 && (oldest-v)/oldest >= 0.15 {
-					findings = append(findings, plugin.InspectionFinding{
-						CheckerID:      c.ID(),
-						Severity:       "MEDIUM",
-						Category:       "degradation_trend",
-						DeviceID:       item.Device.ID,
-						DeviceName:     item.Device.Name,
-						ProductID:      item.Device.ProductID,
-						DeviceCategory: item.Product.Category,
-						Summary:        fmt.Sprintf("消防管网静压近 7 天持续下降（%.1f → %.1f kPa），建议排查微漏", oldest, v),
-						Evidence:       map[string]any{"property": "pressure_kpa", "start": oldest, "latest": v},
-					})
-				}
+				addFinding(item, "HIGH", fmt.Sprintf("消防管网静压偏低（%.1f kPa），存在管网微漏或稳压不足风险", v), map[string]any{"property": "pressure_kpa", "value": v})
+			} else if oldest, okO := trendStart(item, "pressure_kpa"); okO && oldest > 0 && (oldest-v)/oldest >= 0.15 {
+				addFinding(item, "MEDIUM", fmt.Sprintf("消防管网静压近 7 天持续下降（%.1f → %.1f kPa），建议排查微漏", oldest, v), map[string]any{"property": "pressure_kpa", "start": oldest, "latest": v})
 			}
 		}
 		for _, key := range []string{"pressure_mpa", "water_pressure"} {
-			if v, ok := toFloat(latest[key]); ok && v >= 0 {
-				isKPa := key == "water_pressure" && v >= 10
-				lowThreshold := 0.15
-				unit := "MPa"
-				if isKPa {
-					lowThreshold = 150
-					unit = "kPa"
-				}
-				if v < lowThreshold {
-					findings = append(findings, plugin.InspectionFinding{
-						CheckerID:      c.ID(),
-						Severity:       "HIGH",
-						Category:       "degradation_trend",
-						DeviceID:       item.Device.ID,
-						DeviceName:     item.Device.Name,
-						ProductID:      item.Device.ProductID,
-						DeviceCategory: item.Product.Category,
-						Summary:        fmt.Sprintf("消防管网静压偏低（%.2f %s），存在管网微漏或稳压不足风险", v, unit),
-						Evidence:       map[string]any{"property": key, "value": v, "unit": unit},
-					})
-				} else if pts := readings(item, key, since7d, 27); len(pts) >= 3 && pts[len(pts)-1]["ts"].(int64)-pts[0]["ts"].(int64) >= 86400000 {
-					if oldest, okO := toFloat(pts[0]["value"]); okO && oldest > 0 && (oldest-v)/oldest >= 0.15 {
-						findings = append(findings, plugin.InspectionFinding{
-							CheckerID:      c.ID(),
-							Severity:       "MEDIUM",
-							Category:       "degradation_trend",
-							DeviceID:       item.Device.ID,
-							DeviceName:     item.Device.Name,
-							ProductID:      item.Device.ProductID,
-							DeviceCategory: item.Product.Category,
-							Summary:        fmt.Sprintf("消防管网静压近 7 天持续下降（%.2f → %.2f %s），建议排查微漏", oldest, v, unit),
-							Evidence:       map[string]any{"property": key, "start": oldest, "latest": v, "unit": unit},
-						})
-					}
-				}
-				break
+			v, ok := toFloat(latest[key])
+			if !ok || v < 0 {
+				continue
 			}
+			lowThreshold, unit := 0.15, "MPa"
+			if key == "water_pressure" && v >= 10 {
+				lowThreshold, unit = 150, "kPa"
+			}
+			if v < lowThreshold {
+				addFinding(item, "HIGH", fmt.Sprintf("消防管网静压偏低（%.2f %s），存在管网微漏或稳压不足风险", v, unit), map[string]any{"property": key, "value": v, "unit": unit})
+			} else if oldest, okO := trendStart(item, key); okO && oldest > 0 && (oldest-v)/oldest >= 0.15 {
+				addFinding(item, "MEDIUM", fmt.Sprintf("消防管网静压近 7 天持续下降（%.2f → %.2f %s），建议排查微漏", oldest, v, unit), map[string]any{"property": key, "start": oldest, "latest": v, "unit": unit})
+			}
+			break
 		}
 		if v, ok := toFloat(latest["water_level"]); ok && v >= 0 {
 			isPercent := false
@@ -331,90 +278,29 @@ func (c *degradationTrendChecker) Check(ctx context.Context, req plugin.Inspecti
 				lowThreshold, unit = 20.0, "%"
 			}
 			if v < lowThreshold {
-				findings = append(findings, plugin.InspectionFinding{
-					CheckerID:      c.ID(),
-					Severity:       "HIGH",
-					Category:       "degradation_trend",
-					DeviceID:       item.Device.ID,
-					DeviceName:     item.Device.Name,
-					ProductID:      item.Device.ProductID,
-					DeviceCategory: item.Product.Category,
-					Summary:        fmt.Sprintf("消防水箱液位偏低（%.2f %s），请核查补水阀与液位计", v, unit),
-					Evidence:       map[string]any{"property": "water_level", "value": v, "unit": unit},
-				})
-			} else if pts := readings(item, "water_level", since7d, 27); len(pts) >= 3 && pts[len(pts)-1]["ts"].(int64)-pts[0]["ts"].(int64) >= 86400000 {
-				if oldest, okO := toFloat(pts[0]["value"]); okO && oldest > 0 && (oldest-v)/oldest >= 0.20 {
-					findings = append(findings, plugin.InspectionFinding{
-						CheckerID:      c.ID(),
-						Severity:       "MEDIUM",
-						Category:       "degradation_trend",
-						DeviceID:       item.Device.ID,
-						DeviceName:     item.Device.Name,
-						ProductID:      item.Device.ProductID,
-						DeviceCategory: item.Product.Category,
-						Summary:        fmt.Sprintf("消防水箱液位近 7 天持续下降（%.2f → %.2f %s），建议排查补水或渗漏", oldest, v, unit),
-						Evidence:       map[string]any{"property": "water_level", "start": oldest, "latest": v, "unit": unit},
-					})
-				}
+				addFinding(item, "HIGH", fmt.Sprintf("消防水箱液位偏低（%.2f %s），请核查补水阀与液位计", v, unit), map[string]any{"property": "water_level", "value": v, "unit": unit})
+			} else if oldest, okO := trendStart(item, "water_level"); okO && oldest > 0 && (oldest-v)/oldest >= 0.20 {
+				addFinding(item, "MEDIUM", fmt.Sprintf("消防水箱液位近 7 天持续下降（%.2f → %.2f %s），建议排查补水或渗漏", oldest, v, unit), map[string]any{"property": "water_level", "start": oldest, "latest": v, "unit": unit})
 			}
 		}
 		for _, key := range []string{"temperature", "temperature_c"} {
-			if v, ok := toFloat(latest[key]); ok {
-				if v >= 85 {
-					findings = append(findings, plugin.InspectionFinding{
-						CheckerID:      c.ID(),
-						Severity:       "HIGH",
-						Category:       "degradation_trend",
-						DeviceID:       item.Device.ID,
-						DeviceName:     item.Device.Name,
-						ProductID:      item.Device.ProductID,
-						DeviceCategory: item.Product.Category,
-						Summary:        fmt.Sprintf("温度严重偏高（%.1f℃），存在电气过热或火情风险，请立即核查", v),
-						Evidence:       map[string]any{"property": key, "value": v},
-					})
-				} else if v >= 70 {
-					findings = append(findings, plugin.InspectionFinding{
-						CheckerID:      c.ID(),
-						Severity:       "MEDIUM",
-						Category:       "degradation_trend",
-						DeviceID:       item.Device.ID,
-						DeviceName:     item.Device.Name,
-						ProductID:      item.Device.ProductID,
-						DeviceCategory: item.Product.Category,
-						Summary:        fmt.Sprintf("温度偏高（%.1f℃），存在线缆或环境过热风险，建议现场排查", v),
-						Evidence:       map[string]any{"property": key, "value": v},
-					})
-				}
-				break
+			v, ok := toFloat(latest[key])
+			if !ok {
+				continue
 			}
+			switch {
+			case v >= 85:
+				addFinding(item, "HIGH", fmt.Sprintf("温度严重偏高（%.1f℃），存在电气过热或火情风险，请立即核查", v), map[string]any{"property": key, "value": v})
+			case v >= 70:
+				addFinding(item, "MEDIUM", fmt.Sprintf("温度偏高（%.1f℃），存在线缆或环境过热风险，建议现场排查", v), map[string]any{"property": key, "value": v})
+			}
+			break
 		}
 		if v, ok := toFloat(latest["residual_current"]); ok {
 			if v >= 300 {
-				findings = append(findings, plugin.InspectionFinding{
-					CheckerID:      c.ID(),
-					Severity:       "HIGH",
-					Category:       "degradation_trend",
-					DeviceID:       item.Device.ID,
-					DeviceName:     item.Device.Name,
-					ProductID:      item.Device.ProductID,
-					DeviceCategory: item.Product.Category,
-					Summary:        fmt.Sprintf("剩余电流偏高（%.1f mA），存在电气绝缘劣化风险", v),
-					Evidence:       map[string]any{"property": "residual_current", "value": v},
-				})
-			} else if pts := readings(item, "residual_current", since7d, 27); len(pts) >= 3 && pts[len(pts)-1]["ts"].(int64)-pts[0]["ts"].(int64) >= 86400000 {
-				if oldest, okO := toFloat(pts[0]["value"]); okO && v-oldest >= 80 {
-					findings = append(findings, plugin.InspectionFinding{
-						CheckerID:      c.ID(),
-						Severity:       "MEDIUM",
-						Category:       "degradation_trend",
-						DeviceID:       item.Device.ID,
-						DeviceName:     item.Device.Name,
-						ProductID:      item.Device.ProductID,
-						DeviceCategory: item.Product.Category,
-						Summary:        fmt.Sprintf("剩余电流近 7 天基线持续抬升（%.1f → %.1f mA），建议排查线路绝缘老化", oldest, v),
-						Evidence:       map[string]any{"property": "residual_current", "start": oldest, "latest": v},
-					})
-				}
+				addFinding(item, "HIGH", fmt.Sprintf("剩余电流偏高（%.1f mA），存在电气绝缘劣化风险", v), map[string]any{"property": "residual_current", "value": v})
+			} else if oldest, okO := trendStart(item, "residual_current"); okO && v-oldest >= 80 {
+				addFinding(item, "MEDIUM", fmt.Sprintf("剩余电流近 7 天基线持续抬升（%.1f → %.1f mA），建议排查线路绝缘老化", oldest, v), map[string]any{"property": "residual_current", "start": oldest, "latest": v})
 			}
 		}
 	}

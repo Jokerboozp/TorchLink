@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"iot-platform/internal/core"
 	"iot-platform/internal/model"
@@ -493,28 +494,6 @@ func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
 			ids = append(ids, p.DeviceID)
 		}
 	}
-	deviceInfo := map[string]model.ManagedDevice{}
-	deviceStates := map[string]model.DeviceState{}
-	for start := 0; start < len(ids); start += 500 {
-		end := min(start+500, len(ids))
-		batch := ids[start:end]
-		devs, _, devErr := s.unscopedRepo().ListManagedDevicesFiltered(r.Context(), ports.DeviceFilter{TenantID: tenant, RestrictDevices: true, DeviceIDs: batch}, len(batch), 0)
-		if devErr != nil {
-			s.siteError(w, r, devErr)
-			return
-		}
-		for _, d := range devs {
-			deviceInfo[d.ID] = d
-		}
-		stMap, stErr := s.unscopedRepo().GetDeviceStatesByIDs(r.Context(), tenant, batch)
-		if stErr != nil {
-			s.siteError(w, r, stErr)
-			return
-		}
-		for k, v := range stMap {
-			deviceStates[k] = v
-		}
-	}
 	type alarmSummary struct {
 		AlarmID         string `json:"alarmId"`
 		AlarmType       string `json:"alarmType"`
@@ -526,21 +505,95 @@ func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
 	type pointKey struct{ device, component string }
 	placed := map[pointKey]string{}
 	var allIDs []string
-	seen = map[string]bool{}
+	seenAll := map[string]bool{}
 	for _, p := range state.Points {
 		if !devicescope.Allowed(r.Context(), tenant, p.DeviceID) {
 			continue
 		}
 		placed[pointKey{p.DeviceID, p.ComponentID}] = p.FloorID
-		if !seen[p.DeviceID] {
-			seen[p.DeviceID] = true
+		if !seenAll[p.DeviceID] {
+			seenAll[p.DeviceID] = true
 			allIDs = append(allIDs, p.DeviceID)
 		}
 	}
-	groups, err := s.engine.Repo.OpenPointAlarms(r.Context(), tenant, allIDs)
-	if err != nil {
-		s.siteError(w, r, err)
+
+	deviceInfo := map[string]model.ManagedDevice{}
+	deviceStates := map[string]model.DeviceState{}
+	var (
+		devErr, stErr, alarmErr error
+		groups                  []ports.PointAlarms
+		wg                      sync.WaitGroup
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for start := 0; start < len(ids); start += 500 {
+			end := min(start+500, len(ids))
+			batch := ids[start:end]
+			devs, _, err := s.unscopedRepo().ListManagedDevicesFiltered(r.Context(), ports.DeviceFilter{TenantID: tenant, RestrictDevices: true, DeviceIDs: batch}, len(batch), 0)
+			if err != nil {
+				devErr = err
+				return
+			}
+			for _, d := range devs {
+				deviceInfo[d.ID] = d
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for start := 0; start < len(ids); start += 500 {
+			end := min(start+500, len(ids))
+			batch := ids[start:end]
+			stMap, err := s.unscopedRepo().GetDeviceStatesByIDs(r.Context(), tenant, batch)
+			if err != nil {
+				stErr = err
+				return
+			}
+			for k, v := range stMap {
+				deviceStates[k] = v
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		groups, alarmErr = s.engine.Repo.OpenPointAlarms(r.Context(), tenant, allIDs)
+	}()
+	wg.Wait()
+	if devErr != nil {
+		s.siteError(w, r, devErr)
 		return
+	}
+	if stErr != nil {
+		s.siteError(w, r, stErr)
+		return
+	}
+	if alarmErr != nil {
+		s.siteError(w, r, alarmErr)
+		return
+	}
+	// Batch-load any parent gateways referenced by floor devices so disabled
+	// gateway checks run in O(1) without per-point DB round trips.
+	var missingGateways []string
+	seenGW := map[string]bool{}
+	for _, d := range deviceInfo {
+		if d.GatewayID == "" || seenGW[d.GatewayID] {
+			continue
+		}
+		if _, ok := deviceInfo[d.GatewayID]; ok {
+			continue
+		}
+		seenGW[d.GatewayID] = true
+		missingGateways = append(missingGateways, d.GatewayID)
+	}
+	for start := 0; start < len(missingGateways); start += 500 {
+		end := min(start+500, len(missingGateways))
+		batch := missingGateways[start:end]
+		if gws, _, err := s.unscopedRepo().ListManagedDevicesFiltered(r.Context(), ports.DeviceFilter{TenantID: tenant, RestrictDevices: true, DeviceIDs: batch}, len(batch), 0); err == nil {
+			for _, gw := range gws {
+				deviceInfo[gw.ID] = gw
+			}
+		}
 	}
 	floorCounts := map[string]int{}
 	byPoint := map[pointKey]ports.PointAlarms{}
@@ -580,7 +633,8 @@ func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
 		dev := deviceInfo[p.DeviceID]
 		st := deviceStates[p.DeviceID]
 		status := strings.ToUpper(strings.TrimSpace(st.BusinessStatus))
-		if strings.EqualFold(dev.Status, "DISABLED") || s.engine.DeviceOrGatewayDisabled(r.Context(), tenant, p.DeviceID) {
+		gatewayDisabled := dev.GatewayID != "" && strings.EqualFold(deviceInfo[dev.GatewayID].Status, "DISABLED")
+		if strings.EqualFold(dev.Status, "DISABLED") || gatewayDisabled {
 			status = "OFFLINE"
 		} else {
 			if status == "ALARM" && byPoint[key].Count == 0 {

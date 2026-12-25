@@ -47,9 +47,8 @@ func (c *Client) register(kind string, topics []string, handler ingressHandler) 
 	c.routes[kind] = handler
 	filters := map[string]byte{}
 	for _, topic := range topics {
-		filter := c.subscription(topic)
-		c.filters[filter] = 1
-		filters[filter] = 1
+		c.filters[topic] = 1
+		filters[topic] = 1
 	}
 	c.routeMu.Unlock()
 	token := c.client.SubscribeMultiple(filters, func(_ mqtt.Client, m mqtt.Message) { c.receive(m) })

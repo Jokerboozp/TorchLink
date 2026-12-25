@@ -21,7 +21,10 @@ const (
 	RoleProtocolRunner = "protocol-runner"
 )
 
-var instanceIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+var (
+	instanceIDPattern      = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+	instanceSanitizeRegexp = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
+)
 
 type Config struct {
 	// InstanceID names this process in metrics, leases and durable paths.
@@ -487,7 +490,7 @@ func instanceID() (id string, explicit bool) {
 	if err != nil || host == "" {
 		return "local", false
 	}
-	host = strings.Trim(regexp.MustCompile(`[^A-Za-z0-9_.-]+`).ReplaceAllString(host, "-"), "-.")
+	host = strings.Trim(instanceSanitizeRegexp.ReplaceAllString(host, "-"), "-.")
 	if len(host) > 64 {
 		host = host[:64]
 	}

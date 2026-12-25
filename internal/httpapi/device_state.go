@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"iot-platform/internal/devicescope"
 	"iot-platform/internal/model"
@@ -14,21 +15,32 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 	pagination := parseListPagination(r)
 	tenantID := claims(r).TenantID
 	unregisteredOnly := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("unregistered")), "true")
-	var items []model.DeviceState
-	var total int
-	var err error
-	if unregisteredOnly {
-		items, total, err = s.engine.Repo.ListUnregisteredDeviceStatesPage(r.Context(), tenantID, pagination.PageSize, pagination.Offset)
-	} else {
-		items, total, err = s.engine.Repo.ListDeviceStatesPage(r.Context(), tenantID, pagination.PageSize, pagination.Offset)
-	}
-	if err != nil {
-		s.fail(w, r, err, "")
+	var (
+		items             []model.DeviceState
+		total, online     int
+		listErr, countErr error
+		wg                sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if unregisteredOnly {
+			items, total, listErr = s.engine.Repo.ListUnregisteredDeviceStatesPage(r.Context(), tenantID, pagination.PageSize, pagination.Offset)
+		} else {
+			items, total, listErr = s.engine.Repo.ListDeviceStatesPage(r.Context(), tenantID, pagination.PageSize, pagination.Offset)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		_, online, countErr = s.engine.Repo.CountDeviceStates(r.Context(), tenantID, unregisteredOnly)
+	}()
+	wg.Wait()
+	if listErr != nil {
+		s.fail(w, r, listErr, "")
 		return
 	}
-	_, online, err := s.engine.Repo.CountDeviceStates(r.Context(), tenantID, unregisteredOnly)
-	if err != nil {
-		s.fail(w, r, err, "")
+	if countErr != nil {
+		s.fail(w, r, countErr, "")
 		return
 	}
 	writeList(w, 200, items, total, pagination, map[string]any{"online": online, "offline": total - online, "unregistered": unregisteredOnly})
@@ -36,12 +48,33 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deviceLatest(w http.ResponseWriter, r *http.Request) {
 	tenant, device := claims(r).TenantID, r.PathValue("deviceId")
-	v, err := s.engine.Repo.GetDeviceState(r.Context(), tenant, device)
-	if err != nil {
+	var (
+		v         model.DeviceState
+		stateErr  error
+		disabled  bool
+		latest    model.StandardMessage
+		latestErr error
+		wg        sync.WaitGroup
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		v, stateErr = s.engine.Repo.GetDeviceState(r.Context(), tenant, device)
+	}()
+	go func() {
+		defer wg.Done()
+		disabled = s.engine.DeviceOrGatewayDisabled(r.Context(), tenant, device)
+	}()
+	go func() {
+		defer wg.Done()
+		latest, latestErr = s.engine.Repo.GetLatestMessage(r.Context(), tenant, device)
+	}()
+	wg.Wait()
+	if stateErr != nil {
 		problem(w, 404, "device state not found")
 		return
 	}
-	if s.engine.DeviceOrGatewayDisabled(r.Context(), tenant, device) {
+	if disabled {
 		v.BusinessStatus = "OFFLINE"
 		v.ConnectionStatus = "DISCONNECTED"
 		v.DataStatus = "SILENT"
@@ -51,7 +84,7 @@ func (s *Server) deviceLatest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out := map[string]any{"state": v}
-	if latest, latestErr := s.engine.Repo.GetLatestMessage(r.Context(), tenant, device); latestErr == nil {
+	if latestErr == nil {
 		out["latestMessage"] = latest
 		out["properties"] = latest.Properties
 		out["timestamp"] = latest.Timestamp

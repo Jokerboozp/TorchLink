@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 
 	"iot-platform/internal/devicescope"
 	"iot-platform/internal/model"
@@ -15,14 +16,28 @@ func (s *Server) alarms(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	pagination := parseListPagination(r)
 	filter := ports.AlarmFilter{TenantID: claims(r).TenantID, DeviceID: q.Get("deviceId"), Status: q.Get("status"), Level: q.Get("level"), Source: q.Get("source"), RootCauseCategory: strings.TrimSpace(q.Get("rootCauseCategory")), Start: i64(q.Get("start")), End: i64(q.Get("end")), Limit: pagination.PageSize, Offset: pagination.Offset}
-	items, err := s.engine.Repo.ListAlarms(r.Context(), filter)
-	if err != nil {
-		s.fail(w, r, err, "")
+	var (
+		items             []model.Alarm
+		total             int
+		listErr, countErr error
+		wg                sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		items, listErr = s.engine.Repo.ListAlarms(r.Context(), filter)
+	}()
+	go func() {
+		defer wg.Done()
+		total, countErr = s.engine.Repo.CountAlarms(r.Context(), filter)
+	}()
+	wg.Wait()
+	if listErr != nil {
+		s.fail(w, r, listErr, "")
 		return
 	}
-	total, err := s.engine.Repo.CountAlarms(r.Context(), filter)
-	if err != nil {
-		s.fail(w, r, err, "")
+	if countErr != nil {
+		s.fail(w, r, countErr, "")
 		return
 	}
 	writeList(w, 200, items, total, pagination, nil)
