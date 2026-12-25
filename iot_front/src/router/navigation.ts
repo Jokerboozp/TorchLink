@@ -66,9 +66,9 @@ export const pages: Record<string, PageMetaItem> = Object.fromEntries(
 )
 
 export const menuGroups: MenuGroup[] = [
-  { label: '运行监控', items: ['dashboard', 'floorplan', 'alarms', 'notifications', 'inspection', 'raw', 'rules'] },
-  { label: '设备与接入', items: ['devices', 'products', 'protocols', 'integration'] },
-  { label: '智能助手', items: ['ai', 'knowledge', 'aiProviders'] },
-  { label: '消防管理', items: ['sites'] },
-  { label: '系统', items: ['access'] }
+  { label: '运行监控', items: ['dashboard', 'floorplan', 'alarms', 'rules', 'notifications'] },
+  { label: '设备与场所', items: ['sites', 'products', 'devices'] },
+  { label: '协议与调试', items: ['protocols', 'raw', 'integration'] },
+  { label: '智能运维', items: ['ai', 'inspection', 'knowledge'] },
+  { label: '系统管理', items: ['aiProviders', 'access'] }
 ]

@@ -330,7 +330,14 @@
   scrollbar-color: var(--sidebar-divider) transparent;
 }
 .nav-group + .nav-group {
-  margin-top: var(--space-5);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--sidebar-divider);
+}
+.app-shell.is-collapsed .nav-group + .nav-group {
+  margin-top: var(--space-2);
+  padding-top: 0;
+  border-top: 0;
 }
 .nav-group__label {
   margin: var(--space-2) var(--space-3) var(--space-1);
