@@ -48,12 +48,13 @@ const detail = ref(null)
 const detailVisible = ref(false)
 const detailTab = ref('overview')
 const failuresVisible = ref(false)
+const qualityVisible = ref(false)
 const analysis = ref(null)
 const analysisLoading = ref(false)
 const analysisProgress = ref(null)
 const actionPending = reactive({})
 const page = ref(1)
-const pageSize = ref(20)
+const pageSize = ref(10)
 const total = ref(0)
 let analysisPollTimer = 0
 let analysisViewToken = 0
@@ -647,6 +648,7 @@ function selectCluster(cluster) {
           ></span
         ><ui-button v-permission="'GET /api/v1/alarms/export'" :loading="exporting" @click="exportAlarms"
           ><Download />{{ exporting && transferProgress ? `正在导出 ${transferProgress}` : '导出近 30 天' }}</ui-button
+        ><ui-button v-if="can('menu:ai')" plain type="primary" @click="qualityVisible = true">AI 研判质量统计</ui-button
         ><ui-button @click="failuresVisible = true">失败通知</ui-button
         ><ui-button :loading="loading" @click="load()"><RefreshCw />刷新</ui-button>
       </div>
@@ -654,6 +656,10 @@ function selectCluster(cluster) {
   </section>
   <ui-dialog v-model="failuresVisible" class="failed-notifications-dialog" title="失败通知" width="min(860px, 94vw)">
     <FailedNotifications v-if="failuresVisible" />
+  </ui-dialog>
+  <ui-dialog v-model="qualityVisible" title="AI 研判质量统计" width="min(960px, 95vw)">
+    <AiAnalysisQuality v-if="qualityVisible" />
+    <template #footer><ui-button @click="qualityVisible = false">关闭</ui-button></template>
   </ui-dialog>
   <div v-if="statistics" class="alarm-stats" aria-label="近 30 天核实统计">
     <div>
@@ -815,10 +821,6 @@ function selectCluster(cluster) {
       <li v-if="!items.length && !loading" class="alarm-cards__empty">{{ filtered ? '没有符合筛选条件的告警' : '暂无告警' }}</li>
     </ul>
   </DataTableCard>
-  <!-- 研判质量按需展开后才读取统计。 -->
-  <ui-collapse v-if="can('menu:ai')" class="alarm-ai-quality"
-    ><ui-collapse-item title="AI 研判质量统计" name="quality"><AiAnalysisQuality /></ui-collapse-item
-  ></ui-collapse>
 
   <ui-dialog
     :model-value="detailVisible"

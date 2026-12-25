@@ -48,11 +48,12 @@ const inheritedLabel = computed(() => plainScopeLabel(roleDeviceScope(user.roleI
 const password = reactive({ username: '', value: '', mustChangePassword: true })
 // 用户和角色接口一次返回全部记录，表格在前端分页；页签与页码在刷新或切换菜单后恢复。
 const userPage = ref(1),
-  userPageSize = ref(20),
+  userPageSize = ref(10),
   rolePage = ref(1),
-  rolePageSize = ref(20),
+  rolePageSize = ref(10),
   keyword = ref('')
 usePageState('access', { tab, userPage, userPageSize, rolePage, rolePageSize })
+if (!['roles', 'users', 'apiKeys', 'audits'].includes(tab.value)) tab.value = 'roles'
 watch(keyword, () => {
   userPage.value = 1
   rolePage.value = 1
@@ -242,7 +243,7 @@ function roleActions(row) {
   <ui-tabs v-model="tab" class="access-tabs"
     ><ui-tab-pane label="角色管理" name="roles" /><ui-tab-pane label="用户管理" name="users" /><ui-tab-pane
       label="开放接口"
-      name="apiKeys" /><ui-tab-pane label="审计日志" name="audits" /><ui-tab-pane label="权限说明" name="permissions"
+      name="apiKeys" /><ui-tab-pane label="审计日志" name="audits"
   /></ui-tabs>
   <FilterBar v-if="tab !== 'audits'">
     <ui-input
@@ -322,18 +323,6 @@ function roleActions(row) {
   ></DataTableCard>
   <ApiKeysPanel v-if="tab === 'apiKeys'" ref="apiKeys" :users="users" />
   <AuditLogsPanel v-if="tab === 'audits'" ref="auditLogs" />
-  <ui-card v-if="tab === 'permissions'" class="top-gap"
-    ><h3>通过角色统一授权</h3>
-    <p>角色同时配置可用功能和可见设备。用户默认继承角色的设备范围，多个角色取并集；功能选择“查看 / 问答”或“管理”，仅特殊需要才展开细项。</p>
-    <p>
-      用户的“单独设置”会替代角色设备范围，适用于例外情况。已有用户保留原设备范围，可在编辑时切换为“继承角色”。后端每次请求均使用最新配置。
-    </p>
-    <p>修改用户、停用用户或重置密码会使旧登录失效。角色被用户使用时不能删除。</p>
-    <p>开放接口密钥绑定用户，外部系统按该用户的功能和设备范围访问；停用或删除用户后，其密钥随之失效。</p>
-    <p>
-      设备列表、告警、原始报文、总览和实时提醒按用户设备范围过滤；没有设备管理权限时不返回设备及告警。全租户任务仅向拥有全部设备范围及相应菜单权限的用户开放。
-    </p></ui-card
-  >
   <ui-dialog
     :model-value="dialog === 'user' || dialog === 'role'"
     :title="`${editing ? '编辑' : '添加'}${dialog === 'user' ? '用户' : '角色'}`"
