@@ -1221,14 +1221,31 @@ func TestBatchProductOperations(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// 关联设备（告警中/疑似离线）应在模板停用时联动停用并置为离线。
+	if err := repo.SaveManagedDevice(ctx, model.ManagedDevice{
+		TenantID: "tenant_a", ID: "dev-p1", ProductID: "prod-1", Name: "烟感 1", Status: "ENABLED", DeviceRole: "DIRECT",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpsertDeviceState(ctx, model.DeviceState{
+		TenantID: "tenant_a", ProductID: "prod-1", DeviceID: "dev-p1", BusinessStatus: "SUSPECTED_OFFLINE", ConnectionStatus: "CONNECTED", DataStatus: "ACTIVE",
+	}); err != nil {
+		t.Fatal(err)
+	}
 
-	// 批量停用（含旧协议模板）与跨租户保护。
+	// 批量停用（含旧协议模板）与跨租户保护，同时联动停用关联设备并置为离线。
 	res := api.request(t, "POST", "/api/v1/products/batch", rootA, map[string]any{
 		"action":     "disable",
 		"productIds": []string{"prod-1", "prod-2", "prod-b"},
 	}, 200)
-	if res["succeeded"].(float64) != 2 || res["failed"].(float64) != 1 {
+	if res["succeeded"].(float64) != 2 || res["failed"].(float64) != 1 || res["disabledDevices"].(float64) != 1 {
 		t.Fatalf("batch disable unexpected result: %+v", res)
+	}
+	if dev, err := repo.GetManagedDevice(ctx, "tenant_a", "dev-p1"); err != nil || dev.Status != "DISABLED" {
+		t.Fatalf("dev-p1 not cascade disabled: %+v err=%v", dev, err)
+	}
+	if st, err := repo.GetDeviceState(ctx, "tenant_a", "dev-p1"); err != nil || st.BusinessStatus != "OFFLINE" {
+		t.Fatalf("dev-p1 should be OFFLINE after template disable, got %+v err=%v", st, err)
 	}
 	for _, id := range []string{"prod-1", "prod-2"} {
 		if p, _ := repo.GetProduct(ctx, "tenant_a", id); p.Status != "DISABLED" {

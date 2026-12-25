@@ -115,9 +115,87 @@ const batchActionLabels = {
   disable: { title: '批量停用设备模板', verb: '停用', type: 'warning' },
   delete: { title: '批量删除设备模板', verb: '删除', type: 'warning' }
 }
+const disableConfirmOpen = ref(false)
+const disableConfirmLoading = ref(false)
+const disableConfirm = reactive({
+  mode: 'batch', // 'batch' | 'single'
+  productIds: [],
+  total: 0,
+  devices: []
+})
+
+async function fetchAffectedDevices(productIds) {
+  const devices = []
+  let total = 0
+  const seen = new Set()
+  for (const pid of productIds) {
+    const res = await api(`/api/v1/device-registry?productId=${encodeURIComponent(pid)}&page=1&pageSize=100`).catch(() => ({
+      items: [],
+      total: 0
+    }))
+    total += Number(res.total || (res.items || []).length)
+    for (const row of res.items || []) {
+      const dev = row.device || row
+      if (!dev?.id || seen.has(dev.id)) continue
+      seen.add(dev.id)
+      devices.push({
+        id: dev.id,
+        name: dev.name || dev.id,
+        status: dev.status || 'ENABLED'
+      })
+    }
+  }
+  return { total, devices }
+}
+
+async function executeBatchAction(action, ids) {
+  const meta = batchActionLabels[action]
+  batchSubmitting.value = true
+  try {
+    const res = await api('/api/v1/products/batch', {
+      method: 'POST',
+      body: JSON.stringify({ action, productIds: ids })
+    })
+    const okCount = Number(res.succeeded || 0)
+    const failCount = Number(res.failed || 0)
+    const disCount = Number(res.disabledDevices || 0)
+    const extra = action === 'disable' && disCount > 0 ? `（同步停用 ${disCount} 台关联设备）` : ''
+    if (failCount === 0) {
+      UiMessage.success(`已${meta.verb} ${okCount} 个设备模板${extra}`)
+    } else if (okCount === 0) {
+      UiMessage.error(`全部失败（${failCount} 个）：${res.errors?.[0]?.error || '请检查权限与关联状态'}`)
+    } else {
+      UiMessage.warning(`成功 ${okCount} 个${extra}，跳过/失败 ${failCount} 个`)
+    }
+    selectedProductIds.value = []
+    await load({ catalog: false })
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    batchSubmitting.value = false
+  }
+}
+
 async function runBatchAction(action) {
   const ids = [...selectedProductIds.value]
   if (!ids.length || batchSubmitting.value) return
+  if (action === 'disable') {
+    batchSubmitting.value = true
+    let affected
+    try {
+      affected = await fetchAffectedDevices(ids)
+    } finally {
+      batchSubmitting.value = false
+    }
+    if (affected.total > 0) {
+      disableConfirm.mode = 'batch'
+      disableConfirm.productIds = ids
+      disableConfirm.total = affected.total
+      disableConfirm.devices = affected.devices
+      disableConfirmOpen.value = true
+      return
+    }
+  }
   const meta = batchActionLabels[action]
   const extraWarn = action === 'delete' ? '删除后无法恢复，仍关联设备的模板将被跳过。' : ''
   try {
@@ -129,27 +207,21 @@ async function runBatchAction(action) {
   } catch {
     return
   }
-  batchSubmitting.value = true
+  await executeBatchAction(action, ids)
+}
+
+async function confirmDisableWithDevices() {
+  if (disableConfirmLoading.value) return
+  disableConfirmLoading.value = true
   try {
-    const res = await api('/api/v1/products/batch', {
-      method: 'POST',
-      body: JSON.stringify({ action, productIds: ids })
-    })
-    const okCount = Number(res.succeeded || 0)
-    const failCount = Number(res.failed || 0)
-    if (failCount === 0) {
-      UiMessage.success(`已${meta.verb} ${okCount} 个设备模板`)
-    } else if (okCount === 0) {
-      UiMessage.error(`全部失败（${failCount} 个）：${res.errors?.[0]?.error || '请检查权限与关联状态'}`)
+    disableConfirmOpen.value = false
+    if (disableConfirm.mode === 'batch') {
+      await executeBatchAction('disable', [...disableConfirm.productIds])
     } else {
-      UiMessage.warning(`成功 ${okCount} 个，跳过/失败 ${failCount} 个`)
+      await submitSaveProduct()
     }
-    selectedProductIds.value = []
-    await load({ catalog: false })
-  } catch (error) {
-    notifyError(error)
   } finally {
-    batchSubmitting.value = false
+    disableConfirmLoading.value = false
   }
 }
 onBeforeUnmount(() => clearTimeout(searchTimer))
@@ -159,6 +231,7 @@ const editorOpen = ref(false)
 const saving = ref(false)
 const rollingBack = ref(false)
 const isEditing = ref(false)
+const originalStatus = ref('ENABLED')
 const currentBinding = ref(null)
 const selectedReleaseKey = ref('iot-standard@1.0.0')
 
@@ -276,6 +349,7 @@ function resetForm(product = null) {
 
 function openCreate() {
   isEditing.value = false
+  originalStatus.value = 'ENABLED'
   currentBinding.value = null
   bindingImpact.value = null
   resetForm(null)
@@ -285,6 +359,7 @@ function openCreate() {
 
 async function openEdit(product) {
   isEditing.value = true
+  originalStatus.value = product.status || 'ENABLED'
   currentBinding.value = null
   bindingImpact.value = null
   resetForm(product)
@@ -312,6 +387,28 @@ async function saveProduct() {
     UiMessage.warning('请填写产品名称')
     return
   }
+  if (isEditing.value && form.status === 'DISABLED' && originalStatus.value !== 'DISABLED') {
+    saving.value = true
+    let affected
+    try {
+      affected = await fetchAffectedDevices([form.id])
+    } finally {
+      saving.value = false
+    }
+    if (affected.total > 0) {
+      disableConfirm.mode = 'single'
+      disableConfirm.productIds = [form.id]
+      disableConfirm.total = affected.total
+      disableConfirm.devices = affected.devices
+      disableConfirmOpen.value = true
+      return
+    }
+  }
+  await submitSaveProduct()
+}
+
+async function submitSaveProduct() {
+  if (saving.value || rollingBack.value) return
   saving.value = true
   try {
     const payload = {
@@ -675,6 +772,31 @@ onMounted(async () => {
         <ui-button type="primary" :loading="saving" @click="saveProduct">保存</ui-button>
       </template>
     </ui-dialog>
+
+    <ui-dialog v-model="disableConfirmOpen" title="停用设备模板确认" width="min(560px, 94vw)">
+      <ui-alert
+        type="warning"
+        :closable="false"
+        title="如果停用模板，对应设备也会停用"
+        :description="`以下共 ${disableConfirm.total} 台关联设备将随模板一并停用并置为离线，确认继续吗？`"
+      />
+      <div class="affected-device-list">
+        <div v-for="dev in disableConfirm.devices" :key="dev.id" class="affected-device-item">
+          <div class="affected-device-item__info">
+            <strong>{{ dev.name }}</strong>
+            <small>{{ dev.id }}</small>
+          </div>
+          <StatusDot :tone="tone(enabledStatusTones, dev.status)" :label="label(enabledStatuses, dev.status)" />
+        </div>
+        <p v-if="disableConfirm.total > disableConfirm.devices.length" class="affected-device-more">
+          仅展示前 {{ disableConfirm.devices.length }} 台，共影响 {{ disableConfirm.total }} 台设备。
+        </p>
+      </div>
+      <template #footer>
+        <ui-button :disabled="disableConfirmLoading" @click="disableConfirmOpen = false">取消</ui-button>
+        <ui-button type="danger" :loading="disableConfirmLoading" @click="confirmDisableWithDevices">确定停用模板和设备</ui-button>
+      </template>
+    </ui-dialog>
   </div>
 </template>
 
@@ -713,6 +835,49 @@ onMounted(async () => {
   border: 1px solid var(--border);
   background: var(--surface-hover, var(--surface));
   font-size: var(--font-size-xs);
+}
+.affected-device-list {
+  margin-top: var(--space-3);
+  max-height: 280px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted, var(--surface));
+}
+.affected-device-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.affected-device-item:last-child {
+  border-bottom: 0;
+}
+.affected-device-item__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.affected-device-item__info strong {
+  font-size: var(--font-size-sm);
+  color: var(--text-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.affected-device-item__info small {
+  font-size: var(--font-size-xs);
+  color: var(--text-subtle);
+}
+.affected-device-more {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: var(--font-size-xs);
+  color: var(--text-subtle);
+  text-align: center;
 }
 .impact-tip {
   margin: 0 0 var(--space-1);

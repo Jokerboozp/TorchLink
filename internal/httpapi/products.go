@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"iot-platform/internal/model"
+	"iot-platform/internal/ports"
 )
 
 func (s *Server) products(w http.ResponseWriter, r *http.Request) {
@@ -68,11 +69,54 @@ func (s *Server) saveProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v = saved.Product
+	if strings.EqualFold(v.Status, "DISABLED") {
+		if _, disErr := s.disableProductDevices(r.Context(), c.TenantID, v.ID, time.Now().UnixMilli()); disErr != nil {
+			s.log.ErrorContext(r.Context(), "cascade disable product devices failed", logkey.Tenant, c.TenantID, "product", v.ID, "error", disErr)
+		}
+	}
 	if saved.TimingChanged {
 		s.applyTemplateTiming(c.TenantID, v.ID)
 	}
 	s.audit(r, "product.save", "product", v.ID, map[string]any{"status": v.Status, "reportIntervalSec": v.ReportIntervalSec, "offlineToleranceSec": v.OfflineToleranceSec})
 	write(w, 201, v)
+}
+
+// disableProductDevices disables all devices bound to a disabled template and
+// immediately marks them (and their children if gateways) offline.
+func (s *Server) disableProductDevices(ctx context.Context, tenantID, productID string, now int64) (int, error) {
+	if s.engine == nil || s.engine.Repo == nil || tenantID == "" || productID == "" {
+		return 0, nil
+	}
+	filter := ports.DeviceFilter{
+		TenantID:         tenantID,
+		RestrictProducts: true,
+		ProductIDs:       []string{productID},
+	}
+	disabled := 0
+	for offset := 0; ; {
+		devices, total, err := s.engine.Repo.ListManagedDevicesFiltered(ctx, filter, 100, offset)
+		if err != nil {
+			return disabled, err
+		}
+		for _, dev := range devices {
+			if !strings.EqualFold(dev.Status, "DISABLED") {
+				dev.Status = "DISABLED"
+				dev.UpdatedAt = now
+				if err := s.engine.Repo.SaveManagedDevice(ctx, dev); err != nil {
+					return disabled, err
+				}
+				disabled++
+			}
+			if stateErr := s.engine.MarkGatewayAndChildrenDisabled(ctx, dev); stateErr != nil {
+				s.log.ErrorContext(ctx, "mark disabled product device offline failed", logkey.Device, dev.ID, "error", stateErr)
+			}
+		}
+		offset += len(devices)
+		if len(devices) == 0 || offset >= total {
+			break
+		}
+	}
+	return disabled, nil
 }
 
 // applyTemplateTiming moves existing device states of a template to its new
@@ -144,6 +188,7 @@ func (s *Server) batchProductOperations(w http.ResponseWriter, r *http.Request) 
 	tenantID := claims(r).TenantID
 	now := time.Now().UnixMilli()
 	succeeded := 0
+	disabledDevices := 0
 	errs := make([]batchProductError, 0)
 	for _, prodID := range ids {
 		var opErr error
@@ -161,6 +206,13 @@ func (s *Server) batchProductOperations(w http.ResponseWriter, r *http.Request) 
 			}
 			prod.UpdatedAt = now
 			opErr = s.engine.Repo.SaveProduct(r.Context(), prod)
+			if opErr == nil && action == "disable" {
+				if cnt, disErr := s.disableProductDevices(r.Context(), tenantID, prodID, now); disErr != nil {
+					s.log.ErrorContext(r.Context(), "cascade disable product devices failed", logkey.Tenant, tenantID, "product", prodID, "error", disErr)
+				} else {
+					disabledDevices += cnt
+				}
+			}
 		case "delete":
 			opErr = s.engine.Repo.DeleteResource(r.Context(), tenantID, "product", prodID)
 		}
@@ -171,14 +223,16 @@ func (s *Server) batchProductOperations(w http.ResponseWriter, r *http.Request) 
 		succeeded++
 	}
 	s.audit(r, "product.batch."+action, "product", "batch", map[string]any{
-		"action":    action,
-		"total":     len(ids),
-		"succeeded": succeeded,
-		"failed":    len(errs),
+		"action":          action,
+		"total":           len(ids),
+		"succeeded":       succeeded,
+		"failed":          len(errs),
+		"disabledDevices": disabledDevices,
 	})
 	write(w, http.StatusOK, map[string]any{
-		"succeeded": succeeded,
-		"failed":    len(errs),
-		"errors":    errs,
+		"succeeded":       succeeded,
+		"failed":          len(errs),
+		"disabledDevices": disabledDevices,
+		"errors":          errs,
 	})
 }
