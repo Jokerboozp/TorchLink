@@ -314,7 +314,7 @@ onBeforeUnmount(() => {
       <div class="sidebar-head">
         <strong>楼层导航</strong>
         <div class="sidebar-head-actions">
-          <ui-button v-if="expandedUnits.size || expandedBuildings.size" size="small" text @click="collapseAll">全部收起</ui-button>
+          <ui-button v-if="expandedUnits.size || expandedBuildings.size" size="small" @click="collapseAll">全部收起</ui-button>
           <ui-button v-permission="'menu:sites'" size="small" plain type="primary" @click="emit('navigate', 'sites')">点位维护</ui-button>
         </div>
       </div>
@@ -606,10 +606,15 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 6px;
 }
+.sidebar-head > strong {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .sidebar-head-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 .tree-scroll {
   overflow-y: auto;

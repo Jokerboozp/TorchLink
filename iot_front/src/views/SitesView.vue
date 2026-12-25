@@ -664,7 +664,8 @@ onBeforeUnmount(() => {
   max-height: calc(100vh - 220px);
   overflow: auto;
 }
-.site-tree button {
+.site-tree .site-tree-node,
+.site-tree .site-tree-floor {
   display: flex;
   justify-content: space-between;
   gap: var(--space-2);
@@ -678,10 +679,12 @@ onBeforeUnmount(() => {
   cursor: pointer;
   font: inherit;
 }
-.site-tree button:hover {
+.site-tree .site-tree-node:hover,
+.site-tree .site-tree-floor:hover {
   background: var(--surface-hover);
 }
-.site-tree button.active {
+.site-tree .site-tree-node.active,
+.site-tree .site-tree-floor.active {
   background: var(--primary-soft);
   color: var(--primary-text);
 }
@@ -699,6 +702,12 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--border);
   font-size: var(--font-size-xs);
   color: var(--text-muted);
+}
+.site-tree-head > span {
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--text-strong);
 }
 .site-tree-label {
   display: inline-flex;
