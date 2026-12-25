@@ -463,7 +463,7 @@ export const UiPagination = defineComponent({
   inheritAttrs: false,
   props: {
     currentPage: { type: Number, default: 1 },
-    pageSize: { type: Number, default: 20 },
+    pageSize: { type: Number, default: 10 },
     total: { type: Number, default: 0 },
     pageSizes: Array,
     layout: String,

@@ -48,7 +48,7 @@ const detail = ref(null)
 const detailVisible = ref(false)
 const detailTab = ref('parsed') /* 每次查看报文都从解析结果开始，并显式同步页签状态。 */
 const page = ref(1)
-const pageSize = ref(20)
+const pageSize = ref(10)
 const total = ref(0)
 // 批量下载的已接收进度，只在下载期间显示在按钮上。
 const batchProgress = ref('')

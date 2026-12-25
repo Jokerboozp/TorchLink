@@ -21,7 +21,7 @@ const protocols = ref([])
 const activeTab = ref('packages')
 const keyword = ref('')
 const protocolPage = ref(1)
-const protocolPageSize = ref(20)
+const protocolPageSize = ref(10)
 const filteredProtocols = computed(() => {
   const q = keyword.value.trim().toLowerCase()
   if (!q) return protocols.value

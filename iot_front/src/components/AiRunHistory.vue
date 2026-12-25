@@ -16,7 +16,7 @@ const items = ref([])
 const usage = ref([])
 const total = ref(0)
 const page = ref(1)
-const pageSize = ref(20)
+const pageSize = ref(10)
 const filters = ref({ workflowId: '', status: '', days: 30 })
 const loading = ref(false)
 const error = ref('')
@@ -170,18 +170,20 @@ onUnmounted(() => request?.abort())
       >
     </ui-table>
     <ui-empty v-else-if="!error && !loading" description="所选范围内没有 AI 运行记录" :image-size="56" />
-    <ui-pagination
-      v-if="total > pageSize"
-      v-model:current-page="page"
-      v-model:page-size="pageSize"
-      :total="total"
-      :page-sizes="[20, 50, 100]"
-      layout="sizes, prev, pager, next"
-      :disabled="loading"
-      aria-label="AI 运行记录分页"
-      @update:current-page="load"
-      @update:page-size="filter"
-    />
+    <div v-if="total > 0" class="history-pagination">
+      <span>共 {{ total }} 条</span>
+      <ui-pagination
+        v-model:current-page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        :page-sizes="[10, 20, 50, 100]"
+        layout="sizes, prev, pager, next"
+        :disabled="loading"
+        aria-label="AI 运行记录分页"
+        @update:current-page="load"
+        @update:page-size="filter"
+      />
+    </div>
   </ui-card>
 </template>
 
@@ -227,6 +229,20 @@ onUnmounted(() => request?.abort())
 }
 .usage-item span {
   font-size: 13px;
+}
+.history-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+.history-pagination > span {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
 }
 .ai-run-history {
   min-width: 0;

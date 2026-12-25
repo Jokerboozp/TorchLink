@@ -119,10 +119,10 @@ test('设备列表只编辑已有设备，新设备统一走添加向导', async
 })
 test('协议列表分页覆盖所有记录并在列表缩小时修正当前页', async () => {
   const c = component('ProtocolsView.vue', async () => ({ items: [] }), 'protocols,protocolPage,protocolPageSize,pagedProtocols')
-  c.protocols.value = Array.from({ length: 45 }, (_, i) => ({ definition: { id: `protocol-${i + 1}` }, releases: [] }))
-  assert.equal(c.pagedProtocols.value.length, 20)
+  c.protocols.value = Array.from({ length: 25 }, (_, i) => ({ definition: { id: `protocol-${i + 1}` }, releases: [] }))
+  assert.equal(c.pagedProtocols.value.length, 10)
   c.protocolPage.value = 2
-  assert.equal(c.pagedProtocols.value[0].definition.id, 'protocol-21')
+  assert.equal(c.pagedProtocols.value[0].definition.id, 'protocol-11')
   c.protocolPage.value = 3
   assert.equal(c.pagedProtocols.value.length, 5)
   c.protocols.value = c.protocols.value.slice(0, 3)
@@ -482,7 +482,7 @@ for (const [file, endpoint, pageKey, rowsKey, totalKey] of [
       file,
       path => {
         const url = new URL(path, 'http://audit.invalid')
-        if (url.pathname.endsWith(endpoint) && (file === 'DevicesView.vue' || url.searchParams.get('pageSize') === '20')) {
+        if (url.pathname.endsWith(endpoint) && (file === 'DevicesView.vue' || url.searchParams.get('pageSize') === '10')) {
           return new Promise(resolve => pending.push(resolve))
         }
         return Promise.resolve({ items: [], total: 0 })
@@ -752,7 +752,7 @@ test('设备分组、类型、关键字和运行状态交给服务端筛选，�
   s.deviceTab.value = 'pending'
   s.changeFilter()
   await new Promise(r => setTimeout(r, 0))
-  assert.match(requests.at(-1), /^\/api\/v1\/devices\?unregistered=true&page=1&pageSize=20$/)
+  assert.match(requests.at(-1), /^\/api\/v1\/devices\?unregistered=true&page=1&pageSize=10$/)
   assert.equal(s.unregistered.value[0].deviceId, 'raw-1')
 })
 

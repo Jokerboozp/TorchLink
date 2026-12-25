@@ -104,11 +104,11 @@ const products = ref([])
 const registry = ref([]),
   registryTotal = ref(0),
   registryPage = ref(1),
-  registryPageSize = ref(20)
+  registryPageSize = ref(10)
 const unregistered = ref([]),
   unregisteredTotal = ref(0),
   unregisteredPage = ref(1),
-  unregisteredPageSize = ref(20)
+  unregisteredPageSize = ref(10)
 const pendingCount = ref(0)
 watch(
   () => registry.value.some(row => row.device.maintenanceUntil > nowMs.value),

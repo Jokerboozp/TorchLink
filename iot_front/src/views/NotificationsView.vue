@@ -36,9 +36,9 @@ const channelName = id => channels.value.find(item => item.id === id)?.name || i
 const typeLabel = type => channelTypes.find(item => item.value === type)?.label || type
 // 渠道与策略接口一次返回全部记录，表格在前端分页；页签与页码在刷新或切换菜单后恢复。
 const policyPage = ref(1),
-  policyPageSize = ref(20),
+  policyPageSize = ref(10),
   channelPage = ref(1),
-  channelPageSize = ref(20),
+  channelPageSize = ref(10),
   keyword = ref('')
 const togglingPolicies = reactive(new Set())
 const togglingChannels = reactive(new Set())

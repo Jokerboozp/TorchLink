@@ -3,8 +3,8 @@ defineProps({
   title: { type: String, default: '' },
   total: { type: Number, default: 0 },
   page: { type: Number, default: null },
-  pageSize: { type: Number, default: 20 },
-  pageSizes: { type: Array, default: () => [20, 50, 100] },
+  pageSize: { type: Number, default: 10 },
+  pageSizes: { type: Array, default: () => [10, 20, 50, 100] },
   error: { type: String, default: '' }
 })
 const emit = defineEmits(['update:page', 'update:pageSize', 'retry'])
