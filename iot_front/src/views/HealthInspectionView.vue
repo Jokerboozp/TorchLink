@@ -58,6 +58,7 @@ const hasMore = ref(false)
 const historyLoading = ref(false)
 const compareId = ref('')
 const comparison = computed(() => history.value.find(r => r.reportId === compareId.value))
+const actionTagTypes = { pending: 'warning', processing: 'info', rechecked: 'primary', resolved: 'success' }
 const actionLabels = { pending: '待处理', processing: '处理中', rechecked: '已复查', resolved: '已消除' }
 const actionRow = ref(null)
 const actionNote = ref('')
@@ -601,25 +602,32 @@ onBeforeUnmount(() => {
               >与上次巡检重复 {{ row.repeatedFindings.length }} 项 · {{ row.repeatedFindings.join('；') }}</small
             ><span class="inspection-findings">{{ (row.findings || []).join('；') }}</span></template
           ></ui-table-column
-        ><ui-table-column label="隐患整改" min-width="220">
+        ><ui-table-column label="隐患整改" width="220" fixed="right">
           <template #default="{ row }">
-            <template v-if="row.severity !== 'INFO'">
-              <strong>{{ actionLabels[statusOf(row)] }}</strong>
-              <details v-if="row.actions?.length">
-                <summary>处理记录</summary>
+            <div v-if="row.severity !== 'INFO'" class="remediation-cell">
+              <div class="remediation-cell__row">
+                <ui-tag size="small" round :type="actionTagTypes[statusOf(row)] || 'info'">{{ actionLabels[statusOf(row)] }}</ui-tag>
+                <div v-permission="'POST /api/v1/ai/health-inspection/reports/:jobId/actions'" class="remediation-cell__actions">
+                  <ui-button v-if="statusOf(row) === 'pending'" size="small" plain type="primary" @click="startAction(row, 'processing')"
+                    >开始处理</ui-button
+                  >
+                  <ui-button v-if="statusOf(row) === 'processing'" size="small" plain type="primary" @click="startAction(row, 'rechecked')"
+                    >登记复查</ui-button
+                  >
+                  <template v-if="statusOf(row) === 'rechecked'"
+                    ><ui-button size="small" plain type="primary" @click="startAction(row, 'resolved')">确认消除</ui-button>
+                    <ui-button size="small" @click="startAction(row, 'processing')">继续处理</ui-button></template
+                  >
+                </div>
+              </div>
+              <details v-if="row.actions?.length" class="remediation-history">
+                <summary>处理记录（{{ row.actions.length }}）</summary>
                 <p v-for="(a, i) in row.actions" :key="i">
                   {{ formatTime(a.at) }} · {{ a.actor }} · {{ actionLabels[a.status] }} · {{ a.note }}
                 </p>
               </details>
-              <div v-permission="'POST /api/v1/ai/health-inspection/reports/:jobId/actions'">
-                <ui-button v-if="statusOf(row) === 'pending'" size="small" @click="startAction(row, 'processing')">开始处理</ui-button>
-                <ui-button v-if="statusOf(row) === 'processing'" size="small" @click="startAction(row, 'rechecked')">登记复查</ui-button>
-                <template v-if="statusOf(row) === 'rechecked'"
-                  ><ui-button size="small" @click="startAction(row, 'resolved')">确认消除</ui-button>
-                  <ui-button size="small" @click="startAction(row, 'processing')">继续处理</ui-button></template
-                >
-              </div> </template
-            ><span v-else>—</span>
+            </div>
+            <span v-else class="remediation-empty">—</span>
           </template>
         </ui-table-column></ui-table
       >
@@ -947,13 +955,51 @@ button.count-tile.is-active {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-4) 0;
+  padding: var(--space-3) var(--space-4) var(--space-2);
 }
 .findings-severity-select {
-  width: 140px;
+  flex: 0 0 150px;
+  width: 150px;
+  max-width: 150px;
 }
 .findings-keyword-input {
-  width: 260px;
+  flex: 0 1 280px;
+  width: 280px;
+  max-width: 280px;
+}
+.remediation-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.remediation-cell__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.remediation-cell__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.remediation-history {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+.remediation-history summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+.remediation-history p {
+  margin: 4px 0 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.remediation-empty {
+  color: var(--text-subtle);
 }
 .cascade-badge {
   margin-left: var(--space-1);
