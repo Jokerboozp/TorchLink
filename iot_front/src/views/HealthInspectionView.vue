@@ -14,12 +14,6 @@ import { useSessionStore } from '../stores/session'
 import { loadHealthInspection, saveHealthInspection } from '../healthInspectionState'
 
 const sessionStore = useSessionStore()
-const activeCheckers = computed(() => {
-  const list = sessionStore.capabilities?.inspectionCheckers
-  if (!Array.isArray(list)) return ['离线与通信静默巡检', '传感器死值与越界巡检', '电池/水压/漏电劣化趋势巡检', '高频误报与滞留告警巡检']
-  const names = list.filter(item => item?.enabled !== false).map(item => item.name || item.id)
-  return names.length ? names : ['基础设备健康巡检']
-})
 const inspectionSchedule = computed(() => sessionStore.capabilities?.inspectionSchedule || null)
 function formatScheduleInterval(raw) {
   const text = String(raw || '').trim()
@@ -316,18 +310,25 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="inspection-page">
-    <header class="inspection-hero">
-      <div class="inspection-hero-copy">
-        <div class="inspection-scope">
-          <span v-for="name in activeCheckers" :key="name">{{ name }}</span>
+    <section class="filter-panel" aria-label="巡检范围与操作">
+      <div class="inspection-toolbar-row">
+        <div class="inspection-filters">
+          <template v-if="sessionStore.can('menu:sites')">
+            <ui-select v-model="scope.siteId" clearable filterable placeholder="全部单位" @change="scope.buildingId = ''">
+              <ui-option v-for="u in sites.units" :key="u.id" :label="u.name" :value="u.id" />
+            </ui-select>
+            <ui-select v-model="scope.buildingId" clearable filterable placeholder="全部建筑">
+              <ui-option v-for="b in buildings" :key="b.id" :label="b.name" :value="b.id" />
+            </ui-select>
+          </template>
+          <ui-select v-model="scope.deviceCategory" clearable filterable allow-create placeholder="全部品类或输入品类代码">
+            <ui-option v-for="(name, id) in categories" :key="id" :label="name" :value="id" />
+          </ui-select>
+          <ui-select v-model="scope.checkers" multiple clearable placeholder="全部已启用检查项">
+            <ui-option v-for="c in checkers" :key="c.id" :value="c.id" :label="c.name" />
+          </ui-select>
         </div>
-      </div>
-      <div class="inspection-hero-side">
-        <div class="inspection-schedule-meta">
-          <ui-tag v-if="scheduleSummary" type="info" size="small">{{ scheduleSummary }}</ui-tag>
-          <small>{{ scheduleSummary ? '支持随时手动触发，不会执行设备控制' : '手动启动检查，不会执行设备控制' }}</small>
-        </div>
-        <div class="inspection-hero-actions">
+        <div class="inspection-toolbar-actions">
           <ui-button
             v-permission="'POST /api/v1/ai/health-inspection/pdf'"
             v-if="report"
@@ -345,52 +346,37 @@ onBeforeUnmount(() => {
           >
         </div>
       </div>
-    </header>
-
-    <section class="filter-panel top-gap" aria-label="巡检范围与历史报告">
-      <div class="inspection-filters">
-        <template v-if="sessionStore.can('menu:sites')">
-          <ui-select v-model="scope.siteId" clearable filterable placeholder="全部单位" @change="scope.buildingId = ''">
-            <ui-option v-for="u in sites.units" :key="u.id" :label="u.name" :value="u.id" />
+      <div v-if="history.length || scheduleSummary" class="inspection-history-row filter-panel__row--divider">
+        <template v-if="history.length">
+          <ui-select
+            :model-value="report?.reportId"
+            class="inspection-history-select"
+            filterable
+            placeholder="选择历史报告"
+            :disabled="inspectionRunning"
+            @change="id => loadReportPage(1, id)"
+          >
+            <ui-option
+              v-for="h in history"
+              :key="h.reportId"
+              :value="h.reportId"
+              :label="`[${triggerSourceLabel(h)}] ` + formatTime(h.generatedAt) + ' · ' + scopeLabel(h.scope)"
+            />
           </ui-select>
-          <ui-select v-model="scope.buildingId" clearable filterable placeholder="全部建筑">
-            <ui-option v-for="b in buildings" :key="b.id" :label="b.name" :value="b.id" />
+          <ui-select v-model="compareId" class="inspection-history-select" clearable placeholder="选择对比报告">
+            <ui-option
+              v-for="h in history.filter(h => h.reportId !== report?.reportId)"
+              :key="h.reportId"
+              :value="h.reportId"
+              :label="`[${triggerSourceLabel(h)}] ` + formatTime(h.generatedAt) + ' · ' + scopeLabel(h.scope)"
+            />
           </ui-select>
+          <div class="inspection-history-pager">
+            <ui-button size="small" :disabled="historyPage === 1 || historyLoading" @click="loadHistory(historyPage - 1)">上一页</ui-button>
+            <ui-button size="small" :disabled="!hasMore || historyLoading" @click="loadHistory(historyPage + 1)">下一页</ui-button>
+          </div>
         </template>
-        <ui-select v-model="scope.deviceCategory" clearable filterable allow-create placeholder="全部品类或输入品类代码">
-          <ui-option v-for="(name, id) in categories" :key="id" :label="name" :value="id" />
-        </ui-select>
-        <ui-select v-model="scope.checkers" multiple clearable placeholder="全部已启用检查项">
-          <ui-option v-for="c in checkers" :key="c.id" :value="c.id" :label="c.name" />
-        </ui-select>
-      </div>
-      <div v-if="history.length" class="inspection-filters filter-panel__row--divider">
-        <ui-select
-          :model-value="report?.reportId"
-          filterable
-          placeholder="选择历史报告"
-          :disabled="inspectionRunning"
-          @change="id => loadReportPage(1, id)"
-        >
-          <ui-option
-            v-for="h in history"
-            :key="h.reportId"
-            :value="h.reportId"
-            :label="`[${triggerSourceLabel(h)}] ` + formatTime(h.generatedAt) + ' · ' + scopeLabel(h.scope)"
-          />
-        </ui-select>
-        <ui-select v-model="compareId" clearable placeholder="选择对比报告">
-          <ui-option
-            v-for="h in history.filter(h => h.reportId !== report?.reportId)"
-            :key="h.reportId"
-            :value="h.reportId"
-            :label="`[${triggerSourceLabel(h)}] ` + formatTime(h.generatedAt) + ' · ' + scopeLabel(h.scope)"
-          />
-        </ui-select>
-        <div>
-          <ui-button size="small" :disabled="historyPage === 1 || historyLoading" @click="loadHistory(historyPage - 1)">上一页</ui-button>
-          <ui-button size="small" :disabled="!hasMore || historyLoading" @click="loadHistory(historyPage + 1)">下一页</ui-button>
-        </div>
+        <ui-tag v-if="scheduleSummary" type="info" size="small" class="inspection-schedule-tag">{{ scheduleSummary }}</ui-tag>
       </div>
     </section>
     <ui-alert v-if="error" class="top-gap" :title="error" type="error" :closable="false" show-icon />
@@ -419,13 +405,24 @@ onBeforeUnmount(() => {
     <ui-card shadow="never" class="surface-card top-gap">
       <ui-skeleton v-if="loading && !report" :rows="5" animated />
       <template v-else-if="report">
-        <p class="inspection-report-meta">
-          <ui-tag :type="report.triggerSource === 'scheduled' ? 'info' : 'default'" size="small">{{
-            report.triggerSource === 'scheduled' ? '定时巡检' : '手动巡检'
-          }}</ui-tag>
-          <span>{{ formatTime(report.generatedAt) }} · {{ scopeLabel(report.scope) }}</span>
-        </p>
-        <div v-if="comparison" class="inspection-scope">
+        <div class="inspection-report-head">
+          <div class="inspection-report-meta">
+            <ui-tag :type="report.triggerSource === 'scheduled' ? 'info' : 'default'" size="small">{{
+              report.triggerSource === 'scheduled' ? '定时巡检' : '手动巡检'
+            }}</ui-tag>
+            <strong>{{ formatTime(report.generatedAt) }}</strong>
+            <span>{{ scopeLabel(report.scope) }}</span>
+          </div>
+          <div class="inspection-scope">
+            <span
+              v-for="c in report.checks"
+              :key="c.id"
+              :class="{ 'is-hit': c.status === 'failed' || c.count > 0 }"
+              >{{ c.name }} · {{ c.status === 'failed' ? c.error : c.count + ' 项' }}</span
+            >
+          </div>
+        </div>
+        <div v-if="comparison" class="inspection-scope inspection-compare-bar">
           <span>对比 {{ formatTime(comparison.generatedAt) }} · {{ scopeLabel(comparison.scope) }}</span>
           <span
             v-for="(name, key) in { total: '设备', critical: '高风险', attention: '需关注', offline: '离线', activeAlarms: '活动告警' }"
@@ -434,10 +431,6 @@ onBeforeUnmount(() => {
           >
           <small v-if="JSON.stringify(report.scope) !== JSON.stringify(comparison.scope)">两份报告巡检范围或检查项不同</small>
         </div>
-        <div class="inspection-scope">
-          <span v-for="c in report.checks" :key="c.id">{{ c.name }} · {{ c.status === 'failed' ? c.error : c.count + ' 项发现' }}</span>
-        </div>
-        <ui-alert class="top-gap-sm" :title="report.summary" type="info" :closable="false" show-icon />
         <div v-if="history.length >= 2" class="inspection-trend top-gap" aria-label="巡检健康趋势">
           <div class="inspection-trend-head">
             <strong>巡检健康趋势（近 {{ Math.min(history.length, 10) }} 次）</strong>
@@ -655,13 +648,76 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.inspection-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
 .inspection-filters {
+  flex: 1 1 560px;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
   gap: 10px;
+  min-width: 0;
 }
 .inspection-filters > * {
   min-width: 0;
+}
+.inspection-toolbar-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+  margin-left: auto;
+}
+.inspection-history-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.inspection-history-select {
+  width: 280px;
+  max-width: 100%;
+}
+.inspection-history-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.inspection-schedule-tag {
+  margin-left: auto;
+}
+.inspection-report-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.inspection-report-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+.inspection-report-meta strong {
+  color: var(--text-strong);
+}
+.inspection-compare-bar {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.inspection-scope .is-hit {
+  color: var(--primary-text);
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
 }
 .inspection-counts {
   display: grid;

@@ -231,16 +231,16 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="ai-runtime" v-loading="runtimeLoading">
-    <div><strong>智能助手</strong><small>查询设备、告警和知识，查看每次回答的依据与执行过程。</small></div>
+    <div class="runtime-status">
+      <ui-tag :type="activeTone" size="small" effect="light">{{ selectedWorkflow ? 'AI 服务' : '未配置' }}</ui-tag
+      ><strong>{{ providerLabel(runtime.config?.provider || runtime.active?.id) }}</strong
+      ><span>{{ runConfig.model || '无活动模型' }}</span
+      ><i :class="{ online: activeHealthy }" /><small>{{ healthMessage }}</small>
+    </div>
     <div class="runtime-actions">
-      <div class="runtime-status">
-        <ui-tag :type="activeTone" effect="light">{{ selectedWorkflow ? 'AI 服务' : '未配置' }}</ui-tag
-        ><span>{{ providerLabel(runtime.config?.provider || runtime.active?.id) }} · {{ runConfig.model || '无活动模型' }}</span
-        ><i :class="{ online: activeHealthy }" />{{ healthMessage }}
-      </div>
       <ui-radio-group v-if="isAdmin" v-model="view" size="small" class="segmented-choice-group" aria-label="页面内容"
         ><ui-radio-button value="chat">对话</ui-radio-button><ui-radio-button value="agents">智能体</ui-radio-button></ui-radio-group
-      ><ui-button size="small" :loading="runtimeLoading" @click="loadRuntime">刷新状态</ui-button>
+      ><ui-button size="small" plain :loading="runtimeLoading" @click="loadRuntime">刷新状态</ui-button>
     </div>
   </div>
   <ui-alert v-if="runtimeError" class="runtime-warning" :title="runtimeError" type="warning" :closable="false" show-icon />
@@ -283,49 +283,38 @@ onBeforeUnmount(() => {
 <style scoped>
 .ai-runtime {
   flex: none;
-  min-height: 70px;
-  margin-bottom: 16px;
-  padding: 14px 18px;
+  margin-bottom: 12px;
+  padding: 9px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  flex-wrap: wrap;
+  gap: 8px 16px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-left: 3px solid var(--primary);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-xs);
-}
-.ai-runtime > div:first-child {
-  display: grid;
-  gap: 3px;
-}
-.section-kicker {
-  color: var(--primary-text);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-}
-.ai-runtime strong {
-  color: var(--text-strong);
-  font-size: 16px;
-}
-.ai-runtime small {
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
 }
 .runtime-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
 .runtime-status {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   color: var(--text-secondary);
   font-size: 13px;
-  white-space: nowrap;
+}
+.runtime-status strong {
+  color: var(--primary-text);
+  font-size: 13px;
+}
+.runtime-status small {
+  color: var(--text-muted);
+  font-size: 12px;
 }
 .runtime-status i {
   width: 7px;

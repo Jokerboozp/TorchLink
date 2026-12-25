@@ -380,58 +380,30 @@ onMounted(() => {
       </template>
     </FilterBar>
 
-    <ui-alert
-      v-if="device"
-      title="设备告警直接进入告警中心"
-      description="测试设备不会自动创建告警规则；发送报警数据会直接产生设备告警。若存在匹配规则，则按规则提供告警类型、等级和联动动作。"
-      type="info"
-      :closable="false"
-      show-icon
-    />
-
-    <div v-if="device" class="test-device-layout top-gap">
+    <div v-if="device" class="test-device-layout">
       <section class="test-device-workbench">
         <ui-card shadow="never" class="surface-card">
           <template #header>
             <div class="card-header">
-              <div><strong>测试设备</strong><small>已绑定测试模板、已发布协议包，可开始模拟发送</small></div>
-              <ui-tag type="success" round>模拟资源已准备</ui-tag>
+              <strong>测试设备 · {{ device.name }}</strong>
+              <ui-tag :type="tagType(device.status)" size="small" round>{{ statusLabel(device.status) }}</ui-tag>
             </div>
           </template>
-          <div class="test-device-summary">
-            <div>
-              <span>设备名称</span><strong>{{ device.name }}</strong
-              ><small>{{ device.id }}</small>
-            </div>
-            <div>
-              <span>设备模板 / 协议</span><strong>{{ product?.name }}</strong
-              ><small>{{ label(parsers, protocolPackage?.parserType, '自定义协议') }} · {{ protocolPackage?.version }}</small>
-            </div>
-            <div><span>告警处理</span><strong>直接告警 + 可选规则</strong><small>设备主动告警无需规则，规则可补充联动</small></div>
-          </div>
-          <ui-descriptions :column="1" border>
+          <ui-descriptions :column="2" border>
             <ui-descriptions-item label="设备标识"
               ><code>{{ device.id }}</code></ui-descriptions-item
             >
             <ui-descriptions-item label="接入密钥"
               ><code>{{ device.accessKey }}</code></ui-descriptions-item
             >
-            <ui-descriptions-item label="设备状态"
-              ><ui-tag :type="tagType(device.status)" round>{{ statusLabel(device.status) }}</ui-tag></ui-descriptions-item
+            <ui-descriptions-item label="设备模板"
+              >{{ product?.name || '—' }}（{{ label(parsers, protocolPackage?.parserType, '标准协议') }}
+              {{ protocolPackage?.version }}）</ui-descriptions-item
             >
             <ui-descriptions-item label="报警模板条件">temperature &gt; 80 且 smoke = true</ui-descriptions-item>
           </ui-descriptions>
-          <ui-alert
-            v-if="credential"
-            class="top-gap"
-            title="设备凭证已生成"
-            description="密钥只在本次准备时返回，请仅在本地测试环境保存；页面内发送数据不需要手动填写凭证。"
-            type="info"
-            :closable="false"
-            show-icon
-          />
           <div v-if="credential" class="credential-box top-gap">
-            <span>设备密钥</span><code>{{ credential.secret }}</code>
+            <span>设备密钥（仅本次准备返回，页面内调试无需手动填写）</span><code>{{ credential.secret }}</code>
           </div>
         </ui-card>
 
@@ -459,7 +431,7 @@ onMounted(() => {
             v-model="currentTemplate"
             class="template-editor"
             type="textarea"
-            :rows="18"
+            :rows="15"
             spellcheck="false"
             aria-label="可编辑报文模板"
           />
@@ -471,14 +443,16 @@ onMounted(() => {
               @click="sendTemplate(activeTemplate)"
               >发送{{ currentTemplateName }}</ui-button
             >
-            <span>支持直接修改报文内容；带 <code>&lt;unique&gt;</code> 的消息标识会在发送时自动替换。</span>
+            <span>带 <code>&lt;unique&gt;</code> 的消息标识发送时自动替换。</span>
           </div>
         </ui-card>
+      </section>
 
+      <aside class="test-device-side">
         <ui-card shadow="never" class="surface-card quick-send-card">
           <template #header
             ><div class="card-header">
-              <div><strong>快捷发送</strong><small>不打开编辑器也可以直接验证典型链路</small></div>
+              <strong>快捷发送</strong><small>一键验证典型链路</small>
             </div></template
           >
           <div class="quick-send-grid">
@@ -489,7 +463,7 @@ onMounted(() => {
               :disabled="Boolean(sending)"
               @click="sendTemplate('data')"
             >
-              <strong>发送正常数据</strong><small>属性上报 · 在线状态</small>
+              <strong>正常数据</strong><small>属性上报 · 在线</small>
             </button>
             <button
               v-permission="'POST /api/v1/device-registry/:id/debug'"
@@ -498,7 +472,7 @@ onMounted(() => {
               :disabled="Boolean(sending)"
               @click="sendTemplate('alarm')"
             >
-              <strong>发送报警数据</strong><small>高温 + 烟雾 · 直接入告警中心</small>
+              <strong>报警数据</strong><small>高温 + 烟雾</small>
             </button>
             <button
               v-permission="'POST /api/v1/device-registry/:id/debug'"
@@ -507,7 +481,7 @@ onMounted(() => {
               :disabled="Boolean(sending)"
               @click="sendTemplate('recovery')"
             >
-              <strong>发送恢复数据</strong><small>安全值 · 自动恢复</small>
+              <strong>恢复数据</strong><small>安全值 · 恢复</small>
             </button>
             <button
               v-permission="'POST /api/v1/device-registry/:id/debug'"
@@ -516,21 +490,9 @@ onMounted(() => {
               :disabled="Boolean(sending)"
               @click="sendTemplate('event')"
             >
-              <strong>发送事件数据</strong><small>心跳事件 · 事件解析</small>
+              <strong>事件数据</strong><small>心跳 · 事件解析</small>
             </button>
           </div>
-        </ui-card>
-      </section>
-
-      <aside class="test-device-side">
-        <ui-card shadow="never" class="surface-card">
-          <template #header><strong>建议测试顺序</strong></template>
-          <ui-steps direction="vertical" :active="0">
-            <ui-step title="发送正常数据" description="确认原始报文归档、标准消息和设备在线状态。" />
-            <ui-step title="发送报警数据" description="确认设备告警直接进入告警中心，并验证规则联动（如已配置）。" />
-            <ui-step title="发送恢复数据" description="确认告警从活动中变为已恢复。" />
-            <ui-step title="修改模板再发送" description="验证自定义字段、事件和异常报文。" />
-          </ui-steps>
         </ui-card>
 
         <ui-card shadow="never" class="surface-card">
@@ -591,7 +553,7 @@ onMounted(() => {
     <ui-card v-if="protocolReleases.length" shadow="never" class="surface-card top-gap">
       <template #header>
         <div class="card-header">
-          <span>已上传协议包在线解码测试（方案 A）</span>
+          <span>协议包在线解码测试</span>
           <ui-select
             v-model="selectedProtocolKey"
             :disabled="protocolTesting"

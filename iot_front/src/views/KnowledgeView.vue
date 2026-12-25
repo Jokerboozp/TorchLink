@@ -252,17 +252,41 @@ function removeDocument(row) {
 
 <template>
   <div class="knowledge-page">
-    <header class="knowledge-intro">
-      <div class="knowledge-intro-actions">
-        <ui-button v-permission="'menu:ai'" @click="emit('navigate', 'ai')">打开智能助手</ui-button>
-        <ui-button v-permission="'POST /api/v1/knowledge/seeds/fire-safety'" :loading="seeding" @click="importFireSeeds"
-          >导入内置消防排查知识包</ui-button
+    <section class="knowledge-summary-bar" aria-label="知识库概况">
+      <div class="knowledge-summary-metrics">
+        <span
+          >文档 <strong>{{ documentsLoaded ? total : '—' }}</strong></span
         >
-        <ui-button v-permission="'POST /api/v1/knowledge/documents'" type="primary" :disabled="!canUpload" @click="openUpload"
-          ><Upload :size="16" />上传知识文档</ui-button
+        <span
+          >已索引 <strong>{{ documentsLoaded ? summary.indexed : '—' }}</strong
+          ><em v-if="documentsLoaded && summary.failed" class="knowledge-stat-warn">（{{ summary.failed }} 失败）</em></span
+        >
+        <span
+          >分片 <strong>{{ documentsLoaded ? summary.chunks : '—' }}</strong></span
+        >
+        <span class="knowledge-summary-engine">
+          <ui-tag size="small" type="info" effect="light">{{
+            documentsLoaded
+              ? runtime.persistentIndex
+                ? runtime.indexMode === 'postgres-pgvector'
+                  ? 'pgvector'
+                  : '持久化'
+                : '内存索引'
+              : '读取中'
+          }}</ui-tag>
+          <small v-if="runtime.embeddingModel">{{ runtime.embeddingModel }}</small>
+        </span>
+      </div>
+      <div class="knowledge-intro-actions">
+        <ui-button v-permission="'menu:ai'" size="small" @click="emit('navigate', 'ai')">打开智能助手</ui-button>
+        <ui-button v-permission="'POST /api/v1/knowledge/seeds/fire-safety'" size="small" :loading="seeding" @click="importFireSeeds"
+          >导入消防知识包</ui-button
+        >
+        <ui-button v-permission="'POST /api/v1/knowledge/documents'" size="small" type="primary" :disabled="!canUpload" @click="openUpload"
+          ><Upload :size="14" />上传知识文档</ui-button
         >
       </div>
-    </header>
+    </section>
 
     <ui-alert v-if="agentError" :title="agentError" type="warning" :closable="false" show-icon />
     <ui-alert
@@ -287,36 +311,6 @@ function removeDocument(row) {
       show-icon
     />
 
-    <section class="knowledge-stats" aria-label="知识库概况">
-      <div>
-        <span>知识文档</span><strong>{{ documentsLoaded ? total : '—' }}</strong
-        ><small>当前租户全部文档</small>
-      </div>
-      <div>
-        <span>已索引</span><strong>{{ documentsLoaded ? summary.indexed : '—' }}</strong
-        ><small :class="{ 'knowledge-stat-warn': summary.failed }">{{
-          documentsLoaded ? (summary.failed ? `${summary.failed} 份索引失败` : '可供检索') : '等待读取'
-        }}</small>
-      </div>
-      <div>
-        <span>内容分片</span><strong>{{ documentsLoaded ? summary.chunks : '—' }}</strong
-        ><small>{{ documentsLoaded ? `原件共 ${formatBytes(summary.bytes)}` : '等待读取' }}</small>
-      </div>
-      <div class="knowledge-index-state">
-        <span>索引存储</span
-        ><strong>{{
-          documentsLoaded
-            ? runtime.persistentIndex
-              ? runtime.indexMode === 'postgres-pgvector'
-                ? 'PostgreSQL / pgvector'
-                : '持久化'
-              : '内存'
-            : '读取中'
-        }}</strong
-        ><small>{{ runtime.embeddingModel ? `Embedding API · ${runtime.embeddingModel}` : runtime.indexMode || '索引模式未返回' }}</small>
-      </div>
-    </section>
-
     <ui-tabs v-model="activeTab" class="knowledge-tabs">
       <ui-tab-pane name="documents" label="文档">
         <FilterBar class="knowledge-filter-bar">
@@ -333,8 +327,12 @@ function removeDocument(row) {
           <ui-select v-model="statusFilter" class="knowledge-status-select" clearable placeholder="全部索引状态" aria-label="按索引状态筛选">
             <ui-option v-for="opt in statusOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
           </ui-select>
+          <template #actions>
+            <ui-button :loading="loading" @click="load">刷新列表</ui-button>
+          </template>
         </FilterBar>
         <DataTableCard
+          :title="`已上传文档 · ${total} 份`"
           aria-label="已上传文档"
           :error="documentsError"
           :page="page"
@@ -344,15 +342,6 @@ function removeDocument(row) {
           @update:page="changePage"
           @update:page-size="changePageSize"
         >
-          <template #header>
-            <div class="documents-heading">
-              <h2>已上传文档</h2>
-              <p>查看文档的归属、索引状态和内容切片。</p>
-            </div>
-            <div class="documents-actions">
-              <ui-button :loading="loading" @click="load">刷新列表</ui-button>
-            </div>
-          </template>
 
           <ui-table v-loading="loading" :data="filteredDocuments" class="knowledge-table">
             <ui-table-column label="文档" min-width="280"
@@ -433,84 +422,69 @@ function removeDocument(row) {
 <style scoped>
 .knowledge-page {
   display: grid;
-  gap: 18px;
+  gap: 14px;
   min-width: 0;
   padding-bottom: 24px;
 }
-.knowledge-intro {
+.knowledge-summary-bar {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 20px;
-  padding: 4px 0 2px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+}
+.knowledge-summary-metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.knowledge-summary-metrics strong {
+  margin-left: 4px;
+  color: var(--text-strong);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.knowledge-summary-metrics em {
+  font-style: normal;
+  font-size: 12px;
+}
+.knowledge-summary-engine {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.knowledge-summary-engine small {
+  color: var(--text-muted);
+  font-size: 12px;
 }
 .knowledge-intro-actions {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   flex: none;
 }
 .knowledge-intro-actions .ui-button {
   margin: 0;
 }
-.knowledge-intro-actions svg {
-  width: 16px;
-  height: 16px;
-}
-.knowledge-stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1px;
-  overflow: hidden;
-  border-radius: var(--radius-lg);
-  background: var(--surface-muted);
-}
-.knowledge-stats > div {
-  min-width: 0;
-  min-height: 104px;
-  padding: 16px 18px;
-  display: grid;
-  align-content: space-between;
-  background: var(--surface);
-}
-.knowledge-stats span,
-.knowledge-stats small {
-  color: var(--text-muted);
-  font-size: 12px;
-}
-.knowledge-stats strong {
-  color: var(--text);
-  font-size: 26px;
-  line-height: 1.15;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-}
-.knowledge-stats .knowledge-index-state strong {
-  color: var(--primary-text);
-  font-size: 18px;
-}
 .knowledge-tabs {
   min-width: 0;
 }
 .knowledge-tabs :deep(.ui-tabs__list) {
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 .knowledge-tabs :deep(.ui-tabs__trigger) {
-  height: 42px;
-  padding: 0 22px;
+  height: 38px;
+  padding: 0 18px;
   font-size: 14px;
-}
-.documents-heading {
-  min-width: 0;
-}
-.documents-heading h2 {
-  margin: 0;
-  font-size: 18px;
-  line-height: 1.3;
-}
-.documents-heading p {
-  margin: 5px 0 0;
-  color: var(--text-muted);
-  font-size: 13px;
 }
 .knowledge-table {
   width: 100%;
