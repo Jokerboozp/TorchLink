@@ -100,9 +100,9 @@ const emit = defineEmits(['sendMqtt', 'send', 'reset', 'reply', 'page'])
         ></ui-table
       >
       <ui-pagination
-        v-if="list.total > 20"
+        v-if="list.total > 10"
         :current-page="list.page"
-        :page-size="20"
+        :page-size="10"
         :total="list.total"
         layout="prev, pager, next"
         @update:current-page="page => emit('page', page)"

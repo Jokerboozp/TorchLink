@@ -47,7 +47,7 @@ const progress = ref(null)
 const loading = ref(false)
 const downloading = ref(false)
 const page = ref(1)
-const pageSize = 50
+const pageSize = ref(10)
 const scope = ref({ siteId: '', buildingId: '', deviceCategory: '', checkers: [] })
 const sites = ref({ units: [], buildings: [] })
 const buildings = computed(() => (sites.value.buildings || []).filter(b => !scope.value.siteId || b.unitId === scope.value.siteId))
@@ -99,7 +99,7 @@ async function submitAction() {
     await api(`/api/v1/ai/health-inspection/reports/${encodeURIComponent(report.value.reportId)}/actions`, {
       method: 'POST',
       body: JSON.stringify({
-        position: (page.value - 1) * pageSize + index,
+        position: (page.value - 1) * pageSize.value + index,
         deviceId: row.deviceId,
         revision: row.actions?.length || 0,
         status: actionTarget.value,
@@ -260,9 +260,10 @@ async function run() {
 async function loadReportPage(nextPage = page.value, id = report.value?.reportId || progress.value?.jobId) {
   if (!id) return
   const view = viewToken
+  const size = pageSize.value
   try {
     const value = await pageLoader.run(signal =>
-      api(`/api/v1/ai/health-inspection/reports/${encodeURIComponent(id)}?limit=${pageSize}&offset=${(nextPage - 1) * pageSize}`, {
+      api(`/api/v1/ai/health-inspection/reports/${encodeURIComponent(id)}?limit=${size}&offset=${(nextPage - 1) * size}`, {
         signal
       })
     )
@@ -538,10 +539,16 @@ onBeforeUnmount(() => {
       :error="pageError"
       :page="page"
       :page-size="pageSize"
-      :page-sizes="[pageSize]"
+      :page-sizes="[10, 20, 50, 100]"
       :total="report.totalItems || 0"
       @retry="loadReportPage()"
       @update:page="loadReportPage"
+      @update:page-size="
+        value => {
+          pageSize = value
+          loadReportPage(1)
+        }
+      "
     >
       <div class="findings-filter-bar">
         <ui-select v-model="findingSeverity" class="findings-severity-select" clearable placeholder="全部等级" aria-label="按等级筛选巡检明细">

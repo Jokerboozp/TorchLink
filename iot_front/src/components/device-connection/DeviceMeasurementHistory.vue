@@ -20,7 +20,7 @@ const page = ref(1),
   error = ref('')
 const hoveredIndex = ref(-1)
 const { loading, run, cancel } = useListLoader()
-const pageSize = 50
+const pageSize = 10
 
 async function load(next = 1) {
   cancel()

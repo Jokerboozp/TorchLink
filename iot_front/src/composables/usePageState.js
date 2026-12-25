@@ -18,7 +18,26 @@ function storageKey(page) {
 }
 const MAX_URL_VALUE = 500
 
+const PAGE_STATE_MIGRATION_KEY = 'iot:page-state:min-page-size-10'
+let migratedLegacyPageState = false
+
+function migrateLegacyPageState() {
+  if (migratedLegacyPageState) return
+  migratedLegacyPageState = true
+  try {
+    if (sessionStorage.getItem(PAGE_STATE_MIGRATION_KEY) === '1') return
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const key = sessionStorage.key(i)
+      if (key && key.startsWith('iot:page-state:')) sessionStorage.removeItem(key)
+    }
+    sessionStorage.setItem(PAGE_STATE_MIGRATION_KEY, '1')
+  } catch {
+    // 存储不可用时忽略。
+  }
+}
+
 function readStored(page) {
+  migrateLegacyPageState()
   try {
     return JSON.parse(sessionStorage.getItem(storageKey(page)) || '{}') || {}
   } catch {

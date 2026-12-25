@@ -96,10 +96,10 @@ async function loadList(key) {
   section.items = []
   section.total = 0
   const paths = {
-    history: `/history?page=${section.page}&pageSize=20`,
-    events: `/history?kind=event&page=${section.page}&pageSize=20`,
-    commands: `/commands?page=${section.page}&pageSize=20`,
-    children: `/children?page=${section.page}&pageSize=20`
+    history: `/history?page=${section.page}&pageSize=10`,
+    events: `/history?kind=event&page=${section.page}&pageSize=10`,
+    commands: `/commands?page=${section.page}&pageSize=10`,
+    children: `/children?page=${section.page}&pageSize=10`
   }
   try {
     const result = await api(base() + paths[key], { signal: controller.signal })
@@ -451,9 +451,9 @@ onBeforeUnmount(() => {
               >
             </ui-table>
             <ui-pagination
-              v-if="lists.history.total > 20"
+              v-if="lists.history.total > 10"
               v-model:current-page="lists.history.page"
-              :page-size="20"
+              :page-size="10"
               :total="lists.history.total"
               layout="prev, pager, next"
               @current-change="loadList('history')"
@@ -474,9 +474,9 @@ onBeforeUnmount(() => {
               >
             </ui-table>
             <ui-pagination
-              v-if="lists.events.total > 20"
+              v-if="lists.events.total > 10"
               v-model:current-page="lists.events.page"
-              :page-size="20"
+              :page-size="10"
               :total="lists.events.total"
               layout="prev, pager, next"
               @current-change="loadList('events')"

@@ -472,7 +472,7 @@ export const UiPagination = defineComponent({
   },
   emits: ['update:currentPage', 'update:pageSize', 'current-change', 'size-change'],
   setup(props, { attrs, emit }) {
-    const pageCount = computed(() => Math.max(1, Math.ceil((props.total || 0) / Math.max(1, props.pageSize || 20))))
+    const pageCount = computed(() => Math.max(1, Math.ceil((props.total || 0) / Math.max(1, props.pageSize || 10))))
     const go = next => {
       const target = Math.max(1, Math.min(pageCount.value, next))
       if (target === props.currentPage) return
