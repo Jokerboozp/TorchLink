@@ -454,3 +454,69 @@ test('截断窗口轮转不伪报新设备，窗口不变时仍定期提示刷�
   await r.timers.shift()()
   assert.equal(r.messages.filter(m => m[0].includes('/device/added/')).length, 1, '新设备总数增加必须继续提示')
 })
+
+test('活动告警保存核实结论按更新事件派发，不误弹新报警提示', async () => {
+  let step = 0
+  const r = realtime(async () => {
+    step++
+    if (step === 1) {
+      return {
+        alarms: [{ alarmId: 'a1', status: 'ACTIVE', triggerCount: 1, lastTriggeredAt: 1000 }],
+        devices: [],
+        permissions: ['menu:alarms'],
+        delta: false,
+        cursor: 'p.1.x'
+      }
+    }
+    if (step === 2) {
+      // 仅保存核实结论：状态仍为 ACTIVE，但触发次数和触发时间未变，不应按 raised 派发。
+      return {
+        alarms: [
+          {
+            alarmId: 'a1',
+            status: 'ACTIVE',
+            triggerCount: 1,
+            lastTriggeredAt: 1000,
+            disposition: { result: 'REAL_FIRE', verifiedAt: 5000 }
+          },
+          // 超出初始窗口的历史告警被核实后进入 delta（verifiedAt > lastTriggeredAt），同样不应按 raised 派发。
+          {
+            alarmId: 'a-old',
+            status: 'ACTIVE',
+            triggerCount: 1,
+            lastTriggeredAt: 500,
+            disposition: { result: 'FALSE_ALARM', verifiedAt: 5000 }
+          }
+        ],
+        devices: [],
+        permissions: ['menu:alarms'],
+        delta: true,
+        cursor: 'p.2.x'
+      }
+    }
+    // 真实再次触发（triggerCount / lastTriggeredAt 推进）仍须按 raised 派发。
+    return {
+      alarms: [
+        {
+          alarmId: 'a1',
+          status: 'ACTIVE',
+          triggerCount: 2,
+          lastTriggeredAt: 6000,
+          disposition: { result: 'REAL_FIRE', verifiedAt: 5000 }
+        }
+      ],
+      devices: [],
+      permissions: ['menu:alarms'],
+      delta: true,
+      cursor: 'p.3.x'
+    }
+  })
+  await r.start()
+  await settle()
+  await r.timers.shift()()
+  assert.equal(r.messages.length, 2)
+  assert.ok(r.messages.every(m => m[0].includes('/alarm/updated/')), `核实更新不应走 raised: ${r.messages.map(m => m[0])}`)
+  await r.timers.shift()()
+  assert.equal(r.messages.length, 3)
+  assert.match(r.messages[2][0], /\/alarm\/raised\//)
+})

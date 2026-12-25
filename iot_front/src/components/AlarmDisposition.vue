@@ -153,10 +153,12 @@ async function save() {
       <ui-form-item label="处置说明"
         ><ui-input v-model="form.notes" type="textarea" :rows="3" maxlength="2000" placeholder="现场情况、处置措施、误报原因等"
       /></ui-form-item>
-      <ui-button v-permission="'POST /api/v1/alarms/:id/disposition'" type="primary" :loading="saving" @click="save"
-        >保存核实结论</ui-button
-      >
-      <ui-button v-if="alarm.disposition" :disabled="saving" @click="cancelEdit">取消</ui-button>
+      <div class="disposition-actions">
+        <ui-button v-permission="'POST /api/v1/alarms/:id/disposition'" type="primary" :loading="saving" @click="save"
+          >保存核实结论</ui-button
+        >
+        <ui-button v-if="alarm.disposition" :disabled="saving" @click="cancelEdit">取消</ui-button>
+      </div>
     </ui-form>
   </ui-card>
 </template>
@@ -164,6 +166,13 @@ async function save() {
 <style scoped>
 .disposition-gap {
   margin-bottom: var(--space-3);
+}
+.disposition-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding-top: var(--space-1);
 }
 .disposition-time {
   height: 32px;

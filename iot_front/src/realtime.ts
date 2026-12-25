@@ -36,6 +36,35 @@ function onVisibility() {
   if (!pageHidden()) wakePoll?.()
 }
 
+// 仅当告警新产生或触发次数/最新触发时间推进时才作为新报警推送，
+// 保存核实结论、修改备注或状态变更（确认/关闭等）按更新事件派发，避免误弹实时报警框。
+function isAlarmRaisedUpdate(prevPayload: string | undefined, next: any): boolean {
+  const status = String(next?.status || 'ACTIVE')
+    .trim()
+    .toUpperCase()
+  if (status !== 'ACTIVE') return false
+  if (prevPayload) {
+    try {
+      const prev = JSON.parse(prevPayload)
+      const prevStatus = String(prev?.status || '')
+        .trim()
+        .toUpperCase()
+      const prevCount = Number(prev?.triggerCount || 0)
+      const nextCount = Number(next?.triggerCount || 0)
+      const prevAt = Number(prev?.lastTriggeredAt || 0)
+      const nextAt = Number(next?.lastTriggeredAt || 0)
+      if (prevStatus === 'ACTIVE' && nextCount <= prevCount && nextAt <= prevAt) return false
+    } catch {
+      /* ignore malformed cached snapshot */
+    }
+    return true
+  }
+  const verifiedAt = Number(next?.disposition?.verifiedAt || 0)
+  const triggeredAt = Number(next?.lastTriggeredAt || next?.firstTriggeredAt || 0)
+  if (verifiedAt > 0 && triggeredAt > 0 && verifiedAt > triggeredAt) return false
+  return true
+}
+
 export function stopRealtime() {
   generation++
   clearTimeout(pollTimer)
@@ -135,8 +164,13 @@ export async function startRealtime(onMessage?: RealtimeHandler) {
               const delivered = brokerDelivered.get(key)
               // Only an untruncated snapshot proves that an absent row is new.
               const added = kind === 'state' && !previous.has(key) && !data.truncated
-              if (added || delivered?.payload !== payload || delivered!.expiresAt <= Date.now())
-                onMessage?.(`/iot/${kind === 'alarm' ? 'alarm/raised' : 'device/state'}/${session.tenant}`, payload, { added })
+              if (added || delivered?.payload !== payload || delivered!.expiresAt <= Date.now()) {
+                const topic =
+                  kind === 'alarm'
+                    ? `/iot/alarm/${isAlarmRaisedUpdate(previous.get(key), value) ? 'raised' : 'updated'}/${session.tenant}`
+                    : `/iot/device/state/${session.tenant}`
+                onMessage?.(topic, payload, { added })
+              }
             }
           }
         }
