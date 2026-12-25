@@ -1,4 +1,4 @@
-# 协议包 SDK 开发与打包指南（方案 A）
+# 协议包 SDK 开发与打包指南
 
 FirePulse 采用类 JetLinks 的**预编译 Go 协议包**作为唯一设备接入扩展机制：开发者引用零依赖的 `pkg/protocolsdk` 实现协议解码逻辑，本地用 `cmd/proto-pack` 测试并交叉编译打包成 `.zip`，上传到平台即自动完成 SHA256 校验、内置样例测试、常驻 Worker 模式探测与物模型继承。
 
@@ -63,6 +63,6 @@ go run ./cmd/proto-pack \
 
 ## 3. 3 步极简接入闭环
 
-1. **上传协议包**：进入前端「协议包管理」点击「上传协议包 (.zip)」，或调用 `POST /api/v2/protocols/packages`（表单字段 `package` + `publish=true`）。平台校验 `manifest.json`、二进制 SHA256、跑通全部内置样例并自动开启常驻 Worker 池。
-2. **产品绑定协议包**：进入「产品模型」新建/编辑产品，从已发布协议包列表中选择（含内置标准 JSON 协议 `iot-standard@1.0.0`），系统自动继承品类、物模型与故障码词典；TCP/UDP 协议可直接在产品上启用内置端口监听（`listener.port` / `network` / `idleTimeoutSec`）。支持一键版本升级与回滚（`POST /api/v2/products/:id/protocol-binding/rollback`）。
-3. **设备登记上线**：登记设备并绑定到单位/建筑/楼层点位，即可开始数据上报、原文归档、规则告警与云端 AI 归因/巡检。
+1. **上传协议包**：进入前端「协议开发」点击「上传协议包 (.zip)」，或调用 `POST /api/v2/protocols/packages`（表单字段 `package` + `publish=true`）。平台校验 `manifest.json`、二进制 SHA256、跑通全部内置样例并自动开启常驻 Worker 池。
+2. **模板绑定协议包**：进入「设备模板」新建/编辑模板，从已发布协议包列表中选择（含内置标准 JSON 协议 `iot-standard@1.0.0`），系统自动继承品类、物模型与故障码词典；TCP/UDP 协议可直接在模板上启用内置端口监听（`listener.port` / `network` / `idleTimeoutSec`）。支持一键版本升级与回滚（`POST /api/v2/products/:id/protocol-binding/rollback`）。
+3. **设备登记上线**：在「设备管理」登记设备并绑定到单位/建筑/楼层点位，即可开始数据上报、原文归档、规则告警与云端 AI 归因/巡检。

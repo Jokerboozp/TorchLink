@@ -247,6 +247,7 @@
 | --- | --- | --- | --- |
 | `DELETE` | `/api/v1/products/:id` | 设备模板 | 删除设备模板 |
 | `PUT` | `/api/v1/products/:id` | 设备模板 | 编辑设备模板 |
+| `POST` | `/api/v1/products/batch` | 设备模板 | 批量操作设备模板 |
 | `GET` | `/api/v1/products/protocol-binding-check` | 设备模板 | — |
 | `GET` | `/api/v1/products` | 设备模板 | — |
 | `POST` | `/api/v1/products` | 设备模板 | 新增 / 执行设备模板 |

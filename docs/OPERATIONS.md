@@ -45,6 +45,7 @@ LEFT JOIN protocol_release r USING (tenant_id, protocol_id, version)
 WHERE r.parser_type IS NULL OR r.parser_type NOT IN ('go_protocol_parser', 'iot_standard_parser');
 ```
 
-## 5. 内嵌 AI 工作流升级
+## 5. 内嵌 AI 工作流与数据保留
 
-平台直接运行 Eino，模型和工作流接口的 `mode` 统一为 `eino`。DeepSeek 和 OpenAI 兼容模型的连接配置不变。浏览器 MCP 地址仍为 `/mcp`。工作流专用接口已由 `POST /mcp/harness` 改为 `POST /mcp/workflow`，仅接受新签发的工作流短期令牌。升级前等待在途任务结束，外部调用方如使用专用接口需同步更新路径并重新申请令牌。
+- 平台直接内嵌运行 Eino，模型和工作流接口的 `mode` 统一为 `eino`；DeepSeek 和 OpenAI 兼容模型均在「模型管理」中配置，浏览器 MCP 地址为 `/mcp`。
+- 原始报文与审计日志由内置清理任务定期回收，保留周期默认且上限为 `7` 天。

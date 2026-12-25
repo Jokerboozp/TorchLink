@@ -29,6 +29,6 @@ bash scripts/deploy-online.sh --profile emqx --profile embedding
 ## 3. 插件裁剪与数据保留
 - **交付裁剪**：通过 `IOT_ENABLED_PLUGINS` 启停可选模块，详见 [插件扩展与能力裁剪指南](PLUGINS.md)。
 - **定时智能巡检**：设置 `IOT_INSPECTION_SCHEDULE_INTERVAL=24h` 开启自动全量巡检。
-- **数据保留**：由内置 `internal/retention` 定期清理超期原始报文、遥测与审计记录，无须额外组件。
+- **数据保留**：由内置 `internal/retention` 定期清理超期记录，无须额外组件；其中原始报文（`IOT_RETENTION_RAW_DAYS`）与审计日志（`IOT_RETENTION_AUDIT_DAYS`）默认且最多保留 `7` 天。
 
 更多场景请见：[本地运行](DEPLOY_LOCAL.md)、[离线部署](DEPLOY_OFFLINE.md)、[运维手册](OPERATIONS.md)。
