@@ -139,8 +139,16 @@ func (e *Engine) verification(ctx context.Context, tenant, alarmID, actor string
 		if a.Status == "CLOSED" {
 			return fmt.Errorf("closed alarms cannot be verified again")
 		}
-		if d.ArrivedAt != 0 && (d.ArrivedAt < a.FirstTriggeredAt || d.ArrivedAt > now) {
-			return fmt.Errorf("arrival time must be between the alarm and now")
+		if d.ArrivedAt != 0 {
+			// 到场时间选择器精确到分钟（秒与毫秒为 0），允许选择告警首次发生所在的同一分钟并对齐至首次发生时刻，
+			// 同时仍拒绝早于该分钟或晚于当前时间的非法值。
+			alarmMinuteStart := (a.FirstTriggeredAt / 60000) * 60000
+			if d.ArrivedAt < alarmMinuteStart || d.ArrivedAt > now {
+				return fmt.Errorf("到场时间须介于告警首次发生时间与当前时间之间")
+			}
+			if d.ArrivedAt < a.FirstTriggeredAt {
+				d.ArrivedAt = a.FirstTriggeredAt
+			}
 		}
 		disposition := d
 		if prior := a.Disposition; prior != nil {

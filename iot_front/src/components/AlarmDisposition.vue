@@ -54,6 +54,22 @@ async function save() {
     error.value = '请选择核实结论'
     return
   }
+  let arrivedAt = form.arrivedAt ? Number(form.arrivedAt) : 0
+  if (arrivedAt) {
+    const triggeredAt = Number(props.alarm?.firstTriggeredAt || 0)
+    const alarmMinuteStart = triggeredAt > 0 ? Math.floor(triggeredAt / 60000) * 60000 : 0
+    if (alarmMinuteStart > 0 && arrivedAt < alarmMinuteStart) {
+      error.value = `到场时间不能早于告警首次发生时间（${formatTime(triggeredAt)}）`
+      return
+    }
+    if (arrivedAt > Date.now()) {
+      error.value = '到场时间不能晚于当前时间'
+      return
+    }
+    if (triggeredAt > 0 && arrivedAt < triggeredAt) {
+      arrivedAt = triggeredAt
+    }
+  }
   saving.value = true
   error.value = ''
   try {
@@ -62,7 +78,7 @@ async function save() {
       rootCauseCategory: form.rootCauseCategory,
       rootCauseDetail: form.rootCauseDetail,
       notes: form.notes,
-      arrivedAt: form.arrivedAt ? Number(form.arrivedAt) : 0
+      arrivedAt
     }
     const updated = await api(`/api/v1/alarms/${encodeURIComponent(props.alarm.alarmId)}/disposition`, {
       method: 'POST',
@@ -142,7 +158,7 @@ async function save() {
         <ui-input v-model="form.rootCauseDetail" maxlength="500" placeholder="例如：3楼走廊吊顶施工切割粉尘触发光电烟感" />
       </ui-form-item>
       <ui-form-item label="到场时间（可选）"
-        ><ui-date-time v-model="form.arrivedAt" clearable placeholder="选择到场时间"
+        ><ui-date-time v-model="form.arrivedAt" clearable disable-future placeholder="选择到场时间"
       /></ui-form-item>
       <ui-form-item label="处置说明"
         ><ui-input v-model="form.notes" type="textarea" :rows="3" maxlength="2000" placeholder="现场情况、处置措施、误报原因等"

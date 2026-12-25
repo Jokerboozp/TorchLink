@@ -83,6 +83,7 @@ export function errorMessage(error) {
   if (/\p{Script=Han}/u.test(raw)) return raw
   if (error?.name === 'AbortError') return '操作已取消'
   if (error instanceof SyntaxError || /JSON|Unexpected token/i.test(raw)) return '数据格式不正确，请检查括号、引号和字段值'
+  if (/arrival time must be between/i.test(raw)) return '到场时间须介于告警首次发生时间与当前时间之间'
   if (/credential reference was not found/i.test(raw)) return '未找到现场连接凭据，请检查节点中的凭据名称'
   if (/cycle/i.test(raw)) return '设备关联不能形成循环，请检查设备之间的关系'
   if (/fetch|network|load failed|connection/i.test(raw)) return '无法连接服务，请检查网络后重试'

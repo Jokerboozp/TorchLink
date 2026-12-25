@@ -240,6 +240,30 @@ func TestAlarmCannotBeAcknowledgedTwice(t *testing.T) {
 	if _, err = e.VerifyAlarm(ctx, "t1", alarm.ID, model.AlarmDisposition{Result: model.DispositionRealFire}, nil, "operator"); err == nil {
 		t.Fatal("a closed alarm was verified again")
 	}
+
+	// Same-minute truncated arrival time (seconds=0) is accepted and clamped to FirstTriggeredAt,
+	// whereas an earlier minute or future timestamp is rejected.
+	e.Clock = fixedClock{at: time.Date(2026, 12, 25, 12, 5, 10, 0, time.UTC)}
+	triggeredAt := time.Date(2026, 12, 25, 12, 4, 37, 500_000_000, time.UTC).UnixMilli()
+	sameMinuteTruncated := time.Date(2026, 12, 25, 12, 4, 0, 0, time.UTC).UnixMilli()
+	earlierMinute := time.Date(2026, 12, 25, 12, 3, 59, 0, time.UTC).UnixMilli()
+	futureTime := time.Date(2026, 12, 25, 12, 6, 0, 0, time.UTC).UnixMilli()
+	if _, _, err := repo.UpsertAlarm(ctx, model.Alarm{ID: "a-arrived-minute", TenantID: "t1", DeviceID: "device_1", RuleID: "r1", AlarmType: "FIRE", AlarmLevel: "HIGH", Status: "ACTIVE", FirstTriggeredAt: triggeredAt, LastTriggeredAt: triggeredAt}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.VerifyAlarm(ctx, "t1", "a-arrived-minute", model.AlarmDisposition{Result: model.DispositionTest, ArrivedAt: earlierMinute}, nil, "operator"); err == nil {
+		t.Fatal("expected earlier-minute arrival time to fail")
+	}
+	if _, err := e.VerifyAlarm(ctx, "t1", "a-arrived-minute", model.AlarmDisposition{Result: model.DispositionTest, ArrivedAt: futureTime}, nil, "operator"); err == nil {
+		t.Fatal("expected future arrival time to fail")
+	}
+	verified, err := e.VerifyAlarm(ctx, "t1", "a-arrived-minute", model.AlarmDisposition{Result: model.DispositionTest, ArrivedAt: sameMinuteTruncated}, nil, "operator")
+	if err != nil {
+		t.Fatalf("expected same-minute truncated arrival time to succeed, got %v", err)
+	}
+	if verified.Disposition == nil || verified.Disposition.ArrivedAt != triggeredAt {
+		t.Fatalf("expected ArrivedAt clamped to FirstTriggeredAt (%d), got %+v", triggeredAt, verified.Disposition)
+	}
 	state, err = repo.GetDeviceState(ctx, "t1", "device_1")
 	if err != nil || state.BusinessStatus != "ONLINE" {
 		t.Fatalf("closed alarm did not return device to ONLINE state: state=%#v err=%v", state, err)
