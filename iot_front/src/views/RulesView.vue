@@ -949,8 +949,12 @@ function rowActions(row) {
 }
 .rule-basic-top {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 14px;
+  margin-bottom: 10px;
+}
+.rule-basic-top :deep(.ui-form-item) {
+  margin-bottom: 0;
 }
 .rule-basic-name {
   flex: 1;
@@ -958,6 +962,11 @@ function rowActions(row) {
 }
 .rule-basic-switch {
   flex-shrink: 0;
+}
+.rule-basic-switch :deep(.ui-form-item__content) {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
 }
 .rule-grid-3 {
   display: grid;
@@ -1022,15 +1031,16 @@ function rowActions(row) {
   align-items: center;
   gap: 8px;
 }
-.visual-action-type {
+.visual-action-row :deep(.visual-action-type) {
   width: 214px;
   flex: 0 0 214px;
 }
-.visual-action-target {
+.visual-action-row :deep(.visual-action-target) {
   flex: 1 1 180px;
   min-width: 160px;
+  width: auto;
 }
-.visual-action-window {
+.visual-action-row :deep(.visual-action-window) {
   width: 132px;
   flex: 0 0 132px;
 }
