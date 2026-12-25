@@ -296,8 +296,20 @@ func (s *Server) aiRuleDraft(w http.ResponseWriter, r *http.Request) {
 	if decode(w, r, &in) != nil {
 		return
 	}
-	rule, err := s.ai.DraftRule(aiRunContext(r.Context(), claims(r)), claims(r).TenantID, in.Text) /* 由 rule-drafter 工作流生成。 */
+	text := strings.TrimSpace(in.Text)
+	if n := len([]rune(text)); n < 6 {
+		problem(w, 422, "请至少输入 6 个字的告警需求，需包含监测指标与触发条件（例如：烟感温度超过 80 度触发高危火警）")
+		return
+	} else if n > 500 {
+		problem(w, 422, "规则描述不超过 500 字，请精简触发条件与告警等级")
+		return
+	}
+	rule, err := s.ai.DraftRule(aiRunContext(r.Context(), claims(r)), claims(r).TenantID, text) /* 由 rule-drafter 工作流生成。 */
 	if err != nil {
+		if strings.Contains(err.Error(), "rule schema") || strings.Contains(err.Error(), "decode rule") || strings.Contains(err.Error(), "conditions") {
+			problem(w, 422, "未能从当前描述中提取有效触发条件，请明确写出监测指标（如温度、烟雾、水压、剩余电流）、触发阈值和告警等级后重试")
+			return
+		}
 		s.aiProblem(w, r, err)
 		return
 	}
@@ -322,8 +334,8 @@ func (s *Server) aiRuleDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	warnings, conflicts, validationErr := s.engine.ValidateRuleDraft(r.Context(), rule)
 	if validationErr != nil {
-		_ = s.engine.Repo.SaveAIToolCall(r.Context(), model.AIToolCallLog{ID: "tool_" + randomHex(8), TenantID: c.TenantID, Actor: c.Username, Tool: "ai.rule_draft.validate", Input: map[string]any{"text": in.Text}, Output: rule, Success: false, Error: validationErr.Error(), CreatedAt: time.Now().UnixMilli()})
-		problem(w, 422, validationErr.Error())
+		_ = s.engine.Repo.SaveAIToolCall(r.Context(), model.AIToolCallLog{ID: "tool_" + randomHex(8), TenantID: c.TenantID, Actor: c.Username, Tool: "ai.rule_draft.validate", Input: map[string]any{"text": text}, Output: rule, Success: false, Error: validationErr.Error(), CreatedAt: time.Now().UnixMilli()})
+		problem(w, 422, "未能生成符合规范的规则草稿，请补充明确的监测指标、阈值和告警等级后重试")
 		return
 	}
 	presentation, presentationErr := core.PresentRule(rule)
@@ -332,7 +344,7 @@ func (s *Server) aiRuleDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.engine.RecordAudit(r.Context(), model.AuditLog{TenantID: c.TenantID, Actor: c.Username, Action: "ai.rule_draft", TargetType: "rule", TargetID: rule.ID, Details: map[string]any{"success": true}, CreatedAt: time.Now().UnixMilli()})
-	_ = s.engine.Repo.SaveAIToolCall(r.Context(), model.AIToolCallLog{ID: "tool_" + randomHex(8), TenantID: c.TenantID, Actor: c.Username, Tool: "ai.rule_draft", Input: map[string]any{"text": in.Text}, Output: rule, Success: true, CreatedAt: time.Now().UnixMilli()})
+	_ = s.engine.Repo.SaveAIToolCall(r.Context(), model.AIToolCallLog{ID: "tool_" + randomHex(8), TenantID: c.TenantID, Actor: c.Username, Tool: "ai.rule_draft", Input: map[string]any{"text": text}, Output: rule, Success: true, CreatedAt: time.Now().UnixMilli()})
 	write(w, 200, map[string]any{"draft": rule, "presentation": presentation, "requiresHumanApproval": true, "schemaValid": true, "warnings": warnings, "conflicts": conflicts})
 }
 

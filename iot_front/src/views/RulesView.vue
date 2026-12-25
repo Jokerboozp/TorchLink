@@ -545,25 +545,42 @@ async function toggleRuleEnabled(row, nextEnabled) {
   }
 }
 
+const draftExamples = [
+  { label: '高温烟雾火警', text: '烟感设备温度超过 80 度且检测到烟雾时，立即触发紧急火灾告警，温度降到 60 度以下自动恢复。' },
+  { label: '消防管网欠压', text: '消防管网压力低于 150 kPa 持续 30 秒触发高等级欠压告警，恢复到 200 kPa 以上自动消警。' },
+  { label: '电气剩余电流超限', text: '配电箱剩余电流达到 500 mA 立即触发紧急电气火灾告警。' },
+  { label: '设备低电量预警', text: '无线传感器电池电量低于 20% 时触发低等级设备故障预警。' }
+]
+const promptLength = computed(() => prompt.value.trim().length)
+
 function openDraft() {
   draftError.value = ''
   draftDialog.value = true
 }
 
+function fillDraftExample(text) {
+  prompt.value = text
+  draftError.value = ''
+}
+
 async function createDraft() {
-  if (!prompt.value.trim()) {
-    draftError.value = '请输入规则要求'
+  const text = prompt.value.trim()
+  if (text.length < 6) {
+    draftError.value = '请至少输入 6 个字的告警需求，需包含监测指标、触发阈值和告警等级（可点击上方示例快速填充）。'
+    return
+  }
+  if (text.length > 500) {
+    draftError.value = '规则描述不超过 500 字，请精简后重试。'
     return
   }
   drafting.value = true
   draftError.value = ''
   draft.value = null
   try {
-    const data = await api('/api/v1/ai/rule-draft', { method: 'POST', body: JSON.stringify({ text: prompt.value.trim() }) })
+    const data = await api('/api/v1/ai/rule-draft', { method: 'POST', body: JSON.stringify({ text }) })
     draft.value = data.draft
   } catch (e) {
-    draftError.value = e?.message || String(e)
-    notifyError(e)
+    draftError.value = errorMessage(e) || '未能从当前描述中提取有效触发条件，请明确监测指标、阈值和告警等级后重试。'
   } finally {
     drafting.value = false
   }
@@ -677,18 +694,51 @@ function rowActions(row) {
     </ui-table>
   </DataTableCard>
 
-  <ui-dialog v-model="draftDialog" title="智能规则草稿" width="min(620px, 94vw)">
-    <ui-input v-model="prompt" type="textarea" :rows="4" placeholder="例如：东区烟感温度超过八十度且检测到烟雾，触发高级别火警。" />
-    <ui-button v-permission="'POST /api/v1/ai/rule-draft'" class="top-gap" type="primary" :loading="drafting" @click="createDraft"
-      >生成草稿</ui-button
-    >
+  <ui-dialog v-model="draftDialog" title="智能规则草稿" width="min(640px, 94vw)">
+    <div class="draft-guide">
+      <p class="draft-guide__tip">
+        请描述<strong>监测指标 + 触发阈值/条件 + 告警等级</strong>（6–500 字），可选补充持续时长或恢复条件。
+      </p>
+      <div class="draft-examples">
+        <span class="draft-examples__label">示例：</span>
+        <button
+          v-for="item in draftExamples"
+          :key="item.label"
+          type="button"
+          class="draft-example-chip"
+          @click="fillDraftExample(item.text)"
+        >
+          {{ item.label }}
+        </button>
+      </div>
+    </div>
+    <ui-input
+      v-model="prompt"
+      type="textarea"
+      :rows="4"
+      maxlength="500"
+      placeholder="例如：烟感设备温度超过 80 度且检测到烟雾时，触发紧急火灾告警。"
+    />
+    <div class="draft-input-foot">
+      <small :class="{ 'is-short': promptLength > 0 && promptLength < 6 }">
+        {{ promptLength < 6 ? `还需输入至少 ${6 - promptLength} 字` : `已输入 ${promptLength} / 500 字` }}
+      </small>
+      <ui-button
+        v-permission="'POST /api/v1/ai/rule-draft'"
+        type="primary"
+        :loading="drafting"
+        :disabled="promptLength < 6 || promptLength > 500"
+        @click="createDraft"
+        >生成草稿</ui-button
+      >
+    </div>
     <ui-alert
       v-if="draftError"
       class="top-gap"
-      type="error"
+      type="warning"
       :closable="false"
       show-icon
-      title="规则草稿生成失败"
+      title="请补充更明确的规则描述"
       :description="draftError"
     />
     <ui-card v-if="draft" shadow="never" class="inner-card top-gap">
@@ -905,6 +955,57 @@ function rowActions(row) {
 </template>
 
 <style scoped>
+.draft-guide {
+  margin-bottom: 10px;
+}
+.draft-guide__tip {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.draft-examples {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.draft-examples__label {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.draft-example-chip {
+  padding: 3px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease,
+    background-color 0.15s ease;
+}
+.draft-example-chip:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+.draft-input-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+}
+.draft-input-foot small {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.draft-input-foot small.is-short {
+  color: var(--warning-text);
+}
 .rule-preset-bar {
   display: flex;
   align-items: center;
