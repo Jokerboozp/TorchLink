@@ -199,18 +199,16 @@ onMounted(() => {
 <template>
   <div class="ai-management-page">
     <div v-if="hasChat" class="ai-active-provider" v-loading="loading">
-      <div class="ai-active-provider-heading">
-        <span>当前生效配置</span><ui-tag :type="activeStatusType" effect="light">{{ activeStatusLabel }}</ui-tag>
+      <div class="ai-active-provider-summary">
+        <ui-tag :type="activeStatusType" size="small" effect="light">{{ activeStatusLabel }}</ui-tag>
+        <strong>{{ activeProviderName }}</strong>
+        <span v-if="activeModel" class="ai-active-provider-model">{{ activeModel }}</span>
+        <span v-if="runtime.config?.baseUrl" class="ai-active-provider-meta">{{ runtime.config.baseUrl }}</span>
+        <span class="ai-active-provider-meta">{{
+          activeProvider === 'disabled' ? '尚未配置模型' : `最大输出 ${runtime.config?.maxTokens || 2048} tokens`
+        }}</span>
       </div>
-      <div class="ai-active-provider-main">
-        <strong>{{ activeProviderName }}</strong
-        ><span>{{ activeModel }}</span>
-      </div>
-      <small v-if="runtime.config?.baseUrl">{{ runtime.config.baseUrl }}</small>
-      <div class="ai-active-provider-footer">
-        <span>{{ activeProvider === 'disabled' ? '尚未配置模型' : `最大输出长度 ${runtime.config?.maxTokens || 2048} tokens` }}</span
-        ><ui-button size="small" plain :loading="loading" @click="loadRuntime">刷新状态</ui-button>
-      </div>
+      <ui-button size="small" plain :loading="loading" @click="loadRuntime">刷新状态</ui-button>
     </div>
 
     <ui-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon
@@ -399,48 +397,41 @@ onMounted(() => {
 }
 .ai-active-provider {
   min-width: 0;
-  display: grid;
-  gap: 7px;
-  padding: 15px 17px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 14px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
 }
-.ai-active-provider-heading,
-.ai-active-provider-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-.ai-active-provider-main {
+.ai-active-provider-summary {
   min-width: 0;
   display: flex;
-  align-items: baseline;
-  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
 }
-.ai-active-provider-main strong {
+.ai-active-provider-summary strong {
   color: var(--primary-text);
-  font-size: 17px;
+  font-size: 14px;
 }
-.ai-active-provider-main span {
-  overflow: hidden;
+.ai-active-provider-model {
   color: var(--text-strong);
   font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-weight: var(--font-weight-medium);
 }
-.ai-active-provider small {
-  overflow: hidden;
-  color: var(--text-secondary);
+.ai-active-provider-meta {
+  color: var(--text-muted);
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  word-break: break-all;
 }
-.ai-active-provider-footer {
-  padding-top: 3px;
+.ai-active-provider-meta::before {
+  content: '·';
+  margin-right: 10px;
+  color: var(--border-strong);
 }
 .ai-management-grid {
   display: grid;

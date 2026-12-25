@@ -193,6 +193,7 @@ onUnmounted(() => request?.abort())
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  width: 100%;
 }
 .history-header > div,
 .run-title,
