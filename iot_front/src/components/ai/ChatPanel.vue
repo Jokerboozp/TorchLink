@@ -276,14 +276,17 @@ defineExpose({ follow, scheduleScroll })
   gap: 9px;
   margin-top: 4px;
   padding: 10px 10px 10px 6px;
-  background: var(--surface);
+  background: var(--input-bg);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-sm);
-  transition: border-color 0.15s ease;
+  box-shadow: var(--shadow-xs);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 .chat-compose:focus-within {
-  border-color: var(--border-hover);
+  border-color: var(--primary);
+  box-shadow: var(--focus-ring);
 }
 .chat-compose .ui-input {
   flex: 1;
@@ -299,7 +302,7 @@ defineExpose({ follow, scheduleScroll })
 }
 .chat-notice {
   margin-top: 8px;
-  color: var(--text);
+  color: var(--text-muted);
   text-align: center;
 }
 @media (max-width: 1120px) {

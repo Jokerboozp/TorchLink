@@ -24,27 +24,40 @@
   --gray-800: #1f2937;
   --gray-900: #111827;
 
-  /* 表面与分隔线。 */
-  --bg: #f0f2f5;
+  /* 表面与分隔线（L0 画布 -> L1 卡片 -> L2 浮层 -> L3 嵌套/输入）。 */
+  --bg: #eef2f6;
   --surface: #ffffff;
+  --surface-elevated: #ffffff;
+  --surface-inset: #f6f8fc;
   --surface-muted: #f7f9fc;
-  --surface-sunken: #f3f5f9;
-  --surface-hover: #eef2f8;
-  --border: #e5e9f2;
-  --border-strong: #d5dce8;
-  --border-hover: #b8c4d9;
+  --surface-sunken: #f1f4f9;
+  --surface-hover: #eaeff7;
+  --input-bg: #ffffff;
+  --border: #dfe5f0;
+  --border-strong: #cdd6e6;
+  --border-hover: #aebcd4;
 
   /* 文字层级：正文、标题、次要、辅助、禁用。 */
   --text: #1f2937;
   --text-strong: #111827;
   --text-secondary: #4b5563;
-  --text-muted: #6b7280;
-  --text-disabled: #9ca3af;
+  --text-muted: #64748b;
+  --text-disabled: #94a3b8;
   --text-inverse: #ffffff;
 
+  /* 专用控件色（不随灰阶反转）。 */
+  --tooltip-bg: #0f172a;
+  --tooltip-text: #f8fafc;
+  --tooltip-border: #1e293b;
+  --switch-track: #cbd5e1;
+  --switch-thumb: #ffffff;
+  --track-bg: #e2e8f0;
+  --fixed-shadow-right: -8px 0 12px -8px rgba(15, 23, 42, 0.16);
+  --fixed-shadow-left: 8px 0 12px -8px rgba(15, 23, 42, 0.16);
+
   /* 主色（JetLinks Tech Blue）。 */
-  --primary: #315efb;
-  --primary-hover: #4b74ff;
+  --primary: #2f5cf6;
+  --primary-hover: #4771ff;
   --primary-pressed: #2347d6;
   --primary-soft: #eef3ff;
   --primary-soft-hover: #dfe8ff;
@@ -54,6 +67,7 @@
   /* 强调色（火焰橙）。 */
   --flame: var(--brand-flame);
   --flame-soft: #fff4eb;
+  --flame-border: #fed7aa;
   --flame-text: #c25912;
 
   /* 状态色：清晰语义状态，solid 用于图标和圆点，text 用于浅底文字，soft/border 用于提示底色。 */
@@ -75,18 +89,22 @@
   --danger-text: #c62828;
   --danger-soft: #fef2f2;
   --danger-border: #fecaca;
-  --info: #315efb;
-  --info-hover: #4b74ff;
+  --info: #2f5cf6;
+  --info-hover: #4771ff;
   --info-pressed: #2347d6;
   --info-text: #1d4ed8;
   --info-soft: #eef3ff;
   --info-border: #bfd0ff;
-  --neutral-dot: var(--gray-400);
+  --offline: #475569;
+  --offline-text: #475569;
+  --offline-soft: #f1f5f9;
+  --offline-border: #cbd5e1;
+  --neutral-dot: #94a3b8;
 
   /* 图表序列色：冷色科技调色板，相邻序列清晰可辨。 */
-  --chart-1: #315efb;
+  --chart-1: #2f5cf6;
   --chart-2: #16a34a;
-  --chart-3: #f59e0b;
+  --chart-3: #eab308;
   --chart-4: #e53935;
   --chart-5: #0ea5e9;
   --chart-6: #8b5cf6;
@@ -94,8 +112,8 @@
   --chart-8: #64748b;
   --chart-9: #ec4899;
   --chart-10: #f97316;
-  --chart-grid: var(--border);
-  --chart-axis: var(--text-muted);
+  --chart-grid: #dfe5f0;
+  --chart-axis: #64748b;
 
   /* 代码与报文：深蓝灰终端底。 */
   --code-bg: #0f172a;
@@ -106,28 +124,28 @@
 
   /* 洁净白色侧栏：右侧细边框，选中项为浅蓝胶囊 + 蓝色左指示条。 */
   --sidebar-bg: #ffffff;
-  --sidebar-border: #e5e9f2;
+  --sidebar-border: #dfe5f0;
   --sidebar-text: #374151;
   --sidebar-text-active: #1d4ed8;
-  --sidebar-label: #8c95a6;
+  --sidebar-label: #64748b;
   --sidebar-hover: #f4f7fc;
   --sidebar-active: #eef3ff;
-  --sidebar-divider: #e5e9f2;
+  --sidebar-divider: #dfe5f0;
 
   /* 登录页品牌区。 */
-  --login-panel-bg: #f4f7fe;
-  --login-panel-text: #4b5563;
-  --login-panel-muted: #6b7280;
-  --login-panel-line: #dce4f5;
-  --login-highlight: #315efb;
+  --login-panel-bg: #e7eefc;
+  --login-panel-text: #475569;
+  --login-panel-muted: #64748b;
+  --login-panel-line: #c7d5f0;
+  --login-highlight: #2f5cf6;
 
   /* 遮罩、阴影与焦点：轻薄冷灰阴影与科技蓝聚焦环。 */
-  --mask: rgba(15, 23, 42, 0.36);
-  --loading-veil: rgba(240, 242, 245, 0.72);
-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 4px 12px rgba(15, 23, 42, 0.04);
-  --shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.05);
-  --focus-ring: 0 0 0 3px rgba(49, 94, 251, 0.18);
+  --mask: rgba(15, 23, 42, 0.42);
+  --loading-veil: rgba(238, 242, 246, 0.76);
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.07), 0 4px 12px rgba(15, 23, 42, 0.05);
+  --shadow-lg: 0 14px 36px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.06);
+  --focus-ring: 0 0 0 3px rgba(47, 92, 246, 0.2);
 
   /* 字体与字号：全站采用清爽无衬线字体，正文 14，表格 13，辅助 12。 */
   --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;

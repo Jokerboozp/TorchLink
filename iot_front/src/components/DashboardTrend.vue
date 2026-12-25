@@ -25,18 +25,27 @@ const labelIndexes = computed(() => new Set([0, Math.floor((props.items.length -
       </defs>
       <!-- 趋势面积使用品牌深蓝渐变。 -->
       <g v-for="tick in chart.ticks" :key="tick.value">
-        <line :x1="chart.left" x2="672" :y1="tick.y" :y2="tick.y" stroke="var(--border)" stroke-dasharray="3 5" />
+        <line :x1="chart.left" x2="672" :y1="tick.y" :y2="tick.y" stroke="var(--chart-grid)" stroke-dasharray="3 5" />
         <text :x="chart.left - 14" :y="tick.y + 4" text-anchor="end">{{ tick.label }}</text>
       </g>
       <polygon :points="chart.area" fill="url(#dashboard-trend-fill)" />
       <polyline :points="chart.line" fill="none" stroke="var(--primary)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
       <!-- 趋势线使用品牌深蓝。 -->
       <g v-for="(point, index) in chart.points" :key="point.date">
+        <line
+          v-if="selected === point.date"
+          :x1="point.x"
+          :x2="point.x"
+          :y1="20"
+          :y2="210"
+          stroke="var(--primary-border)"
+          stroke-dasharray="3 3"
+        />
         <circle
           :cx="point.x"
           :cy="point.y"
-          :r="selected === point.date ? 5 : 4"
-          fill="var(--surface)"
+          :r="selected === point.date ? 5.5 : 4"
+          :fill="selected === point.date ? 'var(--primary)' : 'var(--surface)'"
           stroke="var(--primary)"
           stroke-width="2"
         />
@@ -44,7 +53,7 @@ const labelIndexes = computed(() => new Set([0, Math.floor((props.items.length -
         <circle
           :cx="point.x"
           :cy="point.y"
-          r="10"
+          r="12"
           fill="transparent"
           tabindex="0"
           role="img"
@@ -56,6 +65,14 @@ const labelIndexes = computed(() => new Set([0, Math.floor((props.items.length -
         >
           <title>{{ point.date }}：{{ point.count }} 条</title>
         </circle>
+        <g
+          v-if="selected === point.date"
+          class="trend-tooltip"
+          :transform="`translate(${Math.min(540, Math.max(chart.left, point.x - 66))}, ${Math.max(6, point.y - 44)})`"
+        >
+          <rect width="132" height="32" rx="6" />
+          <text x="66" y="20" text-anchor="middle">{{ point.date.slice(5) }} · {{ point.count }} 条</text>
+        </g>
         <text
           v-if="labelIndexes.has(index)"
           :x="point.x"
@@ -102,8 +119,20 @@ const labelIndexes = computed(() => new Set([0, Math.floor((props.items.length -
   overflow: visible;
 }
 .trend-plot text {
-  fill: var(--text-muted);
+  fill: var(--chart-axis);
   font: var(--font-size-xs) var(--font-sans);
+}
+.trend-tooltip {
+  pointer-events: none;
+}
+.trend-tooltip rect {
+  fill: var(--tooltip-bg);
+  stroke: var(--tooltip-border);
+  stroke-width: 1;
+}
+.trend-tooltip text {
+  fill: var(--tooltip-text);
+  font-weight: 600;
 }
 .trend-plot circle[tabindex] {
   cursor: pointer;

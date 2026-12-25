@@ -352,8 +352,8 @@ onMounted(async () => {
         class="products-search"
         clearable
         maxlength="128"
-        placeholder="搜索产品名称或编号"
-        aria-label="搜索产品"
+        placeholder="搜索设备模板名称或编号"
+        aria-label="搜索设备模板"
         @input="onSearchInput"
         @keyup.enter="applySearch"
         ><template #prefix><Search /></template
@@ -364,12 +364,12 @@ onMounted(async () => {
       </ui-radio-group>
       <template #actions>
         <ui-button :loading="loading" @click="load"><RefreshCw />刷新</ui-button>
-        <ui-button v-permission="'POST /api/v1/products'" type="primary" @click="openCreate"><Plus />新建产品</ui-button>
+        <ui-button v-permission="'POST /api/v1/products'" type="primary" @click="openCreate"><Plus />新建设备模板</ui-button>
       </template>
     </FilterBar>
 
     <DataTableCard
-      :title="`产品模型 · ${productTotal} 个`"
+      :title="`设备模板 · ${productTotal} 个`"
       :error="loadError"
       @retry="load()"
       :page="productPage"
@@ -382,7 +382,7 @@ onMounted(async () => {
       <div v-if="viewMode === 'cards'" class="product-cards-wrap" :class="{ 'ui-loading': loading }">
         <ui-empty
           v-if="!products.length && !loading"
-          :description="keyword.trim() ? '没有符合搜索条件的产品' : '暂无产品，新建产品并绑定协议包后即可登记设备'"
+          :description="keyword.trim() ? '没有符合搜索条件的设备模板' : '暂无设备模板，新建模板并绑定协议包后即可登记设备'"
         />
         <div v-else class="resource-card-grid">
           <article v-for="row in products" :key="row.id" class="product-card">
@@ -405,7 +405,7 @@ onMounted(async () => {
             </div>
             <div class="product-card__meta">
               <span>协议包：<code>{{ row.protocolPackageId || 'iot-standard@1.0.0' }}</code></span>
-              <p class="product-card__desc">{{ row.description || '暂未填写产品说明' }}</p>
+              <p class="product-card__desc">{{ row.description || '暂未填写模板说明' }}</p>
             </div>
             <footer class="product-card__actions">
               <RowActions :actions="productActions(row)" />
@@ -417,9 +417,9 @@ onMounted(async () => {
         v-else
         :data="products"
         :loading="loading"
-        :empty-text="keyword.trim() ? '没有符合搜索条件的产品' : '暂无产品，新建产品并绑定协议包后即可登记设备'"
+        :empty-text="keyword.trim() ? '没有符合搜索条件的设备模板' : '暂无设备模板，新建模板并绑定协议包后即可登记设备'"
       >
-        <ui-table-column label="产品名称" min-width="220"
+        <ui-table-column label="模板名称" min-width="220"
           ><template #default="{ row }"
             ><b>{{ row.name }}</b
             ><small class="subline">{{ row.id }}</small></template
@@ -452,14 +452,14 @@ onMounted(async () => {
 
     <ui-dialog
       :model-value="editorOpen"
-      :title="isEditing ? '编辑产品与协议包绑定' : '新建产品并绑定协议包'"
+      :title="isEditing ? '编辑设备模板与协议包绑定' : '新建设备模板并绑定协议包'"
       width="min(780px, 95vw)"
       destroy-on-close
       @update:model-value="value => value || closeEditor()"
     >
       <ui-form label-position="top">
         <div class="form-grid">
-          <ui-form-item label="产品名称" required>
+          <ui-form-item label="模板名称" required>
             <ui-input v-model="form.name" maxlength="256" placeholder="例如 某品牌光电烟感探测器" />
           </ui-form-item>
           <ui-form-item label="绑定协议包（已发布）" required>
@@ -622,7 +622,7 @@ onMounted(async () => {
   font-size: var(--font-size-xs);
 }
 .products-search {
-  width: 240px;
+  width: 260px;
 }
 .product-cards-wrap {
   padding: var(--space-4);
@@ -633,8 +633,8 @@ onMounted(async () => {
   flex-direction: column;
   gap: var(--space-3);
   padding: var(--space-4);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--surface-inset);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   transition:
     border-color 0.16s ease,

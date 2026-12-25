@@ -221,7 +221,12 @@ onBeforeUnmount(() => {
           </div>
           <div class="global-alert-fact">
             <span>报警等级</span>
-            <ui-tag v-if="item.alarmLevel" :type="alertTagType(item.alarmLevel)" round>{{ item.alarmLevelLabel }}</ui-tag
+            <ui-tag
+              v-if="item.alarmLevel"
+              :type="alertTagType(item.alarmLevel)"
+              :class="{ 'tag-critical': String(item.alarmLevel || '').toUpperCase() === 'CRITICAL' }"
+              round
+              >{{ item.alarmLevelLabel }}</ui-tag
             ><strong v-else>{{ item.alarmLevelLabel }}</strong>
           </div>
         </div>
@@ -322,8 +327,8 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
   padding: 6px 10px;
   color: var(--text-secondary);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-sm);
   font-size: var(--font-size-sm);
@@ -335,9 +340,9 @@ onBeforeUnmount(() => {
 .global-alert-popup {
   padding: 15px;
   color: var(--text);
-  background: var(--surface);
+  background: var(--surface-elevated);
   border: 1px solid var(--danger-border);
-  border-left: 4px solid var(--danger);
+  border-left: 5px solid var(--danger);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-lg);
   pointer-events: auto;

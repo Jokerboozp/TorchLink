@@ -154,24 +154,24 @@
 | `GET` | `/api/v1/device-registry/:id/commands` | 设备管理 | — |
 | `POST` | `/api/v1/device-registry/:id/commands` | 设备管理 | 设备控制 |
 | `GET` | `/api/v1/device-registry/:id/connection` | 设备管理 | — |
-| `DELETE` | `/api/v1/device-registry/:id/credentials` | 设备管理 | 管理设备凭据 |
-| `POST` | `/api/v1/device-registry/:id/credentials` | 设备管理 | 管理设备凭据 |
+| `DELETE` | `/api/v1/device-registry/:id/credentials` | 设备管理 | 停用设备凭据 |
+| `POST` | `/api/v1/device-registry/:id/credentials` | 设备管理 | 轮换设备凭据 |
 | `POST` | `/api/v1/device-registry/:id/debug` | 模拟设备测试 | 发送测试报文 |
 | `GET` | `/api/v1/device-registry/:id/history` | 设备管理 | — |
 | `GET` | `/api/v1/device-registry/:id/signals` | 设备管理 | — |
 | `GET` | `/api/v1/device-registry/:id/verification` | 设备管理 | — |
-| `POST` | `/api/v1/device-registry/:id/verification` | 设备管理 | 新增 / 执行设备管理 |
-| `DELETE` | `/api/v1/device-registry/:id` | 设备管理 | 删除设备管理 |
-| `PUT` | `/api/v1/device-registry/:id` | 设备管理 | 编辑设备管理 |
-| `POST` | `/api/v1/device-registry/batch` | 设备管理 | 新增 / 执行设备管理 |
+| `POST` | `/api/v1/device-registry/:id/verification` | 设备管理 | 执行首台验证 |
+| `DELETE` | `/api/v1/device-registry/:id` | 设备管理 | 删除设备 |
+| `PUT` | `/api/v1/device-registry/:id` | 设备管理 | 编辑设备信息 |
+| `POST` | `/api/v1/device-registry/batch` | 设备管理 | 批量操作设备 |
 | `GET` | `/api/v1/device-registry` | 设备管理 | — |
-| `POST` | `/api/v1/device-registry` | 设备管理 | 新增 / 执行设备管理 |
+| `POST` | `/api/v1/device-registry` | 设备管理 | 登记新设备 |
 
 ## `/api/v1/device-states`
 
 | 方法 | 路径 | 菜单 | 单独授权的操作 |
 | --- | --- | --- | --- |
-| `POST` | `/api/v1/device-states` | 设备管理 | 新增 / 执行设备管理 |
+| `POST` | `/api/v1/device-states` | 设备管理 | 上报设备状态事件 |
 
 ## `/api/v1/devices`
 
@@ -185,7 +185,7 @@
 
 | 方法 | 路径 | 菜单 | 单独授权的操作 |
 | --- | --- | --- | --- |
-| `POST` | `/api/v1/discovered-devices/:id/register` | 设备管理 | 新增 / 执行设备管理 |
+| `POST` | `/api/v1/discovered-devices/:id/register` | 设备管理 | 登记已发现设备 |
 
 ## `/api/v1/events`
 
@@ -268,6 +268,7 @@
 | --- | --- | --- | --- |
 | `POST` | `/api/v1/replays/:id/cancel` | 原始报文 | 回放报文 |
 | `GET` | `/api/v1/replays/:id` | 原始报文 | — |
+| `GET` | `/api/v1/replays` | 原始报文 | — |
 
 ## `/api/v1/rules`
 
@@ -315,10 +316,10 @@
 | --- | --- | --- | --- |
 | `POST` | `/api/v2/device-access-profiles/:id/devices/:deviceId/commands` | 协议开发 | 设备控制 |
 | `POST` | `/api/v2/device-access-profiles/:id/test` | 协议开发 | 连接测试 |
-| `DELETE` | `/api/v2/device-access-profiles/:id` | 协议开发 | 删除协议开发 |
-| `PUT` | `/api/v2/device-access-profiles/:id` | 协议开发 | 编辑协议开发 |
+| `DELETE` | `/api/v2/device-access-profiles/:id` | 协议开发 | 删除接入配置 |
+| `PUT` | `/api/v2/device-access-profiles/:id` | 协议开发 | 编辑接入配置 |
 | `GET` | `/api/v2/device-access-profiles` | 协议开发 | — |
-| `POST` | `/api/v2/device-access-profiles` | 协议开发 | 新增 / 执行协议开发 |
+| `POST` | `/api/v2/device-access-profiles` | 协议开发 | 新增接入配置 |
 
 ## `/api/v2/products`
 

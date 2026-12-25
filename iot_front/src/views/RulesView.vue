@@ -8,7 +8,7 @@ import { UiMessage, UiMessageBox } from '../ui/feedback.js'
 import { api, isAbort, notifyError, parseJSON, pretty } from '../api'
 import { useListLoader } from '../composables/useListLoader'
 import { confirmDelete } from '../deleteAction'
-import { alarmLevels, alarmType, alarmTypes, label, tagType } from '../labels'
+import { alarmLevels, alarmType, alarmTypes, formatRuleAction, label, tagType } from '../labels'
 import { Plus, RefreshCw, Search, Wand2 } from '@lucide/vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
@@ -623,7 +623,7 @@ function conditionText(item) {
 
 function actionText(item) {
   if (!Array.isArray(item.actions) || !item.actions.length) return '无联动动作'
-  return item.actions.map(action => action.type || '动作').join('、')
+  return item.actions.map(action => formatRuleAction(action)).join('、')
 }
 
 onMounted(async () => {
@@ -674,16 +674,16 @@ function rowActions(row) {
     @update:page-size="changePageSize"
   >
     <ui-table v-loading="loading" :data="filteredRules">
-      <ui-table-column label="规则" min-width="230">
+      <ui-table-column label="规则" min-width="190">
         <template #default="{ row }"
           ><b>{{ row.name }}</b
           ><small class="subline">{{ row.id }}</small></template
         >
       </ui-table-column>
-      <ui-table-column label="告警类型" min-width="135"
+      <ui-table-column label="告警类型" min-width="112"
         ><template #default="{ row }">{{ alarmType(row.alarmType) }}</template></ui-table-column
       >
-      <ui-table-column label="等级" width="100" align="center"
+      <ui-table-column label="等级" width="84" align="center"
         ><template #default="{ row }"
           ><ui-tag
             :type="tagType(row.level)"
@@ -693,7 +693,7 @@ function rowActions(row) {
           ></template
         ></ui-table-column
       >
-      <ui-table-column label="状态" width="135"
+      <ui-table-column label="状态" width="120"
         ><template #default="{ row }"
           ><ui-switch
             v-if="can('PUT /api/v1/rules/:id')"
@@ -705,13 +705,13 @@ function rowActions(row) {
           />
           <StatusDot v-else :tone="row.enabled ? 'success' : 'info'" :label="row.enabled ? '已启用' : '草稿'" /></template
       ></ui-table-column>
-      <ui-table-column label="触发条件" min-width="220" show-overflow-tooltip
+      <ui-table-column label="触发条件" min-width="160" show-overflow-tooltip
         ><template #default="{ row }">{{ conditionText(row) }}</template></ui-table-column
       >
-      <ui-table-column label="联动动作" min-width="160" show-overflow-tooltip
+      <ui-table-column label="联动动作" min-width="175" show-overflow-tooltip
         ><template #default="{ row }">{{ actionText(row) }}</template></ui-table-column
       >
-      <ui-table-column label="操作" width="200" fixed="right" align="right"
+      <ui-table-column label="操作" width="180" fixed="right" align="right"
         ><template #default="{ row }"><RowActions :actions="rowActions(row)" /></template
       ></ui-table-column>
       <template #empty><ui-empty :description="keyword.trim() || statusFilter ? '没有符合筛选条件的告警规则' : '暂无规则，可手动添加或使用智能生成草稿'" /></template>
@@ -856,8 +856,8 @@ function rowActions(row) {
           </ui-form-item>
           <ui-form-item label="命中后联动页面（可选）">
             <div class="visual-cond-list">
-              <div v-for="(act, idx) in visualActions" :key="idx" class="visual-cond-row">
-                <ui-select v-model="act.page" style="width: 200px">
+              <div v-for="(act, idx) in visualActions" :key="idx" class="visual-cond-row visual-cond-row--action">
+                <ui-select v-model="act.page">
                   <ui-option v-for="p in actionPages" :key="p.value" :label="`打开${p.label}`" :value="p.value" />
                 </ui-select>
                 <ui-button v-if="!readonly" size="small" plain type="danger" @click="visualActions.splice(idx, 1)">删除</ui-button>
@@ -932,15 +932,19 @@ function rowActions(row) {
         </div>
       </section>
       <section v-if="can('POST /api/v1/rules/preview') && can('menu:devices')" class="rule-editor-section">
-        <h3>历史条件试算</h3>
-        <DeviceFilterSelect v-model="trialDevice" />
-        <ui-button :disabled="!trialDevice || saving" :loading="trying" @click="save(true)">试算最近 50 条消息</ui-button>
-        <p v-if="trial">
+        <div class="rule-editor-heading">
+          <h3>历史条件试算</h3>
+        </div>
+        <div class="rule-trial-row">
+          <DeviceFilterSelect v-model="trialDevice" />
+          <ui-button :disabled="!trialDevice || saving" :loading="trying" @click="save(true)">试算最近 50 条消息</ui-button>
+        </div>
+        <p v-if="trial" class="rule-trial-result">
           命中 {{ trial.matches }} / {{ trial.total }} 条。{{
             trial.last ? '最近命中 ' + new Date(trial.last).toLocaleString() + ' · ' + (trial.fields?.join('、') || '表达式成立') : ''
           }}
         </p>
-        <small>按启用状态检查单条消息，不计持续时间、检修和冷却，不生成告警。</small>
+        <small class="rule-trial-hint">按启用状态检查单条消息，不计持续时间、检修和冷却，不生成告警。</small>
       </section>
       <details class="rule-field-reference">
         <summary>查看结构化数据字段说明 <small>填写 JSON 时参考</small></summary>
@@ -976,19 +980,25 @@ function rowActions(row) {
   margin-bottom: 12px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: var(--surface);
+  background: var(--surface-inset);
 }
 .rule-editor-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-bottom: 13px;
 }
 .rule-editor-heading h3 {
   margin: 0;
-  color: var(--text);
+  color: var(--text-strong);
   font-size: 14px;
 }
 .rule-editor-heading p {
-  margin: 5px 0 0;
-  color: var(--text);
+  flex-basis: 100%;
+  margin: 2px 0 0;
+  color: var(--text-muted);
   font-size: 12px;
   line-height: 1.6;
 }
@@ -1004,7 +1014,7 @@ function rowActions(row) {
   gap: 7px;
 }
 .rule-action-field small {
-  color: var(--text);
+  color: var(--text-muted);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -1012,17 +1022,17 @@ function rowActions(row) {
   padding: 13px 16px;
   border: 1px solid var(--border);
   border-radius: 10px;
-  background: var(--surface);
+  background: var(--surface-inset);
 }
 .rule-field-reference summary {
   cursor: pointer;
-  color: var(--text);
+  color: var(--text-strong);
   font-size: 13px;
   font-weight: 700;
 }
 .rule-field-reference summary small {
   margin-left: 8px;
-  color: var(--text);
+  color: var(--text-muted);
   font-weight: 400;
 }
 .rule-field-reference :deep(.ui-table) {
@@ -1062,19 +1072,19 @@ function rowActions(row) {
   }
   .rule-reference-cards strong {
     display: block;
-    color: var(--text);
+    color: var(--text-strong);
     font-size: 12px;
     overflow-wrap: anywhere;
   }
   .rule-reference-cards p {
     margin: 5px 0;
-    color: var(--text);
+    color: var(--text-secondary);
     font-size: 12px;
     line-height: 1.55;
   }
   .rule-reference-cards small {
     display: block;
-    color: var(--text);
+    color: var(--text-muted);
     font-size: 11px;
     line-height: 1.5;
     overflow-wrap: anywhere;
@@ -1090,13 +1100,40 @@ function rowActions(row) {
   width: 100%;
 }
 .visual-cond-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(140px, 1.35fr) 140px minmax(110px, 1fr) auto;
   gap: 8px;
   align-items: center;
-  flex-wrap: wrap;
+  width: 100%;
 }
-.visual-cond-row > :first-child {
-  flex: 1 1 160px;
+.visual-cond-row--action {
+  grid-template-columns: minmax(200px, 280px) max-content;
+}
+.rule-trial-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.rule-trial-result {
+  margin: 10px 0 0;
+  color: var(--text);
+  font-size: 13px;
+}
+.rule-trial-hint {
+  display: block;
+  margin-top: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.visual-cond-row :deep(.ui-select) {
+  width: 100% !important;
+}
+@media (max-width: 640px) {
+  .visual-cond-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .visual-cond-actions {
   display: flex;

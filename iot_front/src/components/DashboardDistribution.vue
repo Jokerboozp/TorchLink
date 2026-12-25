@@ -32,7 +32,7 @@ const summary = computed(() => `${props.title}：${segments.value.map(item => `$
       <div v-if="variant === 'ring'" class="ring-layout">
         <div class="summary-ring">
           <svg viewBox="0 0 160 160" role="img" :aria-label="summary">
-            <circle cx="80" cy="80" r="64" fill="none" stroke="var(--surface-hover)" stroke-width="14" />
+            <circle cx="80" cy="80" r="64" fill="none" stroke="var(--track-bg)" stroke-width="14" />
             <circle
               v-for="item in segments.filter(item => item.count)"
               :key="item.key"
@@ -229,10 +229,10 @@ const summary = computed(() => `${props.title}：${segments.value.map(item => `$
 }
 .stack-chart {
   display: flex;
-  height: 24px;
+  height: 12px;
   overflow: hidden;
-  border-radius: 5px;
-  background: var(--surface-hover);
+  border-radius: var(--radius-full);
+  background: var(--track-bg);
   gap: 2px;
 }
 .stack-chart i {
@@ -271,7 +271,7 @@ const summary = computed(() => `${props.title}：${segments.value.map(item => `$
 }
 .ranking-track {
   height: 7px;
-  background: var(--surface-hover);
+  background: var(--track-bg);
   border-radius: 5px;
   margin-left: 27px;
   overflow: hidden;

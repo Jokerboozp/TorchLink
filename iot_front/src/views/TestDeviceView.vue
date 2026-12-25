@@ -73,6 +73,35 @@ function resetLocalTemplates() {
   prepare(true)
 }
 
+function preparedStateKey() {
+  return `iot:test-device-state:v1:${session.tenant || 'default'}:${session.user || 'anonymous'}`
+}
+
+function savePreparedState() {
+  if (!device.value) return
+  try {
+    sessionStorage.setItem(
+      preparedStateKey(),
+      JSON.stringify({ device: device.value, product: product.value, protocolPackage: protocolPackage.value })
+    )
+  } catch {
+    // 忽略存储错误
+  }
+}
+
+function restorePreparedState() {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(preparedStateKey()) || 'null')
+    if (raw?.device?.id) {
+      device.value = raw.device
+      product.value = raw.product || null
+      protocolPackage.value = raw.protocolPackage || null
+    }
+  } catch {
+    // 忽略无效缓存
+  }
+}
+
 async function prepare(reset = false) {
   if (loading.value || sending.value) return
   loading.value = true
@@ -82,6 +111,7 @@ async function prepare(reset = false) {
     product.value = data.product
     protocolPackage.value = data.protocolPackage
     credential.value = data.credential || null
+    savePreparedState()
     applyServerTemplates(data.templates)
     if (!reset) restoreTemplates()
     if (reset) saveTemplates()
@@ -311,6 +341,7 @@ async function runProtocolPreview() {
 }
 
 onMounted(() => {
+  restorePreparedState()
   restoreTemplates()
   void loadProtocolReleases()
 })
@@ -532,13 +563,12 @@ onMounted(() => {
               <ui-descriptions-item v-if="result.rawDetail?.parseError" label="失败原因">{{
                 result.rawDetail.parseError
               }}</ui-descriptions-item>
-              <ui-descriptions-item label="标准消息">{{
-                result.rawDetail?.standardMessage
-                  ? `${messageTypeLabel(result.rawDetail.standardMessage.messageType)}（${result.rawDetail.standardMessage.messageType}）`
-                  : result.state === 'pending'
-                    ? '等待处理'
-                    : '未生成'
-              }}</ui-descriptions-item>
+              <ui-descriptions-item label="标准消息"
+                ><span v-if="result.rawDetail?.standardMessage" class="result-msg-type"
+                  ><span>{{ messageTypeLabel(result.rawDetail.standardMessage.messageType) }}</span
+                  ><code>{{ result.rawDetail.standardMessage.messageType }}</code></span
+                ><template v-else>{{ result.state === 'pending' ? '等待处理' : '未生成' }}</template></ui-descriptions-item
+              >
               <ui-descriptions-item label="关联告警">{{
                 result.alarms?.length
                   ? `${result.alarms.length} 条 · ${alarmType(result.alarms[0].alarmType)}`
@@ -678,13 +708,20 @@ onMounted(() => {
   color: var(--text);
   background: var(--primary-soft);
 }
+.template-editor {
+  padding: 0;
+  background: var(--code-bg);
+  border-color: var(--code-border);
+  border-radius: 0.625rem;
+  overflow: hidden;
+}
 .template-editor :deep(textarea) {
   min-height: 330px;
   padding: 13px;
   color: var(--code-text);
   background: var(--code-bg);
-  border-color: var(--code-border);
-  border-radius: 0.625rem;
+  border: 0;
+  border-radius: 0;
   font:
     12px/1.65 'SFMono-Regular',
     Consolas,
@@ -712,20 +749,22 @@ onMounted(() => {
   display: grid;
   gap: 5px;
   text-align: left;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: 0.625rem;
-  background: var(--surface);
+  background: var(--surface-inset);
+  color: var(--text);
   cursor: pointer;
 }
 .quick-send:hover:not(:disabled) {
   border-color: var(--primary);
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--primary) 10%, transparent);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--primary) 12%, transparent);
 }
 .quick-send:disabled {
   cursor: not-allowed;
   opacity: 0.58;
 }
 .quick-send strong {
+  color: var(--text-strong);
   font-size: 13px;
 }
 .quick-send small {
@@ -767,6 +806,21 @@ onMounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
+}
+.result-msg-type {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.result-msg-type code {
+  white-space: nowrap;
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
 }
 .result-json {
   max-height: 300px;

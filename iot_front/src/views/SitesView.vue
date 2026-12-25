@@ -444,6 +444,7 @@ onBeforeUnmount(() => {
             <ui-button
               v-permission="`DELETE /api/v1/sites/${kinds[selected.kind].path}/:id`"
               size="small"
+              plain
               type="danger"
               @click="remove(selected.kind, selected.kind === 'unit' ? unit : selected.kind === 'building' ? building : floor)"
               >删除</ui-button
@@ -700,12 +701,14 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 1px 4px;
+  padding: 2px 6px;
   font-size: 11px;
+  font-weight: 500;
   color: var(--text-strong);
-  background: var(--surface);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-sm);
 }
 .site-plan:focus-visible {
   outline: 3px solid var(--primary);

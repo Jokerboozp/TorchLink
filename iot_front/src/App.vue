@@ -9,11 +9,13 @@ import {
   KeyRound,
   LogOut,
   Menu,
+  Moon,
   Network,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
   Settings2,
+  Sun,
   X
 } from '@lucide/vue'
 import { UiMessage } from './ui/feedback.js'
@@ -329,6 +331,9 @@ const themeOptions = [
   { value: 'dark', label: '深色' },
   { value: 'system', label: '跟随系统' }
 ]
+function toggleQuickTheme() {
+  setThemeMode(isDark.value ? 'light' : 'dark')
+}
 function handleAccountCommand(command) {
   if (command?.startsWith('theme:')) setThemeMode(command.slice(6))
   if (command === 'logout') logout()
@@ -457,6 +462,16 @@ onBeforeUnmount(() => {
 <template>
   <ui-config-provider>
     <div v-if="!authenticated" class="login-page">
+      <button
+        type="button"
+        class="login-theme-toggle"
+        :aria-label="isDark ? '切换为浅色模式' : '切换为深色模式'"
+        :title="isDark ? '切换为浅色模式' : '切换为深色模式'"
+        @click="toggleQuickTheme"
+      >
+        <component :is="isDark ? Sun : Moon" />
+        <span>{{ isDark ? '浅色模式' : '深色模式' }}</span>
+      </button>
       <section class="login-brand-panel" aria-hidden="true">
         <div class="login-brand-panel__top">
           <img class="login-brand-panel__logo" :src="isDark ? '/firepulse-sidebar-dark.svg' : '/firepulse-sidebar.svg'" alt="" />
@@ -506,6 +521,7 @@ onBeforeUnmount(() => {
                 v-model="loginForm.password"
                 size="large"
                 type="password"
+                show-password
                 autocomplete="current-password"
                 placeholder="请输入密码"
                 required
@@ -589,6 +605,15 @@ onBeforeUnmount(() => {
               @click="retryRealtime"
             >
               <span class="realtime-notice__dot" aria-hidden="true" /><span>{{ realtimeNotice }}</span>
+            </button>
+            <button
+              class="topbar-button"
+              type="button"
+              :aria-label="isDark ? '切换为浅色模式' : '切换为深色模式'"
+              :title="isDark ? '当前深色模式，点击切换浅色' : '当前浅色模式，点击切换深色'"
+              @click="toggleQuickTheme"
+            >
+              <component :is="isDark ? Sun : Moon" /><span>{{ isDark ? '浅色' : '深色' }}</span>
             </button>
             <button v-if="can('menu:alarms')" class="topbar-button" type="button" aria-label="告警提醒设置" @click="openAlertSettings">
               <Settings2 /><span>告警提醒</span>

@@ -18,7 +18,7 @@
   gap: var(--space-3);
   width: 100%;
 }
-.card-header > div:first-child:not(:last-child) {
+.card-header > div:first-child {
   display: grid;
   gap: 3px;
   min-width: 0;

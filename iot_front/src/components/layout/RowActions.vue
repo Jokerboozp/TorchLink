@@ -21,11 +21,12 @@ function run(key) {
 <template>
   <div class="row-actions">
     <ui-button
-      v-for="action in shown"
+      v-for="(action, idx) in shown"
       :key="action.key"
       size="small"
-      plain
-      :type="action.type === 'danger' ? 'danger' : 'primary'"
+      :plain="action.type === 'danger' || idx === 0"
+      :type="action.type === 'danger' ? 'danger' : idx === 0 ? 'primary' : 'default'"
+      :class="['row-actions__btn', idx > 0 && action.type !== 'danger' && 'row-actions__secondary']"
       :disabled="action.disabled"
       :loading="action.loading"
       @click="action.onClick?.()"
@@ -62,12 +63,16 @@ function run(key) {
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
 }
+.row-actions :deep(.row-actions__secondary),
 .row-actions :deep(.row-actions__more) {
-  padding: 0 8px;
   color: var(--text-secondary);
-  background: var(--surface-muted);
+  background: var(--surface);
   border-color: var(--border-strong);
 }
+.row-actions :deep(.row-actions__more) {
+  padding: 0 8px;
+}
+.row-actions :deep(.row-actions__secondary:hover:not(:disabled)),
 .row-actions :deep(.row-actions__more:hover:not(:disabled)) {
   color: var(--primary-text);
   background: var(--primary-soft);

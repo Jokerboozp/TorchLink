@@ -545,8 +545,19 @@ onBeforeUnmount(() => {
           </ui-radio-group>
           <span v-if="!pendingTab" class="toolbar-divider" aria-hidden="true" />
           <ui-button :loading="loading" @click="load()"><RefreshCw />刷新</ui-button>
-          <ui-button v-permission="'POST /api/v1/device-registry'" @click="showRecords('drafts')">接入草稿</ui-button>
-          <ui-button v-permission="'POST /api/v1/device-registry'" @click="showRecords('batches')">批量记录</ui-button>
+          <ui-dropdown
+            v-permission="'POST /api/v1/device-registry'"
+            trigger="click"
+            @command="cmd => showRecords(cmd)"
+          >
+            <ui-button>接入记录<ChevronDown /></ui-button>
+            <template #dropdown>
+              <ui-dropdown-menu>
+                <ui-dropdown-item command="drafts">接入草稿</ui-dropdown-item>
+                <ui-dropdown-item command="batches">批量记录</ui-dropdown-item>
+              </ui-dropdown-menu>
+            </template>
+          </ui-dropdown>
           <ui-button v-permission="'POST /api/v1/device-registry'" @click="startBatch">批量添加</ui-button>
           <ui-button v-permission="'POST /api/v1/device-registry'" type="primary" @click="startOnboarding"><Plus />添加设备</ui-button>
         </div>
@@ -566,8 +577,8 @@ onBeforeUnmount(() => {
           v-model="filters.productId"
           clearable
           filterable
-          placeholder="全部产品"
-          aria-label="所属产品"
+          placeholder="全部设备模板"
+          aria-label="所属设备模板"
           @change="changeFilter"
         >
           <ui-option v-for="item in products" :key="item.id" :value="item.id" :label="item.name || item.id" />
@@ -941,8 +952,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: var(--space-3);
   padding: var(--space-4);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--surface-inset);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   transition:
     border-color 0.16s ease,
@@ -954,7 +965,9 @@ onBeforeUnmount(() => {
 }
 .jet-device-card.is-selected {
   border-color: var(--primary);
-  background: var(--primary-soft);
+  border-left: 4px solid var(--primary);
+  background: var(--surface);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 22%, transparent);
 }
 .jet-device-card__head {
   display: flex;

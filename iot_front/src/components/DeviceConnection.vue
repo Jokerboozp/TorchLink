@@ -285,22 +285,51 @@ onBeforeUnmount(() => {
           <section class="connection-section device-summary">
             <h3>当前接入状态</h3>
             <div class="connection-status-grid" role="status">
-              <div>
+              <div
+                :class="[
+                  'status-tile',
+                  data.connection?.businessStatus === 'ALARM'
+                    ? 'is-danger'
+                    : data.connection?.businessStatus === 'ONLINE'
+                      ? 'is-success'
+                      : data.connection?.businessStatus === 'SUSPECTED_OFFLINE'
+                        ? 'is-warning'
+                        : ''
+                ]"
+              >
                 <span>业务状态</span><strong>{{ label(businessStatuses, data.connection?.businessStatus) || '未知' }}</strong>
               </div>
-              <div>
+              <div
+                :class="[
+                  'status-tile',
+                  data.connection?.connectionStatus === 'CONNECTED'
+                    ? 'is-success'
+                    : data.connection?.connectionStatus === 'DISCONNECTED'
+                      ? 'is-danger'
+                      : ''
+                ]"
+              >
                 <span>连接状态</span><strong>{{ label(connectionStatuses, data.connection?.connectionStatus) || '未知' }}</strong>
               </div>
-              <div>
+              <div
+                :class="[
+                  'status-tile',
+                  data.connection?.dataStatus === 'ACTIVE'
+                    ? 'is-success'
+                    : data.connection?.dataStatus === 'SILENT'
+                      ? 'is-warning'
+                      : ''
+                ]"
+              >
                 <span>数据状态</span><strong>{{ label(dataStatuses, data.connection?.dataStatus) || '未知' }}</strong>
               </div>
-              <div>
+              <div class="status-tile">
                 <span>最近上报</span><strong>{{ formatTime(data.connection?.lastSeenAt) }}</strong>
               </div>
-              <div>
+              <div :class="['status-tile', data.ingest?.rawReceived ? 'is-success' : '']">
                 <span>原文接收</span><strong>{{ data.ingest?.rawReceived ? '已收到' : '等待上报' }}</strong>
               </div>
-              <div>
+              <div :class="['status-tile', data.ingest?.parsed ? 'is-success' : data.ingest?.parseError ? 'is-danger' : '']">
                 <span>解析状态</span
                 ><strong>{{
                   data.ingest?.parsed ? '已完成' : data.ingest?.parseError ? '失败' : data.ingest?.rawReceived ? '等待处理' : '等待上报'
@@ -633,9 +662,31 @@ onBeforeUnmount(() => {
 .connection-status-grid > div {
   min-width: 0;
   padding: 10px var(--space-3);
-  background: var(--surface-muted);
+  background: var(--surface-inset);
   border: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
   border-radius: var(--radius-md);
+}
+.connection-status-grid .status-tile.is-success {
+  border-color: var(--success-border);
+  border-left-color: var(--success);
+}
+.connection-status-grid .status-tile.is-success strong {
+  color: var(--success-text);
+}
+.connection-status-grid .status-tile.is-warning {
+  border-color: var(--warning-border);
+  border-left-color: var(--warning);
+}
+.connection-status-grid .status-tile.is-warning strong {
+  color: var(--warning-text);
+}
+.connection-status-grid .status-tile.is-danger {
+  border-color: var(--danger-border);
+  border-left-color: var(--danger);
+}
+.connection-status-grid .status-tile.is-danger strong {
+  color: var(--danger-text);
 }
 .connection-status-grid span {
   display: block;

@@ -270,6 +270,7 @@ onMounted(load)
           v-permission="'POST /api/v1/notifications/policies'"
           type="primary"
           :disabled="!channels.length"
+          :title="!channels.length ? '请先在“通知渠道”中添加至少一个渠道' : ''"
           @click="openPolicy()"
           ><Plus />新增策略</ui-button
         >
@@ -278,12 +279,22 @@ onMounted(load)
         >
       </template>
     </FilterBar>
-    <ui-alert
-      v-if="tab === 'policies' && !loading && !channels.length && !loadError"
-      type="info"
-      :closable="false"
-      title="请先在“通知渠道”中添加至少一个渠道"
-    />
+    <div v-if="tab === 'policies' && !loading && !channels.length && !loadError" class="ui-alert ui-alert--info notify-guide-banner" role="status">
+      <div class="ui-alert__body">
+        <p class="ui-alert__title">请先在“通知渠道”中添加至少一个通知渠道（如钉钉、企微、Webhook），再创建告警通知策略。</p>
+      </div>
+      <ui-button
+        size="small"
+        type="primary"
+        @click="
+          () => {
+            tab = 'channels'
+            if (can('POST /api/v1/notifications/channels')) openChannel()
+          }
+        "
+        >立即添加渠道</ui-button
+      >
+    </div>
 
     <DataTableCard
       v-if="tab === 'policies'"
@@ -629,5 +640,10 @@ onMounted(load)
 }
 .notify-gap {
   margin-bottom: var(--space-3);
+}
+.notify-guide-banner {
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
 }
 </style>

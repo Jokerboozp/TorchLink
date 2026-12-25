@@ -61,7 +61,11 @@ export function dashboardDistributions(stats = {}) {
       subtitle: '当前连接快照，不代表业务在线状态',
       unit: '台',
       variant: 'stack',
-      items: statusSegments(stats.connections, connectionStatuses, { CONNECTED: 'var(--success)', DISCONNECTED: 'var(--gray-500)' })
+      items: statusSegments(stats.connections, connectionStatuses, {
+        CONNECTED: 'var(--success)',
+        DISCONNECTED: 'var(--danger)',
+        UNKNOWN: 'var(--chart-8)'
+      })
     },
     {
       key: 'dataStatuses',
@@ -69,7 +73,11 @@ export function dashboardDistributions(stats = {}) {
       subtitle: '当前上报活跃度，未产生状态的设备计入未知',
       unit: '台',
       variant: 'ring',
-      items: statusSegments(stats.dataStatuses, dataStatuses, { ACTIVE: 'var(--success)', SILENT: 'var(--warning)' })
+      items: statusSegments(stats.dataStatuses, dataStatuses, {
+        ACTIVE: 'var(--success)',
+        SILENT: 'var(--warning)',
+        UNKNOWN: 'var(--chart-8)'
+      })
     }
   ].map(item => ({ ...item, available: stats[item.key] != null }))
 }
@@ -91,10 +99,10 @@ export function compactCount(value, digits = 1) {
 export function deviceSegments(states = {}) {
   const known = {
     ONLINE: ['在线', 'var(--success)'],
-    OFFLINE: ['离线', 'var(--gray-500)'],
+    OFFLINE: ['离线', 'var(--danger)'],
     SUSPECTED_OFFLINE: ['疑似离线', 'var(--warning)'],
-    NEVER_SEEN: ['待连接', 'var(--gray-400)'],
-    UNKNOWN: ['未知', 'var(--info)']
+    NEVER_SEEN: ['待连接', 'var(--chart-5)'],
+    UNKNOWN: ['未知', 'var(--chart-8)']
   }
   return Object.entries(known)
     .map(([key, [name, color]]) => ({ key, name, color, count: count(states[key]) }))

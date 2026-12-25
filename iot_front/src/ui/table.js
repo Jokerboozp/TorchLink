@@ -1,4 +1,4 @@
-import { Comment, Fragment, computed, defineComponent, h, ref } from 'vue'
+import { Comment, Fragment, computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue'
 import { ChevronDown, ChevronRight } from '@lucide/vue'
 import { UiCheckbox, UiEmpty } from './core-controls.js'
 
@@ -52,6 +52,43 @@ export const UiTable = defineComponent({
   setup(props, { attrs, slots, emit }) {
     const internalKeys = ref([])
     const expandedKeys = ref(new Set())
+    const scrollRef = ref(null)
+    const hasScrollLeft = ref(false)
+    const hasScrollRight = ref(false)
+    let resizeObserver = null
+
+    function syncScrollShadow() {
+      const el = scrollRef.value
+      if (!el) {
+        hasScrollLeft.value = false
+        hasScrollRight.value = false
+        return
+      }
+      const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth)
+      hasScrollLeft.value = el.scrollLeft > 2
+      hasScrollRight.value = maxScroll > 2 && el.scrollLeft < maxScroll - 2
+    }
+
+    onMounted(() => {
+      syncScrollShadow()
+      if (typeof ResizeObserver !== 'undefined' && scrollRef.value) {
+        resizeObserver = new ResizeObserver(syncScrollShadow)
+        resizeObserver.observe(scrollRef.value)
+        if (scrollRef.value.firstElementChild) resizeObserver.observe(scrollRef.value.firstElementChild)
+      }
+    })
+    onUpdated(async () => {
+      await nextTick()
+      syncScrollShadow()
+    })
+    watch(
+      () => props.data?.length,
+      async () => {
+        await nextTick()
+        syncScrollShadow()
+      }
+    )
+    onBeforeUnmount(() => resizeObserver?.disconnect())
 
     const keyOf = (row, index) =>
       typeof props.rowKey === 'function' ? props.rowKey(row) : (row?.[props.rowKey || 'id'] ?? row?.messageId ?? index)
@@ -226,12 +263,22 @@ export const UiTable = defineComponent({
             props.border && 'ui-table--bordered',
             props.size === 'small' && 'ui-table--small',
             props.loading && 'ui-loading',
+            hasScrollLeft.value && 'has-scroll-left',
+            hasScrollRight.value && 'has-scroll-right',
             cls
           ],
           'aria-busy': props.loading ? 'true' : undefined
         },
         [
-          h('div', { class: 'ui-table__scroll', style: maxH ? { maxHeight: maxH } : undefined }, [
+          h(
+            'div',
+            {
+              ref: scrollRef,
+              class: 'ui-table__scroll',
+              style: maxH ? { maxHeight: maxH } : undefined,
+              onScroll: syncScrollShadow
+            },
+            [
             h('table', { class: 'ui-table__el', style: { minWidth: `${minTableWidth}px` } }, [
               h('thead', { class: 'ui-table__thead' }, [
                 h(

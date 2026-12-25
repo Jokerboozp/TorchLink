@@ -2,6 +2,7 @@
 
 /* ---------- 登录页 ---------- */
 .login-page {
+  position: relative;
   width: 100%;
   height: 100%;
   display: grid;
@@ -10,6 +11,34 @@
   padding: clamp(20px, 3vw, 48px);
   overflow: auto;
   background: var(--bg);
+}
+.login-theme-toggle {
+  position: fixed;
+  top: 20px;
+  right: 24px;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  color: var(--text-secondary);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-xs);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+.login-theme-toggle:hover {
+  color: var(--text-strong);
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+}
+.login-theme-toggle svg {
+  width: 15px;
+  height: 15px;
 }
 .login-brand-panel {
   position: relative;
@@ -23,9 +52,9 @@
   background:
     radial-gradient(circle at 12% 14%, var(--primary-soft) 0%, transparent 45%),
     linear-gradient(155deg, var(--surface) 0%, var(--login-panel-bg) 100%);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-xs);
+  box-shadow: var(--shadow-sm);
 }
 .login-brand-panel::before {
   content: '';
@@ -68,7 +97,7 @@
 .login-chip {
   padding: 6px 12px;
   background: var(--surface);
-  border: 1px solid var(--login-panel-line);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-full);
   color: var(--login-panel-text);
   font-size: var(--font-size-xs);
@@ -143,7 +172,7 @@
   width: min(420px, 100%);
   padding: clamp(28px, 3vw, 44px);
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-sm);
 }
@@ -277,14 +306,15 @@
   height: 32px;
   padding: 0 var(--space-2) 0 32px;
   color: var(--sidebar-text);
-  background: var(--surface);
-  border: 1px solid var(--sidebar-border);
+  background: var(--input-bg);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   font-size: var(--font-size-sm);
   outline: none;
 }
 .app-sidebar__search input:focus {
-  border-color: var(--border-hover);
+  border-color: var(--primary);
+  box-shadow: var(--focus-ring);
 }
 .nav-empty {
   margin: var(--space-3);
@@ -527,8 +557,8 @@
   place-items: center;
   width: 30px;
   height: 30px;
-  color: var(--surface);
-  background: var(--text-secondary);
+  color: var(--text-inverse);
+  background: var(--primary);
   border-radius: 50%;
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);

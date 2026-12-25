@@ -283,9 +283,9 @@ onBeforeUnmount(() => {
 <style scoped>
 .ai-runtime {
   flex: none;
-  min-height: 74px;
+  min-height: 70px;
   margin-bottom: 16px;
-  padding: 15px 18px;
+  padding: 14px 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -293,7 +293,8 @@ onBeforeUnmount(() => {
   background: var(--surface);
   border: 1px solid var(--border);
   border-left: 3px solid var(--primary);
-  border-radius: 4px;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
 }
 .ai-runtime > div:first-child {
   display: grid;
@@ -306,10 +307,12 @@ onBeforeUnmount(() => {
   letter-spacing: 0.14em;
 }
 .ai-runtime strong {
+  color: var(--text-strong);
   font-size: 16px;
 }
 .ai-runtime small {
   color: var(--text-muted);
+  font-size: var(--font-size-xs);
 }
 .runtime-actions {
   display: flex;
@@ -320,7 +323,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--text);
+  color: var(--text-secondary);
   font-size: 13px;
   white-space: nowrap;
 }
@@ -395,14 +398,5 @@ onBeforeUnmount(() => {
   .ai-workbench > .conversation-list {
     max-height: 168px;
   }
-}
-.ai-runtime small,
-.runtime-status {
-  color: var(--text);
-}
-.ai-runtime {
-  border: 0;
-  border-left: 3px solid var(--primary);
-  border-radius: var(--radius-lg);
 }
 </style>

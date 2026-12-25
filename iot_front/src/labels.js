@@ -113,7 +113,7 @@ export const businessStatusTones = {
   UNKNOWN: 'neutral'
 }
 export const alarmStatusTones = {
-  ACTIVE: 'warning',
+  ACTIVE: 'danger',
   ACKED: 'warning',
   RECOVERED: 'success',
   CLOSED: 'neutral',
@@ -137,6 +137,34 @@ export const tone = (map, value) =>
       .trim()
       .toUpperCase()
   ] || 'neutral'
+export const ruleActionPages = {
+  alarms: '告警中心',
+  floorplan: '平面监控',
+  dashboard: '运行总览',
+  devices: '设备管理',
+  inspection: '智能巡检',
+  raw: '原始报文',
+  rules: '告警规则',
+  ai: '智能助手',
+  knowledge: '知识库',
+  products: '设备模板',
+  protocols: '协议开发',
+  integration: '模拟设备测试'
+}
+export function formatRuleAction(action) {
+  if (!action) return '—'
+  if (typeof action === 'string') {
+    const code = action.trim().toUpperCase()
+    if (code === 'OPEN_PAGE') return '打开平台页面'
+    return action
+  }
+  const type = String(action.type || '').trim().toUpperCase()
+  if (type === 'OPEN_PAGE') {
+    const pageName = ruleActionPages[action.page] || action.page
+    return pageName ? `打开页面 · ${pageName}` : '打开平台页面'
+  }
+  return type || '未知联动'
+}
 export const dispositionResults = { REAL_FIRE: '真实火警', FALSE_ALARM: '误报', TEST: '测试', MAINTENANCE: '检修', FAULT: '设备故障' }
 export const rootCauseCategories = {
   CONSTRUCTION_DUST: '施工扬尘/油烟干扰',

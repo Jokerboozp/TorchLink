@@ -208,7 +208,7 @@ onMounted(() => {
       </div>
       <small v-if="runtime.config?.baseUrl">{{ runtime.config.baseUrl }}</small>
       <div class="ai-active-provider-footer">
-        <span>{{ activeProvider === 'disabled' ? '尚未配置模型' : `${runtime.config?.maxTokens || 2048} 词元上限` }}</span
+        <span>{{ activeProvider === 'disabled' ? '尚未配置模型' : `最大输出长度 ${runtime.config?.maxTokens || 2048} tokens` }}</span
         ><ui-button size="small" plain :loading="loading" @click="loadRuntime">刷新状态</ui-button>
       </div>
     </div>
@@ -412,7 +412,7 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  color: var(--text);
+  color: var(--text-muted);
   font-size: 12px;
 }
 .ai-active-provider-main {
@@ -427,14 +427,14 @@ onMounted(() => {
 }
 .ai-active-provider-main span {
   overflow: hidden;
-  color: var(--text);
+  color: var(--text-strong);
   font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .ai-active-provider small {
   overflow: hidden;
-  color: var(--text);
+  color: var(--text-secondary);
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -481,7 +481,8 @@ onMounted(() => {
   width: 27px;
   height: 27px;
   color: var(--primary-text);
-  background: var(--surface-muted);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
   border-radius: 7px;
   font-size: 12px;
   font-weight: 700;
@@ -491,18 +492,18 @@ onMounted(() => {
   gap: 2px;
 }
 .config-section-heading strong {
-  color: var(--text);
+  color: var(--text-strong);
   font-size: 14px;
 }
 .config-section-heading small {
-  color: var(--text);
+  color: var(--text-muted);
   font-size: 12px;
   line-height: 1.5;
 }
 .provider-description,
 .provider-field-hint {
   margin: 7px 0 0;
-  color: var(--text);
+  color: var(--text-muted);
   font-size: 12px;
   line-height: 1.6;
 }
@@ -522,7 +523,7 @@ onMounted(() => {
   gap: 14px;
 }
 .provider-actions > span {
-  color: var(--text);
+  color: var(--text-secondary);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -547,11 +548,11 @@ onMounted(() => {
   border-radius: 8px;
 }
 .provider-test-result.success {
-  background: var(--surface-muted);
+  background: var(--surface-inset);
   border-color: var(--success-border);
 }
 .provider-test-result.failed {
-  background: var(--surface-muted);
+  background: var(--surface-inset);
   border-color: var(--danger-border);
 }
 .provider-test-result > div {
@@ -569,7 +570,7 @@ onMounted(() => {
 }
 .provider-test-result span,
 .provider-test-result small {
-  color: var(--text);
+  color: var(--text-muted);
   font-size: 12px;
 }
 .provider-test-result small {
@@ -584,7 +585,7 @@ onMounted(() => {
   gap: 3px;
 }
 .capability-card-title small {
-  color: var(--text);
+  color: var(--text-muted);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -600,12 +601,12 @@ onMounted(() => {
   border-bottom: 0;
 }
 .ai-capability-item strong {
-  color: var(--text);
+  color: var(--text-strong);
   font-size: 13px;
 }
 .ai-capability-item p {
   margin: 3px 0 0;
-  color: var(--text);
+  color: var(--text-muted);
   font-size: 12px;
   line-height: 1.5;
 }

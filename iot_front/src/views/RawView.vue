@@ -591,25 +591,27 @@ function rowActions(row) {
       :empty-text="activeFilterCount ? '没有符合筛选条件的原始报文' : '暂无原始报文'"
       @selection-change="selection = $event"
     >
-      <ui-table-column type="selection" width="48" /><ui-table-column label="接收时间" width="160"
-        ><template #default="{ row }">{{ formatTime(row.receivedAt) }}</template></ui-table-column
-      ><ui-table-column prop="messageId" label="消息标识" min-width="200" show-overflow-tooltip /><ui-table-column
-        label="设备 / 产品"
-        min-width="220"
+      <ui-table-column type="selection" width="44" /><ui-table-column label="接收时间" width="156"
+        ><template #default="{ row }"><span class="raw-nowrap">{{ formatTime(row.receivedAt) }}</span></template></ui-table-column
+      ><ui-table-column prop="messageId" label="消息标识" min-width="135" show-overflow-tooltip /><ui-table-column
+        label="设备 / 设备模板"
+        min-width="165"
         ><template #default="{ row }"
           ><span class="raw-id" :title="row.deviceId">{{ deviceName(row.deviceId) || row.deviceId }}</span
-          ><small class="subline raw-id" :title="`设备 ${row.deviceId} · 产品 ${row.productId}`"
+          ><small class="subline raw-id" :title="`设备 ${row.deviceId} · 设备模板 ${row.productId}`"
             ><template v-if="deviceName(row.deviceId)">{{ row.deviceId }} · </template
             >{{ productName(row.productId) || row.productId }}</small
           ></template
         ></ui-table-column
-      ><ui-table-column prop="protocol" label="协议" min-width="130" show-overflow-tooltip />
-      <ui-table-column label="解析状态" width="145"
-        ><template #default="{ row }"><StatusDot :tone="parseState(row).tone" :label="parseState(row).label" /></template></ui-table-column
-      ><ui-table-column label="大小" width="90"
-        ><template #default="{ row }">{{ row.payloadSize }} 字节</template></ui-table-column
+      ><ui-table-column label="协议" width="120" show-overflow-tooltip
+        ><template #default="{ row }"><span class="raw-nowrap">{{ row.protocol || '—' }}</span></template></ui-table-column
       >
-      <ui-table-column label="操作" fixed="right" width="150" align="right"
+      <ui-table-column label="解析状态" width="112"
+        ><template #default="{ row }"><StatusDot :tone="parseState(row).tone" :label="parseState(row).label" /></template></ui-table-column
+      ><ui-table-column label="大小" width="92"
+        ><template #default="{ row }"><span class="raw-nowrap">{{ row.payloadSize }} 字节</span></template></ui-table-column
+      >
+      <ui-table-column label="操作" fixed="right" width="136" align="right"
         ><template #default="{ row }"><RowActions :actions="rowActions(row)" /></template
       ></ui-table-column>
     </ui-table>
@@ -832,5 +834,8 @@ function rowActions(row) {
   font-weight: var(--font-weight-medium);
   color: var(--text-strong);
   word-break: break-word;
+}
+.raw-nowrap {
+  white-space: nowrap;
 }
 </style>

@@ -235,9 +235,9 @@ const statusType = value => (value === 'PUBLISHED' ? 'success' : value === 'REVO
 
 function protocolActions(row) {
   const newest = newestRelease(row)
-  const actions = [{ key: 'versions', label: '版本与详情', onClick: () => manageVersions(row) }]
+  const actions = [{ key: 'versions', label: '版本管理', onClick: () => manageVersions(row) }]
   if (newest.version) {
-    actions.unshift({ key: 'detail', label: '查看最新', onClick: () => viewRelease(row, newest) })
+    actions.unshift({ key: 'detail', label: '查看详情', onClick: () => viewRelease(row, newest) })
   }
   if (row.definition.id !== 'iot-standard') {
     actions.push({
@@ -658,7 +658,8 @@ onMounted(async () => {
   margin-bottom: var(--space-4);
 }
 .protocols-search {
-  width: 260px;
+  width: 320px;
+  max-width: 100%;
 }
 .protocols-runtime-hint {
   color: var(--text-muted);

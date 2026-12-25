@@ -472,7 +472,7 @@ function roleActions(row) {
           placeholder="至少10位，最长72字节" /></ui-form-item
       ><ui-checkbox v-model="password.mustChangePassword">下次登录须修改密码</ui-checkbox></ui-form
     ><template #footer
-      ><ui-button :disabled="saving" @click="password.visible = false">取消</ui-button
+      ><ui-button :disabled="saving" @click="closePassword()">取消</ui-button
       ><ui-button type="primary" :loading="saving" @click="savePassword">重置密码</ui-button></template
     ></ui-dialog
   >

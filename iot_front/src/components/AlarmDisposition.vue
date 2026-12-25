@@ -168,9 +168,9 @@ async function save() {
 .disposition-time {
   height: 32px;
   padding: 0 var(--space-2);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--input-bg);
   color: var(--text-strong);
 }
 </style>

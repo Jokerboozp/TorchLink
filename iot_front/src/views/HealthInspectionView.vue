@@ -393,12 +393,15 @@ onBeforeUnmount(() => {
     </section>
     <ui-alert v-if="error" class="top-gap" :title="error" type="error" :closable="false" show-icon />
 
-    <ui-card v-if="progress" shadow="never" class="surface-card inspection-progress top-gap">
+    <ui-card
+      v-if="progress && (progress.status === 'running' || progress.status === 'failed' || progress.status === 'interrupted')"
+      shadow="never"
+      class="surface-card inspection-progress top-gap"
+    >
       <div class="inspection-progress-heading">
         <div>
           <strong>{{ progress.message }}</strong
-          ><small v-if="progress.status === 'running'">任务在后台继续执行，切换页面后会自动恢复</small
-          ><small v-else-if="progress.status === 'succeeded'">本次巡检结果已保存，可下载文档</small>
+          ><small v-if="progress.status === 'running'">任务在后台继续执行，切换页面后会自动恢复</small>
         </div>
         <strong>{{ progress.status === 'running' ? '预计 ' : '' }}{{ progressPercentage }}%</strong>
       </div>
@@ -406,8 +409,8 @@ onBeforeUnmount(() => {
       <div class="inspection-progress-meta">
         <span v-if="progress.status === 'running'">预计剩余 {{ formatRemaining(progress.estimatedRemainingMs) }}</span
         ><span v-else-if="progress.status === 'failed'">请检查模型服务和设备数据后重试</span
-        ><span v-else-if="progress.status === 'interrupted'">恢复后继续原巡检任务</span><span v-else>已完成</span
-        ><span v-if="progress.updatedAt">更新时间：{{ formatTime(progress.updatedAt) }}</span>
+        ><span v-else-if="progress.status === 'interrupted'">恢复后继续原巡检任务</span>
+        <span v-if="progress.updatedAt">更新时间：{{ formatTime(progress.updatedAt) }}</span>
       </div>
     </ui-card>
 
@@ -432,7 +435,7 @@ onBeforeUnmount(() => {
         <div class="inspection-scope">
           <span v-for="c in report.checks" :key="c.id">{{ c.name }} · {{ c.status === 'failed' ? c.error : c.count + ' 项发现' }}</span>
         </div>
-        <ui-alert :title="report.summary" type="info" :closable="false" show-icon />
+        <ui-alert class="top-gap-sm" :title="report.summary" type="info" :closable="false" show-icon />
         <div v-if="history.length >= 2" class="inspection-trend top-gap" aria-label="巡检健康趋势">
           <div class="inspection-trend-head">
             <strong>巡检健康趋势（近 {{ Math.min(history.length, 10) }} 次）</strong>
@@ -471,22 +474,37 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="inspection-counts top-gap">
-          <div>
+          <button type="button" class="count-tile" :class="{ 'is-active': !findingSeverity }" @click="findingSeverity = ''">
             <span>设备总数</span><strong>{{ counts.total || 0 }}</strong>
-          </div>
-          <div class="healthy">
+          </button>
+          <button
+            type="button"
+            class="count-tile healthy"
+            :class="{ 'is-active': findingSeverity === 'INFO' }"
+            @click="findingSeverity = findingSeverity === 'INFO' ? '' : 'INFO'"
+          >
             <span>状态正常</span><strong>{{ counts.healthy || 0 }}</strong>
-          </div>
-          <div class="attention">
+          </button>
+          <button
+            type="button"
+            class="count-tile attention"
+            :class="{ 'is-active': findingSeverity === 'MEDIUM' }"
+            @click="findingSeverity = findingSeverity === 'MEDIUM' ? '' : 'MEDIUM'"
+          >
             <span>需关注</span><strong>{{ counts.attention || 0 }}</strong>
-          </div>
-          <div class="critical">
+          </button>
+          <button
+            type="button"
+            class="count-tile critical"
+            :class="{ 'is-active': findingSeverity === 'HIGH' }"
+            @click="findingSeverity = findingSeverity === 'HIGH' ? '' : 'HIGH'"
+          >
             <span>高风险</span><strong>{{ counts.critical || 0 }}</strong>
-          </div>
-          <div class="offline">
+          </button>
+          <div class="count-tile offline">
             <span>离线/疑似离线</span><strong>{{ counts.offline || 0 }}</strong>
           </div>
-          <div>
+          <div class="count-tile" :class="{ alarm: (counts.activeAlarms || 0) > 0 }">
             <span>活动告警</span><strong>{{ counts.activeAlarms || 0 }}</strong>
           </div>
         </div>
@@ -633,18 +651,35 @@ onBeforeUnmount(() => {
 .inspection-counts {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 9px;
+  gap: 10px;
 }
-.inspection-counts > div {
+.count-tile {
   display: grid;
   align-content: space-between;
-  min-height: 80px;
-  padding: var(--space-3);
-  background: var(--surface-hover);
+  min-height: 82px;
+  padding: 12px 14px;
+  text-align: left;
+  background: var(--surface-inset);
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--border-hover);
   border-radius: var(--radius-lg);
+  color: var(--text);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+button.count-tile {
+  cursor: pointer;
+}
+button.count-tile:hover {
+  border-color: var(--primary-border);
+}
+button.count-tile.is-active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 24%, transparent);
 }
 .inspection-counts span {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: var(--font-size-xs);
 }
 .inspection-counts strong {
@@ -653,14 +688,42 @@ onBeforeUnmount(() => {
   line-height: 1;
 }
 .inspection-counts .healthy {
-  background: var(--success-soft);
+  border-color: var(--success-border);
+  border-left-color: var(--success);
+}
+.inspection-counts .healthy strong {
+  color: var(--success-text);
 }
 .inspection-counts .attention {
-  background: var(--warning-soft);
+  border-color: var(--warning-border);
+  border-left-color: var(--warning);
 }
-.inspection-counts .critical,
+.inspection-counts .attention strong {
+  color: var(--warning-text);
+}
+.inspection-counts .critical {
+  border-color: var(--danger-border);
+  border-left-color: var(--danger);
+}
+.inspection-counts .critical strong {
+  color: var(--danger-text);
+}
 .inspection-counts .offline {
-  background: var(--danger-soft);
+  border-color: var(--offline-border);
+  border-left-color: var(--offline);
+}
+.inspection-counts .offline strong {
+  color: var(--offline-text);
+}
+.inspection-counts .alarm {
+  border-color: var(--flame-border);
+  border-left-color: var(--flame);
+}
+.inspection-counts .alarm strong {
+  color: var(--flame-text);
+}
+.top-gap-sm {
+  margin-top: var(--space-3);
 }
 .inspection-findings {
   margin-left: var(--space-2);
@@ -683,11 +746,11 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  padding: 19px 22px;
+  padding: 16px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24px;
+  gap: 20px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-left: 4px solid var(--primary);
@@ -703,8 +766,9 @@ onBeforeUnmount(() => {
 }
 .inspection-scope span {
   padding: 3px 9px;
-  color: var(--primary-text);
-  background: var(--surface-muted);
+  color: var(--text-secondary);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
   border-radius: 5px;
   font-size: 12px;
 }
@@ -714,8 +778,9 @@ onBeforeUnmount(() => {
   justify-items: end;
   gap: 10px;
 }
-.inspection-hero-side > small {
-  color: var(--text);
+.inspection-hero-side > small,
+.inspection-schedule-meta small {
+  color: var(--text-muted);
   font-size: 12px;
 }
 .inspection-hero-actions {
@@ -739,12 +804,12 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 .inspection-empty strong {
-  color: var(--text);
+  color: var(--text-strong);
   font-size: 14px;
 }
 .inspection-empty p {
   margin: 0;
-  color: var(--text);
+  color: var(--text-muted);
   font-size: 13px;
   line-height: 1.5;
 }
@@ -772,7 +837,7 @@ onBeforeUnmount(() => {
 }
 .inspection-progress-heading small,
 .inspection-progress-meta {
-  color: var(--text);
+  color: var(--text-secondary);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -807,7 +872,7 @@ onBeforeUnmount(() => {
   padding: var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  background: var(--surface-hover);
+  background: var(--surface-inset);
 }
 .inspection-trend-head {
   display: flex;
@@ -849,7 +914,7 @@ onBeforeUnmount(() => {
   width: 20px;
   height: 54px;
   border-radius: 4px;
-  background: var(--border);
+  background: var(--track-bg);
   overflow: hidden;
   display: flex;
   align-items: flex-end;

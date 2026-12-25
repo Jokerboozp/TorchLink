@@ -190,8 +190,8 @@ function formatClock(value) {
   left: 5px;
   top: 12px;
   bottom: -2px;
-  width: 1px;
-  background: var(--surface-muted);
+  width: 2px;
+  background: var(--border-strong);
 }
 .trace-list i {
   position: absolute;

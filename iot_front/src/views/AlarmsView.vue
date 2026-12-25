@@ -101,15 +101,20 @@ const exporting = ref(false)
 // 导出与月报的已接收进度，只在下载期间显示在按钮上。
 const transferProgress = ref('')
 const reporting = ref(false)
-// 月报默认上一个月（北京时间）。
-const reportMonth = ref(
-  (() => {
-    const d = new Date(Date.now() + 8 * 3600_000)
-    d.setUTCDate(1)
-    d.setUTCMonth(d.getUTCMonth() - 1)
-    return d.toISOString().slice(0, 7)
-  })()
-)
+// 月报默认上一个月（北京时间），并提供近 12 个月中文选项避免原生英文 month 输入框截断重叠。
+const reportMonthOptions = (() => {
+  const list = []
+  const base = new Date(Date.now() + 8 * 3600_000)
+  base.setUTCDate(1)
+  for (let i = 0; i < 12; i++) {
+    const d = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() - i, 1))
+    const ym = d.toISOString().slice(0, 7)
+    const [y, m] = ym.split('-')
+    list.push({ value: ym, label: `${y} 年 ${m} 月` })
+  }
+  return list
+})()
+const reportMonth = ref(reportMonthOptions[1]?.value || reportMonthOptions[0]?.value || '')
 function reportQuery() {
   const q = new URLSearchParams()
   for (const key of ['status', 'level', 'deviceId', 'rootCauseCategory']) if (filters[key]) q.set(key, filters[key])
@@ -635,10 +640,9 @@ function selectCluster(cluster) {
       </div>
       <div class="filter-panel__actions">
         <span v-permission="'GET /api/v1/alarms/reports/monthly'" class="monthly-report"
-          ><ui-month v-model="reportMonth" aria-label="月报月份" placeholder="选择月份" /><ui-button
-            :loading="reporting"
-            :disabled="!reportMonth"
-            @click="downloadMonthly"
+          ><ui-select v-model="reportMonth" class="monthly-report__select" aria-label="月报月份" placeholder="选择月份">
+            <ui-option v-for="opt in reportMonthOptions" :key="opt.value" :label="opt.label" :value="opt.value" /> </ui-select
+          ><ui-button :loading="reporting" :disabled="!reportMonth" @click="downloadMonthly"
             ><FileText />{{ reporting && transferProgress ? `正在下载 ${transferProgress}` : '下载月报' }}</ui-button
           ></span
         ><ui-button v-permission="'GET /api/v1/alarms/export'" :loading="exporting" @click="exportAlarms"
@@ -971,7 +975,6 @@ function selectCluster(cluster) {
       ><ui-button
         v-if="detailOpen && canAcknowledgeAlarm(detail.status)"
         v-permission="'POST /api/v1/alarms/:id/actions'"
-        plain
         type="primary"
         :loading="actionPending[detail.alarmId] === 'ACKED'"
         :disabled="Boolean(actionPending[detail.alarmId])"
@@ -980,6 +983,7 @@ function selectCluster(cluster) {
       ><ui-button
         v-if="detailOpen && canCloseAlarm(detail.status)"
         v-permission="'POST /api/v1/alarms/:id/actions'"
+        plain
         type="danger"
         :loading="actionPending[detail.alarmId] === 'CLOSED'"
         :disabled="Boolean(actionPending[detail.alarmId])"
@@ -1096,8 +1100,8 @@ function selectCluster(cluster) {
   gap: var(--space-2);
   align-items: center;
 }
-.monthly-report .ui-month {
-  width: 132px;
+.monthly-report__select {
+  width: 142px;
 }
 .alarm-stats {
   display: grid;
@@ -1149,12 +1153,12 @@ function selectCluster(cluster) {
 .analysis-grid :deep(ul) {
   margin: 5px 0 0;
   padding-left: 20px;
-  color: var(--text-muted);
+  color: var(--text);
 }
 .analysis-progress {
   margin: 12px 0;
   padding: 12px;
-  background: var(--surface-muted);
+  background: var(--surface-inset);
   border: 1px solid var(--info-border);
   border-radius: 5px;
 }
@@ -1173,7 +1177,7 @@ function selectCluster(cluster) {
 .analysis-progress small {
   display: block;
   margin-top: 7px;
-  color: var(--text);
+  color: var(--text-secondary);
   font-size: 12px;
 }
 .evidence-table {
@@ -1195,9 +1199,9 @@ function selectCluster(cluster) {
   gap: 12px;
   padding: 10px 14px;
   margin-bottom: 12px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--primary-border);
   border-radius: var(--radius-md);
-  background: var(--surface-sunken);
+  background: var(--primary-soft);
 }
 .alarm-batch-actions {
   display: flex;

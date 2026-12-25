@@ -190,9 +190,13 @@ onBeforeUnmount(() => {
             <article v-for="alarm in alarms" :key="alarm.alarmId" class="alarm-row">
               <div class="alarm-title">
                 <strong :title="alarm.deviceName || alarm.deviceId">{{ alarm.deviceName || alarm.deviceId }}</strong
-                ><ui-tag :type="tagType(alarm.alarmLevel)" effect="light" round>{{
-                  label(alarmLevels, alarm.alarmLevel, '未设置')
-                }}</ui-tag>
+                ><ui-tag
+                  :type="tagType(alarm.alarmLevel)"
+                  :class="{ 'tag-critical': String(alarm.alarmLevel || '').toUpperCase() === 'CRITICAL' }"
+                  effect="light"
+                  round
+                  >{{ label(alarmLevels, alarm.alarmLevel, '未设置') }}</ui-tag
+                >
               </div>
               <p :title="alarm.details?.description || alarmType(alarm.alarmType)">
                 {{ alarm.details?.description || alarmType(alarm.alarmType) }}
@@ -268,7 +272,7 @@ onBeforeUnmount(() => {
           <div v-if="data && stats.devices" class="device-chart">
             <div class="device-ring">
               <svg viewBox="0 0 180 180" role="img" :aria-label="`设备在线率 ${rate}%`">
-                <circle cx="90" cy="90" r="72" fill="none" stroke="var(--surface-hover)" stroke-width="14" />
+                <circle cx="90" cy="90" r="72" fill="none" stroke="var(--track-bg)" stroke-width="14" />
                 <circle
                   v-for="item in ring"
                   :key="item.key"
@@ -321,8 +325,8 @@ onBeforeUnmount(() => {
       <ui-card shadow="never" class="surface-card product-card"
         ><template #header
           ><div class="card-header">
-            <strong>产品设备分布</strong
-            ><ui-button v-permission="'menu:products'" size="small" plain type="primary" @click="emit('navigate', 'products')">管理产品</ui-button>
+            <strong>设备模板分布</strong
+            ><ui-button v-permission="'menu:products'" size="small" plain type="primary" @click="emit('navigate', 'products')">管理设备模板</ui-button>
           </div></template
         >
         <div v-if="products.length" class="horizontal-chart product-chart">
@@ -334,7 +338,7 @@ onBeforeUnmount(() => {
             <div class="bar-track"><i :style="{ width: `${(item.count / productMax) * 100}%`, background: item.color }" /></div>
           </div>
         </div>
-        <ui-empty v-else :description="data ? '暂无设备分布' : loading ? '正在读取产品' : '尚未获取产品数据'" :image-size="65" />
+        <ui-empty v-else :description="data ? '暂无设备分布' : loading ? '正在读取设备模板' : '尚未获取设备模板数据'" :image-size="65" />
       </ui-card>
     </section>
     <ui-dialog v-model="detailVisible" title="告警详情" width="min(680px, 94vw)"
@@ -343,9 +347,12 @@ onBeforeUnmount(() => {
         ><ui-descriptions-item label="告警内容">{{ detail.content || '—' }}</ui-descriptions-item
         ><ui-descriptions-item label="告警类型">{{ alarmType(detail.alarmType) }}</ui-descriptions-item
         ><ui-descriptions-item label="等级"
-          ><ui-tag :type="tagType(detail.alarmLevel)" round>{{
-            label(alarmLevels, detail.alarmLevel, '未设置')
-          }}</ui-tag></ui-descriptions-item
+          ><ui-tag
+            :type="tagType(detail.alarmLevel)"
+            :class="{ 'tag-critical': String(detail.alarmLevel || '').toUpperCase() === 'CRITICAL' }"
+            round
+            >{{ label(alarmLevels, detail.alarmLevel, '未设置') }}</ui-tag
+          ></ui-descriptions-item
         ><ui-descriptions-item label="发生时间">{{ formatTime(detail.lastTriggeredAt) }}</ui-descriptions-item></ui-descriptions
       >
       <details class="technical-details">
@@ -672,7 +679,7 @@ onBeforeUnmount(() => {
 .bar-track {
   height: 7px;
   overflow: hidden;
-  background: var(--surface-hover);
+  background: var(--track-bg);
   border-radius: var(--radius-full);
 }
 .bar-track i {

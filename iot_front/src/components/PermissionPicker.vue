@@ -44,7 +44,7 @@ function toggle(id, checked) {
             :aria-label="`${group.name}权限级别`"
             @update:model-value="choose(group, $event)"
           >
-            <ui-radio-button value="none">关闭</ui-radio-button>
+            <ui-radio-button value="none" class="permission-level-none">关闭</ui-radio-button>
             <ui-radio-button value="view">{{ group.menu === 'ai' ? '问答' : '查看' }}</ui-radio-button>
             <ui-radio-button v-if="group.actions.length" value="manage">管理</ui-radio-button>
             <ui-radio-button v-if="featureLevel(group, modelValue) === 'custom'" value="custom" disabled>自定义</ui-radio-button>
@@ -75,6 +75,7 @@ function toggle(id, checked) {
   min-width: 0;
 }
 .permission-note {
+  color: var(--text-muted);
   font-size: 12px;
   line-height: 1.6;
 }
@@ -113,6 +114,22 @@ function toggle(id, checked) {
   gap: 10px;
   font-size: 13px;
 }
+.permission-feature strong {
+  color: var(--text-strong);
+}
+.permission-feature :deep(.segmented-choice-group .ui-radio-button.permission-level-none.is-checked) {
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+  color: var(--text-secondary);
+}
+.permission-feature :deep(.segmented-choice-group .ui-radio-button.permission-level-none.is-checked .ui-radio-button__label) {
+  color: var(--text-secondary);
+}
+.permission-feature :deep(.segmented-choice-group .ui-radio-button.permission-level-none.is-checked:hover:not(:disabled)) {
+  background: var(--surface-hover);
+  border-color: var(--border-hover);
+  color: var(--text);
+}
 .permission-advanced {
   margin-top: 8px;
   font-size: 12px;
@@ -125,8 +142,12 @@ function toggle(id, checked) {
 .permission-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 14px;
-  padding-top: 6px;
+  gap: 6px 16px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
 }
 .permission-actions .ui-checkbox {
   margin-right: 0;

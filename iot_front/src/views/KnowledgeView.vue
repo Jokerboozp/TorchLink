@@ -255,6 +255,9 @@ function removeDocument(row) {
     <header class="knowledge-intro">
       <div class="knowledge-intro-actions">
         <ui-button v-permission="'menu:ai'" @click="emit('navigate', 'ai')">打开智能助手</ui-button>
+        <ui-button v-permission="'POST /api/v1/knowledge/seeds/fire-safety'" :loading="seeding" @click="importFireSeeds"
+          >导入内置消防排查知识包</ui-button
+        >
         <ui-button v-permission="'POST /api/v1/knowledge/documents'" type="primary" :disabled="!canUpload" @click="openUpload"
           ><Upload :size="16" />上传知识文档</ui-button
         >
@@ -347,9 +350,6 @@ function removeDocument(row) {
               <p>查看文档的归属、索引状态和内容切片。</p>
             </div>
             <div class="documents-actions">
-              <ui-button v-permission="'POST /api/v1/knowledge/seeds/fire-safety'" :loading="seeding" @click="importFireSeeds"
-                >导入内置消防排查知识包</ui-button
-              >
               <ui-button :loading="loading" @click="load">刷新列表</ui-button>
             </div>
           </template>

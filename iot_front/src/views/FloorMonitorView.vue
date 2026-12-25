@@ -311,21 +311,30 @@ onBeforeUnmount(() => {
               : '请选择楼层'
           }}</strong>
           <div v-if="monitor?.summary" class="summary-chips">
-            <span class="chip">共 {{ monitor.summary.total }} 点位</span>
-            <span class="chip chip-alarm">告警 {{ monitor.summary.alarm }}</span>
-            <span class="chip chip-online">在线 {{ monitor.summary.online }}</span>
-            <span class="chip chip-offline">离线 {{ monitor.summary.offline }}</span>
-            <span v-if="monitor.summary.unknown" class="chip chip-unknown">未知 {{ monitor.summary.unknown }}</span>
+            <button type="button" class="chip" :class="{ 'is-active': statusFilter === 'ALL' }" @click="statusFilter = 'ALL'">
+              共 {{ monitor.summary.total }} 点位
+            </button>
+            <button type="button" class="chip chip-alarm" :class="{ 'is-active': statusFilter === 'ALARM' }" @click="statusFilter = 'ALARM'">
+              告警 {{ monitor.summary.alarm }}
+            </button>
+            <button type="button" class="chip chip-online" :class="{ 'is-active': statusFilter === 'ONLINE' }" @click="statusFilter = 'ONLINE'">
+              在线 {{ monitor.summary.online }}
+            </button>
+            <button type="button" class="chip chip-offline" :class="{ 'is-active': statusFilter === 'OFFLINE' }" @click="statusFilter = 'OFFLINE'">
+              离线 {{ monitor.summary.offline }}
+            </button>
+            <button
+              v-if="monitor.summary.unknown"
+              type="button"
+              class="chip chip-unknown"
+              :class="{ 'is-active': statusFilter === 'UNKNOWN' }"
+              @click="statusFilter = 'UNKNOWN'"
+            >
+              未知 {{ monitor.summary.unknown }}
+            </button>
           </div>
         </div>
         <div class="stage-controls">
-          <ui-radio-group v-model="statusFilter" size="small" class="segmented-choice-group">
-            <ui-radio-button value="ALL">全部</ui-radio-button>
-            <ui-radio-button value="ALARM">告警</ui-radio-button>
-            <ui-radio-button value="OFFLINE">离线</ui-radio-button>
-            <ui-radio-button value="ONLINE">在线</ui-radio-button>
-            <ui-radio-button value="UNKNOWN">未知</ui-radio-button>
-          </ui-radio-group>
           <template v-if="planUrl">
             <ui-button size="small" :disabled="zoom <= 1" @click="adjustZoom(-0.5)">缩小</ui-button>
             <ui-button size="small" :disabled="zoom === 1" title="重置为 100%" @click="resetZoom">{{ Math.round(zoom * 100) }}%</ui-button>
@@ -347,7 +356,7 @@ onBeforeUnmount(() => {
           <StatusDot :tone="statusTone(selectedPoint.businessStatus)" :label="statusText(selectedPoint.businessStatus)" />
         </div>
         <div class="located-banner__actions">
-          <ui-button size="small" plain type="primary" @click="openPoint(selectedPoint)">查看详情</ui-button>
+          <ui-button v-if="!drawerVisible" size="small" plain type="primary" @click="openPoint(selectedPoint)">查看详情</ui-button>
           <ui-button
             size="small"
             @click="
@@ -411,7 +420,7 @@ onBeforeUnmount(() => {
               <strong>{{ pt.name || pt.deviceName || pt.deviceId }}</strong>
               <StatusDot :tone="statusTone(pt.businessStatus)" :label="statusText(pt.businessStatus)" />
             </div>
-            <small>{{ pt.deviceId }}</small>
+            <small class="point-card-id">{{ pt.deviceId }}</small>
             <p v-if="pt.topAlarm" class="point-card-alarm">
               {{ alarmType(pt.topAlarm.alarmType) }} · {{ label(alarmLevels, pt.topAlarm.alarmLevel) }}
             </p>
@@ -420,15 +429,12 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <ui-drawer
-      v-model="drawerVisible"
-      :title="selectedPoint ? selectedPoint.name || selectedPoint.deviceName || selectedPoint.deviceId : '点位详情'"
-      size="min(460px, 94vw)"
-      :show-mask="false"
-      :block-scroll="false"
-      :trap-focus="false"
-    >
-      <template v-if="selectedPoint">
+    <aside v-if="drawerVisible && selectedPoint" class="floor-detail-panel surface-card" aria-label="点位详情">
+      <div class="detail-panel-head">
+        <h3>{{ selectedPoint.name || selectedPoint.deviceName || selectedPoint.deviceId }}</h3>
+        <button type="button" class="ui-dialog__close" aria-label="关闭点位详情" @click="drawerVisible = false">×</button>
+      </div>
+      <div class="detail-panel-body">
         <div class="detail-hero">
           <div class="detail-hero__head">
             <div class="detail-hero__title">
@@ -449,7 +455,7 @@ onBeforeUnmount(() => {
           </dl>
         </div>
 
-        <div v-if="selectedPoint.topAlarm" class="detail-block top-gap">
+        <div v-if="selectedPoint.topAlarm" class="detail-block detail-block--alarm top-gap">
           <div class="detail-block-head">
             <strong>当前最高等级活动告警（共 {{ selectedPoint.activeAlarmCount }} 条）</strong>
             <ui-tag
@@ -500,22 +506,24 @@ onBeforeUnmount(() => {
           </div>
           <p v-else class="muted-note">暂无最新遥测属性</p>
         </div>
-
-        <div class="drawer-footer-actions top-gap">
-          <ui-button @click="drawerVisible = false">关闭</ui-button>
-          <ui-button type="primary" @click="emit('navigate', 'devices', { deviceId: selectedPoint.deviceId })">查看设备详情</ui-button>
-        </div>
-      </template>
-    </ui-drawer>
+      </div>
+      <div class="drawer-footer-actions">
+        <ui-button @click="drawerVisible = false">关闭</ui-button>
+        <ui-button type="primary" @click="emit('navigate', 'devices', { deviceId: selectedPoint.deviceId })">查看设备详情</ui-button>
+      </div>
+    </aside>
   </div>
 </template>
 
 <style scoped>
 .floor-monitor-page {
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
+  grid-template-columns: 248px minmax(0, 1fr);
   gap: 14px;
   align-items: start;
+}
+.floor-monitor-page:has(.floor-detail-panel) {
+  grid-template-columns: 240px minmax(0, 1fr) 380px;
 }
 .floor-sidebar {
   padding: 14px;
@@ -585,6 +593,39 @@ onBeforeUnmount(() => {
 .floor-stage {
   padding: 16px;
   min-height: 520px;
+  min-width: 0;
+}
+.floor-detail-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 140px);
+  overflow: hidden;
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+.detail-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+.detail-panel-head h3 {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.detail-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 14px 16px;
+  overflow-y: auto;
 }
 .stage-toolbar {
   display: flex;
@@ -599,6 +640,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  min-width: 0;
 }
 .summary-chips {
   display: flex;
@@ -607,33 +649,53 @@ onBeforeUnmount(() => {
 }
 .chip {
   font-size: 12px;
-  padding: 2px 8px;
+  padding: 3px 10px;
   border-radius: 999px;
-  background: var(--surface-sunken);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
   color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    background-color 0.15s ease;
+}
+.chip:hover {
+  border-color: var(--border-hover);
+}
+.chip.is-active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 24%, transparent);
+  font-weight: 600;
 }
 .chip-alarm {
   background: var(--danger-soft);
+  border-color: var(--danger-border);
   color: var(--danger-text);
   font-weight: 600;
 }
 .chip-online {
   background: var(--success-soft);
+  border-color: var(--success-border);
   color: var(--success-text);
 }
 .chip-offline {
-  color: var(--text-muted);
+  background: var(--offline-soft);
+  border-color: var(--offline-border);
+  color: var(--offline-text);
 }
 .chip-unknown {
   background: var(--warning-soft);
+  border-color: var(--warning-border);
   color: var(--warning-text);
 }
 .drawer-footer-actions {
   display: flex;
   justify-content: flex-end;
   gap: var(--space-2);
-  padding-top: var(--space-3);
+  padding: 12px 16px;
   border-top: 1px solid var(--border);
+  background: var(--surface-muted);
 }
 .stage-controls {
   display: flex;
@@ -645,7 +707,7 @@ onBeforeUnmount(() => {
   max-height: 65vh;
   cursor: grab;
   overflow: auto;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   background: var(--surface-sunken);
 }
@@ -666,28 +728,31 @@ onBeforeUnmount(() => {
   gap: 4px;
   padding: 3px 8px;
   border-radius: 999px;
-  border: 2px solid var(--text-inverse);
-  color: var(--text-inverse);
+  border: 2px solid #ffffff;
+  color: #ffffff;
   font-size: 12px;
   cursor: pointer;
-  box-shadow: var(--shadow-sm);
+  box-shadow:
+    0 0 0 1.5px rgba(15, 23, 42, 0.45),
+    var(--shadow-sm);
   white-space: nowrap;
 }
 .marker-online {
   background: var(--success);
 }
 .marker-offline {
-  background: var(--text-muted);
+  background: var(--offline);
 }
 .marker-alarm {
   background: var(--danger);
+  z-index: 5;
   animation: marker-pulse 1.5s infinite;
 }
 .plan-marker.selected {
-  transform: translate(-50%, -50%) scale(1.16);
-  border-color: var(--warning);
-  outline: 3px solid var(--primary);
-  outline-offset: 2px;
+  transform: translate(-50%, -50%) scale(1.12);
+  box-shadow:
+    0 0 0 3px var(--primary),
+    var(--shadow-lg);
   font-weight: var(--font-weight-semibold);
   z-index: 10;
   animation: marker-selected-pulse 1.4s ease-out infinite;
@@ -698,6 +763,7 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-3);
+  margin-bottom: 12px;
   padding: 10px 14px;
   background: var(--primary-soft);
   border: 1px solid var(--primary-border);
@@ -709,6 +775,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 10px;
   min-width: 0;
+  flex: 1 1 200px;
 }
 .located-banner__icon {
   width: 18px;
@@ -728,6 +795,7 @@ onBeforeUnmount(() => {
 .located-banner__meta {
   color: var(--text-secondary);
   font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
 }
 .located-banner__actions {
   display: flex;
@@ -737,13 +805,19 @@ onBeforeUnmount(() => {
 }
 @keyframes marker-selected-pulse {
   0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 70%, transparent);
+    box-shadow:
+      0 0 0 3px var(--primary),
+      0 0 0 3px color-mix(in srgb, var(--primary) 65%, transparent);
   }
   70% {
-    box-shadow: 0 0 0 16px color-mix(in srgb, var(--primary) 0%, transparent);
+    box-shadow:
+      0 0 0 3px var(--primary),
+      0 0 0 14px color-mix(in srgb, var(--primary) 0%, transparent);
   }
   100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 0%, transparent);
+    box-shadow:
+      0 0 0 3px var(--primary),
+      0 0 0 3px color-mix(in srgb, var(--primary) 0%, transparent);
   }
 }
 .marker-svg {
@@ -761,6 +835,9 @@ onBeforeUnmount(() => {
     box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 0%, transparent);
   }
 }
+.point-grid-wrap {
+  min-width: 0;
+}
 .point-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -769,27 +846,35 @@ onBeforeUnmount(() => {
 }
 .point-card {
   text-align: left;
-  padding: 12px;
+  padding: 12px 14px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--border-hover);
+  background: var(--surface-inset);
   color: var(--text);
   cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.point-card:hover {
+  border-color: var(--primary-border);
 }
 .point-card.marker-alarm {
   border-color: var(--danger-border);
-  background: var(--danger-soft);
+  border-left-color: var(--danger);
+  background: var(--surface-inset);
   animation: none;
 }
 .point-card.marker-online {
-  background: var(--surface);
+  border-left-color: var(--success);
 }
 .point-card.marker-offline {
-  background: var(--surface);
+  border-left-color: var(--offline);
 }
 .point-card.selected {
   border-color: var(--primary);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 30%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 26%, transparent);
 }
 .point-card-head {
   display: flex;
@@ -797,14 +882,22 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 8px;
 }
+.point-card-id {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
 .point-card-alarm {
   margin: 6px 0 0;
   font-size: 12px;
+  font-weight: 500;
   color: var(--danger-text);
 }
 .detail-hero {
   padding: 14px;
-  background: var(--surface-muted);
+  background: var(--surface-inset);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
@@ -860,7 +953,7 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 4px;
   padding: 10px 12px;
-  background: var(--surface-muted);
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   min-width: 0;
@@ -881,8 +974,12 @@ onBeforeUnmount(() => {
 }
 .detail-block {
   padding: 12px;
+  background: var(--surface-inset);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
+}
+.detail-block--alarm {
+  border-color: var(--danger-border);
 }
 .detail-block-head {
   display: flex;
@@ -900,11 +997,24 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 .muted-note {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
-@media (max-width: 900px) {
-  .floor-monitor-page {
+@media (max-width: 1180px) {
+  .floor-monitor-page,
+  .floor-monitor-page:has(.floor-detail-panel) {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+  .floor-detail-panel {
+    grid-column: 1 / -1;
+    max-height: none;
+  }
+}
+@media (max-width: 820px) {
+  .floor-monitor-page,
+  .floor-monitor-page:has(.floor-detail-panel) {
     grid-template-columns: 1fr;
   }
 }
