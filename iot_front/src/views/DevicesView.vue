@@ -425,7 +425,45 @@ function removeDevice(row) {
     onDeleted: () => load({ catalog: false })
   })
 }
+const togglingDeviceIds = ref(new Set())
+async function toggleDeviceStatus(row) {
+  const id = row?.device?.id
+  if (!id || togglingDeviceIds.value.has(id)) return
+  const disabling = row.device.status !== 'DISABLED'
+  const verb = disabling ? '停用' : '启用'
+  const isGateway = roleOf(row.device) === 'GATEWAY'
+  if (disabling) {
+    const ok = await confirmed(
+      `确定停用设备「${row.device.name || id}」？${isGateway ? '停用主设备后，其下属子设备也会同步显示为离线。' : '停用后设备将立即显示为离线。'}`,
+      '停用设备',
+      { type: 'warning', confirmButtonText: '确定停用', cancelButtonText: '取消' }
+    )
+    if (!ok) return
+  }
+  const next = new Set(togglingDeviceIds.value)
+  next.add(id)
+  togglingDeviceIds.value = next
+  try {
+    const res = await api('/api/v1/device-registry/batch', {
+      method: 'POST',
+      body: JSON.stringify({ action: disabling ? 'disable' : 'enable', deviceIds: [id] })
+    })
+    if (Number(res?.failed ?? 0) > 0) {
+      UiMessage.error(res?.errors?.[0]?.error || `${verb}设备失败`)
+    } else {
+      UiMessage.success(`已${verb}设备「${row.device.name || id}」`)
+    }
+    await load({ catalog: false })
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    const done = new Set(togglingDeviceIds.value)
+    done.delete(id)
+    togglingDeviceIds.value = done
+  }
+}
 function rowActions(row) {
+  const isDisabled = row.device.status === 'DISABLED'
   return [
     {
       key: 'detail',
@@ -433,6 +471,15 @@ function rowActions(row) {
       onClick: () => {
         connectionDevice.value = row.device.id
       }
+    },
+    {
+      key: isDisabled ? 'enable' : 'disable',
+      label: isDisabled ? '启用' : '停用',
+      type: isDisabled ? 'primary' : 'warning',
+      permission: 'PUT /api/v1/device-registry/:id',
+      loading: togglingDeviceIds.value.has(row.device.id),
+      disabled: togglingDeviceIds.value.has(row.device.id),
+      onClick: () => toggleDeviceStatus(row)
     },
     { key: 'raw', label: '查看数据', permission: 'menu:raw', disabled: !hasReported(row), onClick: () => openRaw(row.device.id) }, // 未上报时禁用而不隐藏，各行操作位置保持一致。
     { key: 'edit', label: '编辑', permission: 'PUT /api/v1/device-registry/:id', onClick: () => open(row) },

@@ -128,7 +128,8 @@ func (e *Engine) count(name string) {
 }
 
 // publishStateChange records and publishes a changed business or connection
-// status.
+// status. Realtime MQTT delivery is best-effort and bounded so a stalled
+// broker cannot hang device or template management requests.
 func (e *Engine) publishStateChange(ctx context.Context, before, after model.DeviceState) {
 	if before.BusinessStatus == after.BusinessStatus && before.ConnectionStatus == after.ConnectionStatus {
 		return
@@ -136,6 +137,8 @@ func (e *Engine) publishStateChange(ctx context.Context, before, after model.Dev
 	_ = e.Repo.SaveDeviceStateEvent(ctx, after)
 	if e.Realtime != nil {
 		payload := mustJSON(after)
-		_ = e.Realtime.Publish(ctx, fmt.Sprintf("/iot/device/state/%s/%s/%s", after.TenantID, after.ProductID, after.DeviceID), payload, 1, true)
+		pubCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		_ = e.Realtime.Publish(pubCtx, fmt.Sprintf("/iot/device/state/%s/%s/%s", after.TenantID, after.ProductID, after.DeviceID), payload, 1, true)
 	}
 }

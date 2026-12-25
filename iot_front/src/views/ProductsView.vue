@@ -27,6 +27,7 @@ const productPageSize = ref(10)
 const productTotal = ref(0)
 const selectedProductIds = ref([])
 const batchAction = ref('')
+const togglingProductId = ref('')
 const batchSubmitting = computed(() => Boolean(batchAction.value))
 const loadError = ref('')
 const keyword = ref('')
@@ -225,12 +226,12 @@ async function confirmDisableWithDevices() {
   if (disableConfirmLoading.value) return
   disableConfirmLoading.value = true
   try {
-    disableConfirmOpen.value = false
     if (disableConfirm.mode === 'batch') {
       await executeBatchAction('disable', [...disableConfirm.productIds])
     } else {
       await submitSaveProduct()
     }
+    disableConfirmOpen.value = false
   } finally {
     disableConfirmLoading.value = false
   }
@@ -484,26 +485,34 @@ function removeProduct(row) {
 }
 
 async function toggleProductStatus(row) {
-  if (batchSubmitting.value) return
+  if (batchSubmitting.value || togglingProductId.value) return
   const disabling = row.status !== 'DISABLED'
-  if (disabling) {
-    batchAction.value = 'disable'
-    let affected
-    try {
-      affected = await fetchAffectedDevices([row.id])
-    } finally {
-      batchAction.value = ''
+  togglingProductId.value = row.id
+  try {
+    if (disabling) {
+      const affected = await fetchAffectedDevices([row.id])
+      if (affected.total > 0) {
+        disableConfirm.mode = 'batch'
+        disableConfirm.productIds = [row.id]
+        disableConfirm.total = affected.total
+        disableConfirm.devices = affected.devices
+        disableConfirmOpen.value = true
+        return
+      }
+      try {
+        await UiMessageBox.confirm(`确定停用设备模板“${row.name || row.id}”吗？`, '停用设备模板', {
+          type: 'warning',
+          confirmButtonText: '确定停用',
+          cancelButtonText: '取消'
+        })
+      } catch {
+        return
+      }
     }
-    if (affected.total > 0) {
-      disableConfirm.mode = 'batch'
-      disableConfirm.productIds = [row.id]
-      disableConfirm.total = affected.total
-      disableConfirm.devices = affected.devices
-      disableConfirmOpen.value = true
-      return
-    }
+    await executeBatchAction(disabling ? 'disable' : 'enable', [row.id])
+  } finally {
+    togglingProductId.value = ''
   }
-  await executeBatchAction(disabling ? 'disable' : 'enable', [row.id])
 }
 
 function productActions(row) {
@@ -515,6 +524,8 @@ function productActions(row) {
       label: isDisabled ? '启用' : '停用',
       type: isDisabled ? 'primary' : 'warning',
       permission: 'PUT /api/v1/products/:id',
+      loading: togglingProductId.value === row.id,
+      disabled: batchSubmitting.value || (Boolean(togglingProductId.value) && togglingProductId.value !== row.id),
       onClick: () => toggleProductStatus(row)
     },
     {

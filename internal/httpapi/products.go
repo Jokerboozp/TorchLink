@@ -92,28 +92,38 @@ func (s *Server) disableProductDevices(ctx context.Context, tenantID, productID 
 		RestrictProducts: true,
 		ProductIDs:       []string{productID},
 	}
-	disabled := 0
+	// Collect all devices first before mutating updated_at so pagination over
+	// ORDER BY updated_at DESC never skips or duplicates rows.
+	var all []model.ManagedDevice
 	for offset := 0; ; {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 		devices, total, err := s.engine.Repo.ListManagedDevicesFiltered(ctx, filter, 100, offset)
 		if err != nil {
-			return disabled, err
+			return 0, err
 		}
-		for _, dev := range devices {
-			if !strings.EqualFold(dev.Status, "DISABLED") {
-				dev.Status = "DISABLED"
-				dev.UpdatedAt = now
-				if err := s.engine.Repo.SaveManagedDevice(ctx, dev); err != nil {
-					return disabled, err
-				}
-				disabled++
-			}
-			if stateErr := s.engine.MarkGatewayAndChildrenDisabled(ctx, dev); stateErr != nil {
-				s.log.ErrorContext(ctx, "mark disabled product device offline failed", logkey.Device, dev.ID, "error", stateErr)
-			}
-		}
+		all = append(all, devices...)
 		offset += len(devices)
 		if len(devices) == 0 || offset >= total {
 			break
+		}
+	}
+	disabled := 0
+	for _, dev := range all {
+		if err := ctx.Err(); err != nil {
+			return disabled, err
+		}
+		if !strings.EqualFold(dev.Status, "DISABLED") {
+			dev.Status = "DISABLED"
+			dev.UpdatedAt = now
+			if err := s.engine.Repo.SaveManagedDevice(ctx, dev); err != nil {
+				return disabled, err
+			}
+			disabled++
+		}
+		if stateErr := s.engine.MarkGatewayAndChildrenDisabled(ctx, dev); stateErr != nil {
+			s.log.ErrorContext(ctx, "mark disabled product device offline failed", logkey.Device, dev.ID, "error", stateErr)
 		}
 	}
 	return disabled, nil

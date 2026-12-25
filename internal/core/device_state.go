@@ -56,6 +56,12 @@ func (e *Engine) MarkDeviceDisabled(ctx context.Context, tenant, productID, devi
 	unlock := e.lockDeviceState(tenant, deviceID)
 	defer unlock()
 	before, after, written, err := e.mutateDeviceState(ctx, tenant, deviceID, func(current *model.DeviceState, found bool) (bool, error) {
+		if found &&
+			current.BusinessStatus == "OFFLINE" &&
+			current.ConnectionStatus == "DISCONNECTED" &&
+			current.StatusSource == "DEVICE_DISABLED" {
+			return false, nil
+		}
 		if !found {
 			*current = model.DeviceState{
 				TenantID:  tenant,

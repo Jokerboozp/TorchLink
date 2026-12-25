@@ -86,6 +86,9 @@ func newClient(broker, clientID string, credentials mqtt.CredentialsProvider, in
 func (c *Client) ClientID() string { return c.clientID }
 
 func (c *Client) Publish(ctx context.Context, topic string, payload []byte, qos byte, retained bool) error {
+	if !c.client.IsConnectionOpen() {
+		return fmt.Errorf("mqtt not connected")
+	}
 	token := c.client.Publish(topic, qos, retained, payload)
 	done := token.Done()
 	select {
