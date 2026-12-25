@@ -316,7 +316,7 @@ onMounted(() => {
       <ui-tab-pane v-if="can('menu:knowledge') && can('GET /api/v1/ai/embedding-config')" name="embedding" label="向量服务">
         <EmbeddingConfig />
       </ui-tab-pane>
-      <ui-tab-pane v-if="hasChat && can('GET /api/v1/ai/runs/history')" name="runs" label="运行监控">
+      <ui-tab-pane v-if="hasChat && can('GET /api/v1/ai/runs/history')" name="runs" label="用量与记录">
         <div class="ai-runs-pane">
           <AiRunHistory />
         </div>

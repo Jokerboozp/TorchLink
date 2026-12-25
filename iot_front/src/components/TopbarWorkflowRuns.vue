@@ -13,6 +13,7 @@ const loading = ref(false)
 const error = ref('')
 const stopping = ref(new Set())
 const now = ref(Date.now())
+const clockOffset = ref(0)
 const canStop = computed(() => can('POST /api/v1/ai/runs/:id/stop'))
 const labels = { queued: '排队中', starting: '启动中', running: '运行中', stopping: '正在停止', stop_failed: '停止失败' }
 
@@ -47,8 +48,12 @@ async function loadRuns(manual = false) {
   try {
     const result = await api('/api/v1/ai/runs', { signal: request.signal })
     if (disposed) return
+    const clientNow = Date.now()
+    if (Number.isFinite(Number(result.serverTime)) && Number(result.serverTime) > 0) {
+      clockOffset.value = Number(result.serverTime) - clientNow
+    }
     items.value = result.items || []
-    now.value = Date.now()
+    now.value = clientNow
     error.value = ''
     syncTicker()
   } catch (e) {
@@ -94,7 +99,7 @@ async function stopRun(row) {
 }
 
 function elapsed(row) {
-  const seconds = Math.max(0, Math.floor((now.value - row.startedAt) / 1000))
+  const seconds = Math.max(0, Math.floor((now.value + clockOffset.value - row.startedAt) / 1000))
   return seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`
 }
 

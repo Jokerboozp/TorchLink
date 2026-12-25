@@ -35,7 +35,7 @@ func (s *Server) aiWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 			visible = append(visible, item)
 		}
 	}
-	write(w, http.StatusOK, map[string]any{"items": visible, "total": len(visible)})
+	write(w, http.StatusOK, map[string]any{"items": visible, "total": len(visible), "serverTime": time.Now().UnixMilli()})
 }
 
 func (s *Server) stopAIWorkflowRun(w http.ResponseWriter, r *http.Request) {
