@@ -151,15 +151,26 @@ export const ruleActionPages = {
   protocols: '协议开发',
   integration: '模拟设备测试'
 }
+const formatActionMinutes = value => {
+  const mins = Number(value) || 30
+  return mins >= 60 && mins % 60 === 0 ? `${mins / 60}小时` : `${mins}分钟`
+}
 export function formatRuleAction(action) {
   if (!action) return '—'
   if (typeof action === 'string') {
     const code = action.trim().toUpperCase()
-    if (code === 'OPEN_PAGE') return '打开平台页面'
-    if (code === 'DISABLE_DEVICE') return '停用设备'
-    if (code === 'QUERY_DEVICE') return '查询特定设备'
-    if (code === 'DOWNLOAD_LOGS') return '下载时段日志'
-    return action
+    const names = {
+      OPEN_PAGE: '打开平台页面',
+      DISABLE_DEVICE: '停用设备',
+      MAINTENANCE_SILENCE: '设备检修静默',
+      LOCATE_FLOORPLAN: '平面图定位高亮',
+      QUERY_DEVICE: '查询特定设备',
+      TRIGGER_AI_DIAGNOSIS: 'AI 告警归因',
+      SNAPSHOT_EVIDENCE: '留存复盘证据包',
+      DOWNLOAD_LOGS: '下载时段日志',
+      OPEN_RAW_WINDOW: '查看时段报文'
+    }
+    return names[code] || action
   }
   const type = String(action.type || '').trim().toUpperCase()
   const deviceLabel = action.deviceId ? action.deviceId : '触发设备'
@@ -167,17 +178,14 @@ export function formatRuleAction(action) {
     const pageName = ruleActionPages[action.page] || action.page
     return pageName ? `打开页面 · ${pageName}` : '打开平台页面'
   }
-  if (type === 'DISABLE_DEVICE') {
-    return `停用设备 · ${deviceLabel}`
-  }
-  if (type === 'QUERY_DEVICE') {
-    return `查询设备 · ${deviceLabel}`
-  }
-  if (type === 'DOWNLOAD_LOGS') {
-    const mins = Number(action.windowMinutes) || 30
-    const rangeText = mins >= 60 && mins % 60 === 0 ? `${mins / 60}小时` : `${mins}分钟`
-    return `下载日志 · ${deviceLabel}（近${rangeText}）`
-  }
+  if (type === 'DISABLE_DEVICE') return `停用设备 · ${deviceLabel}`
+  if (type === 'MAINTENANCE_SILENCE') return `检修静默 · ${deviceLabel}（${formatActionMinutes(action.durationMinutes || 60)}）`
+  if (type === 'LOCATE_FLOORPLAN') return `平面定位 · ${deviceLabel}`
+  if (type === 'QUERY_DEVICE') return `查询设备 · ${deviceLabel}`
+  if (type === 'TRIGGER_AI_DIAGNOSIS') return '自动 AI 告警归因'
+  if (type === 'SNAPSHOT_EVIDENCE') return `留存证据包 · ${deviceLabel}（近${formatActionMinutes(action.windowMinutes || 30)}）`
+  if (type === 'DOWNLOAD_LOGS') return `下载日志 · ${deviceLabel}（近${formatActionMinutes(action.windowMinutes || 30)}）`
+  if (type === 'OPEN_RAW_WINDOW') return `查看报文 · ${deviceLabel}（近${formatActionMinutes(action.windowMinutes || 30)}）`
   return type || '未知联动'
 }
 export const dispositionResults = { REAL_FIRE: '真实火警', FALSE_ALARM: '误报', TEST: '测试', MAINTENANCE: '检修', FAULT: '设备故障' }

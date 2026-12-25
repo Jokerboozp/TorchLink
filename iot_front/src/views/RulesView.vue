@@ -5,7 +5,7 @@ import { takeNavigation } from '../router/paths'
 defineEmits(['navigate'])
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { UiMessage, UiMessageBox } from '../ui/feedback.js'
-import { api, isAbort, notifyError, parseJSON, pretty } from '../api'
+import { api, isAbort, notifyError } from '../api'
 import { useListLoader } from '../composables/useListLoader'
 import { confirmDelete } from '../deleteAction'
 import { alarmLevels, alarmType, alarmTypes, formatRuleAction, label, tagType } from '../labels'
@@ -28,7 +28,6 @@ const readonly = ref(false)
 const loading = ref(false)
 const prompt = ref('')
 const draft = ref(null)
-const draftPresentation = ref(null)
 const drafting = ref(false)
 const draftError = ref('')
 const page = ref(1)
@@ -54,60 +53,6 @@ const filteredRules = computed(() => {
 })
 // 页码与每页条数在刷新或切换菜单后恢复。
 usePageState('rules', { page, pageSize })
-const fieldDescriptions = [
-  { field: 'name', meaning: '规则名称，只用于识别和审计。', example: '高温烟雾复合告警' },
-  {
-    field: 'description',
-    meaning: '用中文解释这条规则为什么存在、命中后意味着什么。结构化数据不使用注释字段。',
-    example: '温度过高且烟雾信号同时出现'
-  },
-  { field: 'productId', meaning: '可选的物模型产品标识；填写后只对该产品的设备计算。', example: 'smoke-detector-v1' },
-  { field: 'alarmType', meaning: '命中后生成的告警类型。', example: 'FIRE_RISK' },
-  { field: 'level', meaning: '告警等级：CRITICAL / HIGH / MEDIUM / LOW / INFO。', example: 'HIGH' },
-  { field: 'match', meaning: 'all=全部条件满足；any=任一条件满足。', example: 'all' },
-  { field: 'conditions', meaning: '触发条件数组；按 match 字段组合。', example: '[{"field":"temperature","operator":">","value":80}]' },
-  {
-    field: 'conditions[].field',
-    meaning: '标准消息字段；不写前缀时优先读取 properties，也可写 properties./tags./event.。',
-    example: 'temperature'
-  },
-  { field: 'conditions[].operator', meaning: '比较方式，如 eq、gt、gte、lt、contains、in、exists。', example: '>' },
-  { field: 'conditions[].value', meaning: '和设备上报值比较的目标值，类型要和物模型一致。', example: '80' },
-  { field: 'durationSeconds', meaning: '条件连续满足多少秒后触发；0 表示立即触发。', example: '30' },
-  { field: 'activeStart', meaning: '可选生效开始时间（HH:MM）；与 activeEnd 同时设置时仅在时段内生效。', example: '08:00' },
-  { field: 'activeEnd', meaning: '可选生效结束时间（HH:MM）；可跨午夜，如 22:00 至 06:00。', example: '22:00' },
-  { field: 'recovery', meaning: '恢复条件数组，满足后关闭规则告警。', example: 'temperature < 70' },
-  { field: 'recovery[].field', meaning: '恢复判断读取的标准消息字段，字段路径规则与触发条件相同。', example: 'temperature' },
-  { field: 'recovery[].operator', meaning: '恢复判断使用的比较方式。', example: 'lt' },
-  { field: 'recovery[].value', meaning: '恢复判断的目标值，类型应与设备上报值一致。', example: '70' },
-  {
-    field: 'actions',
-    meaning: '告警命中后的联动动作数组（最多 4 条），支持停用设备、查询设备、下载时段日志、打开业务页面。',
-    example: '[{"type":"DISABLE_DEVICE"},{"type":"DOWNLOAD_LOGS","windowMinutes":30}]'
-  },
-  {
-    field: 'actions[].type',
-    meaning: '联动类型：DISABLE_DEVICE / QUERY_DEVICE / DOWNLOAD_LOGS / OPEN_PAGE。',
-    example: 'DOWNLOAD_LOGS'
-  },
-  {
-    field: 'actions[].deviceId',
-    meaning: '可选目标设备编号；留空表示当前触发告警的设备。',
-    example: 'dev-pump-01'
-  },
-  {
-    field: 'actions[].windowMinutes',
-    meaning: 'DOWNLOAD_LOGS 下载告警前多少分钟的原始报文（1–10080，默认 30）。',
-    example: '30'
-  },
-  { field: 'actions[].page', meaning: 'OPEN_PAGE 要打开的平台页面代码，不能填写外部 URL。', example: 'alarms' },
-  {
-    field: 'expression',
-    meaning: '可选规则引擎表达式；填写后运行时优先使用它，智能草稿默认不启用。',
-    example: 'Properties["temperature"] > 80'
-  },
-  { field: 'enabled', meaning: '是否参与实时告警计算；智能生成的规则默认关闭。', example: 'false' }
-]
 const blank = () => ({
   id: '',
   name: '',
@@ -117,10 +62,6 @@ const blank = () => ({
   productId: '',
   match: 'all',
   expression: '',
-  genginePlaceholder: '',
-  conditions: pretty([{ field: 'temperature', operator: '>', value: 80 }]),
-  recovery: '[]',
-  actions: '[]',
   durationSeconds: 0,
   cooldownSeconds: 0,
   activeStart: '',
@@ -128,7 +69,6 @@ const blank = () => ({
   enabled: true
 })
 const form = reactive(blank())
-const editorMode = ref('visual')
 const conditionOperators = [
   { label: '大于 (>)', value: '>' },
   { label: '大于等于 (>=)', value: '>=' },
@@ -140,10 +80,15 @@ const conditionOperators = [
   { label: '字段存在 (exists)', value: 'exists' }
 ]
 const actionTypes = [
-  { label: '停用设备', value: 'DISABLE_DEVICE', hint: '命中时自动停用目标设备并置为离线' },
-  { label: '查询特定设备', value: 'QUERY_DEVICE', hint: '自动跳转到设备管理并打开目标设备详情' },
-  { label: '下载时段日志到本地', value: 'DOWNLOAD_LOGS', hint: '自动打包下载告警前指定时段的原始报文 ZIP' },
-  { label: '打开业务页面', value: 'OPEN_PAGE', hint: '自动跳转到指定平台页面' }
+  { label: '[现场] 平面图定位高亮', value: 'LOCATE_FLOORPLAN', hint: '自动跳转平面监控并高亮目标设备所在楼层与点位' },
+  { label: '[现场] 设备进入检修静默', value: 'MAINTENANCE_SILENCE', hint: '服务端将目标设备设为检修静默，抑制重复告警风暴且保留数据采集' },
+  { label: '[现场] 停用设备', value: 'DISABLE_DEVICE', hint: '服务端自动停用目标设备并级联置为离线，快速止损' },
+  { label: '[现场] 查询特定设备', value: 'QUERY_DEVICE', hint: '自动打开目标设备（如关联水泵/网关）详情排查实时状态' },
+  { label: '[现场] 自动触发 AI 告警归因', value: 'TRIGGER_AI_DIAGNOSIS', hint: '服务端自动启动云端 AI 根因分析并生成现场排查建议（无人值守生效）' },
+  { label: '[复盘] 自动留存复盘证据包', value: 'SNAPSHOT_EVIDENCE', hint: '服务端自动抓取告警时段原始报文与遥测快照，固化为告警附件永久留存' },
+  { label: '[复盘] 下载时段日志到本地', value: 'DOWNLOAD_LOGS', hint: '值班在线时自动打包下载告警前指定时段的原始报文 ZIP 到本地' },
+  { label: '[复盘] 查看告警时段原始报文', value: 'OPEN_RAW_WINDOW', hint: '自动跳转原始报文并预填设备与告警时段，便于查看解析与回放' },
+  { label: '[页面] 打开业务页面', value: 'OPEN_PAGE', hint: '自动跳转到指定平台页面并附带告警/设备上下文' }
 ]
 const logWindowOptions = [
   { label: '告警前 5 分钟', value: 5 },
@@ -152,6 +97,14 @@ const logWindowOptions = [
   { label: '告警前 1 小时', value: 60 },
   { label: '告警前 3 小时', value: 180 },
   { label: '告警前 24 小时', value: 1440 }
+]
+const silenceDurationOptions = [
+  { label: '静默 15 分钟', value: 15 },
+  { label: '静默 30 分钟', value: 30 },
+  { label: '静默 1 小时', value: 60 },
+  { label: '静默 2 小时', value: 120 },
+  { label: '静默 4 小时', value: 240 },
+  { label: '静默 24 小时', value: 1440 }
 ]
 const actionPages = [
   { label: '告警中心', value: 'alarms' },
@@ -162,6 +115,11 @@ const actionPages = [
 ]
 const supportedVisualActionTypes = new Set(actionTypes.map(item => item.value))
 const actionHint = type => actionTypes.find(item => item.value === type)?.hint || ''
+const actionNeedsDevice = type =>
+  ['LOCATE_FLOORPLAN', 'MAINTENANCE_SILENCE', 'DISABLE_DEVICE', 'QUERY_DEVICE', 'SNAPSHOT_EVIDENCE', 'DOWNLOAD_LOGS', 'OPEN_RAW_WINDOW'].includes(
+    type
+  )
+const actionNeedsWindow = type => ['SNAPSHOT_EVIDENCE', 'DOWNLOAD_LOGS', 'OPEN_RAW_WINDOW'].includes(type)
 const fireRulePresets = [
   {
     key: 'smoke_fire',
@@ -276,73 +234,38 @@ function parseScalar(raw) {
   return s
 }
 
-function visualSupported() {
-  try {
-    if (form.expression?.trim()) return false
-    const lists = [form.conditions, form.recovery, form.actions].map(raw => JSON.parse(raw || '[]'))
-    return (
-      lists.every(Array.isArray) &&
-      lists[2].every(a => {
-        const type = String(a?.type || '').trim().toUpperCase()
-        if (!supportedVisualActionTypes.has(type)) return false
-        return type !== 'OPEN_PAGE' || Boolean(a.page)
-      }) &&
-      [...lists[0], ...lists[1]].every(
-        c =>
-          conditionOperators.some(op => op.value === c.operator) &&
-          (c.operator === 'exists' ||
-            typeof c.value === 'number' ||
-            typeof c.value === 'boolean' ||
-            (typeof c.value === 'string' && parseScalar(c.value) === c.value))
-      )
-    )
-  } catch {
-    return false
-  }
-}
 function normalizeVisualAction(a = {}) {
-  const type = String(a.type || 'DOWNLOAD_LOGS').trim().toUpperCase()
+  const type = String(a.type || 'LOCATE_FLOORPLAN').trim().toUpperCase()
   return {
     type: supportedVisualActionTypes.has(type) ? type : 'OPEN_PAGE',
     page: a.page || 'alarms',
     deviceId: a.deviceId || '',
-    windowMinutes: Number(a.windowMinutes) || 30
+    windowMinutes: Number(a.windowMinutes) || 30,
+    durationMinutes: Number(a.durationMinutes) || 60
   }
 }
-function loadVisualFromForm() {
-  try {
-    const cond = JSON.parse(form.conditions || '[]')
-    visualConditions.value = Array.isArray(cond)
-      ? cond.map(c => ({ field: c.field || '', operator: c.operator || '>', value: c.value ?? '' }))
-      : []
-  } catch {
-    visualConditions.value = []
-  }
-  try {
-    const rec = JSON.parse(form.recovery || '[]')
-    visualRecovery.value = Array.isArray(rec)
-      ? rec.map(c => ({ field: c.field || '', operator: c.operator || '<', value: c.value ?? '' }))
-      : []
-  } catch {
-    visualRecovery.value = []
-  }
-  try {
-    const acts = JSON.parse(form.actions || '[]')
-    visualActions.value = Array.isArray(acts) ? acts.map(normalizeVisualAction) : []
-  } catch {
-    visualActions.value = []
+
+function serializeCondition(c, defaultOp) {
+  return {
+    field: String(c.field).trim(),
+    operator: c.operator || defaultOp,
+    value: c.operator === 'exists' ? true : parseScalar(c.value)
   }
 }
 
 function serializeVisualAction(a) {
   const type = String(a?.type || '').trim().toUpperCase()
   if (type === 'OPEN_PAGE') return a.page ? { type: 'OPEN_PAGE', page: a.page } : null
-  if (type === 'DISABLE_DEVICE' || type === 'QUERY_DEVICE') {
-    const deviceId = String(a.deviceId || '').trim()
+  if (type === 'TRIGGER_AI_DIAGNOSIS') return { type }
+  const deviceId = String(a.deviceId || '').trim()
+  if (type === 'DISABLE_DEVICE' || type === 'QUERY_DEVICE' || type === 'LOCATE_FLOORPLAN') {
     return deviceId ? { type, deviceId } : { type }
   }
-  if (type === 'DOWNLOAD_LOGS') {
-    const deviceId = String(a.deviceId || '').trim()
+  if (type === 'MAINTENANCE_SILENCE') {
+    const durationMinutes = Math.min(10080, Math.max(1, Number(a.durationMinutes) || 60))
+    return deviceId ? { type, deviceId, durationMinutes } : { type, durationMinutes }
+  }
+  if (type === 'SNAPSHOT_EVIDENCE' || type === 'DOWNLOAD_LOGS' || type === 'OPEN_RAW_WINDOW') {
     const windowMinutes = Math.min(10080, Math.max(1, Number(a.windowMinutes) || 30))
     return deviceId ? { type, deviceId, windowMinutes } : { type, windowMinutes }
   }
@@ -351,47 +274,18 @@ function serializeVisualAction(a) {
 
 function addVisualAction() {
   if (visualActions.value.length >= 4) return UiMessage.warning('每条规则最多配置 4 个联动动作')
-  visualActions.value.push(normalizeVisualAction({ type: 'DOWNLOAD_LOGS', windowMinutes: 30 }))
-}
-
-function syncVisualToForm() {
-  form.conditions = pretty(
-    visualConditions.value
-      .filter(c => String(c.field || '').trim())
-      .map(c => ({
-        field: String(c.field).trim(),
-        operator: c.operator || '>',
-        value: c.operator === 'exists' ? true : parseScalar(c.value)
-      }))
-  )
-  form.recovery = pretty(
-    visualRecovery.value
-      .filter(c => String(c.field || '').trim())
-      .map(c => ({
-        field: String(c.field).trim(),
-        operator: c.operator || '<',
-        value: c.operator === 'exists' ? true : parseScalar(c.value)
-      }))
-  )
-  form.actions = pretty(visualActions.value.map(serializeVisualAction).filter(Boolean))
+  visualActions.value.push(normalizeVisualAction({ type: 'LOCATE_FLOORPLAN' }))
 }
 
 const advancedSummary = computed(() => {
   const parts = []
-  const recCount = editorMode.value === 'visual' ? visualRecovery.value.filter(c => String(c.field || '').trim()).length : 0
+  const recCount = visualRecovery.value.filter(c => String(c.field || '').trim()).length
   if (recCount > 0) parts.push(`${recCount} 条恢复条件`)
   if (Number(form.durationSeconds) > 0) parts.push(`持续 ${form.durationSeconds}s`)
   if (Number(form.cooldownSeconds) > 0) parts.push(`冷却 ${form.cooldownSeconds}s`)
   if (form.activeStart || form.activeEnd) parts.push(`${form.activeStart || '00:00'}–${form.activeEnd || '24:00'}`)
   return parts.length ? parts.join(' · ') : '默认立即触发、全天生效'
 })
-
-function switchEditorMode(mode) {
-  if (mode === 'visual' && !visualSupported()) return UiMessage.warning('请在高级模式编辑当前表达式、数组或特殊类型条件')
-  if (mode === 'json' && editorMode.value === 'visual') syncVisualToForm()
-  if (mode === 'visual' && editorMode.value === 'json') loadVisualFromForm()
-  editorMode.value = mode
-}
 
 function applyFirePreset(key) {
   const preset = fireRulePresets.find(item => item.key === key)
@@ -404,20 +298,24 @@ function applyFirePreset(key) {
     level: d.level,
     match: d.match,
     expression: '',
-    conditions: pretty(d.conditions),
-    recovery: pretty(d.recovery),
-    actions: pretty(d.actions),
     durationSeconds: d.durationSeconds,
     cooldownSeconds: d.cooldownSeconds,
     enabled: false
   })
-  loadVisualFromForm()
+  visualConditions.value = (d.conditions || []).map(c => ({ field: c.field || '', operator: c.operator || '>', value: c.value ?? '' }))
+  visualRecovery.value = (d.recovery || []).map(c => ({ field: c.field || '', operator: c.operator || '<', value: c.value ?? '' }))
+  visualActions.value = (d.actions || []).map(normalizeVisualAction)
   selectedPreset.value = ''
   UiMessage.success(`已填入预设“${preset.label}”（默认草稿，可按现场阈值调整后保存）`)
 }
 
 // 编辑弹窗关闭前检查未保存的修改；只读查看不会产生修改。
-const formGuard = trackDialogForm(dialog, () => form)
+const formGuard = trackDialogForm(dialog, () => ({
+  ...form,
+  visualConditions: visualConditions.value,
+  visualRecovery: visualRecovery.value,
+  visualActions: visualActions.value
+}))
 async function closeEditor() {
   if (await confirmClose(formGuard.dirty())) dialog.value = false
 }
@@ -425,8 +323,6 @@ const fieldKinds = { property: '属性', event: '事件', eventField: '事件字
 const productFields = ref([])
 const fieldPick = ref('')
 const fieldsLoader = useListLoader()
-// The selected product's thing-model fields help write conditions; the
-// conditions themselves stay editable JSON.
 watch(
   () => [dialog.value, form.productId],
   async ([visible, productId]) => {
@@ -467,19 +363,7 @@ function insertField(key) {
           : item.dataType === 'boolean'
             ? { field, operator: '==', value: true }
             : { field, operator: '==', value: '' }
-  if (editorMode.value === 'visual') {
-    visualConditions.value.push(condition)
-    return
-  }
-  let conditions
-  try {
-    conditions = parseJSON(form.conditions || '[]', '触发条件')
-  } catch (error) {
-    notifyError(error)
-    return
-  }
-  if (!Array.isArray(conditions)) conditions = []
-  form.conditions = pretty([...conditions, condition.operator === 'exists' ? { field, operator: 'exists' } : condition])
+  visualConditions.value.push(condition)
 }
 
 const loader = useListLoader(loading)
@@ -498,28 +382,41 @@ async function load() {
 
 const { changePage, changePageSize } = usePagedList(() => load(), { page, pageSize })
 
-function open(value, presentation = null) {
+function open(value) {
   for (const key of Object.keys(form)) delete form[key]
   Object.assign(
     form,
     blank(),
     value
       ? {
-          ...value,
+          id: value.id || '',
+          name: value.name || '',
+          description: value.description || '',
+          alarmType: value.alarmType || 'FIRE_RISK',
+          level: value.level || 'HIGH',
+          productId: value.productId || '',
+          match: value.match || 'all',
+          expression: value.expression || '',
+          durationSeconds: Number(value.durationSeconds) || 0,
+          cooldownSeconds: Number(value.cooldownSeconds) || 0,
           activeStart: value.activeStart || '',
           activeEnd: value.activeEnd || '',
-          conditions: pretty(value.conditions || (value.expression ? [] : [{ field: 'temperature', operator: '>', value: 80 }])),
-          recovery: pretty(value.recovery || []),
-          actions: pretty(value.actions || []),
-          expression: value.expression || '',
-          genginePlaceholder: presentation?.genginePlaceholder || value.genginePlaceholder || ''
+          enabled: value.enabled ?? true
         }
       : {}
   )
-  editorMode.value = visualSupported() ? 'visual' : 'json'
+  const rawCond = Array.isArray(value?.conditions) && value.conditions.length
+    ? value.conditions
+    : value?.expression
+      ? []
+      : [{ field: 'temperature', operator: '>', value: 80 }]
+  visualConditions.value = rawCond.map(c => ({ field: c.field || '', operator: c.operator || '>', value: c.value ?? '' }))
+  visualRecovery.value = Array.isArray(value?.recovery)
+    ? value.recovery.map(c => ({ field: c.field || '', operator: c.operator || '<', value: c.value ?? '' }))
+    : []
+  visualActions.value = Array.isArray(value?.actions) ? value.actions.map(normalizeVisualAction) : []
   trialDevice.value = ''
   trial.value = null
-  loadVisualFromForm()
   readonly.value = false
   dialog.value = true
 }
@@ -582,22 +479,22 @@ async function save(preview = false) {
   if (saving.value || trying.value) return
   if (preview === true) trying.value = true
   else saving.value = true
-  if (editorMode.value === 'visual') syncVisualToForm()
   try {
+    const conditions = visualConditions.value.filter(c => String(c.field || '').trim()).map(c => serializeCondition(c, '>'))
+    const recovery = visualRecovery.value.filter(c => String(c.field || '').trim()).map(c => serializeCondition(c, '<'))
+    const actions = visualActions.value.map(serializeVisualAction).filter(Boolean)
     const value = {
       ...form,
-      expression: form.expression.trim(),
+      expression: String(form.expression || '').trim(),
       activeStart: String(form.activeStart || '').trim(),
       activeEnd: String(form.activeEnd || '').trim(),
-      conditions: parseJSON(form.conditions || '[]', '触发条件'),
-      recovery: parseJSON(form.recovery || '[]', '恢复条件'),
-      actions: parseJSON(form.actions || '[]', '联动动作'),
+      conditions,
+      recovery,
+      actions,
       durationSeconds: Number(form.durationSeconds) || 0,
       cooldownSeconds: Number(form.cooldownSeconds) || 0
     }
-    if (!Array.isArray(value.conditions) || !Array.isArray(value.recovery) || !Array.isArray(value.actions))
-      throw new Error('条件、恢复条件和联动动作必须是结构化数据数组')
-    if (!value.expression && !value.conditions.length) throw new Error('规则引擎表达式与条件结构化数据至少填写一种')
+    if (!value.expression && !value.conditions.length) throw new Error('请至少填写一条触发条件')
     if (preview === true) {
       const body = JSON.stringify({ rule: value, deviceId: trialDevice.value })
       const result = await api('/api/v1/rules/preview', { method: 'POST', body })
@@ -606,7 +503,6 @@ async function save(preview = false) {
     }
     const id = value.id
     delete value.id
-    delete value.genginePlaceholder
     const path = id ? `/api/v1/rules/${encodeURIComponent(id)}` : '/api/v1/rules'
     const method = id ? 'PUT' : 'POST'
     const saved = await submitWithConflictConfirm(path, method, JSON.stringify(value), '忽略冲突并保存')
@@ -663,7 +559,6 @@ async function toggleRuleEnabled(row, nextEnabled) {
 function openDraft() {
   draftError.value = ''
   draftDialog.value = true
-  draftPresentation.value = null
 }
 
 async function createDraft() {
@@ -677,7 +572,6 @@ async function createDraft() {
   try {
     const data = await api('/api/v1/ai/rule-draft', { method: 'POST', body: JSON.stringify({ text: prompt.value.trim() }) })
     draft.value = data.draft
-    draftPresentation.value = data.presentation || null
   } catch (e) {
     draftError.value = e?.message || String(e)
     notifyError(e)
@@ -687,7 +581,7 @@ async function createDraft() {
 }
 
 function useDraft() {
-  open({ ...draft.value, id: '', enabled: false }, draftPresentation.value)
+  open({ ...draft.value, id: '', enabled: false })
   draftDialog.value = false
 }
 
@@ -795,8 +689,8 @@ function rowActions(row) {
     </ui-table>
   </DataTableCard>
 
-  <ui-dialog v-model="draftDialog" title="智能规则草稿" width="min(720px, 94vw)">
-    <ui-input v-model="prompt" type="textarea" :rows="6" placeholder="例如：东区烟感温度超过八十度且检测到烟雾，触发高级别火警。" />
+  <ui-dialog v-model="draftDialog" title="智能规则草稿" width="min(620px, 94vw)">
+    <ui-input v-model="prompt" type="textarea" :rows="4" placeholder="例如：东区烟感温度超过八十度且检测到烟雾，触发高级别火警。" />
     <ui-button v-permission="'POST /api/v1/ai/rule-draft'" class="top-gap" type="primary" :loading="drafting" @click="createDraft"
       >生成草稿</ui-button
     >
@@ -812,38 +706,14 @@ function rowActions(row) {
     <ui-card v-if="draft" shadow="never" class="inner-card top-gap">
       <ui-descriptions :column="1">
         <ui-descriptions-item label="规则名称">{{ draft.name || '未命名' }}</ui-descriptions-item>
-        <ui-descriptions-item label="规则含义">{{ draft.description || '智能未提供说明，请在编辑页补充。' }}</ui-descriptions-item>
+        <ui-descriptions-item label="规则说明">{{ draft.description || '未填写，可在编辑页补充' }}</ui-descriptions-item>
         <ui-descriptions-item label="告警类型">{{ alarmType(draft.alarmType) }}</ui-descriptions-item>
         <ui-descriptions-item label="告警等级">{{ label(alarmLevels, draft.level, '未设置') }}</ui-descriptions-item>
-        <ui-descriptions-item label="启用状态">待人工确认</ui-descriptions-item>
+        <ui-descriptions-item label="触发条件">{{ conditionText(draft) }}</ui-descriptions-item>
+        <ui-descriptions-item label="联动动作">{{ actionText(draft) }}</ui-descriptions-item>
+        <ui-descriptions-item label="启用状态">待人工确认（默认草稿）</ui-descriptions-item>
       </ui-descriptions>
-      <ui-alert
-        class="top-gap"
-        title="结构化数据不支持标准注释"
-        description="可执行结构化数据保持纯净；字段含义、条件运算符和规则引擎替代写法在下面单独展示，避免把说明误当成运行字段。"
-        type="info"
-        :closable="false"
-        show-icon
-      />
-      <ui-form label-position="top" class="top-gap">
-        <ui-form-item label="智能生成的规则配置"
-          ><ui-input :model-value="draftPresentation?.json || pretty(draft)" type="textarea" :rows="12" readonly
-        /></ui-form-item>
-        <ui-form-item label="可选规则引擎表达式（默认注释展示，不会自动启用）"
-          ><ui-input
-            :model-value="draftPresentation?.genginePlaceholder || '// 载入编辑器后查看等价 Gengine 表达式'"
-            type="textarea"
-            :rows="5"
-            readonly
-        /></ui-form-item>
-      </ui-form>
-      <div class="rule-help-title">字段说明</div>
-      <ui-table :data="draftPresentation?.fieldDescriptions || fieldDescriptions" size="small" border class="top-gap">
-        <ui-table-column prop="field" label="字段" width="210" />
-        <ui-table-column prop="meaning" label="含义" min-width="300" />
-        <ui-table-column prop="example" label="示例" min-width="180" />
-      </ui-table>
-      <ui-button @click="useDraft">载入草稿并编辑</ui-button>
+      <ui-button class="top-gap" type="primary" @click="useDraft">载入可视化编辑器</ui-button>
     </ui-card>
     <template #footer><ui-button @click="draftDialog = false">关闭</ui-button></template>
   </ui-dialog>
@@ -903,18 +773,15 @@ function rowActions(row) {
         <div class="rule-editor-heading">
           <h3>触发条件</h3>
           <div class="rule-heading-controls">
-            <ui-select v-if="editorMode === 'visual'" v-model="form.match" size="small" class="rule-match-select" aria-label="条件关系">
+            <span class="rule-match-label">条件关系</span>
+            <ui-select v-model="form.match" size="small" class="rule-match-select" aria-label="条件关系">
               <ui-option label="全部满足" value="all" />
               <ui-option label="任一满足" value="any" />
             </ui-select>
-            <ui-radio-group :model-value="editorMode" size="small" @update:model-value="switchEditorMode">
-              <ui-radio-button value="visual">可视化</ui-radio-button>
-              <ui-radio-button value="json">JSON</ui-radio-button>
-            </ui-radio-group>
           </div>
         </div>
 
-        <ui-form-item v-if="!readonly && productFields.length" label="从模板物模型插入字段">
+        <ui-form-item v-if="!readonly && productFields.length" label="从模板物模型快速填入">
           <ui-select v-model="fieldPick" filterable placeholder="选择属性或事件，追加一条触发条件" @update:model-value="insertField">
             <ui-option
               v-for="item in productFields"
@@ -925,59 +792,29 @@ function rowActions(row) {
           </ui-select>
         </ui-form-item>
 
-        <template v-if="editorMode === 'visual'">
-          <div class="visual-cond-list">
-            <div v-for="(row, idx) in visualConditions" :key="idx" class="visual-cond-row">
-              <ui-input v-model="row.field" placeholder="字段名，如 temperature / smoke" />
-              <ui-select v-model="row.operator">
-                <ui-option v-for="op in conditionOperators" :key="op.value" :label="op.label" :value="op.value" />
-              </ui-select>
-              <ui-input v-if="row.operator !== 'exists'" v-model="row.value" placeholder="阈值，如 80 / true" />
-              <span v-else class="visual-cond-placeholder">无需阈值</span>
-              <ui-button v-if="!readonly" size="small" plain type="danger" @click="visualConditions.splice(idx, 1)">删除</ui-button>
-            </div>
-            <div v-if="!readonly" class="visual-cond-actions">
-              <ui-button size="small" @click="visualConditions.push({ field: '', operator: '>', value: '' })">+ 添加条件</ui-button>
-            </div>
+        <div class="visual-cond-list">
+          <div v-for="(row, idx) in visualConditions" :key="idx" class="visual-cond-row">
+            <ui-input v-model="row.field" placeholder="字段名，如 temperature / smoke" />
+            <ui-select v-model="row.operator">
+              <ui-option v-for="op in conditionOperators" :key="op.value" :label="op.label" :value="op.value" />
+            </ui-select>
+            <ui-input v-if="row.operator !== 'exists'" v-model="row.value" placeholder="阈值，如 80 / true" />
+            <span v-else class="visual-cond-placeholder">无需阈值</span>
+            <ui-button v-if="!readonly" size="small" plain type="danger" @click="visualConditions.splice(idx, 1)">删除</ui-button>
           </div>
-        </template>
-
-        <template v-else>
-          <ui-form-item label="规则引擎表达式（可选，填入后优先执行）">
-            <ui-input
-              v-model="form.expression"
-              type="textarea"
-              :rows="3"
-              :placeholder="form.genginePlaceholder || '例如：Properties[temperature] > 80 && Properties[smoke] == true'"
-            />
-          </ui-form-item>
-          <ui-form-item label="触发条件 JSON">
-            <ui-input v-model="form.conditions" type="textarea" :rows="4" placeholder='[{"field":"temperature","operator":">","value":80}]' />
-          </ui-form-item>
-          <ui-form-item label="恢复条件 JSON（可选）">
-            <ui-input v-model="form.recovery" type="textarea" :rows="3" placeholder='[{"field":"temperature","operator":"<","value":70}]' />
-          </ui-form-item>
-          <ui-form-item label="联动动作 JSON（可选）">
-            <div class="rule-action-field">
-              <ui-input
-                v-model="form.actions"
-                type="textarea"
-                :rows="3"
-                placeholder='[{"type":"DISABLE_DEVICE"},{"type":"DOWNLOAD_LOGS","windowMinutes":30}]'
-              />
-              <small>支持 DISABLE_DEVICE、QUERY_DEVICE、DOWNLOAD_LOGS、OPEN_PAGE（最多 4 项）。</small>
-            </div>
-          </ui-form-item>
-        </template>
+          <div v-if="!readonly" class="visual-cond-actions">
+            <ui-button size="small" @click="visualConditions.push({ field: '', operator: '>', value: '' })">+ 添加条件</ui-button>
+          </div>
+        </div>
       </section>
 
-      <section v-if="editorMode === 'visual'" class="rule-editor-section">
+      <section class="rule-editor-section">
         <div class="rule-editor-heading">
           <h3>命中后联动动作（可选）</h3>
           <ui-button v-if="!readonly && visualActions.length < 4" size="small" @click="addVisualAction">+ 添加联动</ui-button>
         </div>
         <div v-if="!visualActions.length" class="rule-empty-inline">
-          未配置联动动作。可添加自动停用设备、查询特定设备、下载告警时段日志到本地或打开业务页面。
+          未配置联动动作。可组合添加现场管控（平面定位、检修静默、停用设备、查询关联设备、自动 AI 归因）与复盘取证（自动留存证据包、下载日志、查看时段报文）。
         </div>
         <div v-else class="visual-action-list">
           <div v-for="(act, idx) in visualActions" :key="idx" class="visual-action-item">
@@ -986,32 +823,38 @@ function rowActions(row) {
                 <ui-option v-for="t in actionTypes" :key="t.value" :label="t.label" :value="t.value" />
               </ui-select>
 
-              <template v-if="act.type === 'OPEN_PAGE'">
-                <ui-select v-model="act.page" class="visual-action-target" aria-label="目标页面">
-                  <ui-option v-for="p in actionPages" :key="p.value" :label="`打开${p.label}`" :value="p.value" />
-                </ui-select>
-              </template>
+              <ui-select v-if="act.type === 'OPEN_PAGE'" v-model="act.page" class="visual-action-target" aria-label="目标页面">
+                <ui-option v-for="p in actionPages" :key="p.value" :label="`打开${p.label}`" :value="p.value" />
+              </ui-select>
 
-              <template v-else-if="act.type === 'DISABLE_DEVICE' || act.type === 'QUERY_DEVICE'">
-                <DeviceFilterSelect
-                  v-model="act.deviceId"
-                  class="visual-action-target"
-                  placeholder="留空为当前触发设备，可搜索指定设备"
-                />
-              </template>
+              <DeviceFilterSelect
+                v-if="actionNeedsDevice(act.type)"
+                v-model="act.deviceId"
+                class="visual-action-target"
+                placeholder="留空为当前触发设备，可指定设备"
+              />
 
-              <template v-else-if="act.type === 'DOWNLOAD_LOGS'">
-                <DeviceFilterSelect
-                  v-model="act.deviceId"
-                  class="visual-action-target"
-                  placeholder="留空为当前触发设备，可指定设备"
-                />
-                <ui-select v-model="act.windowMinutes" class="visual-action-window" aria-label="日志时间范围">
-                  <ui-option v-for="opt in logWindowOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
-                </ui-select>
-              </template>
+              <ui-select
+                v-if="act.type === 'MAINTENANCE_SILENCE'"
+                v-model="act.durationMinutes"
+                class="visual-action-window"
+                aria-label="静默时长"
+              >
+                <ui-option v-for="opt in silenceDurationOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+              </ui-select>
 
-              <ui-button v-if="!readonly" size="small" plain type="danger" @click="visualActions.splice(idx, 1)">删除</ui-button>
+              <ui-select
+                v-if="actionNeedsWindow(act.type)"
+                v-model="act.windowMinutes"
+                class="visual-action-window"
+                aria-label="日志采集时段"
+              >
+                <ui-option v-for="opt in logWindowOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+              </ui-select>
+
+              <ui-button v-if="!readonly" size="small" plain type="danger" class="visual-action-remove" @click="visualActions.splice(idx, 1)"
+                >删除</ui-button
+              >
             </div>
             <small class="visual-action-hint">{{ actionHint(act.type) }}</small>
           </div>
@@ -1024,7 +867,7 @@ function rowActions(row) {
           <small>{{ advancedSummary }}</small>
         </summary>
         <div class="rule-advanced-body">
-          <ui-form-item v-if="editorMode === 'visual'" label="自动恢复条件（满足后自动消警）">
+          <ui-form-item label="自动恢复条件（满足后自动消警）">
             <div class="visual-cond-list">
               <div v-for="(row, idx) in visualRecovery" :key="idx" class="visual-cond-row">
                 <ui-input v-model="row.field" placeholder="字段名，如 temperature" />
@@ -1045,10 +888,10 @@ function rowActions(row) {
             <ui-form-item label="持续防抖（秒）"><ui-input-number v-model="form.durationSeconds" :min="0" /></ui-form-item>
             <ui-form-item label="冷却周期（秒）"><ui-input-number v-model="form.cooldownSeconds" :min="0" :max="604800" /></ui-form-item>
             <ui-form-item label="生效开始时间">
-              <ui-time-picker v-model="form.activeStart" clearable placeholder="留空全天生效" aria-label="生效开始时间" />
+              <ui-time-picker v-model="form.activeStart" clearable placeholder="留空全天" aria-label="生效开始时间" />
             </ui-form-item>
             <ui-form-item label="生效结束时间">
-              <ui-time-picker v-model="form.activeEnd" clearable placeholder="可跨午夜，如 06:00" aria-label="生效结束时间" />
+              <ui-time-picker v-model="form.activeEnd" clearable placeholder="如 06:00" aria-label="生效结束时间" />
             </ui-form-item>
           </div>
 
@@ -1063,24 +906,6 @@ function rowActions(row) {
               }}
             </p>
           </div>
-        </div>
-      </details>
-
-      <details v-if="editorMode === 'json'" class="rule-field-reference">
-        <summary>查看结构化数据字段说明 <small>填写 JSON 时参考</small></summary>
-        <div class="rule-reference-scroll">
-          <ui-table :data="fieldDescriptions" size="small" border class="top-gap">
-            <ui-table-column prop="field" label="字段" width="210" />
-            <ui-table-column prop="meaning" label="含义" min-width="300" />
-            <ui-table-column prop="example" label="示例" min-width="180" />
-          </ui-table>
-        </div>
-        <div class="rule-reference-cards">
-          <article v-for="item in fieldDescriptions" :key="item.field">
-            <strong>{{ item.field }}</strong>
-            <p>{{ item.meaning }}</p>
-            <small>示例：{{ item.example }}</small>
-          </article>
         </div>
       </details>
     </ui-form>
@@ -1143,22 +968,30 @@ function rowActions(row) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
   margin-bottom: 10px;
 }
 .rule-editor-heading h3 {
   margin: 0;
   color: var(--text-strong);
   font-size: 14px;
+  white-space: nowrap;
 }
 .rule-heading-controls {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 8px;
+  flex-shrink: 0;
+}
+.rule-match-label {
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
 }
 .rule-match-select {
   width: 112px;
+  flex-shrink: 0;
 }
 .rule-editor-form :deep(.ui-form-item) {
   margin-bottom: 10px;
@@ -1170,7 +1003,7 @@ function rowActions(row) {
 .rule-empty-inline {
   color: var(--text-muted);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.6;
 }
 .visual-action-list {
   display: flex;
@@ -1178,7 +1011,7 @@ function rowActions(row) {
   gap: 8px;
 }
 .visual-action-item {
-  padding: 9px 10px;
+  padding: 10px 11px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
@@ -1190,22 +1023,27 @@ function rowActions(row) {
   gap: 8px;
 }
 .visual-action-type {
-  width: 168px;
-  flex-shrink: 0;
+  width: 214px;
+  flex: 0 0 214px;
 }
 .visual-action-target {
-  flex: 1;
-  min-width: 170px;
+  flex: 1 1 180px;
+  min-width: 160px;
 }
 .visual-action-window {
-  width: 136px;
+  width: 132px;
+  flex: 0 0 132px;
+}
+.visual-action-remove {
+  margin-left: auto;
   flex-shrink: 0;
 }
 .visual-action-hint {
   display: block;
-  margin-top: 5px;
+  margin-top: 6px;
   color: var(--text-muted);
   font-size: 12px;
+  line-height: 1.5;
 }
 .rule-advanced-panel {
   padding: 11px 15px;
@@ -1234,6 +1072,9 @@ function rowActions(row) {
   flex-direction: column;
   gap: 10px;
 }
+.rule-advanced-body :deep(.ui-time-picker.ui-picker-box) {
+  width: 100%;
+}
 .rule-trial-box {
   padding-top: 10px;
   border-top: 1px solid var(--border);
@@ -1242,43 +1083,6 @@ function rowActions(row) {
   color: var(--text-muted);
   font-size: 12px;
   text-align: center;
-}
-.rule-action-field {
-  display: grid;
-  width: 100%;
-  gap: 7px;
-}
-.rule-action-field small {
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.rule-field-reference {
-  padding: 13px 16px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-inset);
-}
-.rule-field-reference summary {
-  cursor: pointer;
-  color: var(--text-strong);
-  font-size: 13px;
-  font-weight: 700;
-}
-.rule-field-reference summary small {
-  margin-left: 8px;
-  color: var(--text-muted);
-  font-weight: 400;
-}
-.rule-field-reference :deep(.ui-table) {
-  max-width: 100%;
-}
-.rule-reference-scroll {
-  max-width: 100%;
-  overflow-x: auto;
-}
-.rule-reference-cards {
-  display: none;
 }
 @media (max-width: 640px) {
   .rule-basic-top {
@@ -1292,49 +1096,10 @@ function rowActions(row) {
   .visual-action-type,
   .visual-action-window {
     width: 100%;
+    flex: 1 1 100%;
   }
   .rule-editor-section {
     padding: 12px;
-  }
-  .rule-field-reference {
-    padding: 12px;
-  }
-  .rule-field-reference summary small {
-    display: block;
-    margin: 3px 0 0;
-  }
-  .rule-reference-scroll {
-    display: none;
-  }
-  .rule-reference-cards {
-    display: grid;
-    gap: 8px;
-    margin-top: 12px;
-  }
-  .rule-reference-cards article {
-    padding: 10px;
-    border: 1px solid var(--border);
-    border-radius: 7px;
-    background: var(--surface);
-  }
-  .rule-reference-cards strong {
-    display: block;
-    color: var(--text-strong);
-    font-size: 12px;
-    overflow-wrap: anywhere;
-  }
-  .rule-reference-cards p {
-    margin: 5px 0;
-    color: var(--text-secondary);
-    font-size: 12px;
-    line-height: 1.55;
-  }
-  .rule-reference-cards small {
-    display: block;
-    color: var(--text-muted);
-    font-size: 11px;
-    line-height: 1.5;
-    overflow-wrap: anywhere;
   }
 }
 .rule-help-alert {

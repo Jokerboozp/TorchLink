@@ -347,6 +347,31 @@ func (s *Server) StartAutoAlarmAnalysis(ctx context.Context, payload []byte) err
 	if !matchedLevel {
 		return nil
 	}
+	return s.runGuardedAutoDiagnosis(ctx, alarm)
+}
+
+// HandleRuleDiagnosisAction handles TopicUIAction for TRIGGER_AI_DIAGNOSIS
+// linkage actions, reusing the same storm-window and quota protection.
+func (s *Server) HandleRuleDiagnosisAction(ctx context.Context, payload []byte) error {
+	if !s.plugins.Enabled("ai-diagnosis") || s.ai == nil {
+		return nil
+	}
+	var ev model.UIActionEvent
+	if err := json.Unmarshal(payload, &ev); err != nil || ev.AlarmID == "" || ev.TenantID == "" {
+		return nil
+	}
+	if !strings.EqualFold(strings.TrimSpace(ev.Action.Type), "TRIGGER_AI_DIAGNOSIS") {
+		return nil
+	}
+	alarm, err := s.engine.Repo.GetAlarm(ctx, ev.TenantID, ev.AlarmID)
+	if err != nil {
+		return nil
+	}
+	return s.runGuardedAutoDiagnosis(ctx, alarm)
+}
+
+func (s *Server) runGuardedAutoDiagnosis(ctx context.Context, alarm model.Alarm) error {
+	alarmLevel := strings.ToUpper(strings.TrimSpace(alarm.AlarmLevel))
 	stormKey := strings.Join([]string{alarm.TenantID, alarm.DeviceID, alarm.ComponentID, alarm.AlarmType, alarmLevel, alarm.RuleID}, "\x00")
 	areaKey := alarm.TenantID
 	if alarm.Location != nil && strings.TrimSpace(alarm.Location.BuildingID) != "" {

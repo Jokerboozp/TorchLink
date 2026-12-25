@@ -60,16 +60,25 @@ func (e *Engine) ValidateRuleDraft(ctx context.Context, rule model.AlarmRule) ([
 			if !allowedPages[strings.ToLower(strings.TrimSpace(action.Page))] {
 				return nil, nil, fmt.Errorf("OPEN_PAGE action page %q is not allowed", action.Page)
 			}
-		case "DISABLE_DEVICE", "QUERY_DEVICE":
+		case "DISABLE_DEVICE", "QUERY_DEVICE", "LOCATE_FLOORPLAN":
 			if len(strings.TrimSpace(action.DeviceID)) > 128 {
 				return nil, nil, fmt.Errorf("%s action deviceId is too long", actType)
 			}
-		case "DOWNLOAD_LOGS":
+		case "TRIGGER_AI_DIAGNOSIS":
+			// No extra parameters required; operates on the triggered alarm.
+		case "MAINTENANCE_SILENCE":
 			if len(strings.TrimSpace(action.DeviceID)) > 128 {
-				return nil, nil, fmt.Errorf("DOWNLOAD_LOGS action deviceId is too long")
+				return nil, nil, fmt.Errorf("MAINTENANCE_SILENCE action deviceId is too long")
+			}
+			if action.DurationMinutes < 0 || action.DurationMinutes > 7*24*60 {
+				return nil, nil, fmt.Errorf("MAINTENANCE_SILENCE action durationMinutes must be between 0 and 10080")
+			}
+		case "DOWNLOAD_LOGS", "OPEN_RAW_WINDOW", "SNAPSHOT_EVIDENCE":
+			if len(strings.TrimSpace(action.DeviceID)) > 128 {
+				return nil, nil, fmt.Errorf("%s action deviceId is too long", actType)
 			}
 			if action.WindowMinutes < 0 || action.WindowMinutes > 7*24*60 {
-				return nil, nil, fmt.Errorf("DOWNLOAD_LOGS action windowMinutes must be between 0 and 10080")
+				return nil, nil, fmt.Errorf("%s action windowMinutes must be between 0 and 10080", actType)
 			}
 		default:
 			return nil, nil, fmt.Errorf("rule action type %q is not allowed", action.Type)

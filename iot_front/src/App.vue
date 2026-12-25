@@ -413,6 +413,36 @@ function handleUIAction(payload) {
       UiMessage.warning(`规则联动：已自动停用设备 ${targetDeviceId || '触发设备'} 并置为离线`)
       return
     }
+    if (type === 'MAINTENANCE_SILENCE') {
+      const mins = Number(action.durationMinutes) || 60
+      UiMessage.info(`规则联动：设备 ${targetDeviceId || '触发设备'} 已进入检修静默（${mins} 分钟）`)
+      return
+    }
+    if (type === 'SNAPSHOT_EVIDENCE') {
+      UiMessage.success('规则联动：已自动留存复盘证据包至告警附件')
+      return
+    }
+    if (type === 'TRIGGER_AI_DIAGNOSIS') {
+      UiMessage.info('规则联动：已自动启动 AI 告警归因分析')
+      return
+    }
+    if (type === 'LOCATE_FLOORPLAN') {
+      if (!can('menu:floorplan')) return
+      if (active.value !== 'floorplan' && hasUnsaved()) {
+        UiMessage.warning(`规则联动请求定位平面图点位「${targetDeviceId || '触发设备'}」，当前有未保存修改，未自动跳转`)
+        return
+      }
+      const detail = {}
+      if (event?.floorId) detail.floorId = event.floorId
+      if (event?.pointId) detail.pointId = event.pointId
+      openPage('floorplan', Object.keys(detail).length ? detail : null)
+      UiMessage.warning(
+        event?.pointId
+          ? `规则联动：已在平面监控定位并高亮「${targetDeviceId || '触发设备'}」`
+          : `规则联动：已打开平面监控（设备 ${targetDeviceId || '触发设备'} 尚未布点）`
+      )
+      return
+    }
     if (type === 'QUERY_DEVICE') {
       if (!can('menu:devices')) return
       if (active.value !== 'devices' && hasUnsaved()) {
@@ -421,6 +451,22 @@ function handleUIAction(payload) {
       }
       openPage('devices', targetDeviceId ? { deviceId: targetDeviceId } : null)
       UiMessage.warning(`规则联动：已打开设备「${targetDeviceId || '触发设备'}」详情`)
+      return
+    }
+    if (type === 'OPEN_RAW_WINDOW') {
+      if (!can('menu:raw')) return
+      if (active.value !== 'raw' && hasUnsaved()) {
+        UiMessage.warning('规则联动请求查看告警时段原始报文，当前有未保存修改，未自动跳转')
+        return
+      }
+      const mins = Math.min(10080, Math.max(1, Number(action.windowMinutes) || 30))
+      const anchor = Number(event?.triggeredAt) > 0 ? Number(event.triggeredAt) : Date.now()
+      openPage('raw', {
+        ...(targetDeviceId ? { deviceId: targetDeviceId } : {}),
+        start: anchor - mins * 60 * 1000,
+        end: anchor + 60 * 1000
+      })
+      UiMessage.warning(`规则联动：已打开「${targetDeviceId || '触发设备'}」告警前 ${mins} 分钟原始报文`)
       return
     }
     if (type === 'DOWNLOAD_LOGS') {

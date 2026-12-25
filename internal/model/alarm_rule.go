@@ -39,10 +39,11 @@ type RuleCondition struct {
 }
 
 type RuleAction struct {
-	Type          string `json:"type"`
-	Page          string `json:"page,omitempty"`
-	DeviceID      string `json:"deviceId,omitempty"`
-	WindowMinutes int64  `json:"windowMinutes,omitempty"`
+	Type            string `json:"type"`
+	Page            string `json:"page,omitempty"`
+	DeviceID        string `json:"deviceId,omitempty"`
+	WindowMinutes   int64  `json:"windowMinutes,omitempty"`
+	DurationMinutes int64  `json:"durationMinutes,omitempty"`
 }
 
 type AlarmRule struct {
@@ -74,6 +75,8 @@ type UIActionEvent struct {
 	RuleID      string     `json:"ruleId"`
 	AlarmID     string     `json:"alarmId"`
 	DeviceID    string     `json:"deviceId"`
+	FloorID     string     `json:"floorId,omitempty"`
+	PointID     string     `json:"pointId,omitempty"`
 	Action      RuleAction `json:"action"`
 	TriggeredAt int64      `json:"triggeredAt"`
 }

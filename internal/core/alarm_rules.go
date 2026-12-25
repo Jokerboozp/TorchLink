@@ -1,7 +1,10 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -139,8 +142,27 @@ func (e *Engine) executeRuleActions(ctx context.Context, rule model.AlarmRule, s
 		if targetDeviceID == "" {
 			targetDeviceID = msg.DeviceID
 		}
-		if actType == "DISABLE_DEVICE" && targetDeviceID != "" {
-			e.disableDeviceByRule(ctx, msg.TenantID, targetDeviceID, rule)
+		var floorID, pointID string
+		switch actType {
+		case "DISABLE_DEVICE":
+			if targetDeviceID != "" {
+				e.disableDeviceByRule(ctx, msg.TenantID, targetDeviceID, rule)
+			}
+		case "MAINTENANCE_SILENCE":
+			if targetDeviceID != "" {
+				e.silenceDeviceByRule(ctx, msg.TenantID, targetDeviceID, rule, action.DurationMinutes, now)
+			}
+		case "SNAPSHOT_EVIDENCE":
+			e.snapshotEvidenceByRule(ctx, rule, saved, targetDeviceID, action.WindowMinutes, now)
+		case "LOCATE_FLOORPLAN":
+			loc := saved.Location
+			if targetDeviceID != "" && targetDeviceID != msg.DeviceID {
+				loc = e.alarmLocation(ctx, msg.TenantID, targetDeviceID, "")
+			}
+			if loc != nil {
+				floorID = loc.FloorID
+				pointID = loc.PointID
+			}
 		}
 		event := model.UIActionEvent{
 			ID:          id("ui_action"),
@@ -148,6 +170,8 @@ func (e *Engine) executeRuleActions(ctx context.Context, rule model.AlarmRule, s
 			RuleID:      rule.ID,
 			AlarmID:     saved.ID,
 			DeviceID:    msg.DeviceID,
+			FloorID:     floorID,
+			PointID:     pointID,
 			Action:      action,
 			TriggeredAt: now,
 		}
@@ -178,6 +202,154 @@ func (e *Engine) disableDeviceByRule(ctx context.Context, tenantID, deviceID str
 	}
 	if err := e.MarkGatewayAndChildrenDisabled(ctx, dev); err != nil && e.Log != nil {
 		e.Log.Warn("rule action mark device disabled failed", "tenantId", tenantID, "deviceId", deviceID, "ruleId", rule.ID, "err", err)
+	}
+	e.RecordAudit(ctx, model.AuditLog{
+		TenantID:   tenantID,
+		Actor:      "rule:" + rule.ID,
+		Action:     "rule.action.disable_device",
+		TargetType: "device",
+		TargetID:   deviceID,
+		Details:    map[string]any{"ruleId": rule.ID, "ruleName": rule.Name},
+		CreatedAt:  e.Clock.Now().UnixMilli(),
+	})
+}
+
+func (e *Engine) silenceDeviceByRule(ctx context.Context, tenantID, deviceID string, rule model.AlarmRule, durationMinutes, now int64) {
+	dev, err := e.Repo.GetManagedDevice(ctx, tenantID, deviceID)
+	if err != nil {
+		if e.Log != nil {
+			e.Log.Warn("rule action maintenance silence skipped: device not found", "tenantId", tenantID, "deviceId", deviceID, "ruleId", rule.ID, "err", err)
+		}
+		return
+	}
+	mins := durationMinutes
+	if mins <= 0 {
+		mins = 60
+	}
+	if mins > 7*24*60 {
+		mins = 7 * 24 * 60
+	}
+	until := now + mins*60*1000
+	if dev.MaintenanceUntil >= until {
+		return
+	}
+	dev.MaintenanceUntil = until
+	dev.MaintenanceReason = "规则联动静默：" + rule.Name
+	dev.UpdatedAt = now
+	if err := e.Repo.SaveManagedDevice(ctx, dev); err != nil {
+		if e.Log != nil {
+			e.Log.Warn("rule action maintenance silence failed", "tenantId", tenantID, "deviceId", deviceID, "ruleId", rule.ID, "err", err)
+		}
+		return
+	}
+	e.RecordAudit(ctx, model.AuditLog{
+		TenantID:   tenantID,
+		Actor:      "rule:" + rule.ID,
+		Action:     "rule.action.maintenance_silence",
+		TargetType: "device",
+		TargetID:   deviceID,
+		Details:    map[string]any{"ruleId": rule.ID, "ruleName": rule.Name, "durationMinutes": mins, "until": until},
+		CreatedAt:  now,
+	})
+}
+
+func (e *Engine) snapshotEvidenceByRule(ctx context.Context, rule model.AlarmRule, saved model.Alarm, targetDeviceID string, windowMinutes, now int64) {
+	if e.Archive == nil || saved.ID == "" {
+		return
+	}
+	if len(saved.Attachments) >= model.MaxAlarmAttachments {
+		return
+	}
+	mins := windowMinutes
+	if mins <= 0 {
+		mins = 30
+	}
+	if mins > 7*24*60 {
+		mins = 7 * 24 * 60
+	}
+	startMs := now - mins*60*1000
+	snapshot := map[string]any{
+		"capturedAt":    now,
+		"windowMinutes": mins,
+		"windowStart":   startMs,
+		"windowEnd":     now,
+		"rule": map[string]any{
+			"id":          rule.ID,
+			"name":        rule.Name,
+			"alarmType":   rule.AlarmType,
+			"level":       rule.Level,
+			"description": rule.Description,
+		},
+		"alarm": map[string]any{
+			"alarmId":          saved.ID,
+			"deviceId":         saved.DeviceID,
+			"deviceName":       saved.DeviceName,
+			"status":           saved.Status,
+			"content":          saved.Content,
+			"firstTriggeredAt": saved.FirstTriggeredAt,
+			"lastTriggeredAt":  saved.LastTriggeredAt,
+			"triggerCount":     saved.TriggerCount,
+			"location":         saved.Location,
+		},
+		"targetDeviceId": targetDeviceID,
+	}
+	if targetDeviceID != "" {
+		if dev, err := e.Repo.GetManagedDevice(ctx, saved.TenantID, targetDeviceID); err == nil {
+			snapshot["device"] = map[string]any{
+				"id":        dev.ID,
+				"name":      dev.Name,
+				"productId": dev.ProductID,
+				"status":    dev.Status,
+				"tags":      dev.Tags,
+			}
+		}
+		if st, err := e.Repo.GetDeviceState(ctx, saved.TenantID, targetDeviceID); err == nil {
+			snapshot["deviceState"] = st
+		}
+		if recent, err := e.Repo.ListRecentDeviceMessages(ctx, saved.TenantID, []string{targetDeviceID}, 50); err == nil {
+			snapshot["recentTelemetry"] = recent[targetDeviceID]
+		}
+		if raws, err := e.Repo.ListRawIndexes(ctx, ports.RawFilter{
+			TenantID: saved.TenantID,
+			DeviceID: targetDeviceID,
+			Start:    startMs,
+			End:      now,
+			Limit:    50,
+		}); err == nil {
+			snapshot["rawMessageIndexes"] = raws
+		}
+	}
+	data, err := json.MarshalIndent(snapshot, "", "  ")
+	if err != nil {
+		return
+	}
+	data = append(data, '\n')
+	digest := sha256.Sum256(data)
+	attID := NewAlarmAttachmentID()
+	devPart := strings.NewReplacer("/", "_", "\\", "_", ":", "_", " ", "_").Replace(targetDeviceID)
+	if devPart == "" {
+		devPart = "device"
+	}
+	name := fmt.Sprintf("复盘证据_%s_%s.json", devPart, time.UnixMilli(now).Format("20060102_150405"))
+	att := model.AlarmAttachment{
+		ID:          attID,
+		Name:        name,
+		ContentType: "application/json",
+		Size:        int64(len(data)),
+		SHA256:      hex.EncodeToString(digest[:]),
+	}
+	key := model.AlarmAttachmentKey(saved.TenantID, saved.ID, attID)
+	if _, err := e.Archive.PutObject(ctx, model.AlarmAttachmentBucket, key, bytes.NewReader(data), att.Size, att.ContentType); err != nil {
+		if e.Log != nil {
+			e.Log.Warn("rule action snapshot evidence store failed", "tenantId", saved.TenantID, "alarmId", saved.ID, "err", err)
+		}
+		return
+	}
+	if _, err := e.AddAlarmAttachment(ctx, saved.TenantID, saved.ID, att, "rule:"+rule.ID); err != nil {
+		e.DeleteObjectLater(ctx, model.AlarmAttachmentBucket, key)
+		if e.Log != nil {
+			e.Log.Warn("rule action snapshot evidence attach failed", "tenantId", saved.TenantID, "alarmId", saved.ID, "err", err)
+		}
 	}
 }
 
