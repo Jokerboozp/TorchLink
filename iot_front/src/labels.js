@@ -120,17 +120,6 @@ export const alarmStatusTones = {
   SUPPRESSED: 'neutral'
 }
 export const enabledStatusTones = { ENABLED: 'success', PUBLISHED: 'success', DISABLED: 'warning', DRAFT: 'info' }
-export const runtimeStatusTones = {
-  LISTENING: 'success',
-  CONNECTED: 'success',
-  ONLINE: 'success',
-  PENDING: 'info',
-  CONNECTING: 'info',
-  ERROR: 'danger',
-  UNSUPPORTED: 'danger',
-  DISABLED: 'neutral',
-  STOPPED: 'neutral'
-}
 export const tone = (map, value) =>
   map[
     String(value ?? '')

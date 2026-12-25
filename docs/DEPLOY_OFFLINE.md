@@ -11,7 +11,7 @@ bash scripts/package-offline.sh --output-dir offline-bundles
 
 ## 2. 目标机导入与启动
 
-传输并解压生成的归档，进入包含 `compose.yaml` 的目录。私有包内含独立的 `.env.offline`，请限制访问，公开包首次启动在目标机初始化。已有部署先沿用原配置。按[部署总览](DEPLOYMENT.md)设置组件地址，确认 `COMPOSE_PROFILES` 与打包组件一致。
+传输并解压生成的归档，进入包含 `compose.yaml` 的目录。离线包内含独立的 `.env.offline`，请限制访问；已有部署先沿用原配置。按[部署总览](DEPLOYMENT.md)设置组件地址，确认 `COMPOSE_PROFILES` 与打包组件一致。
 
 ```bash
 bash scripts/deploy-offline.sh

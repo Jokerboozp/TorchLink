@@ -121,23 +121,6 @@ var directTransport = func() *http.Transport {
 // requests together with their service credentials.
 func Direct() *http.Transport { return directTransport }
 
-// ParsePrefixes parses a comma-separated CIDR list; empty items are ignored.
-func ParsePrefixes(list string) ([]netip.Prefix, error) {
-	var out []netip.Prefix
-	for _, item := range strings.Split(list, ",") {
-		item = strings.TrimSpace(item)
-		if item == "" {
-			continue
-		}
-		prefix, err := netip.ParsePrefix(item)
-		if err != nil {
-			return nil, fmt.Errorf("invalid CIDR %q", item)
-		}
-		out = append(out, prefix.Masked())
-	}
-	return out, nil
-}
-
 // FromIPNets converts net.IPNet lists used by older configuration fields.
 func FromIPNets(networks []*net.IPNet) []netip.Prefix {
 	out := make([]netip.Prefix, 0, len(networks))

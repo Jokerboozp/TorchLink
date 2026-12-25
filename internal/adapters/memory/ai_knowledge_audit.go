@@ -9,7 +9,6 @@ import (
 	"math"
 	"slices"
 	"sort"
-	"strings"
 )
 
 func (r *Repository) SaveAIAnalysis(_ context.Context, v model.AIAnalysis) error {
@@ -109,22 +108,6 @@ func (r *Repository) SaveKnowledgeDoc(_ context.Context, v model.KnowledgeDoc) e
 	return nil
 }
 
-func uniqueStrings(values []string) []string {
-	out := make([]string, 0, len(values))
-	seen := map[string]struct{}{}
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			continue
-		}
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		out = append(out, value)
-	}
-	return out
-}
 func (r *Repository) ListKnowledgeDocs(_ context.Context, tenant string) ([]model.KnowledgeDoc, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

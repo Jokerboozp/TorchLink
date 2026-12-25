@@ -12,15 +12,9 @@ import (
 )
 
 const (
-	TopicRaw         = "iot.raw.message"
-	TopicParseFailed = "iot.parse.failed"
-	// TopicParsed is the Kafka topic for parsed message types that do not have
-	// a more specific downstream topic yet (for example command replies and
-	// device logs). Raw messages stay on TopicRaw for the internal parser
-	// pipeline; external consumers must use the parsed topics below.
-	TopicParsed          = "iot.parsed.message"
+	TopicRaw             = "iot.raw.message"
+	TopicParseFailed     = "iot.parse.failed"
 	TopicPropertyReport  = "iot.property.report"
-	TopicEventReport     = "iot.event.report"
 	TopicDeviceState     = "iot.device.state"
 	TopicAlarmReported   = "iot.alarm.reported" // Every accepted alarm report, including repeated active alarms.
 	TopicAlarmRaised     = "iot.alarm.raised"
@@ -28,10 +22,8 @@ const (
 	TopicAlarmConfirmed  = "iot.alarm.confirmed"
 	TopicAlarmAIAnalysis = "iot.alarm.ai-analysis"
 	TopicUIAction        = "iot.ui-action"
-	TopicReplayRequest   = "iot.replay.request"
 	// TopicDeviceBusiness is the internal, device-partitioned stream of parsed
-	// messages. One processor handles a device's messages in stream order;
-	// the property/event/parsed topics remain the external contracts.
+	// messages. One processor handles a device's messages in stream order.
 	TopicDeviceBusiness = "iot.device.business"
 )
 
@@ -60,9 +52,6 @@ type ConsumerGroupSpec struct {
 	Group       string
 	SourceTopic string
 }
-
-// DLQTopic returns the dead-letter topic of this consumer group.
-func (s ConsumerGroupSpec) DLQTopic() string { return DLQTopic(s.Group) }
 
 // ConsumerGroupSpecs is the single authoritative inventory of platform
 // consumer groups.
@@ -212,26 +201,6 @@ type StandardMessage struct {
 	Raw           map[string]any    `json:"raw,omitempty"`
 	Parser        string            `json:"parser"`
 	ParserVersion string            `json:"parserVersion"`
-}
-
-// Telemetry reports the message types whose properties are kept as
-// telemetry in ClickHouse when it is configured.
-func (m StandardMessage) Telemetry() bool {
-	return m.MessageType == PropertyReport || m.MessageType == AlarmReport
-}
-
-// MQTTTopic returns the tenant-scoped external topic for every successfully
-// parsed standard message. Keep tenant/product/device before messageType so a
-// client can subscribe to /iot/parsed/{tenant}/# without crossing tenants.
-func (m StandardMessage) MQTTTopic() string {
-	clean := func(value string) string {
-		value = strings.Trim(strings.ReplaceAll(value, "/", "_"), " ")
-		if value == "" {
-			return "unknown"
-		}
-		return value
-	}
-	return fmt.Sprintf("/iot/parsed/%s/%s/%s/%s", clean(m.TenantID), clean(m.ProductID), clean(m.DeviceID), clean(string(m.MessageType)))
 }
 
 type DeviceState struct {

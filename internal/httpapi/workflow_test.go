@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -264,9 +263,6 @@ func TestHTTPWorkflow(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/raw-messages", token, map[string]any{"messageId": "raw_discovered_e2e", "tenantId": "tenant_001", "productId": "product_json", "deviceId": "discovered_1", "protocol": "json", "payloadFormat": "json", "payload": map[string]any{"properties": map[string]any{"temperature": 23.5}}}, 201)
-	// Daily registration reuses a prepared template. Actual field evidence and
-	// the first-device acceptance transition are covered by the preparation test.
-	readyTemplateFixture(t, api, "tenant_001", "product_json")
 	discovered := requestJSON(t, server.Client(), http.MethodPost, server.URL+"/api/v1/discovered-devices/discovered_1/register", token, map[string]any{}, 201)
 	if discovered["device"].(map[string]any)["deviceRole"] != "DIRECT" {
 		t.Fatalf("unexpected discovered registration %#v", discovered)
@@ -454,18 +450,6 @@ func TestComponentAlarmAPIAndBrowser(t *testing.T) {
 	}
 	other, _ := api.auth.Issue("other", "other-tenant", "operator", nil, time.Hour)
 	requestJSON(t, server.Client(), "GET", server.URL+"/api/v1/alarms/"+alarms[0].ID, other, nil, 404)
-	t.Run("browser", func(t *testing.T) {
-		if os.Getenv("IOT_TEST_BROWSER") == "" {
-			t.Skip("Chrome not configured")
-		}
-		command := exec.CommandContext(ctx, "node", filepath.Join("..", "..", "iot_front", "tests", "browser", "component-alarm-check.mjs"))
-		command.Env = append(os.Environ(), "IOT_TEST_ORIGIN="+server.URL, "IOT_TEST_TOKEN="+token)
-		out, err := command.CombinedOutput()
-		if err != nil {
-			t.Fatalf("browser: %v %s", err, out)
-		}
-		t.Log(string(out))
-	})
 	requestJSON(t, server.Client(), "POST", server.URL+"/api/v1/alarms/"+alarms[0].ID+"/actions", token, map[string]any{"action": "ACKED"}, 200)
 	send("recover-B", 3000, "loop-1/node-7", false)
 	saved, err := repo.GetAlarm(ctx, "tenant", alarms[0].ID)

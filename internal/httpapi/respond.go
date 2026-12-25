@@ -248,13 +248,6 @@ func oneOf(value string, allowed ...string) bool {
 	return false
 }
 
-func abs(v int64) int64 {
-	if v < 0 {
-		return -v
-	}
-	return v
-}
-
 // Long operations keep their own execution limit, with a short extra window
 // to deliver the result or timeout error. Ordinary routes retain the server's
 // 60-second write deadline; streaming handlers manage their own deadlines.

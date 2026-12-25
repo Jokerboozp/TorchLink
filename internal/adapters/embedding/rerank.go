@@ -48,16 +48,6 @@ func NewReranker(baseURL string, timeout time.Duration) (*Reranker, error) {
 	}}}, nil
 }
 
-// NewRerankerWithKey configures a reranker with an optional Bearer API key.
-func NewRerankerWithKey(baseURL, apiKey string, timeout time.Duration) (*Reranker, error) {
-	r, err := NewReranker(baseURL, timeout)
-	if err != nil {
-		return nil, err
-	}
-	r.SetAPIKey(apiKey)
-	return r, nil
-}
-
 // SetAPIKey configures an optional Bearer token sent to external rerank APIs.
 func (r *Reranker) SetAPIKey(apiKey string) {
 	r.apiKey = strings.TrimSpace(apiKey)

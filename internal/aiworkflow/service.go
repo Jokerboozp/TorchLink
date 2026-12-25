@@ -48,9 +48,6 @@ func New(engine *core.Engine, authorizer Authorizer) *Service {
 	return &Service{engine: engine, Authorizer: authorizer}
 }
 
-// Engine returns the engine the workflows read from.
-func (e *Service) Engine() *core.Engine { return e.engine }
-
 // authorize applies the Authorizer when one is configured.
 func (e *Service) authorize(ctx context.Context, tenantID, workflowID string) (context.Context, error) {
 	if e.Authorizer == nil {

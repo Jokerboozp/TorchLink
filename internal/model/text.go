@@ -9,35 +9,20 @@ func SanitizePGText(s string) string {
 	return strings.ReplaceAll(s, "\x00", "")
 }
 
-func truncateRunesWithFlag(s string, maxRunes int) (string, bool) {
+// TruncateRunes limits s to at most maxRunes valid UTF-8 runes.
+func TruncateRunes(s string, maxRunes int) string {
 	s = strings.ToValidUTF8(s, "\uFFFD")
 	if maxRunes <= 0 {
-		return "", s != ""
+		return ""
 	}
 	count := 0
 	for i := range s {
 		if count == maxRunes {
-			return s[:i], true
+			return s[:i]
 		}
 		count++
 	}
-	return s, false
-}
-
-// TruncateRunes limits s to at most maxRunes valid UTF-8 runes.
-func TruncateRunes(s string, maxRunes int) string {
-	out, _ := truncateRunesWithFlag(s, maxRunes)
-	return out
-}
-
-// TruncateRunesEllipsis limits s to at most maxRunes valid UTF-8 runes and
-// appends an ellipsis when truncation occurs.
-func TruncateRunesEllipsis(s string, maxRunes int) string {
-	out, cut := truncateRunesWithFlag(s, maxRunes)
-	if !cut {
-		return out
-	}
-	return out + "…"
+	return s
 }
 
 // TruncateUTF8Bytes limits s to at most maxBytes bytes without splitting a

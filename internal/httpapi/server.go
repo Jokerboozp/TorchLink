@@ -231,15 +231,6 @@ func (s *Server) adminSessionVersion() int64 {
 	return int64(binary.BigEndian.Uint64(sum[:8]) >> 1)
 }
 
-// reissueToken renews the caller's management token for background work,
-// keeping the session version that lets revocation apply to the copy.
-func (s *Server) reissueToken(c auth.Claims, ttl time.Duration) (string, error) {
-	if c.TokenUse == "user" {
-		return s.auth.IssueUser(c.Username, c.TenantID, c.SessionVersion, ttl)
-	}
-	return s.auth.IssueWithVersion(c.Username, c.TenantID, c.Role, c.SessionVersion, ttl)
-}
-
 // readinessTimeout bounds each dependency check; checks run concurrently so
 // one slow dependency cannot make the others look unavailable.
 const readinessTimeout = 3 * time.Second

@@ -1,28 +1,33 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { createRoutes, routes, linkablePages, PAGES } from '../src/router/routes.ts'
-import { detailFromLocation, pathFor } from '../src/router/paths.ts'
+import { createRoutes, linkablePages, PAGES } from '../src/router/routes.ts'
+import { detailFromLocation, locationFor } from '../src/router/paths.ts'
 
-const router = createRouter({ history: createMemoryHistory(), routes })
+const router = createRouter({ history: createMemoryHistory(), routes: createRoutes() })
+const renderLocation = (page, detail) => {
+  const { path, query } = locationFor(page, detail)
+  const search = new URLSearchParams(query).toString()
+  return search ? `${path}?${search}` : path
+}
 const resolve = path => {
   const route = router.resolve(path)
   return { page: route.meta.page, detail: detailFromLocation(route.params, route.query) }
 }
 
 test('menu pages and alarm details round-trip through the address', () => {
-  assert.equal(pathFor('aiProviders'), '/ai-providers')
+  assert.equal(renderLocation('aiProviders'), '/ai-providers')
   assert.deepEqual(resolve('/ai-providers'), { page: 'aiProviders', detail: null })
-  assert.equal(pathFor('alarms', { alarmId: 'alarm/1 x' }), '/alarms/alarm%2F1%20x')
+  assert.equal(renderLocation('alarms', { alarmId: 'alarm/1 x' }), '/alarms/alarm%2F1%20x')
   assert.deepEqual(resolve('/alarms/alarm%2F1%20x'), { page: 'alarms', detail: { alarmId: 'alarm/1 x' } })
 })
 
 test('simple navigation targets survive refresh; complex objects stay out of the address', () => {
-  const path = pathFor('raw', { deviceId: 'device 1', rawMessageId: 'raw/1', range: { from: 'now-6h' } })
+  const path = renderLocation('raw', { deviceId: 'device 1', rawMessageId: 'raw/1', range: { from: 'now-6h' } })
   assert.equal(path, '/raw?deviceId=device+1&rawMessageId=raw%2F1')
   assert.deepEqual(resolve(path), { page: 'raw', detail: { deviceId: 'device 1', rawMessageId: 'raw/1' } })
   assert.deepEqual(resolve('/alarms/a1?deviceId=d1&other=x'), { page: 'alarms', detail: { alarmId: 'a1', deviceId: 'd1' } })
-  assert.equal(pathFor('rules', { ruleDraft: { name: 'x' } }), '/rules')
+  assert.equal(renderLocation('rules', { ruleDraft: { name: 'x' } }), '/rules')
   // An address that already carries page state keeps only the alarm detail.
   assert.deepEqual(resolve('/alarms/a1?deviceId=d1&s.page=2'), { page: 'alarms', detail: { alarmId: 'a1' } })
 })
@@ -38,12 +43,11 @@ test('rule linkage may open only the listed pages', () => {
   for (const page of ['access', 'sites', 'notifications']) assert.ok(!linkablePages.has(page), page)
 })
 
-test('createRoutes binds page components and route props for RouterView rendering', () => {
+test('createRoutes binds page components for RouterView rendering', () => {
   const stubs = Object.fromEntries(PAGES.map(({ name }) => [name, { name }]))
   const wired = createRouter({ history: createMemoryHistory(), routes: createRoutes(name => stubs[name]) })
   const protocols = wired.resolve('/protocols').matched[0]
   assert.equal(protocols.components.default, stubs.protocols)
-  assert.deepEqual(protocols.props.default, { section: 'protocols' })
   const alarmDetail = wired.resolve('/alarms/a-1').matched[0]
   assert.equal(alarmDetail.components.default, stubs.alarms)
   const ai = wired.resolve('/ai')

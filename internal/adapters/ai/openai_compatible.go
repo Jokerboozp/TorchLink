@@ -33,13 +33,6 @@ type OpenAICompatible struct {
 	chatModel                                        einomodel.ToolCallingChatModel
 }
 
-// openAIChatRequest is retained for internal provider tests.
-type openAIChatRequest struct {
-	Model    string              `json:"model"`
-	Messages []map[string]string `json:"messages"`
-	Stream   bool                `json:"stream"`
-}
-
 // localHosts lists the model services the deployment runs itself
 // (IOT_LOCAL_AI_HOSTS); set once at startup.
 var (

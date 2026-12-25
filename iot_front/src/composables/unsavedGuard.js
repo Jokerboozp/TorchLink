@@ -28,24 +28,8 @@ export async function confirmDiscard(message = '当前有未保存的修改，�
   }
 }
 
-// 只在刷新或关闭浏览器时需要提示的情况（例如进行中的长请求会被中断），切换菜单不受影响。
-const unloadSources = new Map()
-export function registerUnloadWarning(check) {
-  const id = ++nextId
-  unloadSources.set(id, check)
-  return () => unloadSources.delete(id)
-}
-const unloadWarned = () =>
-  [...unloadSources.values()].some(check => {
-    try {
-      return check()
-    } catch {
-      return false
-    }
-  })
-
 function onBeforeUnload(event) {
-  if (!hasUnsaved() && !unloadWarned()) return
+  if (!hasUnsaved()) return
   event.preventDefault()
   event.returnValue = ''
 }

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
 import { computed, effectScope, nextTick, reactive, ref, watch } from 'vue'
-import { errorMessage, formatLabel, platformLabel, statusLabel, toolName, transportLabel } from '../src/presentation.js'
+import { errorMessage, formatLabel, statusLabel, toolName, transportLabel } from '../src/presentation.js'
 import { consumeSSE } from '../src/sse.ts'
 import { createClientId } from '../src/clientId.js'
 import { clearAIHistory, loadAIHistory } from '../src/aiHistory.js'
@@ -536,7 +536,6 @@ test('display names handle canonical and lowercase wire values without mutating 
   assert.equal(statusLabel(null), '未知状态')
   assert.equal(statusLabel('待人工复核'), '待人工复核')
   assert.deepEqual(data, { transport: 'MQTT', format: 'json', status: 'INDEXED' })
-  assert.equal(platformLabel('windows-arm64'), 'Windows · arm64')
   assert.equal(toolName('mcp__iot__query_alarm_list'), '查询告警')
 })
 

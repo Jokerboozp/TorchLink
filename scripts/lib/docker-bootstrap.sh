@@ -159,10 +159,10 @@ docker_runtime_install_packages() {
     expected="$(cat "$directory/packages/target-os")"
     [ "$actual" = "$expected" ] || { echo '离线系统依赖与目标 OS/发行版/架构不匹配，请重新准备匹配的依赖包。' >&2; return 1; }
   fi
-  compgen -G "$directory/packages/*.rpm" >/dev/null || { echo '离线包缺少 SELinux/系统依赖 RPM；请使用 openEuler 专用打包选项或提供匹配的 DockerPackagesDir。' >&2; return 1; }
+  compgen -G "$directory/packages/*.rpm" >/dev/null || { echo '离线包缺少 SELinux/系统依赖 RPM；请使用 openEuler 专用打包选项重新打包。' >&2; return 1; }
   for package in "$directory"/packages/*.rpm; do verify_docker_runtime_file "$package" || return 1; done
   verify_docker_runtime_file "$directory/packages/repodata/repomd.xml" || {
-    echo '旧 RPM 目录缺少本地软件源索引。openEuler 包请在联网打包机运行 scripts/repair-offline-openeuler.sh 修复；不要强制安装全部 RPM。' >&2
+    echo '离线 RPM 目录缺少本地软件源索引（repodata/repomd.xml），请在联网打包机重新打包；不要强制安装全部 RPM。' >&2
     return 1
   }
   for package in "$directory"/packages/repodata/*; do
@@ -256,19 +256,6 @@ docker_runtime_selinux() {
   fi
 }
 
-ensure_deployment_git() {
-  command -v git >/dev/null 2>&1 && return 0
-  if command -v apt-get >/dev/null 2>&1; then
-    docker_runtime_root apt-get update || return 1
-    docker_runtime_root env DEBIAN_FRONTEND=noninteractive apt-get install -y git ca-certificates || return 1
-  elif command -v yum >/dev/null 2>&1; then
-    docker_runtime_root yum install -y git ca-certificates || return 1
-  else
-    echo '当前步骤需要 Git，请安装 Git 后重新运行。' >&2; return 1
-  fi
-  command -v git >/dev/null 2>&1
-}
-
 docker_runtime_prerequisites() {
   local mode="$1" directory="$2" package repo
   if command -v iptables >/dev/null 2>&1 && command -v xz >/dev/null 2>&1 && command -v ps >/dev/null 2>&1; then return; fi
@@ -280,7 +267,7 @@ docker_runtime_prerequisites() {
     elif ! command -v dpkg >/dev/null 2>&1 && command -v rpm >/dev/null 2>&1 && compgen -G "$directory/packages/*.rpm" >/dev/null; then
       docker_runtime_install_packages "$directory" iptables xz procps-ng || return 1
     else
-      echo '系统缺少 iptables、xz 或 ps。请在打包时通过 --docker-packages-dir / -DockerPackagesDir 加入匹配目标系统的依赖包；离线部署不会访问软件源。' >&2
+      echo '系统缺少 iptables、xz 或 ps，请先在目标系统准备匹配的基础依赖包；离线部署不会访问软件源。' >&2
       return 1
     fi
   elif command -v apt-get >/dev/null 2>&1; then
@@ -345,7 +332,7 @@ ensure_deployment_docker() {
     [ -f "$directory/architecture" ] && [ "$(tr -d '\r\n' < "$directory/architecture")" = "$arch" ] || { echo 'Docker 离线安装包架构与目标系统不一致或安装包缺失。' >&2; return 1; }
     if [ "$need_engine" -eq 1 ]; then
       if [ "$mode" = offline ] && [ "$version" = 24.0.9 ] && [ ! -f "$directory/docker-24.0.9.tgz" ]; then
-        echo "目标系统内核较旧（$(uname -r)），需要 Docker 24.0.9 兼容运行包；请在打包时添加 --legacy-kernel / -LegacyKernel。" >&2
+        echo "目标系统内核较旧（$(uname -r)），需要 Docker 24.0.9 兼容运行包，请先在目标系统安装兼容版本 Docker 或手动补充 docker-24.0.9.tgz。" >&2
         return 1
       fi
       verify_docker_runtime_file "$directory/docker-$version.tgz" || return 1

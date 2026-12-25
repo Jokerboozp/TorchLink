@@ -389,7 +389,6 @@ func TestOnboardingFollowsDevicePermissions(t *testing.T) {
 
 	// Adding a device uses the ordinary add-device permission.
 	req("POST", "/api/v1/onboarding", token, enroll("published-1", false), 201)
-	readyTemplateFixture(t, api.Server, "tenant_a", "product")
 	req("GET", "/api/v1/onboarding/preflight?productId=product", token, nil, 200)
 	req("POST", "/api/v1/onboarding", token, enroll("device-1", false), 201)
 	req("POST", "/api/v1/onboarding", token, enroll("device-2", true), 403)

@@ -20,8 +20,8 @@ function savedPermissions(): string[] | null {
   }
 }
 
-// Clean-up of state kept outside the store (live video cache, AI
-// conversation, alert queue) registers here and runs on sign-out.
+// Clean-up of state kept outside the store (AI conversation, alert queue)
+// registers here and runs on sign-out.
 const resetHandlers = new Set<() => void>()
 
 /**
@@ -36,8 +36,6 @@ export const useSessionStore = defineStore('session', () => {
   /** True once permissions were confirmed by the server for this session. */
   const ready = ref(false)
   const accessVersion = ref(storage.accessVersion)
-  /** Shown for troubleshooting; from /api/v1/auth/me and the login response. */
-  const platformVersion = ref('')
   const enabledMenus = ref<string[] | null>(null)
   const capabilities = ref<Record<string, unknown> | null>(null)
 
@@ -46,13 +44,6 @@ export const useSessionStore = defineStore('session', () => {
   function menuEnabled(page: string): boolean {
     if (!enabledMenus.value) return true
     return enabledMenus.value.includes(page)
-  }
-
-  function moduleEnabled(moduleId: string): boolean {
-    const mods = capabilities.value?.modules
-    if (!Array.isArray(mods)) return true
-    const found = mods.find((m: { id?: string }) => m?.id === moduleId)
-    return found ? Boolean((found as { enabled?: boolean }).enabled) : true
   }
 
   function can(permission: string | string[]): boolean {
@@ -87,23 +78,21 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   /** Starts a session from a login or password-change response. */
-  function start(data: LoginResult & { platformVersion?: string }, username: string) {
+  function start(data: LoginResult, username: string) {
     storage.save(data, username)
     identity.value = { tenant: data.tenantId || '', user: username, role: data.role || '', roleNames: data.roleNames || [] }
-    platformVersion.value = data.platformVersion || ''
     authenticated.value = true
     accessVersion.value = String(data.accessVersion || '')
     setPermissions(data.permissions || [])
     void loadCapabilities()
   }
 
-  /** Reloads permissions, platform version, and active plugin capabilities from the server. */
+  /** Reloads permissions and active plugin capabilities from the server. */
   async function refresh() {
     const me = await api('/api/v1/auth/me')
     applyAccessVersion(String(me.accessVersion ?? ''))
     setPermissions(me.permissions || [])
     identity.value = { ...identity.value, roleNames: Array.isArray(me.roleNames) ? me.roleNames : [] }
-    platformVersion.value = me.platformVersion || ''
     await loadCapabilities()
     return me
   }
@@ -117,7 +106,6 @@ export const useSessionStore = defineStore('session', () => {
     items.value = []
     ready.value = false
     accessVersion.value = ''
-    platformVersion.value = ''
     enabledMenus.value = null
     capabilities.value = null
   }
@@ -128,16 +116,13 @@ export const useSessionStore = defineStore('session', () => {
     items,
     ready,
     accessVersion,
-    platformVersion,
     enabledMenus,
     capabilities,
     isAdmin,
     menuEnabled,
-    moduleEnabled,
     can,
     applyAccessVersion,
     setPermissions,
-    loadCapabilities,
     start,
     refresh,
     signOut

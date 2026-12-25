@@ -52,12 +52,6 @@ var ErrNoProtocolBinding = errors.New("设备模板未绑定可用的协议版�
 func ManagedParserType(name string) bool {
 	return name == GoProtocolParserName || name == StandardParserName
 }
-func (r *Registry) ParseWith(name string, raw model.RawMessage) (*model.StandardMessage, error) {
-	return r.ParseVersionWithConfig(name, "", nil, raw)
-}
-func (r *Registry) ParseWithConfig(name string, config map[string]any, raw model.RawMessage) (*model.StandardMessage, error) {
-	return r.ParseVersionWithConfig(name, "", config, raw)
-}
 func (r *Registry) ParseVersionWithConfig(name, version string, config map[string]any, raw model.RawMessage) (*model.StandardMessage, error) {
 	return r.ParseVersionWithConfigContext(context.Background(), name, version, config, raw)
 }

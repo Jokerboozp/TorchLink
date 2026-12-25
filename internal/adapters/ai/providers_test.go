@@ -15,6 +15,12 @@ import (
 	"iot-platform/internal/ports"
 )
 
+type openAIChatRequest struct {
+	Model    string              `json:"model"`
+	Messages []map[string]string `json:"messages"`
+	Stream   bool                `json:"stream"`
+}
+
 func TestOpenAICompatibleProvider(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test-key" {

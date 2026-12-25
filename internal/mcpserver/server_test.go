@@ -14,6 +14,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"iot-platform/internal/adapters/memory"
+	"iot-platform/internal/aitools"
 	"iot-platform/internal/auth"
 	"iot-platform/internal/core"
 	"iot-platform/internal/model"
@@ -97,7 +98,7 @@ func TestSystemOverviewAggregatesTenantStatistics(t *testing.T) {
 	if _, _, err := repo.UpsertAlarm(ctx, model.Alarm{ID: "alarm-1", TenantID: "tenant-a", DeviceID: "device-1", Status: "ACTIVE", AlarmLevel: "HIGH", Source: "iot", LastTriggeredAt: time.Now().UnixMilli()}); err != nil {
 		t.Fatal(err)
 	}
-	overview, err := buildSystemOverview(ctx, &core.Engine{Repo: repo}, "tenant-a")
+	overview, err := aitools.BuildSystemOverview(ctx, &core.Engine{Repo: repo}, "tenant-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +117,7 @@ func TestSystemOverviewAggregatesTenantStatistics(t *testing.T) {
 		Username: "alice", TenantID: "tenant-a", ManagedUser: true,
 		Permissions: []string{"menu:devices"},
 	})
-	limited, err := buildSystemOverview(deviceOnlyCtx, &core.Engine{Repo: repo}, "tenant-a")
+	limited, err := aitools.BuildSystemOverview(deviceOnlyCtx, &core.Engine{Repo: repo}, "tenant-a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +133,7 @@ func TestBoundedLimit(t *testing.T) {
 	for _, test := range []struct{ value, fallback, maximum, want int }{
 		{0, 20, 50, 20}, {-1, 20, 50, 20}, {10, 20, 50, 10}, {1000, 20, 50, 50},
 	} {
-		if got := boundedLimit(test.value, test.fallback, test.maximum); got != test.want {
+		if got := aitools.BoundedLimit(test.value, test.fallback, test.maximum); got != test.want {
 			t.Fatalf("boundedLimit(%d, %d, %d)=%d want=%d", test.value, test.fallback, test.maximum, got, test.want)
 		}
 	}
@@ -234,14 +235,14 @@ func TestBrowserCreateRuleDraftRequiresBuiltinAdmin(t *testing.T) {
 // Tool call logs keep small results whole and summarise large ones.
 func TestAuditOutputSummarisesLargeResults(t *testing.T) {
 	small := map[string]any{"kind": "ruleDraft"}
-	if got := auditOutput(small); !reflect.DeepEqual(got, small) {
+	if got := aitools.AuditOutput(small); !reflect.DeepEqual(got, small) {
 		t.Fatalf("small result changed: %#v", got)
 	}
 	items := make([]map[string]string, 200)
 	for i := range items {
 		items[i] = map[string]string{"text": strings.Repeat("知", 20)}
 	}
-	got, ok := auditOutput(map[string]any{"items": items, "total": 900}).(map[string]any)
+	got, ok := aitools.AuditOutput(map[string]any{"items": items, "total": 900}).(map[string]any)
 	if !ok || got["truncated"] != true || got["items"] != 200 || string(got["total"].(json.RawMessage)) != "900" {
 		t.Fatalf("large result not summarised: %#v", got)
 	}

@@ -27,18 +27,6 @@
   color: var(--text-muted);
   font-weight: 400;
 }
-.list-pagination {
-  display: flex;
-  justify-content: flex-end;
-  padding: var(--space-3) var(--space-4);
-  background: var(--surface);
-  border-top: 1px solid var(--border);
-}
-.list-pagination .ui-pagination {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px;
-}
 .section-toolbar {
   display: flex;
   align-items: center;
@@ -48,16 +36,6 @@
 }
 .section-toolbar > strong {
   font-size: var(--font-size-md);
-}
-.table-actions {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.table-actions--start {
-  justify-content: flex-start;
 }
 .ui-table .ui-button:not(.ui-button--text) {
   height: 28px;
@@ -119,9 +97,6 @@
   }
   .card-header small {
     display: none;
-  }
-  .list-pagination {
-    padding: var(--space-3) var(--space-2);
   }
 }
 

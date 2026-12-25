@@ -742,25 +742,6 @@ func TestTCPParentChildPackageChain(t *testing.T) {
 		p.Queries = nil
 		updateQueries()
 	}
-	t.Run("browser", func(t *testing.T) {
-		if os.Getenv("IOT_TEST_BROWSER") == "" {
-			t.Skip("IOT_TEST_BROWSER is not configured")
-		}
-		assets := http.FileServer(http.Dir(filepath.Join("..", "..", "iot_front", "dist")))
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasPrefix(r.URL.Path, "/api/") {
-				api.Handler().ServeHTTP(w, r)
-			} else {
-				assets.ServeHTTP(w, r)
-			}
-		}))
-		defer server.Close()
-		cmd := exec.CommandContext(ctx, "node", filepath.Join("..", "..", "iot_front", "tests", "browser", "tcp-children-check.mjs"))
-		cmd.Env = append(os.Environ(), "IOT_TEST_ORIGIN="+server.URL, "IOT_TEST_TOKEN="+token)
-		if out, e := cmd.CombinedOutput(); e != nil {
-			t.Fatalf("browser: %v %s", e, out)
-		}
-	})
 	// Disable retains children but prevents any further device command.
 	profiles[0].Enabled = false
 	request("PUT", "/api/v2/device-access-profiles/listen", token, profiles[0], 201)

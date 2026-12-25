@@ -103,15 +103,6 @@ summary:focus-visible {
 .top-gap {
   margin-top: var(--space-4);
 }
-.bottom-gap {
-  margin-bottom: var(--space-4);
-}
-.left-gap {
-  margin-left: var(--space-2);
-}
-.right-gap {
-  margin-right: var(--space-2);
-}
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

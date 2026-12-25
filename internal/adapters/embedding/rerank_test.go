@@ -19,10 +19,11 @@ func TestRerankerPreservesNormalizedProbabilitiesAndSendsAPIKey(t *testing.T) {
 	defer SetLocalHosts(getLocalHosts())
 	SetLocalHosts("127.0.0.1")
 
-	r, err := NewRerankerWithKey(server.URL, "sk-rerank-test", time.Second)
+	r, err := NewReranker(server.URL, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
+	r.SetAPIKey("sk-rerank-test")
 	scores, err := r.Rerank(context.Background(), "烟感误报", []string{"烟感处置", "水泵维修"})
 	if err != nil {
 		t.Fatal(err)

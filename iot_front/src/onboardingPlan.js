@@ -1,6 +1,4 @@
 // 添加设备向导的纯数据逻辑：请求体、设备端配置说明与诊断色调。接入方式由后端预检结果决定。
-export const STANDARD_PROTOCOL = 'iot-standard@1.0.0'
-
 export const modeLabels = {
   standard: '标准 MQTT / HTTP 上报',
   managed: 'HTTP 接口上报，按模板协议解析',
@@ -14,22 +12,6 @@ export const diagnosisTagTypes = { success: 'success', info: 'info', warning: 'w
 
 // 标准协议和 HTTP 托管上报由平台签发凭据，可以使用平台生成的设备编号。
 export const usesPlatformIdentity = mode => mode === 'standard' || mode === 'managed'
-
-export function protocolOptions(catalog = []) {
-  const options = [{ id: STANDARD_PROTOCOL, name: '标准设备上报', transport: 'MQTT_HTTP', payloadFormat: 'json' }]
-  for (const item of catalog) {
-    for (const release of item.releases || []) {
-      if (release.status === 'PUBLISHED')
-        options.push({
-          id: `${item.definition.id}@${release.version}`,
-          name: `${item.definition.name || item.definition.id} · ${release.version}`,
-          transport: release.transport || '',
-          payloadFormat: release.payloadFormat || ''
-        })
-    }
-  }
-  return options
-}
 
 export function preflightQuery(draft) {
   return new URLSearchParams({ productId: draft.productId }).toString()

@@ -646,35 +646,6 @@ export const UiRadioButton = defineComponent({
   }
 })
 
-export const UiRadio = defineComponent({
-  name: 'UiRadio',
-  inheritAttrs: false,
-  props: { value: [String, Number, Boolean], label: String, disabled: Boolean },
-  setup(props, { attrs, slots }) {
-    const group = inject(RADIO_GROUP_KEY, null)
-    return () => {
-      const val = props.value ?? props.label
-      const checked = group?.modelValue?.value === val
-      const isDisabled = Boolean(props.disabled || group?.disabled?.value)
-      return h(
-        'label',
-        {
-          ...attrs,
-          class: ['ui-radio', checked && 'is-checked', isDisabled && 'is-disabled', attrs.class],
-          onClick: event => {
-            event.preventDefault()
-            if (!isDisabled) group?.select(val)
-          }
-        },
-        [
-          h('span', { class: 'ui-radio__dot', role: 'radio', 'aria-checked': checked ? 'true' : 'false', tabindex: isDisabled ? -1 : 0 }),
-          h('span', { class: 'ui-radio__label' }, slots.default?.() || props.label)
-        ]
-      )
-    }
-  }
-})
-
 export const UiCheckbox = defineComponent({
   name: 'UiCheckbox',
   inheritAttrs: false,

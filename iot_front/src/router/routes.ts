@@ -16,7 +16,6 @@ export interface PageRouteDef {
   name: string
   linkable?: boolean
   layout?: 'full'
-  props?: Record<string, unknown>
 }
 
 // Every menu page, in menu order.
@@ -31,7 +30,7 @@ export const PAGES: PageRouteDef[] = [
   { name: 'rules', linkable: true },
   { name: 'devices', linkable: true },
   { name: 'products', linkable: true },
-  { name: 'protocols', linkable: true, props: { section: 'protocols' } },
+  { name: 'protocols', linkable: true },
   { name: 'integration', linkable: true },
   { name: 'ai', linkable: true, layout: 'full' },
   { name: 'knowledge', linkable: true },
@@ -48,11 +47,10 @@ const empty: RouteComponent = { render: () => null }
 export function createRoutes(resolveView?: (page: string) => RouteComponent | undefined): RouteRecordRaw[] {
   const componentFor = (page: string): RouteComponent => resolveView?.(page) || empty
   return [
-    ...PAGES.map(({ name, linkable, layout, props }) => ({
+    ...PAGES.map(({ name, linkable, layout }) => ({
       path: pathOf(name),
       name,
       component: componentFor(name),
-      ...(props ? { props } : {}),
       meta: { page: name, linkable, layout }
     })),
     {
@@ -64,5 +62,3 @@ export function createRoutes(resolveView?: (page: string) => RouteComponent | un
     { path: '/:pathMatch(.*)*', name: 'unknown', component: empty, meta: { page: '' } }
   ]
 }
-
-export const routes: RouteRecordRaw[] = createRoutes()

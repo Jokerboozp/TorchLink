@@ -691,41 +691,6 @@ export const UiCollapseItem = defineComponent({
   }
 })
 
-export const UiStep = defineComponent({
-  name: 'UiStep',
-  inheritAttrs: false,
-  props: { title: String, description: String },
-  setup() {
-    return () => null
-  }
-})
-
-export const UiSteps = defineComponent({
-  name: 'UiSteps',
-  inheritAttrs: false,
-  props: { active: { type: Number, default: 1 }, direction: String },
-  setup(props, { attrs, slots }) {
-    return () => {
-      const steps = nested(slots.default?.()).filter(node => node.type === UiStep || node.type?.name === 'UiStep')
-      return h(
-        'ol',
-        { ...attrs, class: ['ui-steps', props.direction === 'vertical' && 'ui-steps--vertical', attrs.class] },
-        steps.map((node, index) => {
-          const num = index + 1
-          const state = num < props.active ? 'done' : num === props.active ? 'active' : 'wait'
-          return h('li', { key: num, class: ['ui-step', `is-${state}`] }, [
-            h('span', { class: 'ui-step__num' }, state === 'done' ? h(Check) : String(num)),
-            h('div', { class: 'ui-step__body' }, [
-              h('strong', { class: 'ui-step__title' }, node.props?.title || ''),
-              node.props?.description ? h('p', { class: 'ui-step__desc' }, node.props.description) : null
-            ])
-          ])
-        })
-      )
-    }
-  }
-})
-
 export const UiDropdownMenu = defineComponent({
   name: 'UiDropdownMenu',
   setup() {
@@ -811,7 +776,6 @@ const heavy = name => defineAsyncComponent(() => import('./heavy-controls.js').t
 export const UiTimePicker = heavy('UiTimePicker')
 export const UiDateRange = heavy('UiDateRange')
 export const UiDateTime = heavy('UiDateTime')
-export const UiMonth = heavy('UiMonth')
 const AsyncUpload = heavy('UiUpload')
 export const UiUpload = defineComponent({
   name: 'UiUpload',

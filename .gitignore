@@ -18,19 +18,11 @@ offline-bundles/
 .tools/
 .idea/
 .DS_Store
-
-# capacity-test run evidence, fixture credentials and agent ledgers
-/capacity-results/
-/capacity-agent/
 /dist/
-# Cluster state from scripts/cluster-up.*: generated secrets and renderings.
-/.cluster/
 /tls/
 
 # Claude Code local worktrees and helpers
 .claude/worktrees/
 
 # go build ./cmd/<name> outputs in the repository root
-/backup-service
 /iot-platform
-/iot-access-gateway

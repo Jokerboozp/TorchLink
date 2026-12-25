@@ -22,14 +22,6 @@ export function locationFor(page: string, detail?: Detail | null): { path: strin
   return { path, query }
 }
 
-/** pathFor renders locationFor as one string, as written to the address bar. */
-export function pathFor(page: string, detail?: Detail | null): string {
-  if (!page) return '/'
-  const { path, query } = locationFor(page, detail)
-  const search = new URLSearchParams(query).toString()
-  return search ? `${path}?${search}` : path
-}
-
 /**
  * The detail a page receives when it is opened from its address (refresh,
  * deep link, back and forward). An address that already carries page state

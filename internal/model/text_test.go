@@ -15,12 +15,6 @@ func TestTextHelpersPreserveValidUTF8(t *testing.T) {
 	if got := TruncateRunes(strings.Repeat("错", 600), 512); !utf8.ValidString(got) || utf8.RuneCountInString(got) != 512 {
 		t.Fatalf("TruncateRunes count=%d valid=%v", utf8.RuneCountInString(got), utf8.ValidString(got))
 	}
-	if got := TruncateRunesEllipsis("你好世界", 2); got != "你好…" {
-		t.Fatalf("TruncateRunesEllipsis got %q", got)
-	}
-	if got := TruncateRunesEllipsis("你好", 2); got != "你好" {
-		t.Fatalf("TruncateRunesEllipsis unexpected cut: %q", got)
-	}
 	short, cut := TruncateUTF8Bytes("a中文b", 4)
 	if !cut || short != "a中" || len(short) > 4 || !utf8.ValidString(short) {
 		t.Fatalf("TruncateUTF8Bytes got %q cut=%v", short, cut)

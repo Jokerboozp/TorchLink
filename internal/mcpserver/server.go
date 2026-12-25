@@ -197,10 +197,3 @@ func result(v any, err error) (*mcp.CallToolResult, error) {
 	b, _ := json.Marshal(v)
 	return mcp.NewToolResultText(string(b)), nil
 }
-
-// Package-level aliases preserve existing internal mcpserver unit tests.
-var (
-	buildSystemOverview = aitools.BuildSystemOverview
-	boundedLimit        = aitools.BoundedLimit
-	auditOutput         = aitools.AuditOutput
-)

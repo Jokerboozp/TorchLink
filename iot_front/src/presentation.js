@@ -74,10 +74,6 @@ export function displayName(map, value, fallback = '未设置') {
 export const transportLabel = value => displayName(transportNames, value, String(value ?? '').trim() || '未设置')
 export const formatLabel = value => displayName(formatNames, value, String(value ?? '').trim() || '未设置')
 export const statusLabel = value => displayName(statusNames, value, '未知状态')
-export function platformLabel(value) {
-  const [os, arch] = String(value || '').split('-')
-  return `${{ linux: 'Linux', windows: 'Windows', darwin: 'macOS' }[os] || os || '未设置系统'} · ${arch || '未设置架构'}`
-}
 export function errorMessage(error) {
   const raw = String(error?.message || error || '')
   if (/\p{Script=Han}/u.test(raw)) return raw
