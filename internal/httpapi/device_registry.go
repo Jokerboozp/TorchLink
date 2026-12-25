@@ -246,11 +246,6 @@ func (s *Server) batchDeviceOperations(w http.ResponseWriter, r *http.Request) {
 			}
 			dev.UpdatedAt = now
 			opErr = s.engine.Repo.SaveManagedDevice(r.Context(), dev)
-			if opErr == nil && action == "disable" {
-				if stateErr := s.engine.MarkGatewayAndChildrenDisabled(r.Context(), dev); stateErr != nil {
-					s.log.ErrorContext(r.Context(), "mark disabled device offline failed", logkey.Device, dev.ID, "error", stateErr)
-				}
-			}
 			if opErr == nil && dev.MaintenanceUntil != prevUntil {
 				if _, timingErr := s.engine.ApplyDeviceTiming(r.Context(), tenantID, dev.ProductID, dev.ID); timingErr != nil {
 					s.log.ErrorContext(r.Context(), "apply device reporting timing failed", logkey.Device, dev.ID, "error", timingErr)

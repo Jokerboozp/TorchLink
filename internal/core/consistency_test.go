@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"sync"
@@ -199,5 +200,93 @@ func TestReplayWithoutHeartbeatIsReportedInterrupted(t *testing.T) {
 	alive.ID, alive.HeartbeatAt = "r2", now.UnixMilli()
 	if got := e.RefreshReplay(ctx, alive); got.Status != "RUNNING" {
 		t.Fatal("live replay interrupted")
+	}
+}
+
+type stateEchoRealtime struct {
+	onState func(context.Context, model.DeviceState)
+}
+
+func (r *stateEchoRealtime) Publish(ctx context.Context, topic string, payload []byte, _ byte, _ bool) error {
+	if r.onState != nil && len(payload) > 0 {
+		var st model.DeviceState
+		if err := json.Unmarshal(payload, &st); err == nil && st.DeviceID != "" {
+			r.onState(ctx, st)
+		}
+	}
+	return nil
+}
+
+func (r *stateEchoRealtime) Health(context.Context) error { return nil }
+func (r *stateEchoRealtime) Close() error                 { return nil }
+
+func TestDisableDeviceAndEchoedStateDoesNotDeadlock(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	var e *Engine
+	echo := &stateEchoRealtime{
+		onState: func(c context.Context, st model.DeviceState) {
+			// Simulate EMQX echoing /iot/device/state/# back to SubscribeDeviceState.
+			_ = e.UpdateDeviceState(c, st)
+		},
+	}
+	e = New(repo, nil, local.NewBus(), echo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	dev := model.ManagedDevice{
+		TenantID:   "t",
+		ID:         "dev-deadlock-1",
+		ProductID:  "prod-1",
+		Name:       "烟感 1",
+		Status:     "DISABLED",
+		DeviceRole: "DIRECT",
+	}
+	if err := repo.SaveManagedDevice(ctx, dev); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpsertDeviceState(ctx, model.DeviceState{
+		TenantID:         "t",
+		ProductID:        "prod-1",
+		DeviceID:         dev.ID,
+		BusinessStatus:   "ONLINE",
+		ConnectionStatus: "CONNECTED",
+		DataStatus:       "ACTIVE",
+		LastSeenAt:       time.Now().UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		if err := e.MarkGatewayAndChildrenDisabled(ctx, dev); err != nil {
+			done <- err
+			return
+		}
+		if err := e.UpdateDeviceState(ctx, model.DeviceState{
+			TenantID:         "t",
+			ProductID:        "prod-1",
+			DeviceID:         dev.ID,
+			BusinessStatus:   "ONLINE",
+			ConnectionStatus: "CONNECTED",
+		}); err != nil {
+			done <- err
+			return
+		}
+		done <- e.MarkDeviceDisabled(ctx, "t", "prod-1", dev.ID, "设备已停用")
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("disable + echoed UpdateDeviceState failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("deadlock detected: MarkGatewayAndChildrenDisabled / UpdateDeviceState did not return within 2s")
+	}
+	st, err := repo.GetDeviceState(ctx, "t", dev.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.BusinessStatus != "OFFLINE" || st.ConnectionStatus != "DISCONNECTED" || st.StatusSource != "DEVICE_DISABLED" {
+		t.Fatalf("unexpected final device state: %+v", st)
+	}
+	if got := st.OfflineCheckAt(); got != 0 {
+		t.Fatalf("disabled device should not stay due for offline scan, got OfflineCheckAt=%d", got)
 	}
 }

@@ -49,13 +49,28 @@ func (e *Engine) MarkDeviceDisabled(ctx context.Context, tenant, productID, devi
 	if e == nil || e.Repo == nil || tenant == "" || deviceID == "" {
 		return nil
 	}
+	unlock := e.lockDeviceState(tenant, deviceID)
+	before, after, written, err := e.markDeviceDisabledLocked(ctx, tenant, productID, deviceID, reason)
+	unlock()
+	if err == nil && written {
+		e.publishStateChange(ctx, before, after)
+	}
+	return err
+}
+
+// markDeviceDisabledLocked updates a disabled device's state while the caller
+// already holds lockDeviceState(tenant, deviceID). Callers must release the
+// lock before invoking publishStateChange so MQTT echoes cannot re-enter the
+// same bucket lock.
+func (e *Engine) markDeviceDisabledLocked(ctx context.Context, tenant, productID, deviceID, reason string) (before, after model.DeviceState, written bool, err error) {
+	if e == nil || e.Repo == nil || tenant == "" || deviceID == "" {
+		return before, after, false, nil
+	}
 	now := e.nowMilli()
 	if reason == "" {
 		reason = "设备已停用"
 	}
-	unlock := e.lockDeviceState(tenant, deviceID)
-	defer unlock()
-	before, after, written, err := e.mutateDeviceState(ctx, tenant, deviceID, func(current *model.DeviceState, found bool) (bool, error) {
+	return e.mutateDeviceState(ctx, tenant, deviceID, func(current *model.DeviceState, found bool) (bool, error) {
 		if found &&
 			current.BusinessStatus == "OFFLINE" &&
 			current.ConnectionStatus == "DISCONNECTED" &&
@@ -77,14 +92,11 @@ func (e *Engine) MarkDeviceDisabled(ctx context.Context, tenant, productID, devi
 		current.LastDisconnectAt = now
 		current.OfflineAt = now
 		current.OfflineDetectedAt = now
+		current.OfflineRetryAt = 0
 		current.StatusSource = "DEVICE_DISABLED"
 		current.Reason = reason
 		return true, nil
 	})
-	if err == nil && written {
-		e.publishStateChange(ctx, before, after)
-	}
-	return err
 }
 
 // MarkGatewayAndChildrenDisabled marks the device offline and, if it is a gateway,
@@ -119,13 +131,13 @@ func (e *Engine) touchState(ctx context.Context, msg model.StandardMessage) erro
 		return nil
 	}
 	unlock := e.lockDeviceState(msg.TenantID, msg.DeviceID)
-	defer unlock()
 	before, after, written, err := e.mutateDeviceState(ctx, msg.TenantID, msg.DeviceID, func(state *model.DeviceState, found bool) (bool, error) {
 		if !found {
 			state.ReportIntervalSec, state.OfflineToleranceSec = e.deviceTiming(ctx, msg.TenantID, msg.ProductID, msg.DeviceID)
 		}
 		return nextMessageState(state, found, msg, false, false), nil
 	})
+	unlock()
 	if err == nil && written {
 		e.publishStateChange(ctx, before, after)
 	}
@@ -193,7 +205,6 @@ func (e *Engine) syncDeviceBusinessStatus(ctx context.Context, tenant, product, 
 		return e.MarkDeviceDisabled(ctx, tenant, product, device, "设备已停用")
 	}
 	unlock := e.lockDeviceState(tenant, device)
-	defer unlock()
 	before, after, written, err := e.mutateDeviceState(ctx, tenant, device, func(state *model.DeviceState, found bool) (bool, error) {
 		if !found {
 			return false, nil
@@ -214,6 +225,7 @@ func (e *Engine) syncDeviceBusinessStatus(ctx context.Context, tenant, product, 
 		state.BusinessStatus, state.StatusSource, state.Reason = nextStatus, source, reason
 		return true, nil
 	})
+	unlock()
 	if err == nil && written {
 		e.publishStateChange(ctx, before, after)
 	}
@@ -238,18 +250,23 @@ func (e *Engine) handleState(ctx context.Context, b []byte) error {
 
 func (e *Engine) UpdateDeviceState(ctx context.Context, state model.DeviceState) error {
 	unlock := e.lockDeviceState(state.TenantID, state.DeviceID)
-	defer unlock()
-	return e.updateDeviceState(ctx, state)
+	before, after, written, err := e.updateDeviceStateLocked(ctx, state)
+	unlock()
+	if err == nil && written {
+		e.publishStateChange(ctx, before, after)
+	}
+	return err
 }
 
-// updateDeviceState merges state into the stored state (preserving existing
-// timing and identity fields when incoming fields are zero and respecting open
-// alarms), version-checked against concurrent writers.
-func (e *Engine) updateDeviceState(ctx context.Context, state model.DeviceState) error {
+// updateDeviceStateLocked merges state into the stored state (preserving
+// existing timing and identity fields when incoming fields are zero and
+// respecting open alarms), version-checked against concurrent writers.
+// Callers must hold lockDeviceState(state.TenantID, state.DeviceID).
+func (e *Engine) updateDeviceStateLocked(ctx context.Context, state model.DeviceState) (model.DeviceState, model.DeviceState, bool, error) {
 	if e.deviceOrGatewayDisabled(ctx, state.TenantID, state.DeviceID) {
-		return e.MarkDeviceDisabled(ctx, state.TenantID, state.ProductID, state.DeviceID, "设备已停用")
+		return e.markDeviceDisabledLocked(ctx, state.TenantID, state.ProductID, state.DeviceID, "设备已停用")
 	}
-	before, after, written, err := e.mutateDeviceState(ctx, state.TenantID, state.DeviceID, func(current *model.DeviceState, found bool) (bool, error) {
+	return e.mutateDeviceState(ctx, state.TenantID, state.DeviceID, func(current *model.DeviceState, found bool) (bool, error) {
 		next := state
 		if found {
 			if next.ProductID == "" {
@@ -300,10 +317,6 @@ func (e *Engine) updateDeviceState(ctx context.Context, state model.DeviceState)
 		*current = next
 		return true, nil
 	})
-	if err == nil && written {
-		e.publishStateChange(ctx, before, after)
-	}
-	return err
 }
 
 // ScanOffline marks silent devices offline. Each device is re-evaluated on

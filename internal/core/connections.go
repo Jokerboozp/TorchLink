@@ -7,23 +7,30 @@ import (
 
 func (e *Engine) ReportConnection(ctx context.Context, tenant, product, device string, connected bool, at int64) error {
 	unlock := e.lockDeviceState(tenant, device)
-	defer unlock()
-	before, after, written, err := e.mutateDeviceState(ctx, tenant, device, func(state *model.DeviceState, found bool) (bool, error) {
-		if !found {
-			interval, tolerance := e.deviceTiming(ctx, tenant, product, device)
-			*state = model.DeviceState{TenantID: tenant, ProductID: product, DeviceID: device, DataStatus: "UNKNOWN", BusinessStatus: "UNKNOWN", ReportIntervalSec: interval, OfflineToleranceSec: tolerance}
-		}
-		state.ConnectionStatus = "DISCONNECTED"
-		if !connected {
-			state.LastDisconnectAt = at
-		}
-		if connected {
-			state.ConnectionStatus = "CONNECTED"
-			state.LastConnectAt = at
-		}
-		state.StatusSource = "LISTENER_SESSION"
-		return true, nil
-	})
+	var before, after model.DeviceState
+	var written bool
+	var err error
+	if e.deviceOrGatewayDisabled(ctx, tenant, device) {
+		before, after, written, err = e.markDeviceDisabledLocked(ctx, tenant, product, device, "设备已停用")
+	} else {
+		before, after, written, err = e.mutateDeviceState(ctx, tenant, device, func(state *model.DeviceState, found bool) (bool, error) {
+			if !found {
+				interval, tolerance := e.deviceTiming(ctx, tenant, product, device)
+				*state = model.DeviceState{TenantID: tenant, ProductID: product, DeviceID: device, DataStatus: "UNKNOWN", BusinessStatus: "UNKNOWN", ReportIntervalSec: interval, OfflineToleranceSec: tolerance}
+			}
+			state.ConnectionStatus = "DISCONNECTED"
+			if !connected {
+				state.LastDisconnectAt = at
+			}
+			if connected {
+				state.ConnectionStatus = "CONNECTED"
+				state.LastConnectAt = at
+			}
+			state.StatusSource = "LISTENER_SESSION"
+			return true, nil
+		})
+	}
+	unlock()
 	if err == nil && written {
 		e.publishStateChange(ctx, before, after)
 	}

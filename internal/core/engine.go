@@ -529,7 +529,15 @@ func (e *Engine) handleStandard(ctx context.Context, b []byte) error {
 // claim was taken over meanwhile the new owner records completion.
 func (e *Engine) completeStandard(ctx context.Context, msg model.StandardMessage, token int64) error {
 	unlock := e.lockDeviceState(msg.TenantID, msg.DeviceID)
-	defer unlock()
+	locked := true
+	release := func() {
+		if locked {
+			locked = false
+			unlock()
+		}
+	}
+	defer release()
+	disabled := e.deviceOrGatewayDisabled(ctx, msg.TenantID, msg.DeviceID)
 	recoveredOffline := false
 	for attempt := 0; attempt < casAttempts; attempt++ {
 		current, open, err := e.Repo.LoadDeviceStateWithAlarms(ctx, msg.TenantID, msg.DeviceID)
@@ -538,7 +546,7 @@ func (e *Engine) completeStandard(ctx context.Context, msg model.StandardMessage
 			return err
 		}
 		staleOffline := current.DataStatus == "SILENT" && msg.Timestamp <= current.OfflineDetectedAt
-		if open && !recoveredOffline && msg.DeviceID != "" && msg.Timestamp > current.LastSeenAt && !staleOffline {
+		if !disabled && open && !recoveredOffline && msg.DeviceID != "" && msg.Timestamp > current.LastSeenAt && !staleOffline {
 			if err := e.recoverOfflineTimeoutAlarms(ctx, msg.TenantID, msg.DeviceID); err != nil {
 				return err
 			}
@@ -556,7 +564,7 @@ func (e *Engine) completeStandard(ctx context.Context, msg model.StandardMessage
 			next.ReportIntervalSec, next.OfflineToleranceSec = e.deviceTiming(ctx, msg.TenantID, msg.ProductID, msg.DeviceID)
 		}
 		var write *model.DeviceState
-		if !staleOffline && nextMessageState(&next, found, msg, true, open) {
+		if !disabled && !staleOffline && nextMessageState(&next, found, msg, true, open) {
 			next.TenantID, next.DeviceID, next.Version = msg.TenantID, msg.DeviceID, current.Version
 			write = &next
 		}
@@ -564,6 +572,7 @@ func (e *Engine) completeStandard(ctx context.Context, msg model.StandardMessage
 		if ok && err == nil && write != nil {
 			after := next
 			after.Version++
+			release()
 			e.publishStateChange(ctx, current, after)
 		}
 		switch {

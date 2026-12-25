@@ -279,6 +279,9 @@ func (s DeviceState) OfflineCheckAt() int64 {
 	if s.LastSeenAt == 0 {
 		return 0
 	}
+	if s.StatusSource == "DEVICE_DISABLED" && s.BusinessStatus == "OFFLINE" {
+		return 0
+	}
 	deadline := s.OfflineDeadline()
 	if s.DataStatus == "SILENT" && s.BusinessStatus == s.OfflineStatus() && s.OfflineAt == deadline {
 		return s.OfflineRetryAt
