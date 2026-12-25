@@ -162,6 +162,7 @@ var exactRouteActions = map[string]string{
 	"PUT /api/v1/device-registry/:id":                          "编辑设备信息",
 	"DELETE /api/v1/device-registry/:id":                       "删除设备",
 	"POST /api/v1/device-registry/batch":                       "批量操作设备",
+	"POST /api/v1/products/batch":                              "批量操作设备模板",
 	"POST /api/v1/device-registry/:id/verification":            "执行首台验证",
 	"POST /api/v1/device-registry/:id/credentials":             "轮换设备凭据",
 	"DELETE /api/v1/device-registry/:id/credentials":           "停用设备凭据",

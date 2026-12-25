@@ -1201,3 +1201,65 @@ func TestDisableDeviceAndGatewayMarksOffline(t *testing.T) {
 		}
 	}
 }
+
+func TestBatchProductOperations(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	api := newTestAPI(t, repo, func(cfg *config.Config) {
+		cfg.JWTSecret = "test-only-secret-for-batch-product-ops"
+		cfg.AdminTenants = []string{"tenant_a", "tenant_b"}
+	})
+	rootA := api.login(t, "root", api.cfg.AdminPassword, "tenant_a")
+	rootB := api.login(t, "root", api.cfg.AdminPassword, "tenant_b")
+
+	for _, p := range []model.Product{
+		{TenantID: "tenant_a", ID: "prod-1", Name: "烟感模板", Status: "ENABLED", Transport: "HTTP", ProtocolPackageID: "iot-standard@1.0.0"},
+		{TenantID: "tenant_a", ID: "prod-2", Name: "水压模板", Status: "ENABLED", Transport: "HTTP", ProtocolPackageID: "protocol_legacy_no_ver"},
+		{TenantID: "tenant_b", ID: "prod-b", Name: "其他租户模板", Status: "ENABLED", Transport: "HTTP", ProtocolPackageID: "iot-standard@1.0.0"},
+	} {
+		if err := repo.SaveProduct(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 批量停用（含旧协议模板）与跨租户保护。
+	res := api.request(t, "POST", "/api/v1/products/batch", rootA, map[string]any{
+		"action":     "disable",
+		"productIds": []string{"prod-1", "prod-2", "prod-b"},
+	}, 200)
+	if res["succeeded"].(float64) != 2 || res["failed"].(float64) != 1 {
+		t.Fatalf("batch disable unexpected result: %+v", res)
+	}
+	for _, id := range []string{"prod-1", "prod-2"} {
+		if p, _ := repo.GetProduct(ctx, "tenant_a", id); p.Status != "DISABLED" {
+			t.Fatalf("%s not disabled: %+v", id, p)
+		}
+	}
+	if p, _ := repo.GetProduct(ctx, "tenant_b", "prod-b"); p.Status != "ENABLED" {
+		t.Fatalf("cross-tenant product mutated: %+v", p)
+	}
+
+	// 批量启用。
+	res = api.request(t, "POST", "/api/v1/products/batch", rootA, map[string]any{
+		"action":     "enable",
+		"productIds": []string{"prod-1"},
+	}, 200)
+	if res["succeeded"].(float64) != 1 {
+		t.Fatalf("batch enable failed: %+v", res)
+	}
+	if p, _ := repo.GetProduct(ctx, "tenant_a", "prod-1"); p.Status != "ENABLED" {
+		t.Fatalf("prod-1 not re-enabled: %+v", p)
+	}
+
+	// 批量删除。
+	res = api.request(t, "POST", "/api/v1/products/batch", rootB, map[string]any{
+		"action":     "delete",
+		"productIds": []string{"prod-b"},
+	}, 200)
+	if res["succeeded"].(float64) != 1 {
+		t.Fatalf("batch delete failed: %+v", res)
+	}
+	if _, err := repo.GetProduct(ctx, "tenant_b", "prod-b"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("prod-b not deleted: err=%v", err)
+	}
+}

@@ -8,7 +8,8 @@ import { api, apiAll, notifyError } from '../api'
 import { createClientId } from '../clientId'
 import { confirmDelete } from '../deleteAction'
 import { categories, label } from '../labels'
-import { UiMessage } from '../ui/feedback'
+import { can } from '../permissions'
+import { UiMessage, UiMessageBox } from '../ui/feedback'
 import { LayoutGrid, List, Plus, RefreshCw, RotateCcw, Search } from '@lucide/vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
@@ -22,8 +23,10 @@ const products = ref([])
 const protocolReleases = ref([])
 const loading = ref(false)
 const productPage = ref(1)
-const productPageSize = ref(20)
+const productPageSize = ref(10)
 const productTotal = ref(0)
+const selectedProductIds = ref([])
+const batchSubmitting = ref(false)
 const loadError = ref('')
 const keyword = ref('')
 const viewMode = ref('cards')
@@ -63,6 +66,8 @@ async function load({ catalog = true } = {}) {
     if (version !== loadVersion) return
     products.value = p.items || []
     productTotal.value = Number(p.total ?? products.value.length)
+    const visibleIds = new Set(products.value.map(item => item.id))
+    selectedProductIds.value = selectedProductIds.value.filter(id => visibleIds.has(id))
     loadError.value = ''
   } catch (error) {
     if (version === loadVersion) loadError.value = error?.status === 401 ? '' : errorMessage(error) || '产品列表读取失败'
@@ -88,6 +93,64 @@ function applySearch() {
 function onSearchInput() {
   clearTimeout(searchTimer)
   searchTimer = setTimeout(applySearch, 300)
+}
+function toggleCardSelect(id, checked) {
+  if (checked) {
+    if (!selectedProductIds.value.includes(id)) selectedProductIds.value = [...selectedProductIds.value, id]
+  } else {
+    selectedProductIds.value = selectedProductIds.value.filter(item => item !== id)
+  }
+}
+function onTableSelectionChange(rows) {
+  selectedProductIds.value = (rows || []).map(row => row.id).filter(Boolean)
+}
+const allCurrentSelected = computed(
+  () => products.value.length > 0 && products.value.every(item => selectedProductIds.value.includes(item.id))
+)
+function toggleSelectAllCurrent(checked) {
+  selectedProductIds.value = checked ? products.value.map(item => item.id) : []
+}
+const batchActionLabels = {
+  enable: { title: '批量启用设备模板', verb: '启用', type: 'info' },
+  disable: { title: '批量停用设备模板', verb: '停用', type: 'warning' },
+  delete: { title: '批量删除设备模板', verb: '删除', type: 'warning' }
+}
+async function runBatchAction(action) {
+  const ids = [...selectedProductIds.value]
+  if (!ids.length || batchSubmitting.value) return
+  const meta = batchActionLabels[action]
+  const extraWarn = action === 'delete' ? '删除后无法恢复，仍关联设备的模板将被跳过。' : ''
+  try {
+    await UiMessageBox.confirm(`确定对已选的 ${ids.length} 个设备模板执行“${meta.verb}”？${extraWarn}`, meta.title, {
+      type: meta.type,
+      confirmButtonText: `确定${meta.verb}`,
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  batchSubmitting.value = true
+  try {
+    const res = await api('/api/v1/products/batch', {
+      method: 'POST',
+      body: JSON.stringify({ action, productIds: ids })
+    })
+    const okCount = Number(res.succeeded || 0)
+    const failCount = Number(res.failed || 0)
+    if (failCount === 0) {
+      UiMessage.success(`已${meta.verb} ${okCount} 个设备模板`)
+    } else if (okCount === 0) {
+      UiMessage.error(`全部失败（${failCount} 个）：${res.errors?.[0]?.error || '请检查权限与关联状态'}`)
+    } else {
+      UiMessage.warning(`成功 ${okCount} 个，跳过/失败 ${failCount} 个`)
+    }
+    selectedProductIds.value = []
+    await load({ catalog: false })
+  } catch (error) {
+    notifyError(error)
+  } finally {
+    batchSubmitting.value = false
+  }
 }
 onBeforeUnmount(() => clearTimeout(searchTimer))
 
@@ -379,17 +442,65 @@ onMounted(async () => {
       @update:page="changePage"
       @update:page-size="changePageSize"
     >
+      <div v-if="selectedProductIds.length > 0" class="product-batch-bar" role="region" aria-label="批量操作栏">
+        <span class="product-batch-bar__count">已选 <strong>{{ selectedProductIds.length }}</strong> 个设备模板</span>
+        <div class="product-batch-bar__actions">
+          <ui-button
+            v-if="viewMode === 'cards' && products.length > 1"
+            size="small"
+            :disabled="batchSubmitting"
+            @click="toggleSelectAllCurrent(!allCurrentSelected)"
+            >{{ allCurrentSelected ? '取消全选' : '全选本页' }}</ui-button
+          >
+          <ui-button
+            v-if="can('PUT /api/v1/products/:id')"
+            size="small"
+            :disabled="batchSubmitting"
+            @click="runBatchAction('enable')"
+            >批量启用</ui-button
+          >
+          <ui-button
+            v-if="can('PUT /api/v1/products/:id')"
+            size="small"
+            :disabled="batchSubmitting"
+            @click="runBatchAction('disable')"
+            >批量停用</ui-button
+          >
+          <ui-button
+            v-if="can('DELETE /api/v1/products/:id')"
+            size="small"
+            type="danger"
+            :loading="batchSubmitting"
+            @click="runBatchAction('delete')"
+            >批量删除</ui-button
+          >
+          <ui-button size="small" :disabled="batchSubmitting" @click="selectedProductIds = []">取消选择</ui-button>
+        </div>
+      </div>
+
       <div v-if="viewMode === 'cards'" class="product-cards-wrap" :class="{ 'ui-loading': loading }">
         <ui-empty
           v-if="!products.length && !loading"
           :description="keyword.trim() ? '没有符合搜索条件的设备模板' : '暂无设备模板，新建模板并绑定协议包后即可登记设备'"
         />
         <div v-else class="resource-card-grid">
-          <article v-for="row in products" :key="row.id" class="product-card">
+          <article
+            v-for="row in products"
+            :key="row.id"
+            class="product-card"
+            :class="{ 'is-selected': selectedProductIds.includes(row.id) }"
+          >
             <header class="product-card__head">
-              <div class="product-card__title">
-                <strong :title="row.name">{{ row.name }}</strong>
-                <small :title="row.id">{{ row.id }}</small>
+              <div class="product-card__pick">
+                <ui-checkbox
+                  :model-value="selectedProductIds.includes(row.id)"
+                  :aria-label="`选择设备模板 ${row.name}`"
+                  @update:model-value="checked => toggleCardSelect(row.id, checked)"
+                />
+                <div class="product-card__title">
+                  <strong :title="row.name">{{ row.name }}</strong>
+                  <small :title="row.id">{{ row.id }}</small>
+                </div>
               </div>
               <StatusDot
                 :tone="row.status === 'DISABLED' ? 'neutral' : 'success'"
@@ -416,9 +527,13 @@ onMounted(async () => {
       <ui-table
         v-else
         :data="products"
+        :row-key="row => row.id"
+        :checked-row-keys="selectedProductIds"
         :loading="loading"
         :empty-text="keyword.trim() ? '没有符合搜索条件的设备模板' : '暂无设备模板，新建模板并绑定协议包后即可登记设备'"
+        @selection-change="onTableSelectionChange"
       >
+        <ui-table-column type="selection" width="44" />
         <ui-table-column label="模板名称" min-width="220"
           ><template #default="{ row }"
             ><b>{{ row.name }}</b
@@ -644,11 +759,42 @@ onMounted(async () => {
   border-color: var(--primary-border);
   box-shadow: var(--shadow-sm);
 }
+.product-card.is-selected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary-border);
+}
+.product-batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  background: var(--primary-soft);
+  border-bottom: 1px solid var(--primary-border);
+  font-size: var(--font-size-sm);
+  color: var(--primary-text);
+}
+.product-batch-bar__count strong {
+  font-weight: var(--font-weight-semibold);
+}
+.product-batch-bar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
 .product-card__head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-2);
+}
+.product-card__pick {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
 }
 .product-card__title {
   min-width: 0;
