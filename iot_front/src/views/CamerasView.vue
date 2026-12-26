@@ -421,31 +421,23 @@ onBeforeUnmount(() => {
 
     <ui-tabs v-model="activeTab">
       <ui-tab-pane name="live" label="实时监看">
-        <div class="live-wall-toolbar">
-          <div class="live-wall-filters">
-            <ui-select
-              v-model="filterSiteId"
-              class="cam-select"
-              clearable
-              placeholder="全部单位"
-              @change="filterBuildingId = ''"
-            >
-              <ui-option v-for="u in sitesState.units" :key="u.id" :value="u.id" :label="u.name" />
-            </ui-select>
-            <ui-select v-model="filterBuildingId" class="cam-select" clearable placeholder="全部建筑">
-              <ui-option v-for="b in filterBuildings" :key="b.id" :value="b.id" :label="b.name" />
-            </ui-select>
-            <ui-input v-model="keyword" class="cam-search" clearable placeholder="搜索摄像头名称或编码">
-              <template #prefix><Search /></template>
-            </ui-input>
-          </div>
-          <div class="live-wall-layouts">
+        <FilterBar>
+          <ui-select v-model="filterSiteId" clearable placeholder="全部单位" @change="filterBuildingId = ''">
+            <ui-option v-for="u in sitesState.units" :key="u.id" :value="u.id" :label="u.name" />
+          </ui-select>
+          <ui-select v-model="filterBuildingId" clearable placeholder="全部建筑">
+            <ui-option v-for="b in filterBuildings" :key="b.id" :value="b.id" :label="b.name" />
+          </ui-select>
+          <ui-input v-model="keyword" clearable placeholder="搜索摄像头名称或编码">
+            <template #prefix><Search /></template>
+          </ui-input>
+          <template #actions>
             <ui-button :type="gridLayout === 1 ? 'primary' : 'default'" size="small" plain @click="gridLayout = 1">单画面</ui-button>
             <ui-button :type="gridLayout === 4 ? 'primary' : 'default'" size="small" plain @click="gridLayout = 4">四宫格</ui-button>
             <ui-button :type="gridLayout === 9 ? 'primary' : 'default'" size="small" plain @click="gridLayout = 9">九宫格</ui-button>
             <ui-button size="small" :loading="loading" @click="refreshAll"><RefreshCw />刷新</ui-button>
-          </div>
-        </div>
+          </template>
+        </FilterBar>
 
         <div class="live-wall-body">
           <aside class="live-wall-sidebar">
@@ -494,16 +486,16 @@ onBeforeUnmount(() => {
 
       <ui-tab-pane name="inventory" label="摄像头台账与联动">
         <FilterBar>
-          <ui-select v-model="filterSiteId" class="cam-select" clearable placeholder="全部单位" @change="filterBuildingId = ''">
+          <ui-select v-model="filterSiteId" clearable placeholder="全部单位" @change="filterBuildingId = ''">
             <ui-option v-for="u in sitesState.units" :key="u.id" :value="u.id" :label="u.name" />
           </ui-select>
-          <ui-select v-model="filterBuildingId" class="cam-select" clearable placeholder="全部建筑">
+          <ui-select v-model="filterBuildingId" clearable placeholder="全部建筑">
             <ui-option v-for="b in filterBuildings" :key="b.id" :value="b.id" :label="b.name" />
           </ui-select>
-          <ui-select v-model="filterAccessType" class="cam-select" clearable placeholder="全部接入类型">
+          <ui-select v-model="filterAccessType" clearable placeholder="全部接入类型">
             <ui-option v-for="opt in accessTypeOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
           </ui-select>
-          <ui-input v-model="keyword" class="cam-search" clearable placeholder="搜索名称、编码、国标通道或厂商">
+          <ui-input v-model="keyword" clearable placeholder="搜索名称、编码、国标通道或厂商">
             <template #prefix><Search /></template>
           </ui-input>
           <template #actions>
@@ -841,34 +833,11 @@ onBeforeUnmount(() => {
 .cameras-banner {
   margin-bottom: 2px;
 }
-.cam-select {
-  width: 150px;
-  flex: 0 0 150px;
-}
-.cam-search {
-  width: 220px;
-  flex: 0 0 220px;
-}
 .cam-row-actions {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-}
-.live-wall-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-.live-wall-filters,
-.live-wall-layouts {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 .live-wall-body {
   display: grid;

@@ -339,11 +339,3 @@ func (s cameraStore) ReplaceCameraBindings(ctx context.Context, tenantID, camera
 	}
 	return s.ListCameraBindings(ctx, tenantID, cameraID)
 }
-
-func (s cameraStore) FindBindingsByTarget(ctx context.Context, tenantID, targetType, targetID string) ([]cameras.CameraBinding, error) {
-	rows, err := s.r.pool.Query(ctx, `SELECT `+cameraBindingColumns+` FROM camera_binding WHERE tenant_id = $1 AND target_type = $2 AND target_id = $3 ORDER BY priority ASC, id ASC`, tenantID, targetType, targetID)
-	if err != nil {
-		return nil, err
-	}
-	return scanCameraBindings(rows)
-}

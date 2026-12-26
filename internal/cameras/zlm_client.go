@@ -38,15 +38,11 @@ type zlmResponse struct {
 	Code int             `json:"code"`
 	Msg  string          `json:"msg"`
 	Port int             `json:"port"`
-	Hit  int             `json:"hit"`
 	Key  string          `json:"key"`
 	Data json.RawMessage `json:"data"`
 }
 
-func (c *ZLMClient) call(ctx context.Context, apiPath string, params url.Values) (zlmResponse, error) {
-	if !c.Configured() {
-		return zlmResponse{}, ErrMediaUnavailable
-	}
+func (c *ZLMClient) endpointURL(apiPath string, params url.Values) string {
 	if params == nil {
 		params = url.Values{}
 	}
@@ -57,9 +53,16 @@ func (c *ZLMClient) call(ctx context.Context, apiPath string, params url.Values)
 	if encoded := params.Encode(); encoded != "" {
 		endpoint += "?" + encoded
 	}
+	return endpoint
+}
+
+func (c *ZLMClient) call(ctx context.Context, apiPath string, params url.Values) (zlmResponse, error) {
+	if !c.Configured() {
+		return zlmResponse{}, ErrMediaUnavailable
+	}
 	callCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(callCtx, http.MethodGet, endpoint, nil)
+	req, err := http.NewRequestWithContext(callCtx, http.MethodGet, c.endpointURL(apiPath, params), nil)
 	if err != nil {
 		return zlmResponse{}, err
 	}
@@ -200,13 +203,9 @@ func (c *ZLMClient) WebRTCPlay(ctx context.Context, app, stream string, offerSDP
 	params.Set("app", app)
 	params.Set("stream", stream)
 	params.Set("type", "play")
-	if c.Secret != "" {
-		params.Set("secret", c.Secret)
-	}
-	endpoint := c.BaseURL + "/index/api/webrtc?" + params.Encode()
 	rtcCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(rtcCtx, http.MethodPost, endpoint, bytes.NewReader(offerSDP))
+	req, err := http.NewRequestWithContext(rtcCtx, http.MethodPost, c.endpointURL("/index/api/webrtc", params), bytes.NewReader(offerSDP))
 	if err != nil {
 		return nil, http.StatusInternalServerError, err
 	}
@@ -235,13 +234,9 @@ func (c *ZLMClient) GetSnap(ctx context.Context, targetURL string, timeoutSec in
 	params.Set("url", targetURL)
 	params.Set("timeout_sec", strconv.Itoa(timeoutSec))
 	params.Set("expire_sec", "1")
-	if c.Secret != "" {
-		params.Set("secret", c.Secret)
-	}
-	endpoint := c.BaseURL + "/index/api/getSnap?" + params.Encode()
 	snapCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec+5)*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(snapCtx, http.MethodGet, endpoint, nil)
+	req, err := http.NewRequestWithContext(snapCtx, http.MethodGet, c.endpointURL("/index/api/getSnap", params), nil)
 	if err != nil {
 		return nil, err
 	}

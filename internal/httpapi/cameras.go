@@ -122,21 +122,51 @@ func (s *Server) cameraAccessible(ctx context.Context, tenantID string, cam came
 	return cameraBindingsMatchScope(scope, bindings)
 }
 
-func (s *Server) cameraAllowedForAlarm(ctx context.Context, tenantID string, cam cameras.Camera, alarm model.Alarm) bool {
-	if s.cameraAccessible(ctx, tenantID, cam) {
-		return true
-	}
+func (s *Server) cameraMatchesAlarm(ctx context.Context, tenantID, cameraID string, alarm model.Alarm) bool {
 	floorID, buildingID := s.resolveAlarmLocation(ctx, alarm)
 	linked, err := s.cameras.MatchAlarmCameras(ctx, tenantID, alarm.DeviceID, floorID, buildingID)
 	if err != nil {
 		return false
 	}
 	for _, item := range linked {
-		if item.ID == cam.ID {
+		if item.ID == cameraID {
 			return true
 		}
 	}
 	return false
+}
+
+func (s *Server) loadAccessibleCamera(w http.ResponseWriter, r *http.Request) (cameras.Camera, bool) {
+	if !s.requireCameras(w) {
+		return cameras.Camera{}, false
+	}
+	tenant := claims(r).TenantID
+	cam, err := s.cameras.GetCamera(r.Context(), tenant, r.PathValue("id"))
+	if err != nil {
+		s.cameraProblem(w, r, err, "读取摄像头失败")
+		return cameras.Camera{}, false
+	}
+	if !s.cameraAccessible(r.Context(), tenant, cam) {
+		problem(w, 404, "摄像头不存在")
+		return cameras.Camera{}, false
+	}
+	return cam, true
+}
+
+func (s *Server) authenticatePlayToken(w http.ResponseWriter, r *http.Request) (cameras.PlayTokenClaims, bool) {
+	if !s.requireCameras(w) {
+		return cameras.PlayTokenClaims{}, false
+	}
+	if !s.cameras.MediaConfigured() {
+		problem(w, 503, cameras.ErrMediaUnavailable.Error())
+		return cameras.PlayTokenClaims{}, false
+	}
+	tk, err := s.cameras.VerifyPlayToken(strings.TrimSpace(r.URL.Query().Get("token")))
+	if err != nil {
+		problem(w, 401, err.Error())
+		return cameras.PlayTokenClaims{}, false
+	}
+	return tk, true
 }
 
 func requireAllDeviceScope(w http.ResponseWriter, r *http.Request) bool {
@@ -274,17 +304,8 @@ func (s *Server) listCameras(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getCamera(w http.ResponseWriter, r *http.Request) {
-	if !s.requireCameras(w) {
-		return
-	}
-	tenant := claims(r).TenantID
-	cam, err := s.cameras.GetCamera(r.Context(), tenant, r.PathValue("id"))
-	if err != nil {
-		s.cameraProblem(w, r, err, "读取摄像头失败")
-		return
-	}
-	if !s.cameraAccessible(r.Context(), tenant, cam) {
-		problem(w, 404, "摄像头不存在")
+	cam, ok := s.loadAccessibleCamera(w, r)
+	if !ok {
 		return
 	}
 	write(w, 200, cam)
@@ -339,20 +360,11 @@ func (s *Server) testCamera(w http.ResponseWriter, r *http.Request) {
 // --- Camera Bindings ---
 
 func (s *Server) listCameraBindings(w http.ResponseWriter, r *http.Request) {
-	if !s.requireCameras(w) {
+	cam, ok := s.loadAccessibleCamera(w, r)
+	if !ok {
 		return
 	}
-	tenant := claims(r).TenantID
-	cam, err := s.cameras.GetCamera(r.Context(), tenant, r.PathValue("id"))
-	if err != nil {
-		s.cameraProblem(w, r, err, "读取摄像头失败")
-		return
-	}
-	if !s.cameraAccessible(r.Context(), tenant, cam) {
-		problem(w, 404, "摄像头不存在")
-		return
-	}
-	items, err := s.cameras.ListBindings(r.Context(), tenant, cam.ID)
+	items, err := s.cameras.ListBindings(r.Context(), claims(r).TenantID, cam.ID)
 	if err != nil {
 		s.cameraProblem(w, r, err, "读取摄像头联动绑定失败")
 		return
@@ -446,7 +458,7 @@ func (s *Server) startCameraPlaySession(w http.ResponseWriter, r *http.Request) 
 	allowed := s.cameraAccessible(r.Context(), c.TenantID, cam)
 	if !allowed && strings.TrimSpace(in.AlarmID) != "" {
 		if alarm, err := s.engine.Repo.GetAlarm(r.Context(), c.TenantID, strings.TrimSpace(in.AlarmID)); err == nil {
-			allowed = s.cameraAllowedForAlarm(r.Context(), c.TenantID, cam, alarm)
+			allowed = s.cameraMatchesAlarm(r.Context(), c.TenantID, cam.ID, alarm)
 		}
 	}
 	if !allowed {
@@ -464,17 +476,8 @@ func (s *Server) startCameraPlaySession(w http.ResponseWriter, r *http.Request) 
 // --- Media Proxies (WebRTC SDP & WS/HTTP-FLV) ---
 
 func (s *Server) cameraStreamWebRTC(w http.ResponseWriter, r *http.Request) {
-	if !s.requireCameras(w) {
-		return
-	}
-	if !s.cameras.MediaConfigured() {
-		problem(w, 503, cameras.ErrMediaUnavailable.Error())
-		return
-	}
-	token := strings.TrimSpace(r.URL.Query().Get("token"))
-	tk, err := s.cameras.VerifyPlayToken(token)
-	if err != nil {
-		problem(w, 401, err.Error())
+	tk, ok := s.authenticatePlayToken(w, r)
+	if !ok {
 		return
 	}
 	offerSDP, err := io.ReadAll(io.LimitReader(r.Body, 256<<10))
@@ -520,17 +523,8 @@ func (s *Server) wsOriginAllowed(r *http.Request) bool {
 }
 
 func (s *Server) cameraStreamFLV(w http.ResponseWriter, r *http.Request) {
-	if !s.requireCameras(w) {
-		return
-	}
-	if !s.cameras.MediaConfigured() {
-		problem(w, 503, cameras.ErrMediaUnavailable.Error())
-		return
-	}
-	token := strings.TrimSpace(r.URL.Query().Get("token"))
-	tk, err := s.cameras.VerifyPlayToken(token)
-	if err != nil {
-		problem(w, 401, err.Error())
+	tk, ok := s.authenticatePlayToken(w, r)
+	if !ok {
 		return
 	}
 	// Disable server write deadline for long-lived live streams.
@@ -654,7 +648,7 @@ func (s *Server) captureAlarmCameraSnapshot(w http.ResponseWriter, r *http.Reque
 		s.cameraProblem(w, r, err, "读取摄像头失败")
 		return
 	}
-	if !s.cameraAllowedForAlarm(r.Context(), c.TenantID, cam, alarm) {
+	if !s.cameraAccessible(r.Context(), c.TenantID, cam) && !s.cameraMatchesAlarm(r.Context(), c.TenantID, cam.ID, alarm) {
 		problem(w, 404, "摄像头不存在")
 		return
 	}

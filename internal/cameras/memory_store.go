@@ -266,6 +266,12 @@ func (m *MemoryStore) ListTenantBindings(_ context.Context, tenantID string) ([]
 			}
 		}
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Priority != out[j].Priority {
+			return out[i].Priority < out[j].Priority
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out, nil
 }
 
@@ -280,19 +286,4 @@ func (m *MemoryStore) ReplaceCameraBindings(_ context.Context, tenantID, cameraI
 	sort.Slice(copied, func(i, j int) bool { return copied[i].Priority < copied[j].Priority })
 	m.bindings[cameraID] = copied
 	return copied, nil
-}
-
-func (m *MemoryStore) FindBindingsByTarget(_ context.Context, tenantID, targetType, targetID string) ([]CameraBinding, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	out := make([]CameraBinding, 0)
-	for _, list := range m.bindings {
-		for _, b := range list {
-			if b.TenantID == tenantID && b.TargetType == targetType && b.TargetID == targetID {
-				out = append(out, b)
-			}
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Priority < out[j].Priority })
-	return out, nil
 }

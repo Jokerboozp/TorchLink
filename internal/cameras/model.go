@@ -169,7 +169,6 @@ type Store interface {
 	ListCameraBindings(ctx context.Context, tenantID, cameraID string) ([]CameraBinding, error)
 	ListTenantBindings(ctx context.Context, tenantID string) ([]CameraBinding, error)
 	ReplaceCameraBindings(ctx context.Context, tenantID, cameraID string, bindings []CameraBinding) ([]CameraBinding, error)
-	FindBindingsByTarget(ctx context.Context, tenantID, targetType, targetID string) ([]CameraBinding, error)
 }
 
 // Cipher encrypts camera stream URLs and GB28181 passwords with AES-256-GCM.
