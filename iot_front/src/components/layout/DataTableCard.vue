@@ -57,7 +57,7 @@ const emit = defineEmits(['update:page', 'update:pageSize', 'retry'])
 .data-table-card__header h2 {
   margin: 0;
   color: var(--text-strong);
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-lg);
   font-weight: var(--font-weight-semibold);
 }
 .data-table-card__error {

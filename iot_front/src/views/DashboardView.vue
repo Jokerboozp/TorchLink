@@ -452,7 +452,7 @@ onBeforeUnmount(() => {
 }
 .section-heading h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--font-size-heading);
   font-weight: 600;
   color: var(--text-strong);
 }

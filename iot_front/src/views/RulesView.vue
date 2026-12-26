@@ -1070,7 +1070,8 @@ function rowActions(row) {
 .rule-editor-heading h3 {
   margin: 0;
   color: var(--text-strong);
-  font-size: 14px;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
   white-space: nowrap;
 }
 .rule-heading-controls {

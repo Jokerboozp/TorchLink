@@ -491,7 +491,8 @@ function roleActions(row) {
 }
 .user-editor-heading h3 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
 }
 .user-editor-heading p {
   margin: 4px 0 0;
@@ -595,7 +596,8 @@ function roleActions(row) {
 }
 .role-editor-section h3 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
 }
 .role-editor-section p {
   margin: 5px 0 14px;

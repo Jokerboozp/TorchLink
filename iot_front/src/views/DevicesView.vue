@@ -23,7 +23,7 @@ import {
   label,
   tone
 } from '../labels'
-import { ChevronDown, LayoutGrid, List, Plus, RefreshCw, Search } from '@lucide/vue'
+import { AlarmSmoke, ChevronDown, Cpu, Droplets, Flame, LayoutGrid, List, Plus, Radio, RefreshCw, Router, Search, Zap } from '@lucide/vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import RowActions from '../components/layout/RowActions.vue'
 import StatusDot from '../components/layout/StatusDot.vue'
@@ -219,6 +219,16 @@ function handleBatchMaintenance(command) {
 const productById = computed(() => new Map(products.value.map(item => [item.id, item])))
 function categoryOf(productId) {
   return productById.value.get(productId)?.category || 'other'
+}
+function categoryIcon(productId) {
+  const category = categoryOf(productId)
+  if (category === 'smoke_detector' || category === 'smoke') return AlarmSmoke
+  if (category === 'electrical_fire') return Zap
+  if (category === 'fire') return Flame
+  if (category === 'water_pressure') return Droplets
+  if (category === 'gateway') return Router
+  if (category === 'sensor') return Radio
+  return Cpu
 }
 function productName(id) {
   return productById.value.get(id)?.name || id
@@ -567,7 +577,7 @@ onBeforeUnmount(() => {
         }
       "
     />
-    <section class="filter-panel" aria-label="设备筛选与操作">
+    <section class="filter-panel devices-filter-panel" aria-label="设备筛选与操作">
       <div class="filter-panel__row">
         <div class="filter-panel__group">
           <ui-radio-group v-model="deviceTab" class="segmented-choice-group" aria-label="设备分组" @change="changeFilter">
@@ -606,7 +616,7 @@ onBeforeUnmount(() => {
           v-model="filters.q"
           clearable
           maxlength="128"
-          placeholder="搜索设备名称或编号"
+          placeholder="设备名称或编号"
           aria-label="搜索设备"
           @input="search"
           @keyup.enter="changeFilter"
@@ -769,34 +779,38 @@ onBeforeUnmount(() => {
             }"
           >
             <header class="jet-device-card__head">
-              <div class="jet-device-card__pick">
-                <ui-checkbox
-                  :model-value="selectedDeviceIdSet.has(row.device.id)"
-                  :aria-label="`选择设备 ${row.device.name}`"
-                  @update:model-value="checked => toggleCardSelect(row.device.id, checked)"
-                />
-                <button type="button" class="jet-device-card__title" @click="connectionDevice = row.device.id">
-                  <strong :title="row.device.name">{{ row.device.name }}</strong>
-                  <small :title="row.device.id">{{ row.device.id }}</small>
-                </button>
-              </div>
+              <ui-checkbox
+                :model-value="selectedDeviceIdSet.has(row.device.id)"
+                :aria-label="`选择设备 ${row.device.name}`"
+                @update:model-value="checked => toggleCardSelect(row.device.id, checked)"
+              />
+              <component :is="categoryIcon(row.device.productId)" class="jet-device-card__icon" aria-hidden="true" />
+              <button type="button" class="jet-device-card__title" @click="connectionDevice = row.device.id">
+                <strong :title="row.device.name">{{ row.device.name }}</strong>
+                <small :title="row.device.id">{{ row.device.id }}</small>
+              </button>
               <StatusDot
                 :tone="tone(businessStatusTones, displayBusinessStatus(row))"
                 :label="label(businessStatuses, displayBusinessStatus(row))"
               />
             </header>
-            <div class="jet-device-card__badges">
-              <ui-tag size="small" type="info" round>{{ productName(row.device.productId) }}</ui-tag>
-              <ui-tag size="small" round>{{ label(deviceRoles, roleOf(row.device), '独立设备') }}</ui-tag>
-              <ui-tag v-if="row.device.status === 'DISABLED'" size="small" type="warning" round>已停用</ui-tag>
-            </div>
-            <div class="jet-device-card__meta">
-              <span>品类：{{ label(categories, categoryOf(row.device.productId)) }}</span>
-              <span>最后活跃：{{ formatTime(row.runtimeState?.lastSeenAt) }}</span>
-              <span v-if="maintenanceText(row.device)" class="jet-device-card__maint">{{ maintenanceText(row.device) }}</span>
-            </div>
+            <dl class="jet-device-card__meta">
+              <dt>设备模板</dt>
+              <dd class="jet-device-card__product" :title="productName(row.device.productId)">{{ productName(row.device.productId) }}</dd>
+              <dt>设备类型</dt>
+              <dd>
+                {{ label(categories, categoryOf(row.device.productId)) }} · {{ label(deviceRoles, roleOf(row.device), '独立设备') }}
+                <ui-tag v-if="row.device.status === 'DISABLED'" size="small" type="warning">已停用</ui-tag>
+              </dd>
+              <dt>最后活跃</dt>
+              <dd>{{ formatTime(row.runtimeState?.lastSeenAt) }}</dd>
+              <template v-if="maintenanceText(row.device)">
+                <dt>检修状态</dt>
+                <dd class="jet-device-card__maint">{{ maintenanceText(row.device) }}</dd>
+              </template>
+            </dl>
             <footer class="jet-device-card__actions">
-              <RowActions :actions="rowActions(row)" />
+              <RowActions bar :actions="rowActions(row)" />
             </footer>
           </article>
         </div>
@@ -823,7 +837,7 @@ onBeforeUnmount(() => {
             <ui-table-column label="设备模板" min-width="160"
               ><template #default="{ row }">{{ productName(row.device.productId) }}</template></ui-table-column
             >
-            <ui-table-column label="设备类型" min-width="120"
+            <ui-table-column label="设备类型" min-width="128"
               ><template #default="{ row }">{{ label(categories, categoryOf(row.device.productId)) }}</template></ui-table-column
             >
             <ui-table-column label="运行状态" width="124"
@@ -960,6 +974,9 @@ onBeforeUnmount(() => {
   color: var(--info-text);
   font-size: var(--font-size-sm);
 }
+.devices-filter-panel {
+  container-type: inline-size;
+}
 .devices-filter-grid {
   display: grid;
   grid-template-columns: minmax(180px, 1.3fr) repeat(4, minmax(120px, 1fr)) minmax(120px, 0.9fr);
@@ -994,58 +1011,64 @@ onBeforeUnmount(() => {
   padding: var(--space-4);
   min-height: 180px;
 }
+.device-cards-wrap .resource-card-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+}
 .jet-device-card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  background: var(--surface-inset);
-  border: 1px solid var(--border-strong);
+  min-width: 0;
+  background: var(--surface);
+  border: 2px solid var(--border-strong);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
   transition:
     border-color 0.16s ease,
     box-shadow 0.16s ease;
 }
-.jet-device-card:hover {
-  border-color: var(--primary-border);
-  box-shadow: var(--shadow-sm);
-}
 .jet-device-card.is-disabled {
-  border-left: 3px solid var(--warning);
+  border-left-color: var(--warning);
+}
+.jet-device-card:hover {
+  border-color: var(--primary-hover);
+  box-shadow: var(--shadow-sm);
 }
 .jet-device-card.is-selected {
   border-color: var(--primary);
-  border-left: 4px solid var(--primary);
-  background: var(--surface);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 22%, transparent);
+  background: var(--primary-soft);
 }
 .jet-device-card__head {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  align-items: center;
   gap: var(--space-2);
+  padding: var(--space-4) var(--space-4) 0;
 }
-.jet-device-card__pick {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  min-width: 0;
+.jet-device-card__icon {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+  color: var(--primary-text);
 }
 .jet-device-card__title {
+  flex: 1;
   min-width: 0;
-  padding: 0;
-  border: 0;
-  background: none;
   text-align: left;
   cursor: pointer;
 }
-.jet-device-card__title strong {
+.jet-device-card__title strong,
+.jet-device-card__title small,
+.jet-device-card__product {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.jet-device-card__title strong {
   color: var(--text-strong);
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-lg);
   font-weight: var(--font-weight-semibold);
 }
 .jet-device-card__title:hover strong {
@@ -1053,34 +1076,31 @@ onBeforeUnmount(() => {
   text-decoration: underline;
 }
 .jet-device-card__title small {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
-}
-.jet-device-card__badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  font-size: var(--font-size-sm);
 }
 .jet-device-card__meta {
   display: grid;
-  gap: 4px;
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px var(--space-4);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  overflow-wrap: anywhere;
+}
+.jet-device-card__meta dt {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
 }
 .jet-device-card__maint {
   color: var(--warning-text);
 }
 .jet-device-card__actions {
-  display: flex;
-  justify-content: flex-end;
   margin-top: auto;
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-strong);
+  background: var(--surface-muted);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  overflow: hidden;
 }
 .device-name {
   padding: 0;
@@ -1133,6 +1153,8 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .device-card__title strong {
+  font-size: var(--font-size-lg);
+  overflow-wrap: anywhere;
   font-weight: var(--font-weight-semibold);
 }
 .device-card__title:hover strong {
@@ -1145,6 +1167,7 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 .device-card__meta {
+  overflow-wrap: anywhere;
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-3);
@@ -1159,17 +1182,34 @@ onBeforeUnmount(() => {
   color: var(--text-muted);
   text-align: center;
 }
-@media (max-width: 1120px) {
+@media (max-width: 767px) {
+  .filter-panel__group :deep(.segmented-choice-group) {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .device-cards-wrap {
+    padding: var(--space-2);
+  }
+}
+@media (max-width: 359px) {
+  .jet-device-card__icon {
+    display: none;
+  }
+}
+@container (max-width: 920px) {
   .devices-filter-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
-@media (max-width: 767px) {
+@container (max-width: 460px) {
+  .filter-panel__group :deep(.ui-radio-button) {
+    flex: 1 1 26%;
+  }
   .devices-filter-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@media (max-width: 480px) {
+@container (max-width: 288px) {
   .devices-filter-grid {
     grid-template-columns: minmax(0, 1fr);
   }

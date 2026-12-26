@@ -643,7 +643,7 @@ onBeforeUnmount(() => {
 }
 .connection-toolbar strong {
   color: var(--text-strong);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-heading);
   font-weight: var(--font-weight-semibold);
 }
 .connection-toolbar small {

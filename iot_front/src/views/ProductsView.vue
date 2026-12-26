@@ -1020,7 +1020,7 @@ onMounted(async () => {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-strong);
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-lg);
   font-weight: var(--font-weight-semibold);
 }
 .product-card__title small {
@@ -1040,7 +1040,7 @@ onMounted(async () => {
 .product-card__meta {
   display: grid;
   gap: 6px;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-secondary);
 }
 .product-card__desc {

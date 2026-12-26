@@ -152,7 +152,7 @@ export const UiTable = defineComponent({
           key: field.prop || `column-${index}`,
           title: node.children?.header ? () => node.children.header() : field.label || '',
           width: field.width ? Number(field.width) : undefined,
-          minWidth: field.minWidth ? Number(field.minWidth) : undefined,
+          minWidth: Number(field.minWidth ?? field['min-width']) || undefined,
           align: field.align || 'left',
           fixed: narrow.value ? undefined : field.fixed || undefined,
           ellipsis: Boolean(field.showOverflowTooltip || field['show-overflow-tooltip']),

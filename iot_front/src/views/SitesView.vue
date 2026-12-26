@@ -960,7 +960,8 @@ onBeforeUnmount(() => {
 }
 .site-detail-header h2 {
   margin: 0;
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-heading);
+  font-weight: var(--font-weight-semibold);
 }
 .site-detail-header small {
   color: var(--text-muted);
@@ -1132,8 +1133,9 @@ onBeforeUnmount(() => {
   text-decoration: underline;
 }
 .site-section-title {
+  font-weight: var(--font-weight-semibold);
   margin: var(--space-2) 0;
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-lg);
 }
 .site-subline {
   display: block;

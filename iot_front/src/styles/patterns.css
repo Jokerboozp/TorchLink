@@ -34,8 +34,14 @@
   gap: var(--space-3);
   margin-bottom: var(--space-3);
 }
+.card-header > strong,
+.card-header > div:first-child > strong,
 .section-toolbar > strong {
-  font-size: var(--font-size-md);
+  color: var(--text-strong);
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-tight);
+  overflow-wrap: anywhere;
 }
 .ui-table .ui-button:not(.ui-button--text) {
   height: 28px;
@@ -245,6 +251,9 @@
   .filter-panel__actions {
     width: 100%;
     margin-left: 0;
+  }
+  .filter-panel__actions .toolbar-divider {
+    display: none;
   }
   .filter-panel__actions > * {
     flex: 1 1 auto;

@@ -157,7 +157,8 @@ summary:focus-visible {
   border-color: var(--border-hover);
   background: var(--surface-hover);
 }
-.segmented-choice-group .ui-radio-button.is-checked {
+.segmented-choice-group .ui-radio-button.is-checked,
+.segmented-choice-group .ui-radio-button.is-checked:hover:not(:disabled) {
   border-color: var(--primary);
   background: var(--primary-soft);
 }

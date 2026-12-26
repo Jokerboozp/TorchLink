@@ -393,7 +393,7 @@
 .ui-card__title {
   margin: 0;
   color: var(--text-strong);
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-lg);
   font-weight: var(--font-weight-semibold);
   letter-spacing: -0.005em;
 }
@@ -620,7 +620,7 @@
   grid-template-columns: repeat(var(--desc-cols, 2), minmax(0, 1fr));
   width: 100%;
   overflow-wrap: anywhere;
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-md);
 }
 .ui-descriptions__cell {
   display: flex;
@@ -688,7 +688,7 @@
   margin-left: -1px;
   background: var(--surface);
   color: var(--text-secondary);
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-md);
   font-weight: var(--font-weight-medium);
   cursor: pointer;
   transition:
@@ -708,7 +708,7 @@
 .ui-radio-group--small .ui-radio-button {
   height: 28px;
   padding: 0 10px;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
 }
 .ui-radio-button:hover:not(:disabled) {
   color: var(--primary-text);
@@ -1149,7 +1149,7 @@
 .ui-drawer__title {
   margin: 0;
   color: var(--text-strong);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-heading);
   font-weight: var(--font-weight-semibold);
 }
 .ui-dialog__close {
@@ -1261,7 +1261,7 @@
 .ui-confirm-dialog__title {
   margin: 0;
   color: var(--text-strong);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-heading);
   font-weight: var(--font-weight-semibold);
 }
 .ui-confirm-dialog__body {
@@ -1563,6 +1563,9 @@
   position: relative;
   width: 100%;
   background: var(--surface);
+  font-size: var(--font-size-md);
+}
+.ui-table--small {
   font-size: var(--font-size-sm);
 }
 .ui-table__scroll {
@@ -1581,7 +1584,7 @@
   padding: 10px 12px;
   background: var(--surface-muted);
   border-bottom: 1px solid var(--border);
-  color: var(--text-secondary);
+  color: var(--text-strong);
   font-weight: var(--font-weight-semibold);
   white-space: nowrap;
 }
