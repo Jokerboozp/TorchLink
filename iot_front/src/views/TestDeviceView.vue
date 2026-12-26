@@ -32,6 +32,7 @@ const currentTemplate = computed({
   get: () => templates[activeTemplate.value],
   set: value => {
     templates[activeTemplate.value] = value
+    saveTemplates()
   }
 })
 const currentTemplateName = computed(() => templateNames[activeTemplate.value])
@@ -82,7 +83,12 @@ function savePreparedState() {
   try {
     sessionStorage.setItem(
       preparedStateKey(),
-      JSON.stringify({ device: device.value, product: product.value, protocolPackage: protocolPackage.value })
+      JSON.stringify({
+        device: device.value,
+        product: product.value,
+        protocolPackage: protocolPackage.value,
+        templates: { ...templates }
+      })
     )
   } catch {
     // 忽略存储错误
@@ -96,10 +102,19 @@ function restorePreparedState() {
       device.value = raw.device
       product.value = raw.product || null
       protocolPackage.value = raw.protocolPackage || null
+      if (raw.templates && typeof raw.templates === 'object') {
+        for (const key of templateOrder) {
+          if (typeof raw.templates[key] === 'string' && raw.templates[key].trim()) templates[key] = raw.templates[key]
+        }
+      }
     }
   } catch {
     // 忽略无效缓存
   }
+}
+
+function hasMissingTemplates() {
+  return templateOrder.some(key => !templates[key].trim())
 }
 
 async function prepare(reset = false) {
@@ -111,10 +126,10 @@ async function prepare(reset = false) {
     product.value = data.product
     protocolPackage.value = data.protocolPackage
     credential.value = data.credential || null
-    savePreparedState()
     applyServerTemplates(data.templates)
     if (!reset) restoreTemplates()
-    if (reset) saveTemplates()
+    saveTemplates()
+    savePreparedState()
     if (reset) {
       history.value = []
       result.value = null
@@ -265,88 +280,12 @@ function resultDetail(value) {
   return value?.rawDetail || value?.response || { error: value?.error || '暂无结果' }
 }
 
-const protocolReleases = ref([])
-const selectedProtocolKey = ref('')
-const protocolPayload = ref('{\n  "deviceId": "test-001",\n  "temperature": 68.5\n}')
-const protocolTesting = ref(false)
-const protocolPreviewResult = ref(null)
-const selectedProtocolRelease = computed(() => protocolReleases.value.find(r => r.key === selectedProtocolKey.value) || null)
-const selectedProtocolFaultCodes = computed(() => {
-  const fc = selectedProtocolRelease.value?.artifact?.faultCodes
-  return fc && typeof fc === 'object' ? Object.entries(fc) : []
-})
-
-async function loadProtocolReleases() {
-  if (!can('POST /api/v2/protocols/:id/releases/:version/preview')) return
-  try {
-    const res = await api('/api/v2/protocols')
-    const list = []
-    for (const def of res.items || []) {
-      for (const rel of def.releases || []) {
-        if (rel.status === 'PUBLISHED' && rel.parserType === 'go_protocol_parser') {
-          list.push({
-            key: `${rel.protocolId}@${rel.version}`,
-            label: `${def.definition?.name || rel.protocolId} (${rel.protocolId}@${rel.version})`,
-            protocolId: rel.protocolId,
-            version: rel.version,
-            payloadFormat: rel.payloadFormat || 'json',
-            artifact: rel.artifact || {}
-          })
-        }
-      }
-    }
-    protocolReleases.value = list
-    if (!selectedProtocolKey.value && list.length) selectedProtocolKey.value = list[0].key
-  } catch {
-    /* 无协议查看权限时静默跳过 */
-  }
-}
-
-async function runProtocolPreview() {
-  const rel = selectedProtocolRelease.value
-  if (!rel || protocolTesting.value) return
-  protocolTesting.value = true
-  protocolPreviewResult.value = null
-  try {
-    const raw = protocolPayload.value.trim()
-    let payload = raw
-    if (rel.payloadFormat.toLowerCase() === 'json') {
-      payload = parseJSON(raw, '协议包测试报文')
-    }
-    const preview = await api(
-      `/api/v2/protocols/${encodeURIComponent(rel.protocolId)}/releases/${encodeURIComponent(rel.version)}/preview`,
-      {
-        method: 'POST',
-        body: JSON.stringify(
-          rel.payloadFormat.toLowerCase() === 'hex' && raw.includes('\n')
-            ? {
-                operation: 'ingress',
-                chunks: raw
-                  .split(/\r?\n/)
-                  .map(s => s.trim())
-                  .filter(Boolean),
-                readOnly: true
-              }
-            : { payload, readOnly: true }
-        )
-      }
-    )
-    protocolPreviewResult.value = preview.operationResult
-    if (preview.operationResult?.frames?.some(f => f.decodeError)) UiMessage.warning('部分报文解码失败，请查看结果')
-    else if (preview.operationResult?.needMore) UiMessage.warning('最后一帧不完整，请补充数据')
-    else UiMessage.success('协议包解码测试完成')
-  } catch (error) {
-    protocolPreviewResult.value = { error: error?.message || String(error) }
-    notifyError(error)
-  } finally {
-    protocolTesting.value = false
-  }
-}
-
 onMounted(() => {
   restorePreparedState()
   restoreTemplates()
-  void loadProtocolReleases()
+  if (device.value && hasMissingTemplates() && can('POST /api/v1/test-devices/provision')) {
+    void prepare(false)
+  }
 })
 </script>
 
@@ -552,40 +491,6 @@ onMounted(() => {
     <ui-card v-else v-loading="loading" shadow="never" class="surface-card loading-card"
       ><ui-empty :description="loading ? '正在准备当前租户的测试设备…' : '尚未准备模拟资源，点击“准备测试设备”后开始平台标准协议调试。'"
     /></ui-card>
-
-    <ui-card v-if="protocolReleases.length" shadow="never" class="surface-card top-gap">
-      <template #header>
-        <div class="card-header">
-          <span>协议包在线解码测试</span>
-          <ui-select
-            v-model="selectedProtocolKey"
-            :disabled="protocolTesting"
-            @change="protocolPreviewResult = null"
-            placeholder="选择协议包版本"
-            style="width: 300px"
-          >
-            <ui-option v-for="item in protocolReleases" :key="item.key" :value="item.key" :label="item.label" />
-          </ui-select>
-        </div>
-      </template>
-      <div v-if="selectedProtocolFaultCodes.length" class="muted-text" style="margin-bottom: 10px">
-        故障码词典：{{ selectedProtocolFaultCodes.map(([k, v]) => `${k}=${v}`).join('；') }}
-      </div>
-      <p v-if="selectedProtocolRelease?.payloadFormat?.toLowerCase() === 'hex'">
-        单行直接解码，多行按同一连接依次拆帧。依次输入报警帧与正常帧，可核对各部件告警标志由 true 变为 false。预览不写入业务告警。
-      </p>
-      <ui-input v-model="protocolPayload" type="textarea" :rows="5" placeholder="输入原始 JSON 或十六进制报文" />
-      <div class="top-gap">
-        <ui-button
-          v-permission="'POST /api/v2/protocols/:id/releases/:version/preview'"
-          type="primary"
-          :loading="protocolTesting"
-          @click="runProtocolPreview"
-          >执行协议包解码测试</ui-button
-        >
-      </div>
-      <pre v-if="protocolPreviewResult" class="result-json top-gap">{{ pretty(protocolPreviewResult) }}</pre>
-    </ui-card>
   </div>
 </template>
 
