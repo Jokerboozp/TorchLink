@@ -1,7 +1,7 @@
 name: iot-platform-local
 
 # 轻底座本地开发依赖：默认仅启动 PostgreSQL(pgvector+pg_bigm)。
-# 可选 profile：emqx（MQTT 接入）、embedding（本地向量）、reranker（本地重排）。
+# 可选 profile：emqx（MQTT 接入）、video（ZLMediaKit 视频流媒体）、embedding（本地向量）、reranker（本地重排）。
 x-service-defaults: &service-defaults
   restart: unless-stopped
   networks: [iot]
@@ -46,6 +46,21 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+
+  zlmediakit:
+    <<: *service-defaults
+    profiles: [video]
+    image: ${IOT_ZLM_IMAGE:-zlmediakit/zlmediakit:master}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${IOT_LOCAL_BIND_ADDRESS:-127.0.0.1}:18088:80"
+      - "8000:8000/udp"
+      - "8000:8000/tcp"
+      - "30000-30500:30000-30500/tcp"
+      - "30000-30500:30000-30500/udp"
+    volumes:
+      - "./deploy/zlmediakit/config.ini:/opt/media/conf/config.ini:ro"
 
   embedding:
     <<: *service-defaults

@@ -1,5 +1,5 @@
 <script setup>
-import { can } from '../permissions'
+import { can, permissionState } from '../permissions'
 import { takeNavigation } from '../router/paths'
 // 页面统一接收父级导航事件，避免多根节点透传监听器警告。
 const emit = defineEmits(['navigate'])
@@ -37,6 +37,7 @@ import FailedNotifications from '../components/FailedNotifications.vue'
 import AlarmNotifications from '../components/AlarmNotifications.vue'
 import AlarmDisposition from '../components/AlarmDisposition.vue'
 import AlarmAttachments from '../components/AlarmAttachments.vue'
+import AlarmLinkedCameras from '../components/AlarmLinkedCameras.vue'
 import AlarmLocation from '../components/AlarmLocation.vue'
 import AiAnalysisQuality from '../components/AiAnalysisQuality.vue'
 import { usePagedList } from '../composables/usePagedList'
@@ -955,7 +956,7 @@ function selectCluster(cluster) {
         </ui-card>
       </ui-tab-pane>
 
-      <ui-tab-pane name="location" label="定位与附件">
+      <ui-tab-pane name="location" label="定位、视频与附件">
         <AlarmLocation
           v-if="detailVisible && detail && can('menu:sites')"
           :alarm="detail"
@@ -965,6 +966,11 @@ function selectCluster(cluster) {
               emit('navigate', page, target)
             }
           "
+        />
+        <AlarmLinkedCameras
+          v-if="detailVisible && detail && permissionState.menuEnabled('cameras')"
+          :alarm="detail"
+          @snapshot-saved="dispositionUpdated"
         />
         <AlarmAttachments v-if="detailVisible && detail" :alarm="detail" @updated="dispositionUpdated" />
       </ui-tab-pane>

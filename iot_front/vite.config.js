@@ -72,14 +72,14 @@ const vendorGroups = [
   ['vue', /[\\/]node_modules[\\/](vue|@vue|vue-router|pinia)[\\/]/],
   ['icons', /[\\/]node_modules[\\/]@lucide[\\/]/]
 ]
-// mqtt 仅在管理员实时通道按需加载，不并入首屏公共块。
-const lazyVendor = /[\\/]node_modules[\\/]mqtt[\\/]/
+// mqtt 与 mpegts.js 仅在实时通道或视频播放按需加载，不并入首屏公共块。
+const lazyVendor = /[\\/]node_modules[\\/](mqtt|mpegts\.js)[\\/]/
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const apiTarget = env.VITE_API_PROXY_TARGET || 'http://localhost:8081'
   const apiGate = apiStartupGate(apiTarget)
-  const apiProxy = { target: apiTarget, changeOrigin: true, configure: apiGate.configure }
+  const apiProxy = { target: apiTarget, changeOrigin: true, ws: true, configure: apiGate.configure }
   return {
     plugins: [
       vue() /* 编译 Vue 页面。 */,

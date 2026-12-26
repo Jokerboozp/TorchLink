@@ -43,13 +43,15 @@ var menuNames = map[string]string{
 	"notifications": "告警通知",
 	"sites":         "单位建筑",
 	"floorplan":     "平面监控",
+	"cameras":       "视频监控",
 }
 
 // Read-only lookups needed by related pages without granting mutation rights.
 var readLookupMenus = map[string][]string{
 	"/api/v1/alarms":                         {"dashboard", "integration", "floorplan"},
 	"/api/v1/alarms/:id":                     {"dashboard", "floorplan"},
-	"/api/v1/sites":                          {"floorplan"},
+	"/api/v1/alarms/:id/cameras":             {"dashboard", "floorplan", "cameras"},
+	"/api/v1/sites":                          {"floorplan", "cameras"},
 	"/api/v1/sites/floors/:id/plan":          {"floorplan"},
 	"/api/v1/sites/floors/:id/monitor":       {"sites", "dashboard"},
 	"/api/v1/devices/:deviceId/latest":       {"floorplan"},
@@ -62,8 +64,8 @@ var readLookupMenus = map[string][]string{
 }
 
 var readDependencyMenus = map[string][]string{
-	"/api/v1/products":         {"devices", "profiles", "protocols", "integration", "rules", "knowledge"},
-	"/api/v1/device-registry":  {"profiles", "integration", "alarms", "inspection"},
+	"/api/v1/products":         {"devices", "profiles", "protocols", "integration", "rules", "knowledge", "raw"},
+	"/api/v1/device-registry":  {"profiles", "integration", "alarms", "inspection", "raw", "cameras"},
 	"/api/v2/protocols":        {"products", "devices", "profiles", "integration"},
 	"/api/v1/connectors":       {"devices", "integration"},
 	"/api/v1/connectors/types": {"products", "integration"},
@@ -92,6 +94,7 @@ var routeMenuContains = [][2]string{
 	{"/raw-messages", "raw"},
 	{"/replays", "raw"},
 	{"/alarms", "alarms"},
+	{"/cameras", "cameras"},
 	{"/rules", "rules"},
 	{"/dashboard", "dashboard"},
 }
@@ -137,6 +140,16 @@ var exactRouteActions = map[string]string{
 	"POST /api/v2/device-access-profiles":                      "新增接入配置",
 	"PUT /api/v2/device-access-profiles/:id":                   "编辑接入配置",
 	"DELETE /api/v2/device-access-profiles/:id":                "删除接入配置",
+	"POST /api/v1/cameras/gb-devices":                          "登记国标设备",
+	"PUT /api/v1/cameras/gb-devices/:id":                       "编辑国标设备",
+	"DELETE /api/v1/cameras/gb-devices/:id":                    "删除国标设备",
+	"POST /api/v1/cameras/gb-devices/:id/sync-catalog":         "同步国标通道目录",
+	"POST /api/v1/cameras":                                     "新增摄像头",
+	"PUT /api/v1/cameras/:id":                                  "编辑摄像头",
+	"DELETE /api/v1/cameras/:id":                               "删除摄像头",
+	"POST /api/v1/cameras/:id/test":                            "测试摄像头连通性",
+	"PUT /api/v1/cameras/:id/bindings":                         "配置报警联动绑定",
+	"POST /api/v1/alarms/:id/cameras/:cameraId/snapshot":       "联动摄像头抓拍存证",
 }
 
 var routeActionContains = [][2]string{
@@ -295,7 +308,10 @@ func isCatalogActionExcluded(path string) bool {
 	return aiConversationRoute(path) ||
 		strings.HasPrefix(path, "/api/open/") ||
 		strings.Contains(path, "/device-ingest") ||
-		strings.HasPrefix(path, "/api/v1/onboarding")
+		strings.HasPrefix(path, "/api/v1/onboarding") ||
+		strings.HasPrefix(path, "/internal/zlm/") ||
+		strings.HasPrefix(path, "/api/v1/cameras/stream/") ||
+		path == "/api/v1/cameras/:id/play-session"
 }
 
 // buildRouteMeta indexes all registered routes once at startup.

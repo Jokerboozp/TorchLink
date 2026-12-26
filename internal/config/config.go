@@ -110,6 +110,7 @@ type Config struct {
 	DevMode               bool
 	Retention             RetentionConfig
 	Notify                NotifyConfig
+	Cameras               CameraConfig
 	loadErr               error
 }
 
@@ -196,6 +197,7 @@ func load() Config {
 		DevMode:                     devMode,
 		Retention:                   loadRetention(),
 		Notify:                      loadNotify(),
+		Cameras:                     loadCameras(),
 		loadErr:                     devModeErr,
 	}
 }
@@ -206,6 +208,9 @@ func (c Config) Validate() error {
 	}
 	if c.Notify.loadErr != nil {
 		return c.Notify.loadErr
+	}
+	if c.Cameras.loadErr != nil {
+		return c.Cameras.loadErr
 	}
 	if c.Retention.Enabled || c.Retention.retentionError != nil {
 		if err := c.Retention.Validate(); err != nil {
@@ -272,6 +277,9 @@ func (c Config) Validate() error {
 	}
 	if c.MetricsToken != "" && (len(c.MetricsToken) < 32 || insecurePlaceholder(c.MetricsToken)) {
 		invalid = append(invalid, "IOT_METRICS_TOKEN must be at least 32 characters and not be a placeholder")
+	}
+	if c.Cameras.ZLMURL != "" && (len(c.Cameras.ZLMSecret) < 16 || insecurePlaceholder(c.Cameras.ZLMSecret)) {
+		invalid = append(invalid, "IOT_ZLM_SECRET must be at least 16 characters and not be a placeholder when IOT_ZLM_URL is set")
 	}
 	if len(invalid) > 0 {
 		return fmt.Errorf("invalid production security configuration: %s", strings.Join(invalid, "; "))

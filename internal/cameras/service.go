@@ -1,0 +1,968 @@
+package cameras
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/netip"
+	"net/url"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/sync/singleflight"
+
+	"iot-platform/internal/cameras/gb28181"
+	"iot-platform/internal/config"
+	"iot-platform/internal/netguard"
+	"iot-platform/internal/plugin"
+)
+
+const (
+	appGB28181 = "rtp"
+	appProxy   = "live"
+)
+
+// Service orchestrates camera inventory, GB/T 28181 SIP signaling, ZLMediaKit
+// streaming, alarm linkage matching, and snapshot retrieval.
+type Service struct {
+	cfg    config.CameraConfig
+	store  Store
+	cipher *Cipher
+	tokens *playTokenSigner
+	zlm    *ZLMClient
+	gb     *gb28181.Server
+	policy netguard.Policy
+	log    *slog.Logger
+
+	mu         sync.Mutex
+	proxyKeys  map[string]string // "app/stream" -> zlm proxy key
+	gbStreams  map[string]bool   // streamID -> active
+	startGroup singleflight.Group
+	rtcSynced  atomic.Bool
+}
+
+func NewService(cfg config.CameraConfig, jwtSecret string, store Store, log *slog.Logger) (*Service, error) {
+	if log == nil {
+		log = slog.Default()
+	}
+	cph, err := NewCipher(jwtSecret)
+	if err != nil {
+		return nil, err
+	}
+	allowed := make([]netip.Prefix, 0, len(cfg.AllowedCIDRs))
+	for _, cidr := range cfg.AllowedCIDRs {
+		if cidr == nil {
+			continue
+		}
+		if p, err := netip.ParsePrefix(cidr.String()); err == nil {
+			allowed = append(allowed, p)
+		}
+	}
+	svc := &Service{
+		cfg:       cfg,
+		store:     store,
+		cipher:    cph,
+		tokens:    newPlayTokenSigner(jwtSecret),
+		zlm:       NewZLMClient(cfg.ZLMURL, cfg.ZLMSecret),
+		policy:    netguard.Policy{Allowed: allowed},
+		log:       log,
+		proxyKeys: map[string]string{},
+		gbStreams: map[string]bool{},
+	}
+	if cfg.GB28181Configured() {
+		gbSrv, err := gb28181.NewServer(gb28181.Config{
+			SIPID:           cfg.SIPID,
+			SIPDomain:       cfg.SIPDomain,
+			SIPHost:         cfg.SIPHost,
+			SIPPort:         cfg.SIPPort,
+			DefaultPassword: cfg.SIPPassword,
+		}, gb28181.Callbacks{
+			LookupDevice: svc.lookupGBDeviceForSIP,
+			OnRegister:   svc.onGBRegister,
+			OnHeartbeat:  svc.onGBHeartbeat,
+			OnCatalog:    svc.onGBCatalog,
+		}, log)
+		if err != nil {
+			log.Warn("gb28181 sip server disabled due to init error", "error", err)
+		} else {
+			svc.gb = gbSrv
+		}
+	}
+	return svc, nil
+}
+
+// Start launches the optional GB/T 28181 SIP server and syncs rtc.externIP to ZLMediaKit.
+func (s *Service) Start(ctx context.Context) {
+	if s.gb != nil {
+		s.gb.Start(ctx)
+	}
+	if s.MediaConfigured() && s.cfg.ZLMWebRTCHost != "" {
+		go s.syncZLMWebRTCHost(ctx)
+	}
+}
+
+func (s *Service) syncZLMWebRTCHost(ctx context.Context) {
+	if s.cfg.ZLMWebRTCHost == "" || s.rtcSynced.Load() || !s.MediaConfigured() {
+		return
+	}
+	if err := s.zlm.SetServerConfig(ctx, map[string]string{"rtc.externIP": s.cfg.ZLMWebRTCHost}); err != nil {
+		s.log.Warn("sync zlm rtc.externIP failed (will retry on first playback)", "externIP", s.cfg.ZLMWebRTCHost, "error", err)
+		return
+	}
+	s.rtcSynced.Store(true)
+	s.log.Info("synced zlm rtc.externIP", "externIP", s.cfg.ZLMWebRTCHost)
+}
+
+// Close gracefully sends SIP BYE for all active streams and closes SIP sockets.
+func (s *Service) Close() {
+	if s.gb != nil {
+		s.gb.Close()
+	}
+}
+
+// ModulePlugin returns the ModulePlugin + JobRegistrar wrapper for plugin.Registry.
+func (s *Service) ModulePlugin() plugin.ModulePlugin {
+	return &cameraModulePlugin{svc: s}
+}
+
+type cameraModulePlugin struct{ svc *Service }
+
+func (p *cameraModulePlugin) ID() string        { return "cameras" }
+func (p *cameraModulePlugin) Name() string      { return "视频监控与国标接入" }
+func (p *cameraModulePlugin) MenuIDs() []string { return []string{"cameras"} }
+
+func (p *cameraModulePlugin) RegisterJobs(runner plugin.JobRunner) {
+	if p.svc == nil || p.svc.store == nil {
+		return
+	}
+	runner.RunSingleton("gb28181-offline-scan", 30*time.Second, func(ctx context.Context) error {
+		return p.svc.MarkExpiredGBDevicesOffline(ctx)
+	})
+}
+
+func (s *Service) MediaConfigured() bool   { return s.zlm != nil && s.zlm.Configured() }
+func (s *Service) GB28181Configured() bool { return s.gb != nil }
+func (s *Service) Config() config.CameraConfig {
+	return s.cfg
+}
+func (s *Service) ZLM() *ZLMClient { return s.zlm }
+
+// VerifyWebhookSecret checks the shared secret sent by ZLMediaKit webhook callbacks.
+// Fails closed when IOT_ZLM_SECRET is unset.
+func (s *Service) VerifyWebhookSecret(got string) bool {
+	want := strings.TrimSpace(s.cfg.ZLMSecret)
+	if want == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(strings.TrimSpace(got)), []byte(want)) == 1
+}
+
+// VerifyPlayToken parses and validates a short-lived playback JWT.
+func (s *Service) VerifyPlayToken(token string) (PlayTokenClaims, error) {
+	return s.tokens.Verify(token)
+}
+
+// ValidatePullURL checks scheme and SSRF allowlist for RTSP/RTMP/HLS/FLV URLs.
+func (s *Service) ValidatePullURL(accessType, raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return Invalid("流地址不能为空")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return Invalid("流地址格式无效")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	switch accessType {
+	case AccessTypeRTSP:
+		if scheme != "rtsp" && scheme != "rtsps" {
+			return Invalid("RTSP 摄像头流地址必须以 rtsp:// 或 rtsps:// 开头")
+		}
+	case AccessTypeRTMP:
+		if scheme != "rtmp" && scheme != "rtmps" {
+			return Invalid("RTMP 摄像头流地址必须以 rtmp:// 或 rtmps:// 开头")
+		}
+	case AccessTypeHLS, AccessTypeFLV:
+		if scheme != "http" && scheme != "https" {
+			return Invalid("HLS/FLV 流地址必须以 http:// 或 https:// 开头")
+		}
+	default:
+		return Invalid("不支持的流协议类型")
+	}
+	host := u.Hostname()
+	if host == "" {
+		return Invalid("流地址缺少主机地址")
+	}
+	if s.cfg.ZLMURL != "" {
+		if zu, err := url.Parse(s.cfg.ZLMURL); err == nil && strings.EqualFold(zu.Hostname(), host) {
+			return Invalid("流地址不能指向平台流媒体网关自身")
+		}
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if !s.policy.AllowedAddr(addr) {
+			return Invalid(fmt.Sprintf("%s：%s", netguard.ErrDenied.Error(), host))
+		}
+		return nil
+	}
+	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".local") {
+		return Invalid(fmt.Sprintf("%s：%s", netguard.ErrDenied.Error(), host))
+	}
+	// Resolve hostname to verify every target IP against IOT_CAMERA_ALLOWED_CIDRS (fail-closed).
+	ips, err := net.LookupIP(host)
+	if err != nil || len(ips) == 0 {
+		return Invalid(fmt.Sprintf("无法解析流地址主机名 %q，请填写允许网段内的 IP 或可解析域名", host))
+	}
+	for _, ip := range ips {
+		if addr, ok := netip.AddrFromSlice(ip); ok {
+			if !s.policy.AllowedAddr(addr) {
+				return Invalid(fmt.Sprintf("%s：%s (%s)", netguard.ErrDenied.Error(), host, addr.String()))
+			}
+		}
+	}
+	return nil
+}
+
+// --- GB/T 28181 SIP callbacks ---
+
+func (s *Service) lookupGBDeviceForSIP(ctx context.Context, gbDeviceID string) (gb28181.DeviceAuth, error) {
+	dev, err := s.store.FindGBDeviceByCode(ctx, gbDeviceID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return gb28181.DeviceAuth{Allowed: false}, nil
+		}
+		return gb28181.DeviceAuth{}, err
+	}
+	if !dev.Enabled {
+		return gb28181.DeviceAuth{Allowed: false}, nil
+	}
+	pass, err := s.cipher.Open(dev.TenantID, dev.ID, dev.PasswordEnc)
+	if err != nil {
+		return gb28181.DeviceAuth{}, err
+	}
+	return gb28181.DeviceAuth{Allowed: true, Password: pass}, nil
+}
+
+func (s *Service) onGBRegister(ctx context.Context, gbDeviceID, remoteIP string, remotePort int, online bool) {
+	dev, err := s.store.FindGBDeviceByCode(ctx, gbDeviceID)
+	if err != nil {
+		return
+	}
+	status := StatusOffline
+	if online {
+		status = StatusOnline
+	}
+	now := time.Now().UnixMilli()
+	if err := s.store.UpdateGBDeviceRuntime(ctx, dev.ID, remoteIP, remotePort, status, now); err != nil {
+		s.log.Warn("update gb device register runtime failed", "gbDeviceId", gbDeviceID, "error", err)
+		return
+	}
+	if !online {
+		_ = s.store.UpdateGBDeviceCamerasStatus(ctx, gbDeviceID, StatusOffline, now)
+	}
+}
+
+func (s *Service) onGBHeartbeat(ctx context.Context, gbDeviceID, remoteIP string, remotePort int) {
+	dev, err := s.store.FindGBDeviceByCode(ctx, gbDeviceID)
+	if err != nil || !dev.Enabled || dev.RemoteIP == "" || remoteIP != dev.RemoteIP {
+		return
+	}
+	now := time.Now().UnixMilli()
+	_ = s.store.UpdateGBDeviceRuntime(ctx, dev.ID, remoteIP, remotePort, StatusOnline, now)
+}
+
+func (s *Service) onGBCatalog(ctx context.Context, gbDeviceID, remoteIP string, channels []gb28181.CatalogChannel) {
+	dev, err := s.store.FindGBDeviceByCode(ctx, gbDeviceID)
+	if err != nil || !dev.Enabled || dev.Status != StatusOnline || dev.RemoteIP == "" || remoteIP != dev.RemoteIP {
+		return
+	}
+	now := time.Now().UnixMilli()
+	for _, ch := range channels {
+		if ch.DeviceID == "" {
+			continue
+		}
+		// Skip parent NVR record when multiple child channels are present.
+		if len(channels) > 1 && ch.DeviceID == gbDeviceID && ch.Parental == "1" {
+			continue
+		}
+		name := ch.Name
+		if name == "" {
+			name = fmt.Sprintf("%s-%s", dev.Name, ch.DeviceID)
+		}
+		status := StatusOnline
+		if strings.EqualFold(ch.Status, "OFF") || strings.EqualFold(ch.Status, "OFFLINE") {
+			status = StatusOffline
+		}
+		cam := Camera{
+			ID:            NewID("cam"),
+			TenantID:      dev.TenantID,
+			Name:          name,
+			Code:          ch.DeviceID,
+			AccessType:    AccessTypeGB28181,
+			GBDeviceID:    dev.GBDeviceID,
+			GBChannelID:   ch.DeviceID,
+			Vendor:        firstNonEmpty(ch.Manufacturer, dev.Vendor),
+			SiteID:        dev.SiteID,
+			BuildingID:    dev.BuildingID,
+			Status:        status,
+			LastCheckedAt: now,
+			Enabled:       true,
+			CreatedAt:     now,
+			UpdatedAt:     now,
+		}
+		if _, err := s.store.UpsertGBChannel(ctx, cam); err != nil {
+			s.log.Warn("upsert gb catalog channel failed", "gbDeviceId", gbDeviceID, "channelId", ch.DeviceID, "error", err)
+		}
+	}
+}
+
+func (s *Service) MarkExpiredGBDevicesOffline(ctx context.Context) error {
+	expiry := s.cfg.HeartbeatExpiry
+	if expiry <= 0 {
+		expiry = 180
+	}
+	cutoff := time.Now().Add(-time.Duration(expiry) * time.Second).UnixMilli()
+	expiredCodes, err := s.store.MarkExpiredGBDevicesOffline(ctx, cutoff)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UnixMilli()
+	for _, code := range expiredCodes {
+		_ = s.store.UpdateGBDeviceCamerasStatus(ctx, code, StatusOffline, now)
+	}
+	return nil
+}
+
+// --- GBDevice CRUD ---
+
+func (s *Service) ListGBDevices(ctx context.Context, tenantID string) ([]GBDevice, error) {
+	items, err := s.store.ListGBDevices(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		items[i].HasPassword = items[i].PasswordEnc != ""
+		items[i].PasswordEnc = ""
+	}
+	return items, nil
+}
+
+type SaveGBDeviceInput struct {
+	ID         string `json:"id"`
+	GBDeviceID string `json:"gbDeviceId"`
+	Name       string `json:"name"`
+	Vendor     string `json:"vendor"`
+	Transport  string `json:"transport"`
+	Password   string `json:"password"`
+	SiteID     string `json:"siteId"`
+	BuildingID string `json:"buildingId"`
+	Enabled    *bool  `json:"enabled"`
+}
+
+func (s *Service) SaveGBDevice(ctx context.Context, tenantID string, in SaveGBDeviceInput) (GBDevice, error) {
+	in.GBDeviceID = strings.TrimSpace(in.GBDeviceID)
+	in.Name = strings.TrimSpace(in.Name)
+	if !ValidGBCode(in.GBDeviceID) {
+		return GBDevice{}, Invalid("国标设备编号须为 10~20 位数字")
+	}
+	if in.Name == "" {
+		return GBDevice{}, Invalid("设备名称不能为空")
+	}
+	transport := strings.TrimSpace(in.Transport)
+	if transport == "" {
+		transport = TransportTCPPassive
+	}
+	if transport != TransportTCPPassive && transport != TransportUDP {
+		return GBDevice{}, Invalid("传输模式仅支持 tcp_passive 或 udp")
+	}
+	now := time.Now().UnixMilli()
+	var existing GBDevice
+	var err error
+	if in.ID != "" {
+		existing, err = s.store.GetGBDevice(ctx, tenantID, in.ID)
+		if err != nil {
+			return GBDevice{}, err
+		}
+	} else {
+		existing = GBDevice{
+			ID:        NewID("gbd"),
+			TenantID:  tenantID,
+			Status:    StatusOffline,
+			Enabled:   true,
+			CreatedAt: now,
+		}
+	}
+	existing.GBDeviceID = in.GBDeviceID
+	existing.Name = in.Name
+	existing.Vendor = strings.TrimSpace(in.Vendor)
+	existing.Transport = transport
+	existing.SiteID = strings.TrimSpace(in.SiteID)
+	existing.BuildingID = strings.TrimSpace(in.BuildingID)
+	if in.Enabled != nil {
+		existing.Enabled = *in.Enabled
+	}
+	if strings.TrimSpace(in.Password) != "" {
+		sealed, err := s.cipher.Seal(tenantID, existing.ID, strings.TrimSpace(in.Password))
+		if err != nil {
+			return GBDevice{}, err
+		}
+		existing.PasswordEnc = sealed
+	}
+	existing.UpdatedAt = now
+
+	saved, err := s.store.SaveGBDevice(ctx, existing)
+	if err != nil {
+		return GBDevice{}, err
+	}
+	saved.HasPassword = saved.PasswordEnc != ""
+	saved.PasswordEnc = ""
+	return saved, nil
+}
+
+func (s *Service) DeleteGBDevice(ctx context.Context, tenantID, id string) error {
+	return s.store.DeleteGBDevice(ctx, tenantID, id)
+}
+
+func (s *Service) SyncGBCatalog(ctx context.Context, tenantID, id string) error {
+	if s.gb == nil {
+		return ErrGBUnavailable
+	}
+	dev, err := s.store.GetGBDevice(ctx, tenantID, id)
+	if err != nil {
+		return err
+	}
+	if dev.Status != StatusOnline || dev.RemoteIP == "" || dev.RemotePort <= 0 {
+		return ErrDeviceOffline
+	}
+	return s.gb.QueryCatalog(ctx, dev.GBDeviceID, dev.RemoteIP, dev.RemotePort)
+}
+
+// --- Camera CRUD ---
+
+func (s *Service) decorateCamera(cam Camera) Camera {
+	cam.HasStreamURL = cam.StreamURLEnc != ""
+	cam.HasSubStreamURL = cam.SubStreamURLEnc != ""
+	if cam.StreamURLEnc != "" {
+		if plain, err := s.cipher.Open(cam.TenantID, cam.ID, cam.StreamURLEnc); err == nil {
+			cam.StreamURL = MaskStreamURL(plain)
+		}
+	}
+	if cam.SubStreamURLEnc != "" {
+		if plain, err := s.cipher.Open(cam.TenantID, cam.ID, cam.SubStreamURLEnc); err == nil {
+			cam.SubStreamURL = MaskStreamURL(plain)
+		}
+	}
+	cam.StreamURLEnc = ""
+	cam.SubStreamURLEnc = ""
+	return cam
+}
+
+func (s *Service) ListCameras(ctx context.Context, filter CameraFilter) ([]Camera, error) {
+	items, err := s.store.ListCameras(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		items[i] = s.decorateCamera(items[i])
+	}
+	return items, nil
+}
+
+func (s *Service) GetCamera(ctx context.Context, tenantID, id string) (Camera, error) {
+	cam, err := s.store.GetCamera(ctx, tenantID, id)
+	if err != nil {
+		return Camera{}, err
+	}
+	return s.decorateCamera(cam), nil
+}
+
+type SaveCameraInput struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Code         string   `json:"code"`
+	AccessType   string   `json:"accessType"`
+	GBDeviceID   string   `json:"gbDeviceId"`
+	GBChannelID  string   `json:"gbChannelId"`
+	StreamURL    string   `json:"streamUrl"`
+	SubStreamURL string   `json:"subStreamUrl"`
+	Vendor       string   `json:"vendor"`
+	SiteID       string   `json:"siteId"`
+	BuildingID   string   `json:"buildingId"`
+	FloorID      string   `json:"floorId"`
+	X            *float64 `json:"x"`
+	Y            *float64 `json:"y"`
+	Enabled      *bool    `json:"enabled"`
+}
+
+func (s *Service) SaveCamera(ctx context.Context, tenantID string, in SaveCameraInput) (Camera, error) {
+	in.Name = strings.TrimSpace(in.Name)
+	in.AccessType = strings.ToLower(strings.TrimSpace(in.AccessType))
+	if in.AccessType == "" {
+		in.AccessType = AccessTypeRTSP
+	}
+	if in.Name == "" {
+		return Camera{}, Invalid("摄像头名称不能为空")
+	}
+	if !ValidAccessType(in.AccessType) {
+		return Camera{}, Invalid("接入类型仅支持 gb28181、rtsp、rtmp、hls 或 flv")
+	}
+	now := time.Now().UnixMilli()
+	var existing Camera
+	var err error
+	if in.ID != "" {
+		existing, err = s.store.GetCamera(ctx, tenantID, in.ID)
+		if err != nil {
+			return Camera{}, err
+		}
+	} else {
+		existing = Camera{
+			ID:        NewID("cam"),
+			TenantID:  tenantID,
+			Status:    StatusUnknown,
+			Enabled:   true,
+			CreatedAt: now,
+		}
+	}
+
+	existing.Name = in.Name
+	existing.Code = strings.TrimSpace(in.Code)
+	existing.AccessType = in.AccessType
+	existing.Vendor = strings.TrimSpace(in.Vendor)
+	existing.SiteID = strings.TrimSpace(in.SiteID)
+	existing.BuildingID = strings.TrimSpace(in.BuildingID)
+	existing.FloorID = strings.TrimSpace(in.FloorID)
+	existing.X = in.X
+	existing.Y = in.Y
+	if in.Enabled != nil {
+		existing.Enabled = *in.Enabled
+	}
+
+	if in.AccessType == AccessTypeGB28181 {
+		in.GBDeviceID = strings.TrimSpace(in.GBDeviceID)
+		in.GBChannelID = strings.TrimSpace(in.GBChannelID)
+		if !ValidGBCode(in.GBDeviceID) || !ValidGBCode(in.GBChannelID) {
+			return Camera{}, Invalid("国标摄像头须填写 10~20 位国标设备编号与通道编号")
+		}
+		existing.GBDeviceID = in.GBDeviceID
+		existing.GBChannelID = in.GBChannelID
+	} else {
+		streamURL := strings.TrimSpace(in.StreamURL)
+		if streamURL != "" {
+			if err := s.ValidatePullURL(in.AccessType, streamURL); err != nil {
+				return Camera{}, err
+			}
+			sealed, err := s.cipher.Seal(tenantID, existing.ID, streamURL)
+			if err != nil {
+				return Camera{}, err
+			}
+			existing.StreamURLEnc = sealed
+		} else if existing.StreamURLEnc == "" {
+			return Camera{}, Invalid("请填写主码流地址")
+		}
+		subURL := strings.TrimSpace(in.SubStreamURL)
+		if subURL != "" {
+			if err := s.ValidatePullURL(in.AccessType, subURL); err != nil {
+				return Camera{}, err
+			}
+			sealed, err := s.cipher.Seal(tenantID, existing.ID, subURL)
+			if err != nil {
+				return Camera{}, err
+			}
+			existing.SubStreamURLEnc = sealed
+		}
+	}
+	existing.UpdatedAt = now
+	saved, err := s.store.SaveCamera(ctx, existing)
+	if err != nil {
+		return Camera{}, err
+	}
+	return s.decorateCamera(saved), nil
+}
+
+func (s *Service) DeleteCamera(ctx context.Context, tenantID, id string) error {
+	return s.store.DeleteCamera(ctx, tenantID, id)
+}
+
+// --- Bindings & 3-level Alarm Linkage ---
+
+type BindingInput struct {
+	TargetType string `json:"targetType"`
+	TargetID   string `json:"targetId"`
+	Priority   int    `json:"priority"`
+	AutoPopup  bool   `json:"autoPopup"`
+}
+
+func (s *Service) ListBindings(ctx context.Context, tenantID, cameraID string) ([]CameraBinding, error) {
+	if _, err := s.store.GetCamera(ctx, tenantID, cameraID); err != nil {
+		return nil, err
+	}
+	return s.store.ListCameraBindings(ctx, tenantID, cameraID)
+}
+
+func (s *Service) ListTenantBindings(ctx context.Context, tenantID string) ([]CameraBinding, error) {
+	return s.store.ListTenantBindings(ctx, tenantID)
+}
+
+func (s *Service) ReplaceBindings(ctx context.Context, tenantID, cameraID string, inputs []BindingInput) ([]CameraBinding, error) {
+	if _, err := s.store.GetCamera(ctx, tenantID, cameraID); err != nil {
+		return nil, err
+	}
+	now := time.Now().UnixMilli()
+	seen := map[string]bool{}
+	out := make([]CameraBinding, 0, len(inputs))
+	for _, in := range inputs {
+		tt := strings.ToLower(strings.TrimSpace(in.TargetType))
+		tid := strings.TrimSpace(in.TargetID)
+		if !ValidBindTargetType(tt) || tid == "" {
+			return nil, Invalid("联动绑定目标类型或目标编号无效")
+		}
+		key := tt + "\x00" + tid
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		prio := in.Priority
+		if prio <= 0 {
+			prio = 100
+		}
+		out = append(out, CameraBinding{
+			ID:         NewID("cb"),
+			TenantID:   tenantID,
+			CameraID:   cameraID,
+			TargetType: tt,
+			TargetID:   tid,
+			Priority:   prio,
+			AutoPopup:  in.AutoPopup,
+			CreatedAt:  now,
+		})
+	}
+	return s.store.ReplaceCameraBindings(ctx, tenantID, cameraID, out)
+}
+
+// MatchAlarmCameras resolves linked cameras using 3-tier fallback:
+// 1) explicit device bindings, 2) floor bindings & cameras placed on the same floor,
+// 3) building bindings (only when tiers 1 and 2 returned none). Caps at 4 cameras.
+func (s *Service) MatchAlarmCameras(ctx context.Context, tenantID, deviceID, floorID, buildingID string) ([]LinkedCamera, error) {
+	const maxLinked = 4
+	allCameras, err := s.store.ListCameras(ctx, CameraFilter{TenantID: tenantID})
+	if err != nil {
+		return nil, err
+	}
+	camByID := make(map[string]Camera, len(allCameras))
+	for _, cam := range allCameras {
+		if cam.Enabled {
+			camByID[cam.ID] = cam
+		}
+	}
+
+	seen := map[string]bool{}
+	result := make([]LinkedCamera, 0, maxLinked)
+	appendCamera := func(cam Camera, matchSource string, priority int, autoPopup bool) {
+		if len(result) >= maxLinked || seen[cam.ID] {
+			return
+		}
+		seen[cam.ID] = true
+		result = append(result, LinkedCamera{
+			Camera:      s.decorateCamera(cam),
+			MatchSource: matchSource,
+			Priority:    priority,
+			AutoPopup:   autoPopup,
+		})
+	}
+	appendFromBindings := func(targetType, targetID, matchSource string) error {
+		if targetID == "" || len(result) >= maxLinked {
+			return nil
+		}
+		bindings, err := s.store.FindBindingsByTarget(ctx, tenantID, targetType, targetID)
+		if err != nil {
+			return err
+		}
+		sort.SliceStable(bindings, func(i, j int) bool { return bindings[i].Priority < bindings[j].Priority })
+		for _, b := range bindings {
+			if len(result) >= maxLinked {
+				break
+			}
+			if cam, ok := camByID[b.CameraID]; ok {
+				appendCamera(cam, matchSource, b.Priority, b.AutoPopup)
+			}
+		}
+		return nil
+	}
+
+	if err := appendFromBindings(BindDevice, deviceID, "device"); err != nil {
+		return nil, err
+	}
+	if err := appendFromBindings(BindFloor, floorID, "floor"); err != nil {
+		return nil, err
+	}
+	if floorID != "" && len(result) < maxLinked {
+		for _, cam := range allCameras {
+			if cam.Enabled && cam.FloorID == floorID {
+				appendCamera(cam, "floor_point", 200, true)
+			}
+		}
+	}
+	if len(result) == 0 && buildingID != "" {
+		if err := appendFromBindings(BindBuilding, buildingID, "building"); err != nil {
+			return nil, err
+		}
+		if len(result) == 0 {
+			for _, cam := range allCameras {
+				if cam.Enabled && cam.BuildingID == buildingID {
+					appendCamera(cam, "building", 300, false)
+				}
+			}
+		}
+	}
+	return result, nil
+}
+
+// --- On-Demand Playback, Connection Test, Snapshots & ZLM Hooks ---
+
+func streamKey(cam Camera, profile string) (app, stream string) {
+	if cam.AccessType == AccessTypeGB28181 {
+		return appGB28181, fmt.Sprintf("gb_%s_%s", cam.GBDeviceID, cam.GBChannelID)
+	}
+	if profile == "sub" && cam.SubStreamURLEnc != "" {
+		return appProxy, cam.ID + "_sub"
+	}
+	return appProxy, cam.ID + "_main"
+}
+
+func (s *Service) ensureStreamActive(ctx context.Context, cam Camera, profile string) (string, string, error) {
+	if !s.MediaConfigured() {
+		return "", "", ErrMediaUnavailable
+	}
+	s.syncZLMWebRTCHost(ctx)
+	app, stream := streamKey(cam, profile)
+	_, err, _ := s.startGroup.Do(app+"/"+stream, func() (any, error) {
+		if alive, err := s.zlm.StreamAlive(ctx, app, stream); err == nil && alive {
+			return nil, nil
+		}
+
+		if cam.AccessType == AccessTypeGB28181 {
+			if s.gb == nil {
+				return nil, ErrGBUnavailable
+			}
+			dev, err := s.store.FindGBDeviceByCode(ctx, cam.GBDeviceID)
+			if err != nil {
+				return nil, err
+			}
+			if dev.TenantID != cam.TenantID {
+				return nil, ErrNotFound
+			}
+			if dev.Status != StatusOnline || dev.RemoteIP == "" || dev.RemotePort <= 0 {
+				return nil, ErrDeviceOffline
+			}
+			tcpMode := 1
+			tcpPassive := true
+			if dev.Transport == TransportUDP {
+				tcpMode = 0
+				tcpPassive = false
+			}
+			rtpIP := s.cfg.ZLMRTCPublicIP
+			if rtpIP == "" {
+				rtpIP = s.cfg.SIPHost
+			}
+			if rtpIP == "" {
+				return nil, Invalid("未配置 IOT_ZLM_RTP_HOST 或 IOT_GB28181_SIP_HOST，无法下发国标收流地址")
+			}
+			ssrcStr, ssrcNum := s.gb.NextSSRC()
+			rtpPort, err := s.zlm.OpenRtpServer(ctx, stream, tcpMode, ssrcNum)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := s.gb.StartPlay(ctx, stream, dev.GBDeviceID, cam.GBChannelID, dev.RemoteIP, dev.RemotePort, rtpIP, rtpPort, tcpPassive, ssrcStr); err != nil {
+				_ = s.zlm.CloseRtpServer(context.Background(), stream)
+				return nil, err
+			}
+			s.mu.Lock()
+			s.gbStreams[stream] = true
+			s.mu.Unlock()
+			return nil, nil
+		}
+
+		// Direct pull (RTSP/RTMP/HLS/FLV)
+		enc := cam.StreamURLEnc
+		if profile == "sub" && cam.SubStreamURLEnc != "" {
+			enc = cam.SubStreamURLEnc
+		}
+		plainURL, err := s.cipher.Open(cam.TenantID, cam.ID, enc)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.ValidatePullURL(cam.AccessType, plainURL); err != nil {
+			return nil, err
+		}
+		key, err := s.zlm.AddStreamProxy(ctx, app, stream, plainURL)
+		if err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		s.proxyKeys[app+"/"+stream] = key
+		s.mu.Unlock()
+		return nil, nil
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return app, stream, nil
+}
+
+// StartPlaySession prepares an on-demand stream and signs a 60s PlayToken.
+func (s *Service) StartPlaySession(ctx context.Context, tenantID, userID, cameraID, profile string) (PlaySession, error) {
+	cam, err := s.store.GetCamera(ctx, tenantID, cameraID)
+	if err != nil {
+		return PlaySession{}, err
+	}
+	if !cam.Enabled {
+		return PlaySession{}, Invalid("该摄像头已停用")
+	}
+	if profile != "sub" {
+		profile = "main"
+	}
+	if profile == "sub" && cam.SubStreamURLEnc == "" {
+		profile = "main"
+	}
+	app, stream, err := s.ensureStreamActive(ctx, cam, profile)
+	if err != nil {
+		return PlaySession{}, err
+	}
+	token, exp, err := s.tokens.Issue(tenantID, userID, cam.ID, app, stream, time.Now())
+	if err != nil {
+		return PlaySession{}, err
+	}
+	return PlaySession{
+		CameraID:     cam.ID,
+		CameraName:   cam.Name,
+		Profile:      profile,
+		App:          app,
+		Stream:       stream,
+		Token:        token,
+		ExpiresAt:    exp,
+		WebRTCURL:    "/api/v1/cameras/stream/webrtc?token=" + url.QueryEscape(token),
+		FLVURL:       "/api/v1/cameras/stream/flv?token=" + url.QueryEscape(token),
+		Preferred:    "webrtc",
+		HasSubStream: cam.SubStreamURLEnc != "",
+	}, nil
+}
+
+func (s *Service) waitStreamAlive(ctx context.Context, app, stream string, attempts int, interval time.Duration) (bool, error) {
+	for i := range attempts {
+		if ok, _ := s.zlm.StreamAlive(ctx, app, stream); ok {
+			return true, nil
+		}
+		if i+1 == attempts {
+			break
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return false, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return false, nil
+}
+
+// TestCamera verifies camera reachability and updates its status.
+func (s *Service) TestCamera(ctx context.Context, tenantID, cameraID string) (Camera, error) {
+	cam, err := s.store.GetCamera(ctx, tenantID, cameraID)
+	if err != nil {
+		return Camera{}, err
+	}
+	now := time.Now().UnixMilli()
+	if !s.MediaConfigured() {
+		return Camera{}, ErrMediaUnavailable
+	}
+	app, stream, err := s.ensureStreamActive(ctx, cam, "main")
+	if err != nil {
+		_ = s.store.UpdateCameraStatus(ctx, tenantID, cam.ID, StatusOffline, now, err.Error())
+		return Camera{}, err
+	}
+	alive, err := s.waitStreamAlive(ctx, app, stream, 8, 500*time.Millisecond)
+	if err != nil {
+		return Camera{}, err
+	}
+	if alive {
+		_ = s.store.UpdateCameraStatus(ctx, tenantID, cam.ID, StatusOnline, now, "")
+	} else {
+		_ = s.store.UpdateCameraStatus(ctx, tenantID, cam.ID, StatusOffline, now, "未能在 4 秒内拉取到有效媒体流")
+	}
+	return s.GetCamera(ctx, tenantID, cam.ID)
+}
+
+// CaptureSnapshot pulls a JPEG frame from the camera via ZLM getSnap.
+func (s *Service) CaptureSnapshot(ctx context.Context, tenantID, cameraID string) ([]byte, Camera, error) {
+	cam, err := s.store.GetCamera(ctx, tenantID, cameraID)
+	if err != nil {
+		return nil, Camera{}, err
+	}
+	if !cam.Enabled {
+		return nil, Camera{}, Invalid("该摄像头已停用")
+	}
+	app, stream, err := s.ensureStreamActive(ctx, cam, "main")
+	if err != nil {
+		return nil, Camera{}, err
+	}
+	if _, err := s.waitStreamAlive(ctx, app, stream, 6, 400*time.Millisecond); err != nil {
+		return nil, Camera{}, err
+	}
+	snap, err := s.zlm.GetSnap(ctx, s.zlm.InternalStreamRTSPURL(app, stream), 10)
+	if err != nil {
+		return nil, Camera{}, err
+	}
+	return snap, s.decorateCamera(cam), nil
+}
+
+// HandleZLMStreamNoneReader stops idle GB28181 dialogs or pull proxies when no viewer remains.
+func (s *Service) HandleZLMStreamNoneReader(ctx context.Context, app, stream string) {
+	s.mu.Lock()
+	isGB := s.gbStreams[stream]
+	if isGB {
+		delete(s.gbStreams, stream)
+	}
+	proxyKey := s.proxyKeys[app+"/"+stream]
+	if proxyKey != "" {
+		delete(s.proxyKeys, app+"/"+stream)
+	}
+	s.mu.Unlock()
+
+	if isGB || app == appGB28181 {
+		if s.gb != nil {
+			_ = s.gb.StopPlay(ctx, stream)
+		}
+		if s.MediaConfigured() {
+			_ = s.zlm.CloseRtpServer(ctx, stream)
+		}
+		return
+	}
+	if proxyKey != "" && s.MediaConfigured() {
+		_ = s.zlm.DelStreamProxy(ctx, proxyKey)
+	}
+}
+
+// HandleZLMRTPTimeout cleans up a GB28181 SIP dialog if RTP stream timed out.
+func (s *Service) HandleZLMRTPTimeout(ctx context.Context, streamID string) {
+	s.mu.Lock()
+	delete(s.gbStreams, streamID)
+	s.mu.Unlock()
+	if s.gb != nil {
+		_ = s.gb.StopPlay(ctx, streamID)
+	}
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}

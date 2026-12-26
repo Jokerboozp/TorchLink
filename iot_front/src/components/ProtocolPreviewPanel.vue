@@ -158,7 +158,7 @@ async function load() {
   try {
     const [catalog, templates] = await Promise.all([
       api('/api/v2/protocols'),
-      can('GET /api/v1/products') ? apiAll('/api/v1/products') : Promise.resolve({ items: [] })
+      can(['menu:products', 'menu:protocols']) ? apiAll('/api/v1/products') : Promise.resolve({ items: [] })
     ])
     if (disposed) return
     protocols.value = catalog.items || []
@@ -170,7 +170,7 @@ async function load() {
   }
 }
 async function loadRaw() {
-  if (!can('GET /api/v1/raw-messages/:id') || !rawMessageId.value.trim()) return
+  if (!can(['menu:raw', 'menu:devices', 'menu:integration']) || !rawMessageId.value.trim()) return
   const id = rawMessageId.value.trim(),
     generation = ++rawGeneration
   rawController?.abort()
@@ -299,7 +299,7 @@ async function preview() {
       使用固定版本计算拆帧、解析或命令编码结果，不向设备发送报文、不登记设备、不写入设备数据。这里的结果不能作为现场验收。
     </p>
     <ui-alert v-if="error" :title="error" type="error" :closable="false" />
-    <div v-if="can('GET /api/v1/raw-messages/:id')" class="raw-loader">
+    <div v-if="can(['menu:raw', 'menu:devices', 'menu:integration'])" class="raw-loader">
       <ui-input v-model="rawMessageId" aria-label="样本原文编号" placeholder="输入已授权原文编号，载入实际版本和帧前状态" /><ui-button
         :loading="rawLoading"
         :disabled="!rawMessageId.trim()"
@@ -312,7 +312,7 @@ async function preview() {
     >
     <ui-form label-position="top" :disabled="loading || rawLoading">
       <ui-radio-group v-model="mode" class="top-gap"
-        ><ui-radio-button v-if="can('GET /api/v1/products')" value="template">按设备模板</ui-radio-button
+        ><ui-radio-button v-if="can(['menu:products', 'menu:protocols'])" value="template">按设备模板</ui-radio-button
         ><ui-radio-button value="release">按协议版本</ui-radio-button></ui-radio-group
       >
       <ui-form-item v-if="mode === 'template'" label="设备模板"

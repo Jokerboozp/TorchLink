@@ -14,6 +14,7 @@ import (
 
 	"iot-platform/internal/aiworkflow"
 	"iot-platform/internal/auth"
+	"iot-platform/internal/cameras"
 	"iot-platform/internal/config"
 	"iot-platform/internal/core"
 	"iot-platform/internal/logctx"
@@ -58,6 +59,7 @@ type Server struct {
 	events             *eventSnapshots
 	sites              *sites.Service
 	notifications      *notify.Service
+	cameras            *cameras.Service
 	access             accessCache
 	aiManifestStore    ports.AIWorkflowManifestStore
 	plugins            *plugin.Registry
@@ -107,6 +109,11 @@ func NewWithPlugins(cfg config.Config, engine *core.Engine, m *metrics.Registry,
 	}
 	s.ai.Plugins = reg
 	s.ai.Quota = &aiQuota{server: s, now: time.Now}
+	if reg.Enabled("cameras") {
+		if camSvc, err := cameras.NewService(cfg.Cameras, cfg.JWTSecret, cameras.NewMemoryStore(), log); err == nil {
+			s.cameras = camSvc
+		}
+	}
 	router.Use(requestID(), s.cors(), s.security(), s.accessLog(), s.recovery(), s.pluginGate())
 	s.routes()
 	return s

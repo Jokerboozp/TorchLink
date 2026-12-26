@@ -1,9 +1,11 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { UiMessage } from '../ui/feedback.js'
-import { AlertTriangle, BellRing, Clock3, Volume2, X } from '@lucide/vue'
+import { AlertTriangle, BellRing, Clock3, Video, Volume2, X } from '@lucide/vue'
 import { formatTime, session } from '../api'
 import { alarmType } from '../labels'
+import { permissionState } from '../permissions'
+import AlarmLinkedCameras from './AlarmLinkedCameras.vue'
 import {
   alertKeys,
   alertTagType,
@@ -20,6 +22,7 @@ import {
 const emit = defineEmits(['navigate'])
 
 const popupAlerts = ref([])
+const videoAlert = ref(null)
 const settingsVisible = ref(false)
 const settings = reactive({ ...DEFAULT_ALERT_SETTINGS })
 const settingsDraft = reactive({ ...DEFAULT_ALERT_SETTINGS })
@@ -231,6 +234,14 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="global-alert-actions">
+          <ui-button
+            v-if="item.alarmId && permissionState.menuEnabled('cameras')"
+            size="small"
+            type="primary"
+            plain
+            @click="videoAlert = item"
+            ><Video />实时视频</ui-button
+          >
           <ui-button size="small" type="danger" plain @click="viewAlert(item)">{{
             item.alarmId ? '查看告警详情' : '查看原始报文'
           }}</ui-button>
@@ -282,6 +293,27 @@ onBeforeUnmount(() => {
     <template #footer>
       <ui-button @click="settingsVisible = false">取消</ui-button>
       <ui-button type="primary" @click="saveSettingsForm">保存设置</ui-button>
+    </template>
+  </ui-dialog>
+
+  <ui-dialog
+    :model-value="Boolean(videoAlert)"
+    :title="`告警联动实时视频 · ${videoAlert?.deviceName || videoAlert?.deviceId || ''}`"
+    width="min(760px, calc(100vw - 24px))"
+    @update:model-value="
+      v => {
+        if (!v) videoAlert = null
+      }
+    "
+  >
+    <AlarmLinkedCameras
+      v-if="videoAlert"
+      :alarm="{ alarmId: videoAlert.alarmId, status: 'ACTIVE', deviceName: videoAlert.deviceName }"
+      compact
+    />
+    <template #footer>
+      <ui-button v-if="videoAlert?.alarmId" plain type="primary" @click="viewAlert(videoAlert); videoAlert = null">查看告警详情</ui-button>
+      <ui-button @click="videoAlert = null">关闭</ui-button>
     </template>
   </ui-dialog>
 </template>

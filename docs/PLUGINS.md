@@ -18,6 +18,7 @@ FirePulse 采用**“Go 编译期注册 + 运行期配置开关”**的双重可
 | `core` | 设备、产品、协议包、规则、告警、权限（不可关闭） | `dashboard`, `alarms`, `devices`, `products`, `protocols`, `rules`, `access` | 始终启用 |
 | `raw-ingest` | 原始报文归档/回放与模拟测试 | `raw`, `integration` | `/api/v1/raw-messages*`、`/api/v1/replays*`、`/api/v1/test-devices*` 返回 404 |
 | `sites` | 单位、建筑与楼层点位 | `sites`, `floorplan` | `/api/v1/sites*` 返回 404，裁剪 `query_site_topology` AI 工具 |
+| `cameras` | 视频监控（GB/T 28181 与 RTSP/RTMP 直播、报警联动、抓拍入告警附件） | `cameras` | 不启动 SIP 监听与离线扫描任务，`/api/v1/cameras*` 与 `/api/v1/alarms/:id/cameras*` 返回 404 |
 | `notifications` | 告警通知与升级策略 | `notifications` | 不启动通知消费与重试任务，`/api/v1/notifications*` 返回 404 |
 | `ai-diagnosis` | 云端 AI 告警原因归因与运维助手 | `ai`, `aiProviders` | 关闭研判、质量统计、规则草稿、对话和助手管理接口 |
 | `ai-inspection` | 两段式智能巡检 | `inspection`, `aiProviders` | 不启动定时巡检调度，`/api/v1/ai/health-inspection*` 返回 404，裁剪 `query_inspection_summary` AI 工具 |

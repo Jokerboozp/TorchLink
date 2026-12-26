@@ -2,7 +2,7 @@ name: iot-platform
 
 # 独立、轻底座物联网消防 AI 平台容器编排：
 # 默认最小运行栈：postgres(pgvector+pg_bigm) + platform-api + platform-web。
-# 可选 profile：emqx（MQTT 接入）、embedding（本地向量）、reranker（本地重排）、protocol-runner（协议包强隔离运行器）。
+# 可选 profile：emqx（MQTT 接入）、video（ZLMediaKit 视频与国标流媒体）、embedding（本地向量）、reranker（本地重排）、protocol-runner（协议包强隔离运行器）。
 x-service-defaults: &service-defaults
   restart: unless-stopped
   networks: [iot]
@@ -44,6 +44,8 @@ services:
       - "${IOT_HTTP_PORT:-8081}:8081"
       - "${IOT_LISTENER_PORTS:-26875}:${IOT_LISTENER_PORTS:-26875}/tcp"
       - "${IOT_LISTENER_PORTS:-26875}:${IOT_LISTENER_PORTS:-26875}/udp"
+      - "${IOT_GB28181_SIP_PORT:-5060}:${IOT_GB28181_SIP_PORT:-5060}/udp"
+      - "${IOT_GB28181_SIP_PORT:-5060}:${IOT_GB28181_SIP_PORT:-5060}/tcp"
     environment:
       IOT_HTTP_ADDR: ":8081"
       IOT_POSTGRES_DSN: "postgres://iot@postgres:5432/iot?sslmode=disable"
@@ -82,6 +84,16 @@ services:
       IOT_INSPECTION_SCHEDULE_INTERVAL: "${IOT_INSPECTION_SCHEDULE_INTERVAL:-0s}"
       IOT_AI_AUTO_DIAGNOSIS_LEVELS: "${IOT_AI_AUTO_DIAGNOSIS_LEVELS:-}"
       IOT_PROTOCOL_RUNNER_SOCKET: "${IOT_PROTOCOL_RUNNER_SOCKET:-}"
+      IOT_ZLM_URL: "${IOT_ZLM_URL:-}"
+      IOT_ZLM_SECRET: "${IOT_ZLM_SECRET:-}"
+      IOT_ZLM_RTC_HOST: "${IOT_ZLM_RTC_HOST:-}"
+      IOT_ZLM_RTP_HOST: "${IOT_ZLM_RTP_HOST:-}"
+      IOT_GB28181_SIP_ID: "${IOT_GB28181_SIP_ID:-34020000002000000001}"
+      IOT_GB28181_SIP_DOMAIN: "${IOT_GB28181_SIP_DOMAIN:-3402000000}"
+      IOT_GB28181_SIP_HOST: "${IOT_GB28181_SIP_HOST:-}"
+      IOT_GB28181_SIP_PORT: "${IOT_GB28181_SIP_PORT:-5060}"
+      IOT_GB28181_DEFAULT_PASSWORD: "${IOT_GB28181_DEFAULT_PASSWORD:-}"
+      IOT_CAMERA_ALLOWED_CIDRS: "${IOT_CAMERA_ALLOWED_CIDRS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
     volumes:
       - "platform-data:/app/data"
       - "runner-sock:/run/torchlink"
@@ -118,6 +130,18 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+
+  zlmediakit:
+    <<: *service-defaults
+    profiles: [video]
+    image: ${IOT_ZLM_IMAGE:-zlmediakit/zlmediakit:master}
+    ports:
+      - "8000:8000/udp"
+      - "8000:8000/tcp"
+      - "30000-30500:30000-30500/tcp"
+      - "30000-30500:30000-30500/udp"
+    volumes:
+      - "./deploy/zlmediakit/config.ini:/opt/media/conf/config.ini:ro"
 
   protocol-runner:
     restart: unless-stopped

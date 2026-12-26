@@ -25,6 +25,7 @@ import (
 	"iot-platform/internal/adapters/postgres"
 	"iot-platform/internal/aiworkflow"
 	"iot-platform/internal/auth"
+	"iot-platform/internal/cameras"
 	"iot-platform/internal/config"
 	"iot-platform/internal/core"
 	"iot-platform/internal/devicescope"
@@ -129,6 +130,19 @@ func Run() {
 	} else {
 		log.Info("knowledge module disabled by IOT_ENABLED_PLUGINS")
 	}
+	if a.plugins.Enabled("cameras") {
+		var camStore cameras.Store = cameras.NewMemoryStore()
+		if a.postgresRepo != nil {
+			camStore = a.postgresRepo.CameraStore()
+		}
+		camSvc, err := cameras.NewService(cfg.Cameras, cfg.JWTSecret, camStore, log)
+		fatal(log, "initialize cameras module", err)
+		a.cameras = camSvc
+		a.plugins.RegisterModule(camSvc.ModulePlugin())
+		camSvc.Start(a.ctx)
+		a.closers = append(a.closers, camSvc.Close)
+		log.Info("cameras module enabled", "mediaConfigured", camSvc.MediaConfigured(), "gb28181Enabled", camSvc.GB28181Configured())
+	}
 	a.startAPI()
 	a.startAccess()
 	a.startJobs()
@@ -173,6 +187,7 @@ type app struct {
 	mcpTokens         *auth.Manager
 	knowledgeRuntime  *core.KnowledgeRuntime
 	api               *httpapi.Server
+	cameras           *cameras.Service
 	plugins           *plugin.Registry
 	protocolListeners *protocolruntime.Listeners
 	bgWg              sync.WaitGroup
@@ -730,6 +745,9 @@ func (a *app) wireAPI() {
 		api.SetAIWorkflowProvider(a.einoRuntime)
 	}
 	api.SetAIManifestStore(a.stores.manifestStore)
+	if a.cameras != nil {
+		api.SetCameras(a.cameras)
+	}
 	api.SetProtocolListeners(a.protocolListeners)
 }
 

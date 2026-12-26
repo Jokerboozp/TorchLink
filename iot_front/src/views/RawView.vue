@@ -87,7 +87,7 @@ async function resolveNames(rows) {
   const productIds = [...new Set(rows.map(row => row.productId).filter(Boolean))]
   const deviceIds = [...new Set(rows.map(row => row.deviceId).filter(Boolean))]
 
-  if (productIds.length && can('GET /api/v1/products')) {
+  if (productIds.length && can(['menu:products', 'menu:raw'])) {
     if (!productsCatalogLoaded) {
       productsCatalogLoaded = true
       try {
@@ -112,7 +112,7 @@ async function resolveNames(rows) {
     }
   }
 
-  if (deviceIds.length && can('GET /api/v1/device-registry')) {
+  if (deviceIds.length && can(['menu:devices', 'menu:raw'])) {
     if (!devicesCatalogLoaded) {
       devicesCatalogLoaded = true
       try {
@@ -155,8 +155,8 @@ watch(
 )
 
 // 有设备资料读取权限时按名称或编号选择设备；否则输入完整设备编号。
-const canPickDevice = computed(() => can('GET /api/v1/device-registry'))
-const canPickProduct = computed(() => can('GET /api/v1/products'))
+const canPickDevice = computed(() => can(['menu:devices', 'menu:raw']))
+const canPickProduct = computed(() => can(['menu:products', 'menu:raw']))
 
 // 向后翻页时沿用上一页末行的位置（服务端返回的 nextCursor），不必再跳过前面的行；
 // 跳页或刷新页面后没有记录，仍按页码读取。回到第一页时重新开始记录。
@@ -390,7 +390,7 @@ async function replaySelected() {
     if (task?.id) {
       replayViewToken += 1
       replayJob.value = task
-      if (!replayTerminal(task.status) && can('GET /api/v1/replays/:id')) {
+      if (!replayTerminal(task.status) && can('menu:raw')) {
         stopReplayPolling()
         replayPollTimer = setTimeout(() => void pollReplay(task.id, replayViewToken), 800)
       }
@@ -411,7 +411,7 @@ async function cancelReplay() {
     if (updated?.id) replayJob.value = updated
     else if (updated?.cancelling && replayJob.value) replayJob.value = { ...replayJob.value, cancelRequested: true }
     UiMessage.info('已提交取消回放请求')
-    if (can('GET /api/v1/replays/:id')) void pollReplay(id, replayViewToken)
+    if (can('menu:raw')) void pollReplay(id, replayViewToken)
   } catch (error) {
     notifyError(error)
   } finally {
@@ -539,7 +539,7 @@ function rowActions(row) {
           @click="replaySelected"
           >回放（{{ selectedIds.length }}）</ui-button
         >
-        <ui-button v-permission="'GET /api/v1/replays'" @click="openReplayHistory">回放记录</ui-button>
+        <ui-button v-permission="'menu:raw'" @click="openReplayHistory">回放记录</ui-button>
         <ui-button
           v-permission="'POST /api/v1/raw-messages/download'"
           :disabled="loading || !selectedIds.length || Boolean(downloading)"

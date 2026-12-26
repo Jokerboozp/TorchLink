@@ -21,7 +21,7 @@ const mapProduct = row => ({
     :placeholder="placeholder"
     aria-label="设备模板筛选"
     endpoint="/api/v1/products"
-    permission="GET /api/v1/products"
+    :permission="['menu:products', 'menu:devices', 'menu:protocols', 'menu:integration', 'menu:rules', 'menu:knowledge', 'menu:raw']"
     :custom="custom"
     :map-item="mapProduct"
     @update:model-value="v => emit('update:modelValue', v)"

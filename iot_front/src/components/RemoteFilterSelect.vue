@@ -16,7 +16,7 @@ const props = withDefaults(
     placeholder?: string
     ariaLabel?: string
     endpoint: string
-    permission: string
+    permission: string | string[]
     custom?: boolean
     mapItem: (row: Record<string, any>) => OptionItem
   }>(),

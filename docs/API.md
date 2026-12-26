@@ -92,6 +92,8 @@
 | `DELETE` | `/api/v1/alarms/:id/attachments/:attachmentId` | 告警中心 | 删除告警附件 |
 | `GET` | `/api/v1/alarms/:id/attachments/:attachmentId` | 告警中心 | — |
 | `POST` | `/api/v1/alarms/:id/attachments` | 告警中心 | 上传告警附件 |
+| `POST` | `/api/v1/alarms/:id/cameras/:cameraId/snapshot` | 告警中心 | 联动摄像头抓拍存证 |
+| `GET` | `/api/v1/alarms/:id/cameras` | 告警中心 | — |
 | `POST` | `/api/v1/alarms/:id/disposition` | 告警中心 | 填写告警核实结论 |
 | `GET` | `/api/v1/alarms/:id/location-plan` | 告警中心 | — |
 | `POST` | `/api/v1/alarms/:id/notifications/:taskId/retry` | 告警中心 | 补发失败通知 |
@@ -113,6 +115,27 @@
 | `POST` | `/api/v1/auth/login` | — | — |
 | `GET` | `/api/v1/auth/me` | — | — |
 | `POST` | `/api/v1/auth/password` | — | — |
+
+## `/api/v1/cameras`
+
+| 方法 | 路径 | 菜单 | 单独授权的操作 |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/cameras/:id/bindings` | 视频监控 | — |
+| `PUT` | `/api/v1/cameras/:id/bindings` | 视频监控 | 配置报警联动绑定 |
+| `POST` | `/api/v1/cameras/:id/play-session` | 视频监控 | — |
+| `POST` | `/api/v1/cameras/:id/test` | 视频监控 | 测试摄像头连通性 |
+| `DELETE` | `/api/v1/cameras/:id` | 视频监控 | 删除摄像头 |
+| `GET` | `/api/v1/cameras/:id` | 视频监控 | — |
+| `PUT` | `/api/v1/cameras/:id` | 视频监控 | 编辑摄像头 |
+| `POST` | `/api/v1/cameras/gb-devices/:id/sync-catalog` | 视频监控 | 同步国标通道目录 |
+| `DELETE` | `/api/v1/cameras/gb-devices/:id` | 视频监控 | 删除国标设备 |
+| `PUT` | `/api/v1/cameras/gb-devices/:id` | 视频监控 | 编辑国标设备 |
+| `GET` | `/api/v1/cameras/gb-devices` | 视频监控 | — |
+| `POST` | `/api/v1/cameras/gb-devices` | 视频监控 | 登记国标设备 |
+| `GET` | `/api/v1/cameras/stream/flv` | 视频监控 | — |
+| `POST` | `/api/v1/cameras/stream/webrtc` | 视频监控 | — |
+| `GET` | `/api/v1/cameras` | 视频监控 | — |
+| `POST` | `/api/v1/cameras` | 视频监控 | 新增摄像头 |
 
 ## `/api/v1/capabilities`
 
@@ -353,6 +376,12 @@
 | --- | --- | --- | --- |
 | `GET` | `/health/live` | — | — |
 | `GET` | `/health/ready` | — | — |
+
+## `/internal`
+
+| 方法 | 路径 | 菜单 | 单独授权的操作 |
+| --- | --- | --- | --- |
+| `POST` | `/internal/zlm/hooks/:event` | — | — |
 
 ## `/mcp`
 

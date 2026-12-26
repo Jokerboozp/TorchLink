@@ -22,6 +22,7 @@ export interface PageRouteDef {
 export const PAGES: PageRouteDef[] = [
   { name: 'dashboard', linkable: true },
   { name: 'floorplan', linkable: true },
+  { name: 'cameras', linkable: true },
   { name: 'alarms', linkable: true },
   { name: 'notifications' },
   { name: 'inspection', linkable: true },

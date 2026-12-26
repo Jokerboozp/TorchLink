@@ -20,7 +20,7 @@ const mapDevice = row => ({
     :placeholder="placeholder"
     aria-label="设备筛选"
     endpoint="/api/v1/device-registry"
-    permission="GET /api/v1/device-registry"
+    :permission="['menu:devices', 'menu:alarms', 'menu:raw', 'menu:inspection', 'menu:integration', 'menu:cameras']"
     :map-item="mapDevice"
     @update:model-value="v => emit('update:modelValue', v)"
     @change="v => emit('change', v)"

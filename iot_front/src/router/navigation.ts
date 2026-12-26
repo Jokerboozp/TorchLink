@@ -16,6 +16,7 @@ import {
   Network,
   ShieldCheck,
   SlidersHorizontal,
+  Video,
   Wrench
 } from '@lucide/vue'
 import { pageGuide } from '../pageGuide.js'
@@ -36,6 +37,7 @@ export interface MenuGroup {
 const pageIcons: Record<string, Component> = {
   dashboard: LayoutDashboard,
   floorplan: MapIcon,
+  cameras: Video,
   alarms: Bell,
   inspection: ClipboardCheck,
   hazards: Wrench,
@@ -68,7 +70,7 @@ export const pages: Record<string, PageMetaItem> = Object.fromEntries(
 )
 
 export const menuGroups: MenuGroup[] = [
-  { label: '运行监控', items: ['dashboard', 'floorplan', 'alarms', 'rules', 'notifications'] },
+  { label: '运行监控', items: ['dashboard', 'floorplan', 'cameras', 'alarms', 'rules', 'notifications'] },
   { label: '设备与场所', items: ['sites', 'products', 'devices'] },
   { label: '协议与调试', items: ['protocols', 'raw', 'integration'] },
   { label: '智能运维', items: ['ai', 'inspection', 'hazards', 'knowledge'] },

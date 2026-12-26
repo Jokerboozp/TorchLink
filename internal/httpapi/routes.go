@@ -46,6 +46,9 @@ func (s *Server) routes() {
 	if s.plugins.Enabled("sites") {
 		s.siteRoutes()
 	}
+	if s.plugins.Enabled("cameras") {
+		s.cameraRoutes()
+	}
 	if s.plugins.Enabled("knowledge") {
 		s.knowledgeRoutes()
 	}
@@ -282,6 +285,8 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 		scheduleInterval = interval.String()
 	}
 	scheduleEnabled := s.plugins.Enabled("ai-inspection") && (s.cfg.InspectionScheduleAt != "" || s.cfg.InspectionScheduleInterval > 0)
+	camerasConfigured := s.plugins.Enabled("cameras") && s.cameras != nil && s.cameras.MediaConfigured()
+	gbEnabled := s.plugins.Enabled("cameras") && s.cameras != nil && s.cameras.GB28181Configured()
 	write(w, http.StatusOK, map[string]any{
 		"modules":            caps.Modules,
 		"enabledMenus":       caps.EnabledMenus,
@@ -289,6 +294,14 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 		"inspectionCheckers": caps.InspectionCheckers,
 		"protocolMode":       "go-sdk-v2",
 		"aiConfigured":       s.ai != nil && s.engine.AIWorkflows != nil,
+		"camerasConfigured":  camerasConfigured,
+		"gb28181": map[string]any{
+			"enabled":   gbEnabled,
+			"sipId":     s.cfg.Cameras.SIPID,
+			"sipDomain": s.cfg.Cameras.SIPDomain,
+			"sipHost":   s.cfg.Cameras.SIPHost,
+			"sipPort":   s.cfg.Cameras.SIPPort,
+		},
 		"inspectionSchedule": map[string]any{
 			"enabled":  scheduleEnabled,
 			"dailyAt":  s.cfg.InspectionScheduleAt,

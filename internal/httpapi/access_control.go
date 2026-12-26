@@ -47,7 +47,7 @@ func effectivePermissions(state model.AccessState, user model.PlatformUser) map[
 		for _, menu := range []string{"inspection", "profiles", "integration", "rules", "access", "notifications"} {
 			delete(p, "menu:"+menu)
 		}
-		for _, action := range []string{"POST /api/v1/device-registry", "POST /api/v1/device-registry/:id/children", "POST /api/v1/device-states", "POST /api/v1/raw-messages", "POST /api/v1/raw-messages/replay"} {
+		for _, action := range []string{"POST /api/v1/device-registry", "POST /api/v1/device-registry/:id/children", "POST /api/v1/device-states", "POST /api/v1/raw-messages", "POST /api/v1/raw-messages/replay", "POST /api/v1/cameras", "PUT /api/v1/cameras/:id", "DELETE /api/v1/cameras/:id", "POST /api/v1/cameras/:id/test", "PUT /api/v1/cameras/:id/bindings", "POST /api/v1/cameras/gb-devices", "PUT /api/v1/cameras/gb-devices/:id", "DELETE /api/v1/cameras/gb-devices/:id", "POST /api/v1/cameras/gb-devices/:id/sync-catalog"} {
 			delete(p, action)
 		}
 	}
@@ -109,6 +109,12 @@ func allowsRoute(p map[string]bool, method, path string) bool {
 	}
 	if path == "/api/v1/device-registry/:id/verification" {
 		return p["menu:devices"]
+	}
+	if method == "POST" && path == "/api/v1/cameras/:id/play-session" {
+		return p["menu:cameras"] || p["menu:alarms"] || p["menu:dashboard"] || p["menu:floorplan"]
+	}
+	if method == "POST" && path == "/api/v1/alarms/:id/cameras/:cameraId/snapshot" {
+		return p["menu:alarms"] && (p["POST /api/v1/alarms/:id/cameras/:cameraId/snapshot"] || p["POST /api/v1/alarms/:id/attachments"])
 	}
 	menu := routeMenu(path)
 	if menu == "" {
