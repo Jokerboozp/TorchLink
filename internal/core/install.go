@@ -1,29 +1,32 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"time"
 
+	"iot-platform/internal/model"
 	"iot-platform/internal/ports"
 )
 
 // Deps are the collaborators a process wires into the engine.
 type Deps struct {
-	RawStore           ports.RawMessageStore
-	Metrics            interface{ Inc(string) }
-	AIRuns             ports.AIRunStore
-	AIConversations    ports.AIConversationStore
-	DeviceSignals      ports.DeviceSignalStore
-	TelemetryStats     ports.DeviceTelemetryStats
-	SignalOptions      DeviceSignalOptions
-	AI                 ports.AIClient
-	AIPlugins          ports.AIPluginRegistry
-	AIWorkflows        ports.AIWorkflowRuntime
-	MCPTokens          ports.MCPTokenIssuer
-	BusinessRunTimeout time.Duration
-	ChatRunTimeout     time.Duration
-	KB                 ports.KnowledgeBase
-	KnowledgeReindex   *KnowledgeReindexer
+	RawStore             ports.RawMessageStore
+	Metrics              interface{ Inc(string) }
+	AIRuns               ports.AIRunStore
+	AIConversations      ports.AIConversationStore
+	DeviceSignals        ports.DeviceSignalStore
+	TelemetryStats       ports.DeviceTelemetryStats
+	SignalOptions        DeviceSignalOptions
+	AI                   ports.AIClient
+	AIPlugins            ports.AIPluginRegistry
+	AIWorkflows          ports.AIWorkflowRuntime
+	MCPTokens            ports.MCPTokenIssuer
+	BusinessRunTimeout   time.Duration
+	ChatRunTimeout       time.Duration
+	KB                   ports.KnowledgeBase
+	KnowledgeReindex     *KnowledgeReindexer
+	CaptureAlarmSnapshot func(ctx context.Context, alarm model.Alarm) error
 }
 
 // errInstalledLate reports an Install after the engine started: its background
@@ -46,5 +49,6 @@ func (e *Engine) Install(d Deps) error {
 	e.MCPTokens = d.MCPTokens
 	e.BusinessRunTimeout, e.ChatRunTimeout = d.BusinessRunTimeout, d.ChatRunTimeout
 	e.KB, e.KnowledgeReindex = d.KB, d.KnowledgeReindex
+	e.CaptureAlarmSnapshot = d.CaptureAlarmSnapshot
 	return nil
 }

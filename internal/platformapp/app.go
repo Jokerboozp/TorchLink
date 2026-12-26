@@ -1,9 +1,16 @@
 package platformapp
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"flag"
+	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"log/slog"
 	"math"
 	"net/http"
@@ -43,6 +50,7 @@ import (
 	"iot-platform/internal/protocolruntime"
 	"iot-platform/internal/ratelimit"
 	"iot-platform/internal/retention"
+	"iot-platform/internal/sites"
 	"iot-platform/internal/version"
 )
 
@@ -554,6 +562,9 @@ func (a *app) startAPI() {
 		OfflineScan:   cfg.OfflineScan,
 		DeviceSignals: cfg.DeviceSignalInterval,
 	}
+	if a.cameras != nil && a.cameras.MediaConfigured() {
+		a.deps.CaptureAlarmSnapshot = a.captureAlarmCameraSnapshot
+	}
 	fatal(log, "install engine dependencies", a.engine.Install(a.deps))
 	a.api = httpapi.NewWithPlugins(cfg, a.engine, a.registry, log, a.plugins)
 	a.api.SetRateLimiter(a.limits)
@@ -577,6 +588,61 @@ func (a *app) startAPI() {
 		fatal(log, "subscribe rule alarm diagnosis", a.bus.Subscribe(a.ctx, model.TopicUIAction, "ai-rule-diagnosis", a.api.HandleRuleDiagnosisAction))
 	}
 	fatal(log, "start engine", a.engine.StartWith(a.ctx, components))
+}
+
+func (a *app) captureAlarmCameraSnapshot(ctx context.Context, alarm model.Alarm) error {
+	if a.cameras == nil || !a.cameras.MediaConfigured() || a.archive == nil {
+		return nil
+	}
+	var floorID, buildingID, unitID string
+	if alarm.Location != nil {
+		floorID = alarm.Location.FloorID
+		buildingID = alarm.Location.BuildingID
+		unitID = alarm.Location.UnitID
+	} else if st, err := sites.New(a.repo).Snapshot(ctx, alarm.TenantID); err == nil {
+		if loc := sites.Locate(st, alarm.DeviceID, alarm.ComponentID); loc != nil {
+			floorID, buildingID, unitID = loc.FloorID, loc.BuildingID, loc.UnitID
+		}
+	}
+	linked, err := a.cameras.MatchAlarmCameras(ctx, alarm.TenantID, alarm.DeviceID, floorID, buildingID, unitID)
+	if err != nil || len(linked) == 0 {
+		return err
+	}
+	data, camMeta, err := a.cameras.CaptureSnapshot(ctx, alarm.TenantID, linked[0].ID)
+	if err != nil {
+		return err
+	}
+	_, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("invalid snapshot image: %w", err)
+	}
+	contentType, ext := "image/jpeg", ".jpg"
+	if format == "png" {
+		contentType, ext = "image/png", ".png"
+	} else if format != "jpeg" {
+		return fmt.Errorf("unsupported snapshot format %q", format)
+	}
+	digest := sha256.Sum256(data)
+	camName := strings.NewReplacer("/", "_", "\\", "_", ":", "_", " ", "_").Replace(strings.TrimSpace(camMeta.Name))
+	if camName == "" {
+		camName = linked[0].ID
+	}
+	att := model.AlarmAttachment{
+		ID:          core.NewAlarmAttachmentID(),
+		Name:        fmt.Sprintf("自动抓拍_%s_%s%s", camName, time.Now().Format("20060102_150405"), ext),
+		ContentType: contentType,
+		Size:        int64(len(data)),
+		SHA256:      hex.EncodeToString(digest[:]),
+	}
+	key := model.AlarmAttachmentKey(alarm.TenantID, alarm.ID, att.ID)
+	if _, err := a.archive.PutObject(ctx, model.AlarmAttachmentBucket, key, bytes.NewReader(data), att.Size, contentType); err != nil {
+		return err
+	}
+	if _, err := a.engine.AddAlarmAttachment(ctx, alarm.TenantID, alarm.ID, att, "rule:auto-capture"); err != nil {
+		a.engine.DeleteObjectLater(ctx, model.AlarmAttachmentBucket, key)
+		return err
+	}
+	return nil
 }
 
 func (a *app) startAccess() {

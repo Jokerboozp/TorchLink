@@ -155,6 +155,7 @@ export function formatRuleAction(action) {
       LOCATE_FLOORPLAN: '平面图定位高亮',
       QUERY_DEVICE: '查询特定设备',
       TRIGGER_AI_DIAGNOSIS: 'AI 告警归因',
+      CAPTURE_CAMERA_SNAPSHOT: '自动抓拍摄像头留证',
       SNAPSHOT_EVIDENCE: '留存复盘证据包',
       DOWNLOAD_LOGS: '下载时段日志',
       OPEN_RAW_WINDOW: '查看时段报文'
@@ -172,6 +173,7 @@ export function formatRuleAction(action) {
   if (type === 'LOCATE_FLOORPLAN') return `平面定位 · ${deviceLabel}`
   if (type === 'QUERY_DEVICE') return `查询设备 · ${deviceLabel}`
   if (type === 'TRIGGER_AI_DIAGNOSIS') return '自动 AI 告警归因'
+  if (type === 'CAPTURE_CAMERA_SNAPSHOT') return '自动抓拍关联摄像头留证'
   if (type === 'SNAPSHOT_EVIDENCE') return `留存证据包 · ${deviceLabel}（近${formatActionMinutes(action.windowMinutes || 30)}）`
   if (type === 'DOWNLOAD_LOGS') return `下载日志 · ${deviceLabel}（近${formatActionMinutes(action.windowMinutes || 30)}）`
   if (type === 'OPEN_RAW_WINDOW') return `查看报文 · ${deviceLabel}（近${formatActionMinutes(action.windowMinutes || 30)}）`

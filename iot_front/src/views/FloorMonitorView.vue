@@ -1,14 +1,16 @@
 <script setup>
 import { takeNavigation } from '../router/paths'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { AlertTriangle, Building2, ChevronDown, ChevronRight, Layers, MapPin, RefreshCw } from '@lucide/vue'
+import { AlertTriangle, Building2, ChevronDown, ChevronRight, Layers, MapPin, RefreshCw, Video } from '@lucide/vue'
 import { api, apiBlob, formatTime, isAbort, notifyError } from '../api'
 import { alarmLevels, alarmStatuses, alarmType, label, tagType } from '../labels'
-import { can } from '../permissions'
+import { can, permissionState } from '../permissions'
 import { useListLoader } from '../composables/useListLoader'
+import { useMediaQuery } from '../composables/useMediaQuery'
 import { useRealtime } from '../composables/useRealtime'
 import { UiMessage } from '../ui/feedback.js'
 import StatusDot from '../components/layout/StatusDot.vue'
+import CameraPlayer from '../components/CameraPlayer.vue'
 
 const emit = defineEmits(['navigate'])
 
@@ -91,6 +93,34 @@ const deviceLatest = ref(null)
 const aiSummary = ref(null)
 const acking = ref(false)
 
+const isMobile = useMediaQuery('(max-width: 767px)')
+const camerasEnabled = computed(() => permissionState.menuEnabled('cameras'))
+const showCameraLayer = ref(true)
+const floorCameras = ref([])
+const cameraMediaConfigured = ref(true)
+const activeCamera = ref(null)
+const mappedCameras = computed(() => floorCameras.value.filter(c => c.enabled !== false && c.x != null && c.y != null))
+const camerasLoader = useListLoader()
+
+async function loadFloorCameras(floorId) {
+  if (!camerasEnabled.value || !floorId) {
+    floorCameras.value = []
+    return
+  }
+  try {
+    const res = await camerasLoader.run(signal => api(`/api/v1/cameras?floorId=${encodeURIComponent(floorId)}`, { signal }))
+    if (!res) return
+    floorCameras.value = res.items || []
+    cameraMediaConfigured.value = res.mediaConfigured !== false
+  } catch (e) {
+    if (!isAbort(e)) floorCameras.value = []
+  }
+}
+
+function openCameraLive(cam) {
+  activeCamera.value = cam
+}
+
 const monitorLoader = useListLoader(monitorLoading)
 const planLoader = useListLoader(planLoading)
 
@@ -168,9 +198,11 @@ async function loadFloorMonitor() {
   const id = selectedFloorId.value
   if (!id) {
     monitor.value = null
+    floorCameras.value = []
     releasePlan()
     return
   }
+  void loadFloorCameras(id)
   try {
     const data = await monitorLoader.run(signal => api(`/api/v1/sites/floors/${encodeURIComponent(id)}/monitor`, { signal }))
     monitor.value = data
@@ -304,6 +336,7 @@ onMounted(loadTree)
 onBeforeUnmount(() => {
   monitorLoader.cancel()
   planLoader.cancel()
+  camerasLoader.cancel()
   releasePlan()
 })
 </script>
@@ -400,6 +433,15 @@ onBeforeUnmount(() => {
             >
               未知 {{ monitor.summary.unknown }}
             </button>
+            <button
+              v-if="camerasEnabled && floorCameras.length"
+              type="button"
+              class="chip chip-camera"
+              :class="{ 'is-active': showCameraLayer }"
+              @click="showCameraLayer = !showCameraLayer"
+            >
+              摄像头 {{ floorCameras.length }}
+            </button>
           </div>
         </div>
         <div class="stage-controls">
@@ -467,6 +509,21 @@ onBeforeUnmount(() => {
             <MapPin v-else class="marker-svg" />
             <span class="marker-label">{{ pt.name || pt.deviceName || pt.deviceId }}</span>
           </button>
+          <template v-if="camerasEnabled && showCameraLayer">
+            <button
+              v-for="cam in mappedCameras"
+              :key="`cam-${cam.id}`"
+              type="button"
+              class="plan-marker marker-camera"
+              :class="{ 'is-offline': cam.status === 'offline' }"
+              :style="{ left: `${cam.x * 100}%`, top: `${cam.y * 100}%` }"
+              :title="`点击播放实时画面：${cam.name}`"
+              @click.stop="openCameraLive(cam)"
+            >
+              <Video class="marker-svg" />
+              <span class="marker-label">{{ cam.name }}</span>
+            </button>
+          </template>
         </div>
       </div>
 
@@ -492,6 +549,19 @@ onBeforeUnmount(() => {
             <p v-if="pt.topAlarm" class="point-card-alarm">
               {{ alarmType(pt.topAlarm.alarmType) }} · {{ label(alarmLevels, pt.topAlarm.alarmLevel) }}
             </p>
+          </button>
+          <button
+            v-for="cam in showCameraLayer ? floorCameras : []"
+            :key="`card-cam-${cam.id}`"
+            type="button"
+            class="point-card point-card--camera"
+            @click="openCameraLive(cam)"
+          >
+            <div class="point-card-head">
+              <strong><Video class="camera-inline-icon" />{{ cam.name }}</strong>
+              <ui-tag size="small" round type="primary">摄像头</ui-tag>
+            </div>
+            <small class="point-card-id">{{ cam.accessType === 'gb28181' ? 'GB/T 28181' : String(cam.accessType || '').toUpperCase() }}</small>
           </button>
         </div>
       </div>
@@ -580,6 +650,33 @@ onBeforeUnmount(() => {
         <ui-button type="primary" @click="emit('navigate', 'devices', { deviceId: selectedPoint.deviceId })">查看设备详情</ui-button>
       </div>
     </aside>
+
+    <ui-dialog
+      :model-value="Boolean(activeCamera)"
+      :title="activeCamera ? `实时监控 · ${activeCamera.name}` : '实时监控'"
+      width="min(760px, 94vw)"
+      @update:model-value="v => !v && (activeCamera = null)"
+    >
+      <template v-if="activeCamera">
+        <div v-if="!cameraMediaConfigured" class="muted-note">
+          当前未配置流媒体服务（<code>IOT_ZLM_URL</code>），启动视频服务后即可直接查看实时画面。
+        </div>
+        <CameraPlayer
+          v-else
+          :camera-id="activeCamera.id"
+          :camera-name="activeCamera.name"
+          :access-type="activeCamera.accessType"
+          :has-sub-stream="activeCamera.hasSubStreamUrl"
+          :initial-profile="isMobile && activeCamera.hasSubStreamUrl ? 'sub' : 'main'"
+          :auto-play="true"
+          :compact="isMobile"
+        />
+      </template>
+      <template #footer>
+        <ui-button @click="activeCamera = null">关闭</ui-button>
+        <ui-button v-if="can('menu:cameras')" plain type="primary" @click="emit('navigate', 'cameras')">进入视频监控中心</ui-button>
+      </template>
+    </ui-dialog>
   </div>
 </template>
 
@@ -800,6 +897,28 @@ onBeforeUnmount(() => {
   background: var(--warning-soft);
   border-color: var(--warning-border);
   color: var(--warning-text);
+}
+.chip-camera {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+  color: var(--primary-text);
+}
+.marker-camera {
+  background: #2563eb;
+  z-index: 6;
+}
+.marker-camera.is-offline {
+  background: #64748b;
+}
+.point-card--camera {
+  border-left-color: #2563eb;
+}
+.camera-inline-icon {
+  width: 14px;
+  height: 14px;
+  vertical-align: -2px;
+  margin-right: 4px;
+  color: #2563eb;
 }
 .drawer-footer-actions {
   display: flex;

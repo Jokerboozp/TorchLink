@@ -151,6 +151,8 @@ func (e *Engine) executeRuleActions(ctx context.Context, rule model.AlarmRule, s
 			}
 		case "SNAPSHOT_EVIDENCE":
 			e.snapshotEvidenceByRule(ctx, rule, saved, targetDeviceID, action.WindowMinutes, now)
+		case "CAPTURE_CAMERA_SNAPSHOT":
+			e.captureCameraSnapshotByRule(rule, saved)
 		case "LOCATE_FLOORPLAN":
 			loc := saved.Location
 			if targetDeviceID != "" && targetDeviceID != msg.DeviceID {
@@ -348,6 +350,31 @@ func (e *Engine) snapshotEvidenceByRule(ctx context.Context, rule model.AlarmRul
 			e.Log.Warn("rule action snapshot evidence attach failed", "tenantId", saved.TenantID, "alarmId", saved.ID, "err", err)
 		}
 	}
+}
+
+func (e *Engine) captureCameraSnapshotByRule(rule model.AlarmRule, saved model.Alarm) {
+	if e.CaptureAlarmSnapshot == nil || saved.ID == "" {
+		return
+	}
+	if len(saved.Attachments) >= model.MaxAlarmAttachments {
+		return
+	}
+	key := saved.TenantID + "\x00" + saved.ID
+	if _, loaded := e.snapshotInflight.LoadOrStore(key, struct{}{}); loaded {
+		return
+	}
+	baseCtx := e.runCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	go func() {
+		defer e.snapshotInflight.Delete(key)
+		snapCtx, cancel := context.WithTimeout(baseCtx, 12*time.Second)
+		defer cancel()
+		if err := e.CaptureAlarmSnapshot(snapCtx, saved); err != nil && e.Log != nil {
+			e.Log.Warn("rule action capture camera snapshot failed", "tenantId", saved.TenantID, "alarmId", saved.ID, "ruleId", rule.ID, "err", err)
+		}
+	}()
 }
 
 const (

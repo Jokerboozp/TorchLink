@@ -64,7 +64,7 @@ func (e *Engine) ValidateRuleDraft(ctx context.Context, rule model.AlarmRule) ([
 			if len(strings.TrimSpace(action.DeviceID)) > 128 {
 				return nil, nil, fmt.Errorf("%s action deviceId is too long", actType)
 			}
-		case "TRIGGER_AI_DIAGNOSIS":
+		case "TRIGGER_AI_DIAGNOSIS", "CAPTURE_CAMERA_SNAPSHOT":
 			// No extra parameters required; operates on the triggered alarm.
 		case "MAINTENANCE_SILENCE":
 			if len(strings.TrimSpace(action.DeviceID)) > 128 {

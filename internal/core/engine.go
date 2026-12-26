@@ -71,6 +71,10 @@ type Engine struct {
 	BusinessRunTimeout time.Duration
 	// ChatRunTimeout bounds one chat turn (zero: 90 seconds).
 	ChatRunTimeout time.Duration
+	// CaptureAlarmSnapshot, when wired by the cameras plugin, captures a live
+	// frame from the highest-priority linked camera and attaches it to the alarm.
+	CaptureAlarmSnapshot func(ctx context.Context, alarm model.Alarm) error
+	snapshotInflight     sync.Map
 }
 
 func New(repo ports.Repository, archive ports.Archive, bus ports.EventBus, realtime ports.RealtimePublisher, parsers *parser.Registry, log *slog.Logger) *Engine {

@@ -122,6 +122,10 @@ func TestRuleDraftValidatesThingModelAndConflicts(t *testing.T) {
 			t.Fatalf("expected action %+v to pass: %v", action, err)
 		}
 	}
+	draft.Actions = []model.RuleAction{{Type: "CAPTURE_CAMERA_SNAPSHOT"}}
+	if _, _, err = engine.ValidateRuleDraft(ctx, draft); err != nil {
+		t.Fatalf("expected CAPTURE_CAMERA_SNAPSHOT to pass validation: %v", err)
+	}
 	draft.Actions = []model.RuleAction{{Type: "DOWNLOAD_LOGS", WindowMinutes: 20000}}
 	if _, _, err = engine.ValidateRuleDraft(ctx, draft); err == nil {
 		t.Fatal("expected DOWNLOAD_LOGS windowMinutes > 10080 to fail")
@@ -141,6 +145,11 @@ func TestRuleDraftValidatesThingModelAndConflicts(t *testing.T) {
 	if err := repo.SaveManagedDevice(ctx, model.ManagedDevice{ID: "dev-silence", TenantID: "t1", ProductID: "p1", Name: "烟感探头", AccessKey: "ak-t1-silence", Status: "ENABLED"}); err != nil {
 		t.Fatal(err)
 	}
+	snapCh := make(chan string, 1)
+	engine.CaptureAlarmSnapshot = func(ctx context.Context, alarm model.Alarm) error {
+		snapCh <- alarm.ID
+		return nil
+	}
 	disableRule := model.AlarmRule{
 		ID: "r-disable", TenantID: "t1", Name: "过温停机与取证", AlarmType: "HIGH_TEMPERATURE", Level: "CRITICAL",
 		Match: "all", Enabled: true,
@@ -149,6 +158,7 @@ func TestRuleDraftValidatesThingModelAndConflicts(t *testing.T) {
 			{Type: "DISABLE_DEVICE", DeviceID: "dev-target"},
 			{Type: "MAINTENANCE_SILENCE", DeviceID: "dev-silence", DurationMinutes: 45},
 			{Type: "SNAPSHOT_EVIDENCE", DeviceID: "dev-silence", WindowMinutes: 30},
+			{Type: "CAPTURE_CAMERA_SNAPSHOT"},
 		},
 	}
 	msg := model.StandardMessage{
@@ -179,6 +189,14 @@ func TestRuleDraftValidatesThingModelAndConflicts(t *testing.T) {
 	refreshedAlarm, err := repo.GetAlarm(ctx, "t1", savedAlarm.ID)
 	if err != nil || len(refreshedAlarm.Attachments) != 1 || refreshedAlarm.Attachments[0].ContentType != "application/json" {
 		t.Fatalf("expected 1 json evidence snapshot attachment, got %+v err=%v", refreshedAlarm.Attachments, err)
+	}
+	select {
+	case gotAlarmID := <-snapCh:
+		if gotAlarmID != savedAlarm.ID {
+			t.Fatalf("expected camera snapshot callback for %s, got %s", savedAlarm.ID, gotAlarmID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected CAPTURE_CAMERA_SNAPSHOT callback to execute asynchronously")
 	}
 }
 

@@ -84,6 +84,7 @@ const actionTypes = [
   { label: '[现场] 停用设备', value: 'DISABLE_DEVICE', hint: '服务端自动停用目标设备并级联置为离线，快速止损' },
   { label: '[现场] 查询特定设备', value: 'QUERY_DEVICE', hint: '自动打开目标设备（如关联水泵/网关）详情排查实时状态' },
   { label: '[现场] 自动触发 AI 告警归因', value: 'TRIGGER_AI_DIAGNOSIS', hint: '服务端自动启动云端 AI 根因分析并生成现场排查建议（无人值守生效）' },
+  { label: '[现场] 自动抓拍关联摄像头留证', value: 'CAPTURE_CAMERA_SNAPSHOT', hint: '服务端自动抓拍告警关联摄像头的现场画面，写入告警附件留证（需启用视频模块）' },
   { label: '[复盘] 自动留存复盘证据包', value: 'SNAPSHOT_EVIDENCE', hint: '服务端自动抓取告警时段原始报文与遥测快照，固化为告警附件永久留存' },
   { label: '[复盘] 下载时段日志到本地', value: 'DOWNLOAD_LOGS', hint: '值班在线时自动打包下载告警前指定时段的原始报文 ZIP 到本地' },
   { label: '[复盘] 查看告警时段原始报文', value: 'OPEN_RAW_WINDOW', hint: '自动跳转原始报文并预填设备与告警时段，便于查看解析与回放' },
@@ -255,7 +256,7 @@ function serializeCondition(c, defaultOp) {
 function serializeVisualAction(a) {
   const type = String(a?.type || '').trim().toUpperCase()
   if (type === 'OPEN_PAGE') return a.page ? { type: 'OPEN_PAGE', page: a.page } : null
-  if (type === 'TRIGGER_AI_DIAGNOSIS') return { type }
+  if (type === 'TRIGGER_AI_DIAGNOSIS' || type === 'CAPTURE_CAMERA_SNAPSHOT') return { type }
   const deviceId = String(a.deviceId || '').trim()
   if (type === 'DISABLE_DEVICE' || type === 'QUERY_DEVICE' || type === 'LOCATE_FLOORPLAN') {
     return deviceId ? { type, deviceId } : { type }

@@ -5,12 +5,13 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { api, apiBlob, download, formatTime, notifyError } from '../api'
 import { confirmDelete } from '../deleteAction'
 import { UiMessage } from '../ui/feedback.js'
-import { Download, FileText, Trash2, Upload } from '@lucide/vue'
+import { Camera, Download, FileText, Trash2, Upload } from '@lucide/vue'
 import { formatBytes } from '../format'
 
 const props = defineProps({ alarm: { type: Object, required: true } })
 const emit = defineEmits(['updated'])
 const input = ref(null),
+  cameraInput = ref(null),
   uploading = ref(false)
 const attachments = computed(() => props.alarm.attachments || [])
 const editable = computed(() => props.alarm.status !== 'CLOSED')
@@ -82,10 +83,27 @@ function remove(att) {
       <div class="card-header">
         <strong>现场附件</strong>
         <template v-if="editable && attachments.length < 10">
-          <input ref="input" type="file" accept="image/png,image/jpeg,application/pdf,video/mp4" hidden @change="upload" />
-          <ui-button v-permission="'POST /api/v1/alarms/:id/attachments'" plain type="primary" size="small" :loading="uploading" @click="input?.click()"
-            ><Upload />上传</ui-button
-          >
+          <div class="attachment-upload-actions">
+            <input ref="cameraInput" type="file" accept="image/*" capture="environment" hidden @change="upload" />
+            <input ref="input" type="file" accept="image/png,image/jpeg,application/pdf,video/mp4" hidden @change="upload" />
+            <ui-button
+              v-permission="'POST /api/v1/alarms/:id/attachments'"
+              plain
+              size="small"
+              :loading="uploading"
+              @click="cameraInput?.click()"
+              ><Camera />拍照上传</ui-button
+            >
+            <ui-button
+              v-permission="'POST /api/v1/alarms/:id/attachments'"
+              plain
+              type="primary"
+              size="small"
+              :loading="uploading"
+              @click="input?.click()"
+              ><Upload />上传文件</ui-button
+            >
+          </div>
         </template>
       </div>
     </template>
@@ -178,7 +196,24 @@ function remove(att) {
   cursor: pointer;
   color: var(--primary-text);
 }
+.attachment-upload-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
 .attachment-meta small {
   color: var(--text-muted);
+}
+@media (max-width: 767px) {
+  .attachment-list li {
+    flex-wrap: wrap;
+    padding: var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+  }
+  .attachment-meta {
+    flex: 1 1 180px;
+  }
 }
 </style>

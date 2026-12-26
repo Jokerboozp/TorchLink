@@ -276,7 +276,8 @@ onBeforeUnmount(() => {
         }
       "
     >
-      <ui-table v-if="report || loading" v-loading="loading" :data="filteredItems" stripe>
+      <div v-if="report || loading" class="only-desktop">
+        <ui-table v-loading="loading" :data="filteredItems" stripe>
         <ui-table-column label="设备" min-width="190">
           <template #default="{ row }">
             <b>{{ row.deviceName || row.deviceId }}</b>
@@ -361,6 +362,54 @@ onBeforeUnmount(() => {
           <ui-empty :description="hasLocalFilter ? '当前页没有符合筛选条件的巡检明细' : '暂无巡检明细'" />
         </template>
       </ui-table>
+      </div>
+      <ul v-if="report || loading" class="hazard-cards only-mobile" :class="{ 'ui-loading': loading }">
+        <li v-for="row in filteredItems" :key="row.deviceId" class="hazard-card">
+          <div class="hazard-card__head">
+            <div class="hazard-card__title">
+              <strong>{{ row.deviceName || row.deviceId }}</strong>
+              <small>{{ row.deviceId }} · {{ row.productId }}</small>
+            </div>
+            <ui-tag
+              :type="tagType(row.severity)"
+              :class="{ 'tag-critical': String(row.severity || '').toUpperCase() === 'CRITICAL' }"
+              size="small"
+              round
+              >{{ label(inspectionSeverities, String(row.severity || '').toUpperCase(), '未分级') }}</ui-tag
+            >
+          </div>
+          <div class="hazard-card__meta">
+            <StatusDot
+              :tone="tone(businessStatusTones, row.businessStatus)"
+              :label="label(businessStatuses, row.businessStatus, row.businessStatus)"
+            />
+            <span>活动告警 {{ row.activeAlarmCount }}</span>
+            <span>{{ formatTime(row.lastSeenAt) }}</span>
+          </div>
+          <p class="hazard-card__findings">{{ (row.findings || []).join('；') || '暂无异常描述' }}</p>
+          <div v-if="row.severity !== 'INFO'" class="hazard-card__footer">
+            <ui-tag size="small" round :type="actionTagTypes[statusOf(row)] || 'info'">{{ actionLabels[statusOf(row)] }}</ui-tag>
+            <div class="hazard-card__actions">
+              <ui-button v-if="row.actions?.length" size="small" @click="openHistory(row)">记录({{ row.actions.length }})</ui-button>
+              <template v-permission="'POST /api/v1/ai/health-inspection/reports/:jobId/actions'">
+                <ui-button v-if="statusOf(row) === 'pending'" size="small" type="primary" @click="startAction(row, 'processing')"
+                  >开始处理</ui-button
+                >
+                <ui-button v-if="statusOf(row) === 'processing'" size="small" type="primary" @click="startAction(row, 'rechecked')"
+                  >登记复查</ui-button
+                >
+                <template v-if="statusOf(row) === 'rechecked'">
+                  <ui-button size="small" type="primary" @click="startAction(row, 'resolved')">确认消除</ui-button>
+                  <ui-button size="small" @click="startAction(row, 'processing')">继续处理</ui-button>
+                </template>
+              </template>
+            </div>
+          </div>
+        </li>
+        <li v-if="!filteredItems.length && !loading" class="hazard-cards__empty">
+          {{ hasLocalFilter ? '当前页没有符合筛选条件的巡检明细' : '暂无巡检明细' }}
+        </li>
+      </ul>
       <div v-else class="hazards-empty">
         <strong>暂无巡检记录</strong>
         <p>请先在「智能巡检」执行一次设备扫描，生成后可随时在此查看明细并跟踪隐患整改。</p>
@@ -373,7 +422,7 @@ onBeforeUnmount(() => {
     <ui-dialog
       :model-value="!!actionRow"
       :title="'隐患整改 · ' + (actionLabels[actionTarget] || '')"
-      width="440px"
+      width="min(440px, 94vw)"
       @update:model-value="
         v => {
           if (!v) actionRow = null
@@ -391,7 +440,7 @@ onBeforeUnmount(() => {
     <ui-dialog
       :model-value="!!historyRow"
       title="隐患整改处理记录"
-      width="560px"
+      width="min(560px, 94vw)"
       @update:model-value="
         v => {
           if (!v) historyDeviceId = ''
@@ -735,5 +784,71 @@ onBeforeUnmount(() => {
   .hazards-keyword-input.ui-input {
     width: 100%;
   }
+}
+.hazard-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.hazard-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.hazard-card:last-child {
+  border-bottom: 0;
+}
+.hazard-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.hazard-card__title {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.hazard-card__title strong {
+  color: var(--text-strong);
+  font-size: var(--font-size-sm);
+}
+.hazard-card__title small {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+.hazard-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+}
+.hazard-card__findings {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+.hazard-card__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+.hazard-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hazard-cards__empty {
+  padding: 28px 14px;
+  text-align: center;
+  color: var(--text-muted);
 }
 </style>
