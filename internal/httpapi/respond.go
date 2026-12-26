@@ -201,7 +201,7 @@ func problem(w http.ResponseWriter, status int, detail string) {
 	write(w, status, map[string]any{"type": "about:blank", "title": http.StatusText(status), "status": status, "detail": detail})
 }
 
-func i64(v string) int64 { n, _ := strconv.ParseInt(v, 10, 64); return n }
+func i64(v string) int64 { n, _ := strconv.ParseInt(strings.TrimSpace(v), 10, 64); return n }
 
 func intval(v string, d int) int {
 	n, e := strconv.Atoi(v)
@@ -247,15 +247,6 @@ func dedupTrimmedIDs(values []string) []string {
 		out = append(out, id)
 	}
 	return out
-}
-
-func oneOf(value string, allowed ...string) bool {
-	for _, candidate := range allowed {
-		if value == candidate {
-			return true
-		}
-	}
-	return false
 }
 
 // Long operations keep their own execution limit, with a short extra window

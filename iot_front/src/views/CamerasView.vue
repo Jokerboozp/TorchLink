@@ -14,8 +14,9 @@ import {
 } from '@lucide/vue'
 import { api, formatTime, isAbort, notifyError } from '../api'
 import { useListLoader } from '../composables/useListLoader'
-import { copyText } from '../clipboard'
+import { copyWithFeedback } from '../clipboard'
 import { confirmDelete } from '../deleteAction'
+import { businessStatuses, cameraAccessLabel, label } from '../labels'
 import { can } from '../permissions'
 import { UiMessage } from '../ui/feedback.js'
 import CameraPlayer from '../components/CameraPlayer.vue'
@@ -144,22 +145,10 @@ function locationLabel(item) {
     .join(' / ') || '未关联位置'
 }
 
-function statusTagType(status) {
-  if (status === 'online') return 'success'
-  if (status === 'offline') return 'danger'
-  return 'info'
-}
-
-function statusLabel(status) {
-  if (status === 'online') return '在线'
-  if (status === 'offline') return '离线'
-  return '未知'
-}
-
+const statusTagType = status => ({ online: 'success', offline: 'danger' })[status] || 'info'
+const statusLabel = status => label(businessStatuses, String(status || '').toUpperCase(), '未知')
 const accessTypeLabelMap = Object.fromEntries(accessTypeOptions.map(o => [o.value, o.label]))
-function accessTypeLabel(type) {
-  return accessTypeLabelMap[type] || type
-}
+const accessTypeLabel = type => accessTypeLabelMap[type] || cameraAccessLabel(type)
 const wallSlotSet = computed(() => new Set(wallSlots.value))
 const gbLoaded = ref(false)
 
@@ -405,9 +394,9 @@ async function saveBindings() {
   }
 }
 
-async function copyField(text, label) {
+async function copyField(text, name) {
   if (!text) return
-  if (await copyText(String(text))) UiMessage.success(`${label}已复制`)
+  await copyWithFeedback(text, `${name}已复制`)
 }
 
 onMounted(() => {

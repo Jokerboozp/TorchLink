@@ -62,7 +62,6 @@ func (s *Server) deviceMQTTToken(w http.ResponseWriter, r *http.Request) {
 		problem(w, 401, "device product is disabled")
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	topic := fmt.Sprintf("/external/raw/%s/%s/%s", v.TenantID, v.ProductID, v.ID)
 	acl := []auth.ACLRule{{Permission: "allow", Action: "publish", Topic: topic}, {Permission: "allow", Action: "subscribe", Topic: fmt.Sprintf("/iot/device/command/%s/%s", v.TenantID, v.ID)}}
 	ttl := 24 * time.Hour

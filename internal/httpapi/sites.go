@@ -40,19 +40,25 @@ func siteService(engine *core.Engine) *sites.Service {
 	return sites.New(engine.Repo)
 }
 
+var siteRouteActions = map[string]string{
+	"POST /api/v1/sites/units":           "新增单位",
+	"PUT /api/v1/sites/units/:id":        "编辑单位",
+	"DELETE /api/v1/sites/units/:id":     "删除单位",
+	"POST /api/v1/sites/buildings":       "新增建筑",
+	"PUT /api/v1/sites/buildings/:id":    "编辑建筑",
+	"DELETE /api/v1/sites/buildings/:id": "删除建筑",
+	"POST /api/v1/sites/floors":          "新增楼层",
+	"PUT /api/v1/sites/floors/:id":       "编辑楼层",
+	"DELETE /api/v1/sites/floors/:id":    "删除楼层",
+	"POST /api/v1/sites/points":          "新增设备点位",
+	"PUT /api/v1/sites/points/:id":       "编辑设备点位",
+	"DELETE /api/v1/sites/points/:id":    "删除设备点位",
+	"PUT /api/v1/sites/floors/:id/plan":  "上传楼层平面图",
+	"POST /api/v1/sites/import":          "批量导入单位与点位",
+}
+
 func siteRouteAction(method, path string) string {
-	names := map[string]string{"units": "单位", "buildings": "建筑", "floors": "楼层", "points": "设备点位"}
-	for kind, name := range names {
-		switch method + " " + path {
-		case "POST /api/v1/sites/" + kind:
-			return "新增" + name
-		case "PUT /api/v1/sites/" + kind + "/:id":
-			return "编辑" + name
-		case "DELETE /api/v1/sites/" + kind + "/:id":
-			return "删除" + name
-		}
-	}
-	return map[string]string{"PUT /api/v1/sites/floors/:id/plan": "上传楼层平面图", "POST /api/v1/sites/import": "批量导入单位与点位"}[method+" "+path]
+	return siteRouteActions[method+" "+path]
 }
 
 func (s *Server) siteRoutes() {
@@ -499,36 +505,25 @@ func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
 	}
 	points := make([]model.SitePoint, 0)
 	ids, seen := []string{}, map[string]bool{}
-	for _, p := range state.Points {
-		if p.FloorID != floorID || !devicescope.Allowed(r.Context(), tenant, p.DeviceID) {
-			continue
-		}
-		points = append(points, p)
-		if !seen[p.DeviceID] {
-			seen[p.DeviceID] = true
-			ids = append(ids, p.DeviceID)
-		}
-	}
-	type alarmSummary struct {
-		AlarmID         string `json:"alarmId"`
-		AlarmType       string `json:"alarmType"`
-		AlarmLevel      string `json:"alarmLevel"`
-		Status          string `json:"status"`
-		Content         string `json:"content"`
-		LastTriggeredAt int64  `json:"lastTriggeredAt"`
-	}
-	type pointKey struct{ device, component string }
-	placed := map[pointKey]string{}
+	placed := map[floorPointKey]string{}
 	var allIDs []string
 	seenAll := map[string]bool{}
 	for _, p := range state.Points {
 		if !devicescope.Allowed(r.Context(), tenant, p.DeviceID) {
 			continue
 		}
-		placed[pointKey{p.DeviceID, p.ComponentID}] = p.FloorID
+		placed[floorPointKey{p.DeviceID, p.ComponentID}] = p.FloorID
 		if !seenAll[p.DeviceID] {
 			seenAll[p.DeviceID] = true
 			allIDs = append(allIDs, p.DeviceID)
+		}
+		if p.FloorID != floorID {
+			continue
+		}
+		points = append(points, p)
+		if !seen[p.DeviceID] {
+			seen[p.DeviceID] = true
+			ids = append(ids, p.DeviceID)
 		}
 	}
 
@@ -568,17 +563,13 @@ func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
 		groups, alarmErr = s.engine.Repo.OpenPointAlarms(r.Context(), tenant, allIDs)
 	}()
 	wg.Wait()
-	if devErr != nil {
-		s.siteError(w, r, devErr)
-		return
-	}
-	if stErr != nil {
-		s.siteError(w, r, stErr)
-		return
-	}
-	if alarmErr != nil {
-		s.siteError(w, r, alarmErr)
-		return
+	if err := errors.Join(devErr, stErr, alarmErr); err != nil {
+		for _, first := range []error{devErr, stErr, alarmErr} {
+			if first != nil {
+				s.siteError(w, r, first)
+				return
+			}
+		}
 	}
 	// Batch-load any parent gateways referenced by floor devices so disabled
 	// gateway checks run in O(1) without per-point DB round trips.
@@ -605,9 +596,9 @@ func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	floorCounts := map[string]int{}
-	byPoint := map[pointKey]ports.PointAlarms{}
+	byPoint := map[floorPointKey]ports.PointAlarms{}
 	for _, g := range groups {
-		key := pointKey{g.Top.DeviceID, g.Top.ComponentID}
+		key := floorPointKey{g.Top.DeviceID, g.Top.ComponentID}
 		if _, ok := placed[key]; !ok {
 			key.component = ""
 		}
@@ -626,19 +617,48 @@ func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
 		cur.Count += g.Count
 		byPoint[key] = cur
 	}
-	type monitorPoint struct {
-		model.SitePoint
-		DeviceName       string        `json:"deviceName,omitempty"`
-		ProductID        string        `json:"productId,omitempty"`
-		BusinessStatus   string        `json:"businessStatus"`
-		LastSeenAt       int64         `json:"lastSeenAt,omitempty"`
-		ActiveAlarmCount int           `json:"activeAlarmCount"`
-		TopAlarm         *alarmSummary `json:"topAlarm,omitempty"`
-	}
-	summary := map[string]int{"total": len(points), "online": 0, "offline": 0, "alarm": 0, "unknown": 0, "activeAlarms": floorCounts[floorID]}
-	out := make([]monitorPoint, len(points))
+	out, summary := buildFloorMonitorPoints(points, deviceInfo, deviceStates, byPoint, floorCounts[floorID])
+	write(w, 200, map[string]any{
+		"floor": map[string]any{
+			"id":           floor.ID,
+			"name":         floor.Name,
+			"buildingId":   floor.BuildingID,
+			"buildingName": buildingName,
+			"unitName":     unitName,
+			"hasPlan":      floor.Plan != nil,
+			"version":      floor.Version,
+		},
+		"floorCounts": floorCounts, "summary": summary,
+		"points": out,
+	})
+}
+
+type floorPointKey struct{ device, component string }
+
+type floorAlarmSummary struct {
+	AlarmID         string `json:"alarmId"`
+	AlarmType       string `json:"alarmType"`
+	AlarmLevel      string `json:"alarmLevel"`
+	Status          string `json:"status"`
+	Content         string `json:"content"`
+	LastTriggeredAt int64  `json:"lastTriggeredAt"`
+}
+
+type floorMonitorPoint struct {
+	model.SitePoint
+	DeviceName       string             `json:"deviceName,omitempty"`
+	ProductID        string             `json:"productId,omitempty"`
+	BusinessStatus   string             `json:"businessStatus"`
+	LastSeenAt       int64              `json:"lastSeenAt,omitempty"`
+	ActiveAlarmCount int                `json:"activeAlarmCount"`
+	TopAlarm         *floorAlarmSummary `json:"topAlarm,omitempty"`
+}
+
+func buildFloorMonitorPoints(points []model.SitePoint, deviceInfo map[string]model.ManagedDevice, deviceStates map[string]model.DeviceState, byPoint map[floorPointKey]ports.PointAlarms, activeAlarms int) ([]floorMonitorPoint, map[string]int) {
+	summary := map[string]int{"total": len(points), "online": 0, "offline": 0, "alarm": 0, "unknown": 0, "activeAlarms": activeAlarms}
+	out := make([]floorMonitorPoint, len(points))
 	for i, p := range points {
-		key := pointKey{p.DeviceID, p.ComponentID}
+		key := floorPointKey{p.DeviceID, p.ComponentID}
 		dev := deviceInfo[p.DeviceID]
 		st := deviceStates[p.DeviceID]
 		status := strings.ToUpper(strings.TrimSpace(st.BusinessStatus))
@@ -668,12 +688,12 @@ func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
 			status = "UNKNOWN"
 			summary["unknown"]++
 		}
-		var top *alarmSummary
+		var top *floorAlarmSummary
 		if g := byPoint[key]; g.Count > 0 {
 			a := g.Top
-			top = &alarmSummary{AlarmID: a.ID, AlarmType: a.AlarmType, AlarmLevel: a.AlarmLevel, Status: a.Status, Content: a.Content, LastTriggeredAt: a.LastTriggeredAt}
+			top = &floorAlarmSummary{AlarmID: a.ID, AlarmType: a.AlarmType, AlarmLevel: a.AlarmLevel, Status: a.Status, Content: a.Content, LastTriggeredAt: a.LastTriggeredAt}
 		}
-		out[i] = monitorPoint{
+		out[i] = floorMonitorPoint{
 			SitePoint:        p,
 			DeviceName:       dev.Name,
 			ProductID:        dev.ProductID,
@@ -683,19 +703,7 @@ func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
 			TopAlarm:         top,
 		}
 	}
-	write(w, 200, map[string]any{
-		"floor": map[string]any{
-			"id":           floor.ID,
-			"name":         floor.Name,
-			"buildingId":   floor.BuildingID,
-			"buildingName": buildingName,
-			"unitName":     unitName,
-			"hasPlan":      floor.Plan != nil,
-			"version":      floor.Version,
-		},
-		"floorCounts": floorCounts, "summary": summary,
-		"points": out,
-	})
+	return out, summary
 }
 
 // validUnitGrants keeps unit grants only for the selected scope and checks each unit.

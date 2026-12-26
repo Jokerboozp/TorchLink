@@ -166,10 +166,10 @@ func (e *Service) saveChatTurn(ctx context.Context, identity ports.AIRunIdentity
 		answer = "运行未能完成。"
 	}
 	conversation := model.AIConversation{ID: conversationID, TenantID: strings.TrimSpace(req.TenantID), Actor: identity.Username, WorkflowID: strings.TrimSpace(req.WorkflowID),
-		Title: truncateRunes(question, 40), AccessVersion: identity.AccessVersion, UpdatedAt: now}
+		Title: model.TruncateRunes(question, 40), AccessVersion: identity.AccessVersion, UpdatedAt: now}
 	messages := []model.AIConversationMessage{
 		{Role: "user", Text: question, Status: model.AIRunSucceeded, CreatedAt: started.UnixMilli()},
-		{Role: "assistant", Text: truncateRunes(answer, 64<<10), RunID: result.RunID, Status: AIRunStatus(runErr), CreatedAt: now},
+		{Role: "assistant", Text: model.TruncateRunes(answer, 64<<10), RunID: result.RunID, Status: AIRunStatus(runErr), CreatedAt: now},
 	}
 	// The browser may stop the request; the turn is still saved.
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

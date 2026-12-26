@@ -1,9 +1,8 @@
 <script setup>
 // 告警位置：显示单位、建筑、楼层与点位；有平面图坐标时在图上标出告警位置。
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { MapPin } from '@lucide/vue'
-import { apiBlob, isAbort } from '../api'
-import { useListLoader } from '../composables/useListLoader'
+import { useBlobUrl } from '../composables/useBlobUrl'
 import { can } from '../permissions'
 import { errorMessage } from '../presentation'
 
@@ -13,30 +12,18 @@ const location = computed(() => props.alarm.location || null)
 const text = computed(() =>
   [location.value?.unitName, location.value?.buildingName, location.value?.floorName, location.value?.pointName].filter(Boolean).join(' · ')
 )
-const planUrl = ref(''),
-  loading = ref(false),
-  error = ref('')
-const loader = useListLoader(loading)
-function release() {
-  if (planUrl.value) URL.revokeObjectURL(planUrl.value)
-  planUrl.value = ''
-}
+const error = ref('')
+const { url: planUrl, loading, load: loadBlob, release } = useBlobUrl()
 async function loadPlan() {
-  release()
   error.value = ''
-  if (!location.value?.floorId || location.value.x == null) return loader.cancel()
+  if (!location.value?.floorId || location.value.x == null) return release()
   try {
-    const blob = await loader.run(signal => apiBlob(`/api/v1/alarms/${encodeURIComponent(props.alarm.alarmId)}/location-plan`, { signal }))
-    planUrl.value = URL.createObjectURL(blob)
+    await loadBlob(`/api/v1/alarms/${encodeURIComponent(props.alarm.alarmId)}/location-plan`, `${props.alarm.alarmId}:${location.value.floorId}:${location.value.x}`)
   } catch (e) {
-    if (!isAbort(e)) error.value = errorMessage(e)
+    error.value = errorMessage(e)
   }
 }
 watch(() => `${props.alarm.alarmId}:${location.value?.floorId || ''}:${location.value?.x ?? ''}`, loadPlan, { immediate: true })
-onBeforeUnmount(() => {
-  loader.cancel()
-  release()
-})
 </script>
 
 <template>

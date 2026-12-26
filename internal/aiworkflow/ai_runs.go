@@ -45,7 +45,7 @@ func (e *Service) RecordAIRun(meta AIRunMeta, result ports.AIWorkflowResult, run
 		record.WorkflowID = result.WorkflowID
 	}
 	if runErr != nil {
-		record.Error = truncateRunes(ports.PublicAIError(runErr), 512)
+		record.Error = model.TruncateRunes(ports.PublicAIError(runErr), 512)
 	}
 	if e.engine.Metrics != nil {
 		e.engine.Metrics.Inc(metrics.Series("ai_run_total", "workflow", record.WorkflowID, "status", record.Status))

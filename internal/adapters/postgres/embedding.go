@@ -26,7 +26,7 @@ func (r *Repository) LoadEmbeddingConfig(ctx context.Context, active bool) (port
 	if err = json.Unmarshal(raw, &cfg); err != nil {
 		return ports.EmbeddingConfig{}, false, err
 	}
-	cfg.APIKey, err = r.decryptAISecret(cfg.APIKey)
+	cfg.APIKey, err = r.DecryptAISecret(cfg.APIKey)
 	if err != nil {
 		return ports.EmbeddingConfig{}, false, err
 	}
@@ -53,7 +53,7 @@ func (r *Repository) LoadEmbeddingConfigs(ctx context.Context) (ports.EmbeddingC
 		if err := json.Unmarshal(raw, target); err != nil {
 			return out, err
 		}
-		target.APIKey, err = r.decryptAISecret(target.APIKey)
+		target.APIKey, err = r.DecryptAISecret(target.APIKey)
 		if err != nil {
 			return out, err
 		}
@@ -69,7 +69,7 @@ func (r *Repository) SaveEmbeddingConfig(ctx context.Context, cfg ports.Embeddin
 	}
 	stored := cfg
 	var err error
-	stored.APIKey, err = r.encryptAISecret(cfg.APIKey)
+	stored.APIKey, err = r.EncryptAISecret(cfg.APIKey)
 	if err != nil {
 		return err
 	}

@@ -1,19 +1,12 @@
 <script setup>
-import { can, permissionState } from '../permissions'
-import { takeNavigation } from '../router/paths'
-// 页面统一接收父级导航事件，避免多根节点透传监听器警告。
-const emit = defineEmits(['navigate'])
 import { computed, onBeforeUnmount, onMounted, reactive, ref, toRef, watch } from 'vue'
-import { UiMessage } from '../ui/feedback.js'
+import { Download, FileText, RefreshCw } from '@lucide/vue'
 import { api, apiBlob, formatTime, isAbort, notifyError, pretty } from '../api'
-import { downloadWithProgress, transferText } from '../transfer'
+import { alarmNavigation, alarmQuery } from '../alarmNavigation'
+import { confirmClose } from '../composables/unsavedGuard.js'
 import { useListLoader } from '../composables/useListLoader'
 import { usePageState } from '../composables/usePageState.js'
-import { confirmClose } from '../composables/unsavedGuard.js'
-import DeviceFilterSelect from '../components/DeviceFilterSelect.vue'
 import { confirmDelete } from '../deleteAction'
-import { alarmNavigation, alarmQuery } from '../alarmNavigation'
-const canAcknowledgeAlarm = status => status === 'ACTIVE'
 import {
   alarmLevel,
   alarmLevels,
@@ -22,17 +15,26 @@ import {
   alarmStatusTones,
   alarmType,
   dispositionResults,
+  isCritical,
   label,
   requiresVerification,
   rootCauseCategories,
   tagType,
   tone
 } from '../labels'
-import { Download, FileText, RefreshCw } from '@lucide/vue'
+import { can, permissionState } from '../permissions'
+import { takeNavigation } from '../router/paths'
+import { downloadWithProgress, transferText } from '../transfer'
+import { UiMessage } from '../ui/feedback.js'
+import DeviceFilterSelect from '../components/DeviceFilterSelect.vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import RowActions from '../components/layout/RowActions.vue'
 import StatusDot from '../components/layout/StatusDot.vue'
 import FailedNotifications from '../components/FailedNotifications.vue'
+
+// 页面统一接收父级导航事件，避免多根节点透传监听器警告。
+const emit = defineEmits(['navigate'])
+const canAcknowledgeAlarm = status => status === 'ACTIVE'
 import AlarmNotifications from '../components/AlarmNotifications.vue'
 import AlarmDisposition from '../components/AlarmDisposition.vue'
 import AlarmAttachments from '../components/AlarmAttachments.vue'
@@ -174,36 +176,27 @@ const formatDuration = ms => {
   if (minutes < 1) return '不足 1 分钟'
   return minutes < 60 ? `${minutes} 分钟` : `${(minutes / 60).toFixed(1)} 小时`
 }
-async function downloadMonthly() {
-  if (!reportMonth.value) return
-  reporting.value = true
+async function runTrackedDownload(busyRef, path, filename) {
+  busyRef.value = true
   try {
     transferProgress.value = ''
-    await downloadWithProgress(
-      '/api/v1/alarms/reports/monthly?month=' + encodeURIComponent(reportMonth.value),
-      `告警月报-${reportMonth.value}.pdf`,
-      (loaded, total) => (transferProgress.value = transferText(loaded, total))
-    )
+    await downloadWithProgress(path, filename, (loaded, total) => (transferProgress.value = transferText(loaded, total)))
   } catch (e) {
     notifyError(e)
   } finally {
-    reporting.value = false
+    busyRef.value = false
   }
 }
-async function exportAlarms() {
-  exporting.value = true
-  try {
-    transferProgress.value = ''
-    await downloadWithProgress(
-      '/api/v1/alarms/export?' + reportQuery(),
-      `告警导出-${new Date().toISOString().slice(0, 10)}.csv`,
-      (loaded, total) => (transferProgress.value = transferText(loaded, total))
-    )
-  } catch (e) {
-    notifyError(e)
-  } finally {
-    exporting.value = false
-  }
+function downloadMonthly() {
+  if (!reportMonth.value) return
+  return runTrackedDownload(
+    reporting,
+    '/api/v1/alarms/reports/monthly?month=' + encodeURIComponent(reportMonth.value),
+    `告警月报-${reportMonth.value}.pdf`
+  )
+}
+function exportAlarms() {
+  return runTrackedDownload(exporting, '/api/v1/alarms/export?' + reportQuery(), `告警导出-${new Date().toISOString().slice(0, 10)}.csv`)
 }
 function dispositionUpdated(updated) {
   if (updated && detail.value?.alarmId === updated.alarmId) detail.value = { ...detail.value, ...updated }
@@ -561,7 +554,6 @@ onBeforeUnmount(() => {
   releaseVisionThumbs()
 })
 const statusTone = value => tone(alarmStatusTones, value)
-const isCritical = value => String(value || '').toUpperCase() === 'CRITICAL'
 const filtered = computed(() => Boolean(filters.status || filters.level || filters.deviceId || filters.rootCauseCategory))
 function resetFilters() {
   filters.status = ''

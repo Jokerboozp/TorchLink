@@ -802,22 +802,12 @@ func (s *Server) captureAlarmCameraSnapshot(w http.ResponseWriter, r *http.Reque
 	if !s.requireCameras(w) {
 		return
 	}
-	if s.engine.Archive == nil {
-		problem(w, 503, "对象存储未配置，无法保存抓拍附件")
-		return
-	}
 	c := claims(r)
 	alarmID := r.PathValue("id")
 	cameraID := r.PathValue("cameraId")
 
-	alarm, err := s.engine.Repo.GetAlarm(r.Context(), c.TenantID, alarmID)
-	if err == nil && alarm.Status == "CLOSED" {
-		err = model.ErrAlarmClosed
-	} else if err == nil && len(alarm.Attachments) >= model.MaxAlarmAttachments {
-		err = model.ErrTooManyAttachments
-	}
-	if err != nil {
-		s.attachmentProblem(w, r, err)
+	alarm, ok := s.loadAttachableAlarm(w, r, c.TenantID, alarmID, "对象存储未配置，无法保存抓拍附件")
+	if !ok {
 		return
 	}
 
@@ -836,28 +826,8 @@ func (s *Server) captureAlarmCameraSnapshot(w http.ResponseWriter, r *http.Reque
 		problem(w, 502, "抓拍返回的数据不是有效图片")
 		return
 	}
-	digest := sha256.Sum256(data)
 	fileLabel := fmt.Sprintf("抓拍_%s_%s", camMeta.Name, time.Now().Format("20060102_150405"))
-	att := model.AlarmAttachment{
-		ID:          core.NewAlarmAttachmentID(),
-		Name:        attachmentName(fileLabel, ext),
-		ContentType: contentType,
-		Size:        int64(len(data)),
-		SHA256:      hex.EncodeToString(digest[:]),
-	}
-	key := model.AlarmAttachmentKey(c.TenantID, alarmID, att.ID)
-	if _, err = s.engine.Archive.PutObject(r.Context(), model.AlarmAttachmentBucket, key, bytes.NewReader(data), att.Size, contentType); err != nil {
-		s.log.ErrorContext(r.Context(), "store camera snapshot attachment failed", "alarmId", alarmID, "cameraId", cameraID, "error", err)
-		problem(w, 502, "抓拍附件保存失败，请检查对象存储")
-		return
-	}
-	alarm, err = s.engine.AddAlarmAttachment(r.Context(), c.TenantID, alarmID, att, c.Username)
-	if err != nil {
-		s.engine.DeleteObjectLater(r.Context(), model.AlarmAttachmentBucket, key)
-		s.attachmentProblem(w, r, err)
-		return
-	}
-	write(w, 200, alarm)
+	s.persistAlarmAttachment(w, r, c, alarmID, fileLabel, data, contentType, ext, "store camera snapshot attachment failed", "抓拍附件保存失败，请检查对象存储", "cameraId", cameraID)
 }
 
 // --- ZLMediaKit Webhooks ---

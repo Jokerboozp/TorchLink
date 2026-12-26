@@ -138,7 +138,6 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 	deviceGateway := map[string]string{}
 	highFindingCount := map[string]int{}
 	nonOfflineHighCount := map[string]int{}
-	rank := map[string]int{"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
 	for offset := 0; ; offset += inspectionPageSize {
 		devices, _, err := e.engine.Repo.ListManagedDevicesFiltered(ctx, ports.DeviceFilter{TenantID: tenantID}, inspectionPageSize, offset)
 		if err != nil {
@@ -264,7 +263,7 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 						nonOfflineHighCount[f.DeviceID]++
 					}
 				}
-				if rank[f.Severity] < rank[item.Severity] {
+				if inspectionSeverityRank[f.Severity] < inspectionSeverityRank[item.Severity] {
 					item.Severity = f.Severity
 				}
 				item.Findings = append(item.Findings, fmt.Sprintf("[%s] %s", c.ID(), f.Summary))
@@ -276,60 +275,13 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 		}
 	}
 	if !targeted && includeBaseline {
-		for offset := 0; ; offset += inspectionPageSize {
-			states, _, err := e.engine.Repo.ListUnregisteredDeviceStatesPage(ctx, tenantID, inspectionPageSize, offset)
-			if err != nil {
-				return report, err
-			}
-			for _, st := range states {
-				if seen[st.DeviceID] {
-					continue
-				}
-				seen[st.DeviceID] = true
-				alarmCount += activeAlarms[st.DeviceID]
-				items = append(items, healthItem(st.DeviceID, st.DeviceID, st.ProductID, st, activeAlarms[st.DeviceID], now))
-			}
-			if len(states) < inspectionPageSize {
-				break
-			}
+		if err := e.scanUnregisteredHealthDevices(ctx, tenantID, now, seen, activeAlarms, &items, &alarmCount); err != nil {
+			return report, err
 		}
 	}
-	// Detect gateway-to-child offline cascade and elevate critical risks.
-	cascadeDowngraded := map[string]bool{}
+	var cascadeDowngraded map[string]bool
 	if includeBaseline {
-		itemByID := make(map[string]int, len(items))
-		offlineGateways := map[string]bool{}
-		for i := range items {
-			itemByID[items[i].DeviceID] = i
-			if deviceRole[items[i].DeviceID] == "GATEWAY" && (items[i].BusinessStatus == "OFFLINE" || items[i].BusinessStatus == "SUSPECTED_OFFLINE") {
-				offlineGateways[items[i].DeviceID] = true
-			}
-		}
-		affectedChildren := map[string]int{}
-		for i := range items {
-			id := items[i].DeviceID
-			gwID := deviceGateway[id]
-			if gwID != "" && offlineGateways[gwID] && (items[i].BusinessStatus == "OFFLINE" || items[i].BusinessStatus == "SUSPECTED_OFFLINE") {
-				affectedChildren[gwID]++
-				items[i].Findings = append(items[i].Findings, "所属主设备离线（级联影响）")
-				items[i].Evidence = append(items[i].Evidence, map[string]any{"category": "gateway_cascade", "gatewayId": gwID})
-				if items[i].ActiveAlarmCount == 0 && nonOfflineHighCount[id] == 0 && items[i].Severity == "HIGH" {
-					items[i].Severity = "LOW"
-					cascadeDowngraded[id] = true
-				}
-			}
-		}
-		for gwID, n := range affectedChildren {
-			if idx, ok := itemByID[gwID]; ok && n > 0 {
-				items[idx].Findings = append(items[idx].Findings, fmt.Sprintf("影响 %d 台子设备离线", n))
-				items[idx].Evidence = append(items[idx].Evidence, map[string]any{"category": "gateway_cascade", "affectedChildren": n})
-				if n >= 3 {
-					items[idx].Severity = "CRITICAL"
-				} else if rank["HIGH"] < rank[items[idx].Severity] {
-					items[idx].Severity = "HIGH"
-				}
-			}
-		}
+		cascadeDowngraded = applyGatewayOfflineCascade(items, deviceRole, deviceGateway, nonOfflineHighCount)
 	}
 	for i := range items {
 		id := items[i].DeviceID
@@ -338,64 +290,14 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 		}
 	}
 	sort.Slice(items, func(i, j int) bool {
-		if rank[items[i].Severity] != rank[items[j].Severity] {
-			return rank[items[i].Severity] < rank[items[j].Severity]
+		if inspectionSeverityRank[items[i].Severity] != inspectionSeverityRank[items[j].Severity] {
+			return inspectionSeverityRank[items[i].Severity] < inspectionSeverityRank[items[j].Severity]
 		}
 		return items[i].DeviceID < items[j].DeviceID
 	})
-	counts := map[string]int{"total": len(items), "healthy": 0, "attention": 0, "critical": 0, "offline": 0, "activeAlarms": alarmCount}
-	for _, item := range items {
-		counts[strings.ToUpper(item.Severity)]++
-		if item.Severity == "INFO" {
-			counts["healthy"]++
-		} else {
-			counts["attention"]++
-		}
-		if item.Severity == "CRITICAL" {
-			counts["critical"]++
-		}
-		if item.BusinessStatus == "OFFLINE" || item.BusinessStatus == "SUSPECTED_OFFLINE" {
-			counts["offline"]++
-		}
-	}
-	// Compare only reports visible to a tenant-wide inspection, with identical scope.
+	counts := summarizeInspectionCounts(items, alarmCount)
 	if scope, ok := devicescope.FromContext(ctx); collect == nil && (!ok || scope.All && scope.Tenant == tenantID) {
-		if prev, err := e.engine.Repo.LatestHealthInspectionSummary(ctx, tenantID, "succeeded"); err == nil && reflect.DeepEqual(prev.Report.Scope, report.Scope) {
-			byID := map[string]int{}
-			for i, item := range items {
-				if item.Severity != "INFO" {
-					byID[item.DeviceID] = i
-				}
-			}
-			for offset := 0; len(byID) > 0; offset += 500 {
-				page, err := e.engine.Repo.HealthInspectionPage(ctx, tenantID, prev.ID, 500, offset)
-				if err != nil {
-					break
-				}
-				for _, old := range page.Report.Items {
-					idx, ok := byID[old.DeviceID]
-					if !ok || old.Severity == "INFO" {
-						continue
-					}
-					delete(byID, old.DeviceID)
-					oldKeys := make(map[string]bool, len(old.Findings))
-					for _, prevFinding := range old.Findings {
-						oldKeys[normalizeFindingKey(prevFinding)] = true
-					}
-					for _, finding := range items[idx].Findings {
-						if oldKeys[normalizeFindingKey(finding)] {
-							items[idx].RepeatedFindings = append(items[idx].RepeatedFindings, finding)
-						}
-					}
-					if len(items[idx].RepeatedFindings) > 0 {
-						counts["repeated"]++
-					}
-				}
-				if len(page.Report.Items) < 500 {
-					break
-				}
-			}
-		}
+		e.markRepeatedFindings(ctx, tenantID, report.Scope, items, counts)
 	}
 	report.Counts, report.Items = counts, items
 	report.Summary = fmt.Sprintf("共检查 %d 个设备，%d 个未发现异常，%d 个需要关注，%d 个离线或疑似离线。", counts["total"], counts["healthy"], counts["attention"], counts["offline"])
@@ -410,6 +312,135 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 		}
 	}
 	return report, nil
+}
+
+var inspectionSeverityRank = map[string]int{"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
+
+func (e *Service) scanUnregisteredHealthDevices(ctx context.Context, tenantID string, now int64, seen map[string]bool, activeAlarms map[string]int, items *[]model.DeviceHealthItem, alarmCount *int) error {
+	for offset := 0; ; offset += inspectionPageSize {
+		states, _, err := e.engine.Repo.ListUnregisteredDeviceStatesPage(ctx, tenantID, inspectionPageSize, offset)
+		if err != nil {
+			return err
+		}
+		for _, st := range states {
+			if seen[st.DeviceID] {
+				continue
+			}
+			seen[st.DeviceID] = true
+			*alarmCount += activeAlarms[st.DeviceID]
+			*items = append(*items, healthItem(st.DeviceID, st.DeviceID, st.ProductID, st, activeAlarms[st.DeviceID], now))
+		}
+		if len(states) < inspectionPageSize {
+			return nil
+		}
+	}
+}
+
+// applyGatewayOfflineCascade detects gateway-to-child offline cascade and elevates gateway risk.
+func applyGatewayOfflineCascade(items []model.DeviceHealthItem, deviceRole, deviceGateway map[string]string, nonOfflineHighCount map[string]int) map[string]bool {
+	downgraded := map[string]bool{}
+	itemByID := make(map[string]int, len(items))
+	offlineGateways := map[string]bool{}
+	for i := range items {
+		itemByID[items[i].DeviceID] = i
+		if deviceRole[items[i].DeviceID] == "GATEWAY" && isOfflineStatus(items[i].BusinessStatus) {
+			offlineGateways[items[i].DeviceID] = true
+		}
+	}
+	affectedChildren := map[string]int{}
+	for i := range items {
+		id := items[i].DeviceID
+		gwID := deviceGateway[id]
+		if gwID == "" || !offlineGateways[gwID] || !isOfflineStatus(items[i].BusinessStatus) {
+			continue
+		}
+		affectedChildren[gwID]++
+		items[i].Findings = append(items[i].Findings, "所属主设备离线（级联影响）")
+		items[i].Evidence = append(items[i].Evidence, map[string]any{"category": "gateway_cascade", "gatewayId": gwID})
+		if items[i].ActiveAlarmCount == 0 && nonOfflineHighCount[id] == 0 && items[i].Severity == "HIGH" {
+			items[i].Severity = "LOW"
+			downgraded[id] = true
+		}
+	}
+	for gwID, n := range affectedChildren {
+		idx, ok := itemByID[gwID]
+		if !ok || n <= 0 {
+			continue
+		}
+		items[idx].Findings = append(items[idx].Findings, fmt.Sprintf("影响 %d 台子设备离线", n))
+		items[idx].Evidence = append(items[idx].Evidence, map[string]any{"category": "gateway_cascade", "affectedChildren": n})
+		if n >= 3 {
+			items[idx].Severity = "CRITICAL"
+		} else if inspectionSeverityRank["HIGH"] < inspectionSeverityRank[items[idx].Severity] {
+			items[idx].Severity = "HIGH"
+		}
+	}
+	return downgraded
+}
+
+func isOfflineStatus(status string) bool {
+	return status == "OFFLINE" || status == "SUSPECTED_OFFLINE"
+}
+
+func summarizeInspectionCounts(items []model.DeviceHealthItem, alarmCount int) map[string]int {
+	counts := map[string]int{"total": len(items), "healthy": 0, "attention": 0, "critical": 0, "offline": 0, "activeAlarms": alarmCount}
+	for _, item := range items {
+		counts[strings.ToUpper(item.Severity)]++
+		if item.Severity == "INFO" {
+			counts["healthy"]++
+		} else {
+			counts["attention"]++
+		}
+		if item.Severity == "CRITICAL" {
+			counts["critical"]++
+		}
+		if isOfflineStatus(item.BusinessStatus) {
+			counts["offline"]++
+		}
+	}
+	return counts
+}
+
+// markRepeatedFindings compares with the previous succeeded tenant-wide report of identical scope.
+func (e *Service) markRepeatedFindings(ctx context.Context, tenantID string, scope model.InspectionScope, items []model.DeviceHealthItem, counts map[string]int) {
+	prev, err := e.engine.Repo.LatestHealthInspectionSummary(ctx, tenantID, "succeeded")
+	if err != nil || !reflect.DeepEqual(prev.Report.Scope, scope) {
+		return
+	}
+	byID := map[string]int{}
+	for i, item := range items {
+		if item.Severity != "INFO" {
+			byID[item.DeviceID] = i
+		}
+	}
+	for offset := 0; len(byID) > 0; offset += 500 {
+		page, err := e.engine.Repo.HealthInspectionPage(ctx, tenantID, prev.ID, 500, offset)
+		if err != nil {
+			return
+		}
+		for _, old := range page.Report.Items {
+			idx, ok := byID[old.DeviceID]
+			if !ok || old.Severity == "INFO" {
+				continue
+			}
+			delete(byID, old.DeviceID)
+			oldKeys := make(map[string]bool, len(old.Findings))
+			for _, prevFinding := range old.Findings {
+				oldKeys[normalizeFindingKey(prevFinding)] = true
+			}
+			for _, finding := range items[idx].Findings {
+				if oldKeys[normalizeFindingKey(finding)] {
+					items[idx].RepeatedFindings = append(items[idx].RepeatedFindings, finding)
+				}
+			}
+			if len(items[idx].RepeatedFindings) > 0 {
+				counts["repeated"]++
+			}
+		}
+		if len(page.Report.Items) < 500 {
+			return
+		}
+	}
 }
 func (e *Service) inspectHealthAdvice(ctx context.Context, tenantID string, report model.DeviceHealthReport) (model.DeviceHealthReport, error) {
 	now, counts, items := report.GeneratedAt, report.Counts, report.Items
@@ -563,10 +594,6 @@ func inspectionRetrievalQuery(items []model.DeviceHealthItem) string {
 		terms = append(terms, item.Findings...)
 	}
 	return retrievalQuery("设备巡检 维护保养 故障处置", terms)
-}
-
-func inspectionPromptSnapshot(now int64, counts map[string]int, items []model.DeviceHealthItem) map[string]any {
-	return inspectionPromptSnapshotWithLimit(now, counts, items, inspectionPromptLimit)
 }
 
 func inspectionPromptSnapshotWithLimit(now int64, counts map[string]int, items []model.DeviceHealthItem, limit int) map[string]any {

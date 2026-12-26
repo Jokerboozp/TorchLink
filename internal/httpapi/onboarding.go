@@ -45,7 +45,6 @@ func (s *Server) onboardingPreflight(w http.ResponseWriter, r *http.Request) {
 		s.enrollProblem(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	write(w, 200, result)
 }
 
@@ -89,7 +88,6 @@ func (s *Server) onboardingEnroll(w http.ResponseWriter, r *http.Request) {
 		s.enrollProblem(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	response := struct {
 		onboarding.EnrollResult
 		AccessInfo map[string]any `json:"accessInfo,omitempty"`

@@ -8,7 +8,7 @@ import { UiMessage } from '../ui/feedback.js'
 import { api, formatTime, isAbort, notifyError } from '../api'
 import { useListLoader } from '../composables/useListLoader'
 import { confirmDelete, confirmed } from '../deleteAction'
-import { alarmLevels, alarmType, alarmTypes, formatRuleAction, label, tagType } from '../labels'
+import { alarmLevels, alarmType, alarmTypes, formatRuleAction, isCritical, label, tagType } from '../labels'
 import { Plus, RefreshCw, Search, Wand2 } from '@lucide/vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
@@ -79,17 +79,18 @@ const conditionOperators = [
   { label: '字段存在 (exists)', value: 'exists' }
 ]
 const actionTypes = [
-  { label: '[现场] 平面图定位高亮', value: 'LOCATE_FLOORPLAN', hint: '自动跳转平面监控并高亮目标设备所在楼层与点位' },
-  { label: '[现场] 设备进入检修静默', value: 'MAINTENANCE_SILENCE', hint: '服务端将目标设备设为检修静默，抑制重复告警风暴且保留数据采集' },
-  { label: '[现场] 停用设备', value: 'DISABLE_DEVICE', hint: '服务端自动停用目标设备并级联置为离线，快速止损' },
-  { label: '[现场] 查询特定设备', value: 'QUERY_DEVICE', hint: '自动打开目标设备（如关联水泵/网关）详情排查实时状态' },
+  { label: '[现场] 平面图定位高亮', value: 'LOCATE_FLOORPLAN', needsDevice: true, hint: '自动跳转平面监控并高亮目标设备所在楼层与点位' },
+  { label: '[现场] 设备进入检修静默', value: 'MAINTENANCE_SILENCE', needsDevice: true, hint: '服务端将目标设备设为检修静默，抑制重复告警风暴且保留数据采集' },
+  { label: '[现场] 停用设备', value: 'DISABLE_DEVICE', needsDevice: true, hint: '服务端自动停用目标设备并级联置为离线，快速止损' },
+  { label: '[现场] 查询特定设备', value: 'QUERY_DEVICE', needsDevice: true, hint: '自动打开目标设备（如关联水泵/网关）详情排查实时状态' },
   { label: '[现场] 自动触发 AI 告警归因', value: 'TRIGGER_AI_DIAGNOSIS', hint: '服务端自动启动云端 AI 根因分析并生成现场排查建议（无人值守生效）' },
   { label: '[现场] 自动抓拍关联摄像头留证', value: 'CAPTURE_CAMERA_SNAPSHOT', hint: '服务端自动抓拍告警关联摄像头的现场画面，写入告警附件留证（需启用视频模块）' },
-  { label: '[复盘] 自动留存复盘证据包', value: 'SNAPSHOT_EVIDENCE', hint: '服务端自动抓取告警时段原始报文与遥测快照，固化为告警附件永久留存' },
-  { label: '[复盘] 下载时段日志到本地', value: 'DOWNLOAD_LOGS', hint: '值班在线时自动打包下载告警前指定时段的原始报文 ZIP 到本地' },
-  { label: '[复盘] 查看告警时段原始报文', value: 'OPEN_RAW_WINDOW', hint: '自动跳转原始报文并预填设备与告警时段，便于查看解析与回放' },
+  { label: '[复盘] 自动留存复盘证据包', value: 'SNAPSHOT_EVIDENCE', needsDevice: true, needsWindow: true, hint: '服务端自动抓取告警时段原始报文与遥测快照，固化为告警附件永久留存' },
+  { label: '[复盘] 下载时段日志到本地', value: 'DOWNLOAD_LOGS', needsDevice: true, needsWindow: true, hint: '值班在线时自动打包下载告警前指定时段的原始报文 ZIP 到本地' },
+  { label: '[复盘] 查看告警时段原始报文', value: 'OPEN_RAW_WINDOW', needsDevice: true, needsWindow: true, hint: '自动跳转原始报文并预填设备与告警时段，便于查看解析与回放' },
   { label: '[页面] 打开业务页面', value: 'OPEN_PAGE', hint: '自动跳转到指定平台页面并附带告警/设备上下文' }
 ]
+const actionMetaByType = Object.fromEntries(actionTypes.map(item => [item.value, item]))
 const logWindowOptions = [
   { label: '告警前 5 分钟', value: 5 },
   { label: '告警前 15 分钟', value: 15 },
@@ -114,12 +115,9 @@ const actionPages = [
   { label: '原始报文', value: 'raw' }
 ]
 const supportedVisualActionTypes = new Set(actionTypes.map(item => item.value))
-const actionHint = type => actionTypes.find(item => item.value === type)?.hint || ''
-const actionNeedsDevice = type =>
-  ['LOCATE_FLOORPLAN', 'MAINTENANCE_SILENCE', 'DISABLE_DEVICE', 'QUERY_DEVICE', 'SNAPSHOT_EVIDENCE', 'DOWNLOAD_LOGS', 'OPEN_RAW_WINDOW'].includes(
-    type
-  )
-const actionNeedsWindow = type => ['SNAPSHOT_EVIDENCE', 'DOWNLOAD_LOGS', 'OPEN_RAW_WINDOW'].includes(type)
+const actionHint = type => actionMetaByType[type]?.hint || ''
+const actionNeedsDevice = type => Boolean(actionMetaByType[type]?.needsDevice)
+const actionNeedsWindow = type => Boolean(actionMetaByType[type]?.needsWindow)
 const fireRulePresets = [
   {
     key: 'smoke_fire',
@@ -347,23 +345,20 @@ function fieldLabel(item) {
     .join(' · ')
   return `${item.name || item.field}（${fieldKinds[item.kind] || item.kind} ${item.field}${extra ? ` · ${extra}` : ''}）`
 }
+function defaultConditionForField(item) {
+  const field = item.kind === 'property' ? item.field : `event.${item.field}`
+  if (item.kind === 'event') return { field, operator: 'exists', value: '' }
+  if (['number', 'integer'].includes(item.dataType)) {
+    if (item.alarmLow != null && item.alarmHigh == null) return { field, operator: '<', value: item.alarmLow }
+    return { field, operator: '>', value: item.alarmHigh ?? item.max ?? 0 }
+  }
+  return { field, operator: '==', value: item.dataType === 'boolean' ? true : '' }
+}
 function insertField(key) {
   const item = productFields.value.find(x => `${x.kind}:${x.field}` === key)
   fieldPick.value = ''
   if (!item) return
-  const field = item.kind === 'property' ? item.field : `event.${item.field}`
-  const numeric = ['number', 'integer'].includes(item.dataType)
-  const condition =
-    item.kind === 'event'
-      ? { field, operator: 'exists', value: '' }
-      : numeric && item.alarmLow != null && item.alarmHigh == null
-        ? { field, operator: '<', value: item.alarmLow }
-        : numeric
-          ? { field, operator: '>', value: item.alarmHigh ?? item.max ?? 0 }
-          : item.dataType === 'boolean'
-            ? { field, operator: '==', value: true }
-            : { field, operator: '==', value: '' }
-  visualConditions.value.push(condition)
+  visualConditions.value.push(defaultConditionForField(item))
 }
 
 const loader = useListLoader(loading)
@@ -526,7 +521,6 @@ async function toggleRuleEnabled(row, nextEnabled) {
   try {
     const payload = { ...row, enabled: nextEnabled }
     delete payload.id
-    delete payload.genginePlaceholder
     const confirmed = await submitWithConflictConfirm(
       `/api/v1/rules/${encodeURIComponent(row.id)}`,
       'PUT',
@@ -664,7 +658,7 @@ function rowActions(row) {
         ><template #default="{ row }"
           ><ui-tag
             :type="tagType(row.level)"
-            :class="{ 'tag-critical': String(row.level || '').toUpperCase() === 'CRITICAL' }"
+            :class="{ 'tag-critical': isCritical(row.level) }"
             round
             >{{ label(alarmLevels, row.level, '未设置') }}</ui-tag
           ></template

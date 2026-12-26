@@ -3,11 +3,13 @@
 // 告警生成时记录位置快照；按单位授权的用户可见该单位下已标注的设备。
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRef, watch } from 'vue'
 import { ChevronDown, ChevronRight, Download, MapPin, Monitor, Plus, RefreshCw, Upload, Video } from '@lucide/vue'
-import { api, apiBlob, download, isAbort, notifyError } from '../api'
+import { api, download, isAbort, notifyError } from '../api'
+import { useBlobUrl } from '../composables/useBlobUrl'
 import { useListLoader } from '../composables/useListLoader'
 import { useDeviceSearch } from '../composables/useDeviceSearch'
 import { confirmDelete } from '../deleteAction'
 import { UiMessage } from '../ui/feedback.js'
+import { cameraAccessLabel } from '../labels'
 import { errorMessage } from '../presentation'
 import { can, permissionState } from '../permissions'
 import FilterBar from '../components/layout/FilterBar.vue'
@@ -18,7 +20,7 @@ import { confirmClose, trackDialogForm } from '../composables/unsavedGuard.js'
 import RowActions from '../components/layout/RowActions.vue'
 import SiteEditorDialog from '../components/sites/SiteEditorDialog.vue'
 import SiteImportDialog from '../components/sites/SiteImportDialog.vue'
-import { floorLabel, pointFraction, sitePayload, siteTree } from '../sites'
+import { floorLabel, pointFraction, sitePayload, siteTree, toggleSetValue } from '../sites'
 const emit = defineEmits(['navigate'])
 
 const data = reactive({ units: [], buildings: [], floors: [], points: [] })
@@ -41,14 +43,12 @@ function isUnitOpen(id) {
 function isBuildingOpen(id) {
   return expandedBuildings.value.has(id)
 }
-function toggleSet(setRef, id) {
-  const next = new Set(setRef.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  setRef.value = next
+const toggleUnit = id => {
+  expandedUnits.value = toggleSetValue(expandedUnits.value, id)
 }
-const toggleUnit = id => toggleSet(expandedUnits, id)
-const toggleBuilding = id => toggleSet(expandedBuildings, id)
+const toggleBuilding = id => {
+  expandedBuildings.value = toggleSetValue(expandedBuildings.value, id)
+}
 function collapseAllTree() {
   expandedUnits.value = new Set()
   expandedBuildings.value = new Set()
@@ -69,6 +69,12 @@ const building = computed(() =>
   data.buildings.find(item => item.id === (selected.kind === 'building' ? selected.id : floor.value?.buildingId))
 )
 const floor = computed(() => (selected.kind === 'floor' ? data.floors.find(item => item.id === selected.id) : null))
+const selectedNode = computed(() => ({ unit: unit.value, building: building.value, floor: floor.value })[selected.kind] || null)
+const selectedTitle = computed(() => {
+  if (selected.kind === 'unit') return unit.value?.name || ''
+  if (selected.kind === 'building') return building.value?.name || ''
+  return `${building.value?.name || ''} · ${floorLabel(floor.value)}`
+})
 const visiblePoints = computed(() =>
   data.points.filter(point =>
     selected.kind === 'unit'
@@ -286,25 +292,20 @@ const deviceSearch = useDeviceSearch(() => form.deviceId)
 const { devices, loading: devicesLoading, search: searchDevices, onSearch: onDeviceSearch } = deviceSearch
 
 // 平面图
-const planUrl = ref(''),
-  planLoading = ref(false),
-  planError = ref(''),
+const { url: planUrl, loading: planLoading, load: loadPlanBlob, release: releasePlan } = useBlobUrl()
+const planError = ref(''),
   uploading = ref(false),
   planInput = ref(null)
-const planLoader = useListLoader(planLoading)
-function releasePlan() {
-  if (planUrl.value) URL.revokeObjectURL(planUrl.value)
-  planUrl.value = ''
-}
 async function loadPlan() {
-  releasePlan()
   planError.value = ''
-  if (!floor.value?.plan) return planLoader.cancel()
+  if (!floor.value?.plan) return releasePlan()
   try {
-    const blob = await planLoader.run(signal => apiBlob(`/api/v1/sites/floors/${encodeURIComponent(floor.value.id)}/plan`, { signal }))
-    planUrl.value = URL.createObjectURL(blob)
+    await loadPlanBlob(
+      `/api/v1/sites/floors/${encodeURIComponent(floor.value.id)}/plan`,
+      `${floor.value.id}:${floor.value.plan.sha256 || ''}`
+    )
   } catch (error) {
-    if (!isAbort(error)) planError.value = errorMessage(error)
+    planError.value = errorMessage(error)
   }
 }
 watch(() => `${floor.value?.id || ''}:${floor.value?.plan?.sha256 || ''}`, loadPlan)
@@ -568,15 +569,7 @@ onBeforeUnmount(() => {
       <template v-else>
         <header class="site-detail-header">
           <div>
-            <h2>
-              {{
-                selected.kind === 'unit'
-                  ? unit?.name
-                  : selected.kind === 'building'
-                    ? building?.name
-                    : `${building?.name || ''} · ${floorLabel(floor)}`
-              }}
-            </h2>
+            <h2>{{ selectedTitle }}</h2>
             <small v-if="selected.kind === 'unit'">{{
               [unit?.code, unit?.address, unit?.contact, unit?.phone].filter(Boolean).join(' · ') || '未填写编码、地址与联系人'
             }}</small>
@@ -632,7 +625,7 @@ onBeforeUnmount(() => {
             <ui-button
               v-permission="`PUT /api/v1/sites/${kinds[selected.kind].path}/:id`"
               size="small"
-              @click="openEditor(selected.kind, selected.kind === 'unit' ? unit : selected.kind === 'building' ? building : floor)"
+              @click="openEditor(selected.kind, selectedNode)"
               >编辑</ui-button
             >
             <ui-button
@@ -640,7 +633,7 @@ onBeforeUnmount(() => {
               size="small"
               plain
               type="danger"
-              @click="remove(selected.kind, selected.kind === 'unit' ? unit : selected.kind === 'building' ? building : floor)"
+              @click="remove(selected.kind, selectedNode)"
               >删除</ui-button
             >
           </div>
@@ -773,7 +766,7 @@ onBeforeUnmount(() => {
                 <div>
                   <strong>{{ cam.name }}</strong>
                   <small class="site-subline">
-                    {{ cam.accessType === 'gb28181' ? 'GB/T 28181' : String(cam.accessType || '').toUpperCase() }}
+                    {{ cameraAccessLabel(cam.accessType) }}
                     · {{ cam.x != null ? `已标注 (${(cam.x * 100).toFixed(0)}%, ${(cam.y * 100).toFixed(0)}%)` : '未在平面图标注' }}
                   </small>
                 </div>
@@ -819,7 +812,7 @@ onBeforeUnmount(() => {
             v-for="cam in allCameras"
             :key="cam.id"
             :value="cam.id"
-            :label="`${cam.name}（${cam.accessType === 'gb28181' ? 'GB/T 28181' : String(cam.accessType || '').toUpperCase()}${cam.floorId === floor?.id && cam.x != null ? ' · 已在本层标注' : ''}）`"
+            :label="`${cam.name}（${cameraAccessLabel(cam.accessType)}${cam.floorId === floor?.id && cam.x != null ? ' · 已在本层标注' : ''}）`"
           />
         </ui-select>
       </ui-form-item>

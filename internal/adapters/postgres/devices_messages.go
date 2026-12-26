@@ -232,7 +232,7 @@ func (r *Repository) listRawIndexesOrdered(ctx context.Context, f ports.RawFilte
 		dir = "ASC"
 	}
 	q += fmt.Sprintf(" ORDER BY r.received_at %s,r.message_id %s LIMIT $%d OFFSET $%d", dir, dir, len(args)-1, len(args))
-	rows, err := r.reader().Query(ctx, q, args...)
+	rows, err := r.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -260,10 +260,10 @@ func (r *Repository) CountRawIndexes(ctx context.Context, f ports.RawFilter) (in
 	var total int
 	if f.CountLimit > 0 {
 		args = append(args, f.CountLimit)
-		err := r.reader().QueryRow(ctx, fmt.Sprintf("SELECT count(*) FROM (SELECT 1 FROM %s LIMIT $%d) capped", from, len(args)), args...).Scan(&total)
+		err := r.pool.QueryRow(ctx, fmt.Sprintf("SELECT count(*) FROM (SELECT 1 FROM %s LIMIT $%d) capped", from, len(args)), args...).Scan(&total)
 		return total, err
 	}
-	err := r.reader().QueryRow(ctx, "SELECT count(*) FROM "+from, args...).Scan(&total)
+	err := r.pool.QueryRow(ctx, "SELECT count(*) FROM "+from, args...).Scan(&total)
 	return total, err
 }
 
@@ -355,7 +355,7 @@ func (r *Repository) PropertyHistory(ctx context.Context, tenant, device, proper
 	if limit <= 0 {
 		limit = 1000
 	}
-	rows, err := r.reader().Query(ctx, `SELECT ts, properties -> $3, message_id FROM standard_message WHERE tenant_id=$1 AND device_id=$2 AND properties ? $3 AND ts >= $4::bigint AND ($4::bigint <= 0 OR created_at >= $4 - 86400000) AND ($5::bigint=0 OR (ts <= $5 AND created_at <= $5 + 86400000)) ORDER BY ts DESC LIMIT $6`, tenant, device, property, start, end, limit)
+	rows, err := r.pool.Query(ctx, `SELECT ts, properties -> $3, message_id FROM standard_message WHERE tenant_id=$1 AND device_id=$2 AND properties ? $3 AND ts >= $4::bigint AND ($4::bigint <= 0 OR created_at >= $4 - 86400000) AND ($5::bigint=0 OR (ts <= $5 AND created_at <= $5 + 86400000)) ORDER BY ts DESC LIMIT $6`, tenant, device, property, start, end, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -379,10 +379,10 @@ func (r *Repository) PropertyHistoryPage(ctx context.Context, tenant, device, pr
 	limit, offset = normalizePage(limit, offset)
 	where := `WHERE tenant_id=$1 AND device_id=$2 AND properties ? $3 AND ts >= $4::bigint AND ($4::bigint <= 0 OR created_at >= $4 - 86400000) AND ($5::bigint=0 OR (ts <= $5 AND created_at <= $5 + 86400000))`
 	var total int
-	if err := r.reader().QueryRow(ctx, `SELECT count(*) FROM standard_message `+where, tenant, device, property, start, end).Scan(&total); err != nil {
+	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM standard_message `+where, tenant, device, property, start, end).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := r.reader().Query(ctx, `SELECT ts, properties -> $3, message_id FROM standard_message `+where+` ORDER BY ts DESC, message_id DESC LIMIT $6 OFFSET $7`, tenant, device, property, start, end, limit, offset)
+	rows, err := r.pool.Query(ctx, `SELECT ts, properties -> $3, message_id FROM standard_message `+where+` ORDER BY ts DESC, message_id DESC LIMIT $6 OFFSET $7`, tenant, device, property, start, end, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}

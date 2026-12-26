@@ -54,7 +54,7 @@ func (r *Repository) ListAIConversations(ctx context.Context, tenantID, actor, w
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	rows, err := r.reader().Query(ctx, `SELECT `+aiConversationColumns+` FROM ai_conversation
+	rows, err := r.pool.Query(ctx, `SELECT `+aiConversationColumns+` FROM ai_conversation
  WHERE tenant_id=$1 AND actor=$2 AND workflow_id=$3 AND access_version=$4 ORDER BY updated_at DESC, id DESC LIMIT $5`, tenantID, actor, workflowID, accessVersion, limit)
 	if err != nil {
 		return nil, err
@@ -75,14 +75,14 @@ func (r *Repository) GetAIConversation(ctx context.Context, tenantID, actor, id,
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
-	v, err := scanAIConversation(r.reader().QueryRow(ctx, `SELECT `+aiConversationColumns+` FROM ai_conversation WHERE tenant_id=$1 AND actor=$2 AND id=$3 AND access_version=$4`, tenantID, actor, id, accessVersion))
+	v, err := scanAIConversation(r.pool.QueryRow(ctx, `SELECT `+aiConversationColumns+` FROM ai_conversation WHERE tenant_id=$1 AND actor=$2 AND id=$3 AND access_version=$4`, tenantID, actor, id, accessVersion))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return v, nil, ErrNotFound
 	}
 	if err != nil {
 		return v, nil, err
 	}
-	rows, err := r.reader().Query(ctx, `SELECT seq,role,text,run_id,status,created_at FROM (
+	rows, err := r.pool.Query(ctx, `SELECT seq,role,text,run_id,status,created_at FROM (
  SELECT seq,role,text,run_id,status,created_at FROM ai_conversation_message WHERE tenant_id=$1 AND actor=$2 AND conversation_id=$3 ORDER BY seq DESC LIMIT $4
 ) recent ORDER BY seq`, tenantID, actor, id, limit)
 	if err != nil {

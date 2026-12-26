@@ -11,7 +11,7 @@ import (
 // DeviceOverviewCounts aggregates registered devices and their states in one
 // statement; the result matches the memory store.
 func (r *Repository) DeviceOverviewCounts(ctx context.Context, tenant string, restrict bool, ids []string) (model.DeviceOverview, error) {
-	rows, err := r.reader().Query(ctx, `
+	rows, err := r.pool.Query(ctx, `
  WITH d AS (
   SELECT id, status, body->>'deviceRole' AS role, coalesce((body->>'autoRegistered')::boolean, false) AS auto
   FROM device_registry WHERE tenant_id=$1 AND (NOT $2::boolean OR id=ANY($3::text[]))
@@ -81,7 +81,7 @@ func (r *Repository) AlarmOverviewCounts(ctx context.Context, f ports.AlarmFilte
  UNION ALL SELECT 'level', coalesce(nullif(btrim(level),''),'UNKNOWN'), count(*) FROM a GROUP BY 2
  UNION ALL SELECT 'source', coalesce(nullif(btrim(source),''),'UNKNOWN'), count(*) FROM a GROUP BY 2`, where, len(args)-1, len(args))
 	out := model.NewAlarmOverview()
-	rows, err := r.reader().Query(ctx, query, args...)
+	rows, err := r.pool.Query(ctx, query, args...)
 	if err != nil {
 		return out, err
 	}
@@ -118,7 +118,7 @@ func (r *Repository) AIAnalysisOutcomes(ctx context.Context, f ports.AlarmFilter
 		where = " WHERE true"
 	}
 	args = append(args, promptVersion)
-	rows, err := r.reader().Query(ctx, fmt.Sprintf(`SELECT coalesce(body->'disposition'->>'aiRiskLevel',''), body->'disposition'->>'result', coalesce(body->'disposition'->>'aiPromptVersion',''),
+	rows, err := r.pool.Query(ctx, fmt.Sprintf(`SELECT coalesce(body->'disposition'->>'aiRiskLevel',''), body->'disposition'->>'result', coalesce(body->'disposition'->>'aiPromptVersion',''),
  coalesce(body->'disposition'->>'aiTopCategory',''), coalesce(body->'disposition'->>'rootCauseCategory',''), coalesce(body->'disposition'->>'aiFalsePrediction',''), count(*)
  FROM alarm_record%s AND body ? 'disposition' AND ($%d = '' OR body->'disposition'->>'aiPromptVersion' = $%d)
  GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 1, 2, 3, 4, 5, 6`, where, len(args), len(args)), args...)

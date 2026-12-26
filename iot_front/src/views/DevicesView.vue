@@ -32,7 +32,7 @@ import DeviceCredentialDialog from '../components/devices/DeviceCredentialDialog
 import DeviceEditDialog from '../components/devices/DeviceEditDialog.vue'
 const DeviceOnboarding = defineAsyncComponent(() => import('../components/DeviceOnboarding.vue'))
 const DeviceBatchOnboarding = defineAsyncComponent(() => import('../components/DeviceBatchOnboarding.vue'))
-import { copyText } from '../clipboard'
+import { copyWithFeedback } from '../clipboard'
 import { useRealtime } from '../composables/useRealtime'
 
 const emit = defineEmits(['navigate'])
@@ -409,11 +409,12 @@ function showCredential(value) {
   credential.value = value
   credentialDialog.value = true
 }
-async function copyCredential() {
-  if (await copyText(`X-Device-Key: ${credential.value.accessKey}\nX-Device-Secret: ${credential.value.secret}`))
-    UiMessage.success('凭证已复制')
-  else UiMessage.warning('浏览器不允许复制，请手动选择文本')
-}
+const copyCredential = () =>
+  copyWithFeedback(
+    `X-Device-Key: ${credential.value.accessKey}\nX-Device-Secret: ${credential.value.secret}`,
+    '凭证已复制',
+    '浏览器不允许复制，请手动选择文本'
+  )
 function hasReported(row) {
   return Number(row.runtimeState?.lastSeenAt || 0) > 0
 }
@@ -719,9 +720,9 @@ onBeforeUnmount(() => {
       @update:page="changeRegistryPage"
       @update:page-size="changeRegistryPageSize"
     >
-      <div v-if="selectedDeviceIds.length > 0" class="device-batch-bar" role="region" aria-label="批量操作栏">
-        <span class="device-batch-bar__count">已选 <strong>{{ selectedDeviceIds.length }}</strong> 台设备</span>
-        <div class="device-batch-bar__actions">
+      <div v-if="selectedDeviceIds.length > 0" class="resource-batch-bar" role="region" aria-label="批量操作栏">
+        <span class="resource-batch-bar__count">已选 <strong>{{ selectedDeviceIds.length }}</strong> 台设备</span>
+        <div class="resource-batch-bar__actions">
           <ui-button
             v-if="can('PUT /api/v1/device-registry/:id')"
             size="small"
@@ -985,27 +986,6 @@ onBeforeUnmount(() => {
 .devices-filter-grid > * {
   width: 100%;
   min-width: 0;
-}
-.device-batch-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-4);
-  padding: var(--space-2) var(--space-4);
-  background: var(--primary-soft);
-  border-bottom: 1px solid var(--primary-border);
-  font-size: var(--font-size-sm);
-  color: var(--primary-text);
-}
-.device-batch-bar__count strong {
-  font-weight: var(--font-weight-semibold);
-}
-.device-batch-bar__actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
 }
 .device-cards-wrap {
   padding: var(--space-4);

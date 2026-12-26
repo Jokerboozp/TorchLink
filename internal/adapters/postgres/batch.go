@@ -92,7 +92,7 @@ func (r *Repository) ListRecentDeviceMessages(ctx context.Context, tenant string
 	if len(deviceIDs) == 0 || perDeviceLimit <= 0 {
 		return out, nil
 	}
-	rows, err := r.reader().Query(ctx, `
+	rows, err := r.pool.Query(ctx, `
 SELECT d.id, m.body
 FROM (SELECT DISTINCT id FROM unnest($2::text[]) AS u(id)) d
 CROSS JOIN LATERAL (
@@ -129,7 +129,7 @@ func (r *Repository) InspectionSamples(ctx context.Context, tenant string, ids [
 	if len(ids) == 0 || !telemetry && !communication {
 		return out, nil
 	}
-	rows, err := r.reader().Query(ctx, `
+	rows, err := r.pool.Query(ctx, `
  WITH devices AS (SELECT DISTINCT unnest($2::text[]) AS id)
  SELECT d.id,m.ts,m.properties,0 AS switches FROM devices d
  CROSS JOIN LATERAL (

@@ -111,12 +111,8 @@ func (s *Server) publishProtocolReleaseV2(w http.ResponseWriter, r *http.Request
 		problem(w, 422, err.Error())
 		return
 	}
-	if release.ParserType == parser.GoProtocolParserName && artifactTestCountV2(release.Artifact) == 0 {
+	if artifactTestCountV2(release.Artifact) == 0 {
 		problem(w, 422, "custom protocol release has no passing package test cases")
-		return
-	}
-	if release.Artifact["generatedMapping"] == true && release.Status != "VALIDATED" && release.Status != "PUBLISHED" {
-		problem(w, 422, "请先用真实样本完成解析预览")
 		return
 	}
 	now := time.Now().UnixMilli()

@@ -1,7 +1,6 @@
 package core
 
 import (
-	"encoding/json"
 	"math"
 	"sort"
 	"strings"
@@ -42,7 +41,7 @@ func thingModelIssues(tm *model.ThingModel, msg *model.StandardMessage) []string
 		case !thingValueMatches(field.DataType, value):
 			issues = append(issues, QualityType+":"+name)
 		case field.Numeric():
-			if number, _ := thingNumber(value); field.Min != nil && number < *field.Min || field.Max != nil && number > *field.Max {
+			if number, _ := exprNumber(value); field.Min != nil && number < *field.Min || field.Max != nil && number > *field.Max {
 				issues = append(issues, QualityRange+":"+name)
 			}
 		}
@@ -79,36 +78,13 @@ func (e *Engine) markThingQuality(product model.Product, msg *model.StandardMess
 	}
 }
 
-func thingNumber(value any) (float64, bool) {
-	switch v := value.(type) {
-	case float64:
-		return v, true
-	case float32:
-		return float64(v), true
-	case int:
-		return float64(v), true
-	case int64:
-		return float64(v), true
-	case int32:
-		return float64(v), true
-	case uint64:
-		return float64(v), true
-	case uint32:
-		return float64(v), true
-	case json.Number:
-		f, err := v.Float64()
-		return f, err == nil
-	}
-	return 0, false
-}
-
 func thingValueMatches(dataType string, value any) bool {
 	switch dataType {
 	case "number":
-		_, ok := thingNumber(value)
+		_, ok := exprNumber(value)
 		return ok
 	case "integer":
-		n, ok := thingNumber(value)
+		n, ok := exprNumber(value)
 		return ok && n == math.Trunc(n)
 	case "string":
 		_, ok := value.(string)

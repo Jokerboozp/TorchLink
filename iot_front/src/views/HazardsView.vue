@@ -9,7 +9,7 @@ import { takeNavigation } from '../router/paths'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
 import StatusDot from '../components/layout/StatusDot.vue'
-import { businessStatuses, businessStatusTones, inspectionSeverities, label, tagType, tone } from '../labels'
+import { businessStatuses, businessStatusTones, inspectionSeverities, isCritical, label, tagType, tone } from '../labels'
 import { useSessionStore } from '../stores/session'
 
 const emit = defineEmits(['navigate'])
@@ -308,7 +308,7 @@ onBeforeUnmount(() => {
           <template #default="{ row }">
             <ui-tag
               :type="tagType(row.severity)"
-              :class="{ 'tag-critical': String(row.severity || '').toUpperCase() === 'CRITICAL' }"
+              :class="{ 'tag-critical': isCritical(row.severity) }"
               size="small"
               round
               >{{ label(inspectionSeverities, String(row.severity || '').toUpperCase(), '未分级') }}</ui-tag
@@ -377,7 +377,7 @@ onBeforeUnmount(() => {
             </div>
             <ui-tag
               :type="tagType(row.severity)"
-              :class="{ 'tag-critical': String(row.severity || '').toUpperCase() === 'CRITICAL' }"
+              :class="{ 'tag-critical': isCritical(row.severity) }"
               size="small"
               round
               >{{ label(inspectionSeverities, String(row.severity || '').toUpperCase(), '未分级') }}</ui-tag

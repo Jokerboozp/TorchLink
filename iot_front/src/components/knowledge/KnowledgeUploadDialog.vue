@@ -252,8 +252,7 @@ onBeforeUnmount(() => {
 .knowledge-upload-step strong {
   font-size: 14px;
 }
-.knowledge-upload-step small,
-.field-tip {
+.knowledge-upload-step small {
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1.5;
@@ -268,10 +267,6 @@ onBeforeUnmount(() => {
   width: 100%;
   min-width: 0;
 } /* 表单字段与选择器占据整行。 */
-.knowledge-upload-form .field-tip {
-  display: block;
-  margin: -3px 0 16px;
-} /* 说明独立换行，避免覆盖选择器。 */
 .metadata-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

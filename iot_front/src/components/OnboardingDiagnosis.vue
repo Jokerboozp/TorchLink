@@ -9,12 +9,9 @@ const props = defineProps({
   status: Object,
   error: { type: String, default: '' },
   refreshing: Boolean,
-  updatedAt: Number,
-  verification: Object,
-  verificationBusy: Boolean,
-  canVerify: Boolean
+  updatedAt: Number
 })
-const emit = defineEmits(['refresh', 'raw', 'verify', 'navigate'])
+const emit = defineEmits(['refresh', 'raw', 'navigate'])
 const editingConnection = ref(false),
   savingConnection = ref(false),
   connectionError = ref('')
@@ -180,14 +177,6 @@ const values = computed(() =>
         <dd>{{ item.value }}{{ item.unit ? ` ${item.unit}` : '' }}</dd>
       </div>
     </dl>
-    <section v-if="verification" class="verified-evidence">
-      <strong>{{ verification.status === 'VERIFIED' ? '验收通过' : '验收尚未通过' }}</strong>
-      <ul>
-        <li v-for="check in verification.checks || []" :key="check.key">{{ check.label }}：{{ check.detail || check.state }}</li>
-      </ul>
-      <small v-if="verification.verifiedAt">已记录 {{ formatTime(verification.verifiedAt) }}</small>
-    </section>
-    <ui-button v-if="canVerify" size="small" :loading="verificationBusy" @click="emit('verify')">检查并保存验收结果</ui-button>
     <ui-button v-if="status?.ingest?.rawMessageId" v-permission="'menu:raw'" size="small" @click="emit('raw')">查看本次原始报文</ui-button>
   </section>
 </template>

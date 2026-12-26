@@ -78,7 +78,7 @@ func workflowRunProblem(w http.ResponseWriter, err error) {
 // last 30 days.
 func aiRunFilter(r *http.Request) ports.AIRunFilter {
 	q := r.URL.Query()
-	f := ports.AIRunFilter{TenantID: claims(r).TenantID, WorkflowID: strings.TrimSpace(q.Get("workflowId")), Status: strings.ToUpper(strings.TrimSpace(q.Get("status"))), Start: queryInt64(r, "start"), End: queryInt64(r, "end")}
+	f := ports.AIRunFilter{TenantID: claims(r).TenantID, WorkflowID: strings.TrimSpace(q.Get("workflowId")), Status: strings.ToUpper(strings.TrimSpace(q.Get("status"))), Start: i64(q.Get("start")), End: i64(q.Get("end"))}
 	if f.Start <= 0 && f.End <= 0 {
 		f.Start = time.Now().AddDate(0, 0, -30).UnixMilli()
 	}

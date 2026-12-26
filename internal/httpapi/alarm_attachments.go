@@ -15,6 +15,7 @@ import (
 	"strings"
 	"unicode"
 
+	"iot-platform/internal/auth"
 	"iot-platform/internal/core"
 	"iot-platform/internal/model"
 )
@@ -81,14 +82,12 @@ func (s *Server) attachmentProblem(w http.ResponseWriter, r *http.Request, err e
 	}
 }
 
-func (s *Server) uploadAlarmAttachment(w http.ResponseWriter, r *http.Request) {
+func (s *Server) loadAttachableAlarm(w http.ResponseWriter, r *http.Request, tenantID, alarmID, noArchiveMsg string) (model.Alarm, bool) {
 	if s.engine.Archive == nil {
-		problem(w, 503, "对象存储未配置，无法保存附件")
-		return
+		problem(w, 503, noArchiveMsg)
+		return model.Alarm{}, false
 	}
-	c, alarmID := claims(r), r.PathValue("id")
-	// Check the alarm before reading the upload.
-	alarm, err := s.engine.Repo.GetAlarm(r.Context(), c.TenantID, alarmID)
+	alarm, err := s.engine.Repo.GetAlarm(r.Context(), tenantID, alarmID)
 	if err == nil && alarm.Status == "CLOSED" {
 		err = model.ErrAlarmClosed
 	} else if err == nil && len(alarm.Attachments) >= model.MaxAlarmAttachments {
@@ -96,6 +95,41 @@ func (s *Server) uploadAlarmAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.attachmentProblem(w, r, err)
+		return model.Alarm{}, false
+	}
+	return alarm, true
+}
+
+func (s *Server) persistAlarmAttachment(w http.ResponseWriter, r *http.Request, c auth.Claims, alarmID, name string, data []byte, contentType, ext, logMsg, errMsg string, extraLogArgs ...any) {
+	digest := sha256.Sum256(data)
+	att := model.AlarmAttachment{
+		ID:          core.NewAlarmAttachmentID(),
+		Name:        attachmentName(name, ext),
+		ContentType: contentType,
+		Size:        int64(len(data)),
+		SHA256:      hex.EncodeToString(digest[:]),
+	}
+	key := model.AlarmAttachmentKey(c.TenantID, alarmID, att.ID)
+	if _, err := s.engine.Archive.PutObject(r.Context(), model.AlarmAttachmentBucket, key, bytes.NewReader(data), att.Size, contentType); err != nil {
+		args := append([]any{"alarmId", alarmID}, extraLogArgs...)
+		args = append(args, "error", err)
+		s.log.ErrorContext(r.Context(), logMsg, args...)
+		problem(w, 502, errMsg)
+		return
+	}
+	alarm, err := s.engine.AddAlarmAttachment(r.Context(), c.TenantID, alarmID, att, c.Username)
+	if err != nil {
+		s.engine.DeleteObjectLater(r.Context(), model.AlarmAttachmentBucket, key)
+		s.attachmentProblem(w, r, err)
+		return
+	}
+	write(w, 200, alarm)
+}
+
+func (s *Server) uploadAlarmAttachment(w http.ResponseWriter, r *http.Request) {
+	c, alarmID := claims(r), r.PathValue("id")
+	// Check the alarm before reading the upload.
+	if _, ok := s.loadAttachableAlarm(w, r, c.TenantID, alarmID, "对象存储未配置，无法保存附件"); !ok {
 		return
 	}
 	data, filename, ok := readUpload(w, r, model.MaxAlarmAttachmentSize, "附件不能超过 20 MiB")
@@ -107,21 +141,7 @@ func (s *Server) uploadAlarmAttachment(w http.ResponseWriter, r *http.Request) {
 		problem(w, 422, "附件须为 PNG、JPEG 图片、PDF 文档或 MP4 视频")
 		return
 	}
-	digest := sha256.Sum256(data)
-	att := model.AlarmAttachment{ID: core.NewAlarmAttachmentID(), Name: attachmentName(filename, ext), ContentType: contentType, Size: int64(len(data)), SHA256: hex.EncodeToString(digest[:])}
-	key := model.AlarmAttachmentKey(c.TenantID, alarmID, att.ID)
-	if _, err = s.engine.Archive.PutObject(r.Context(), model.AlarmAttachmentBucket, key, bytes.NewReader(data), att.Size, contentType); err != nil {
-		s.log.ErrorContext(r.Context(), "store alarm attachment failed", "alarmId", alarmID, "error", err)
-		problem(w, 502, "附件保存失败，请检查对象存储")
-		return
-	}
-	alarm, err = s.engine.AddAlarmAttachment(r.Context(), c.TenantID, alarmID, att, c.Username)
-	if err != nil {
-		s.engine.DeleteObjectLater(r.Context(), model.AlarmAttachmentBucket, key)
-		s.attachmentProblem(w, r, err)
-		return
-	}
-	write(w, 200, alarm)
+	s.persistAlarmAttachment(w, r, c, alarmID, filename, data, contentType, ext, "store alarm attachment failed", "附件保存失败，请检查对象存储")
 }
 
 func (s *Server) findAttachment(w http.ResponseWriter, r *http.Request) (model.AlarmAttachment, bool) {

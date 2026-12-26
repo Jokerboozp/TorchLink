@@ -535,88 +535,69 @@ func inspectionPDFFindings(item model.DeviceHealthItem) []string {
 	return findings
 }
 
-func inspectionBusinessStatus(value string) string {
-	switch strings.ToUpper(strings.TrimSpace(value)) {
-	case "ONLINE":
-		return "在线"
-	case "ALARM":
-		return "告警中"
-	case "OFFLINE":
-		return "离线"
-	case "SUSPECTED_OFFLINE":
-		return "疑似离线"
-	case "NEVER_SEEN":
-		return "未上报"
-	default:
-		return inspectionPDFFallback(value, "未记录")
+type inspectionLabelColor struct {
+	label string
+	color inspectionPDFColor
+}
+
+var (
+	inspectionBusinessMeta = map[string]inspectionLabelColor{
+		"ONLINE":            {label: "在线", color: inspectionPDFGreen},
+		"ALARM":             {label: "告警中", color: inspectionPDFRed},
+		"OFFLINE":           {label: "离线", color: inspectionPDFRed},
+		"SUSPECTED_OFFLINE": {label: "疑似离线", color: inspectionPDFRed},
+		"NEVER_SEEN":        {label: "未上报", color: inspectionPDFMuted},
 	}
+	inspectionDataMeta = map[string]inspectionLabelColor{
+		"FRESH":  {label: "新鲜", color: inspectionPDFGreen},
+		"STALE":  {label: "陈旧", color: inspectionPDFAmber},
+		"SILENT": {label: "静默", color: inspectionPDFAmber},
+	}
+	inspectionSeverityMeta = map[string]inspectionLabelColor{
+		"INFO":     {label: "正常", color: inspectionPDFGreen},
+		"LOW":      {label: "低风险", color: inspectionPDFMuted},
+		"MEDIUM":   {label: "关注", color: inspectionPDFAmber},
+		"HIGH":     {label: "高风险", color: inspectionPDFRed},
+		"CRITICAL": {label: "严重", color: inspectionPDFRed},
+	}
+)
+
+func lookupInspectionLabel(table map[string]inspectionLabelColor, value, fallback string) string {
+	if item, ok := table[strings.ToUpper(strings.TrimSpace(value))]; ok {
+		return item.label
+	}
+	return inspectionPDFFallback(value, fallback)
+}
+
+func lookupInspectionColor(table map[string]inspectionLabelColor, value string) inspectionPDFColor {
+	if item, ok := table[strings.ToUpper(strings.TrimSpace(value))]; ok {
+		return item.color
+	}
+	return inspectionPDFMuted
+}
+
+func inspectionBusinessStatus(value string) string {
+	return lookupInspectionLabel(inspectionBusinessMeta, value, "未记录")
 }
 
 func inspectionDataStatus(value string) string {
-	switch strings.ToUpper(strings.TrimSpace(value)) {
-	case "FRESH":
-		return "新鲜"
-	case "STALE":
-		return "陈旧"
-	case "SILENT":
-		return "静默"
-	default:
-		return inspectionPDFFallback(value, "未记录")
-	}
+	return lookupInspectionLabel(inspectionDataMeta, value, "未记录")
 }
 
 func inspectionSeverity(value string) string {
-	switch strings.ToUpper(strings.TrimSpace(value)) {
-	case "INFO":
-		return "正常"
-	case "LOW":
-		return "低风险"
-	case "MEDIUM":
-		return "关注"
-	case "HIGH":
-		return "高风险"
-	case "CRITICAL":
-		return "严重"
-	default:
-		return inspectionPDFFallback(value, "未分级")
-	}
+	return lookupInspectionLabel(inspectionSeverityMeta, value, "未分级")
 }
 
 func inspectionBusinessColor(value string) inspectionPDFColor {
-	switch strings.ToUpper(strings.TrimSpace(value)) {
-	case "ONLINE":
-		return inspectionPDFGreen
-	case "ALARM":
-		return inspectionPDFRed
-	case "OFFLINE", "SUSPECTED_OFFLINE":
-		return inspectionPDFRed
-	default:
-		return inspectionPDFMuted
-	}
+	return lookupInspectionColor(inspectionBusinessMeta, value)
 }
 
 func inspectionDataColor(value string) inspectionPDFColor {
-	switch strings.ToUpper(strings.TrimSpace(value)) {
-	case "FRESH":
-		return inspectionPDFGreen
-	case "STALE", "SILENT":
-		return inspectionPDFAmber
-	default:
-		return inspectionPDFMuted
-	}
+	return lookupInspectionColor(inspectionDataMeta, value)
 }
 
 func inspectionSeverityColor(value string) inspectionPDFColor {
-	switch strings.ToUpper(strings.TrimSpace(value)) {
-	case "CRITICAL", "HIGH":
-		return inspectionPDFRed
-	case "MEDIUM":
-		return inspectionPDFAmber
-	case "INFO":
-		return inspectionPDFGreen
-	default:
-		return inspectionPDFMuted
-	}
+	return lookupInspectionColor(inspectionSeverityMeta, value)
 }
 
 func inspectionPDFTint(color inspectionPDFColor) inspectionPDFColor {

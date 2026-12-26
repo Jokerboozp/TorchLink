@@ -161,19 +161,15 @@ func alarmContent(msg model.StandardMessage, fallbacks ...string) string {
 			continue
 		}
 		if text, ok := value.(string); ok && strings.TrimSpace(text) != "" {
-			return truncateRunes(strings.TrimSpace(text), maxAlarmContent)
+			return model.TruncateRunes(strings.TrimSpace(text), maxAlarmContent)
 		}
 	}
 	for _, text := range fallbacks {
 		if text = strings.TrimSpace(text); text != "" {
-			return truncateRunes(text, maxAlarmContent)
+			return model.TruncateRunes(text, maxAlarmContent)
 		}
 	}
 	return ""
-}
-
-func truncateRunes(text string, limit int) string {
-	return model.TruncateRunes(text, limit)
 }
 
 func directAlarmMetadata(msg model.StandardMessage) (string, string) {

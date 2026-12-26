@@ -17,6 +17,13 @@ export function siteTree({ units = [], buildings = [], floors = [], points = [] 
 
 export const floorLabel = floor => (floor ? floor.name || `${floor.level} 层` : '')
 
+export function toggleSetValue(set, id) {
+  const next = new Set(set)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  return next
+}
+
 // 点击或拖动位置换算为平面图宽高的比例，限制在图片范围内。
 export function pointFraction(event, rect) {
   const clamp = value => Math.min(1, Math.max(0, value))

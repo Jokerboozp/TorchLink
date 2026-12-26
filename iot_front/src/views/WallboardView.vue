@@ -58,6 +58,10 @@ const trendDays = ref(7)
 const online = computed(() => wallboardOnlineStats(dashboard.value))
 const segments = computed(() => wallboardDeviceRings(dashboard.value?.states))
 const alarmTypes = computed(() => wallboardTopAlarmTypes(dashboard.value?.alarmTypes, 4))
+const alarmTypesEmpty = computed(() => {
+  if (dashboard.value) return '时段内暂无告警'
+  return dashboardError.value ? '告警类型不可用' : '正在读取告警类型…'
+})
 
 const canListSites = computed(() => can(['menu:sites', 'menu:floorplan', 'menu:cameras']))
 const camerasEnabled = computed(() => permissionState.menuEnabled('cameras'))
@@ -409,7 +413,7 @@ onBeforeUnmount(() => {
             <b>{{ compactCount(t.count) }}</b>
           </div>
         </div>
-        <div v-else class="wb-empty">{{ dashboard ? '时段内暂无告警' : dashboardError ? '告警类型不可用' : '正在读取告警类型…' }}</div>
+        <div v-else class="wb-empty">{{ alarmTypesEmpty }}</div>
       </section>
     </div>
     <WallboardAlarmDetail

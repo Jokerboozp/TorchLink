@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -212,20 +211,20 @@ func (s *Server) canConfigureAI(r *http.Request) bool {
 	_, p, err := s.managedIdentity(r.Context(), c)
 	return err == nil && p["menu:aiProviders"] && (p["PUT /api/v1/ai/providers/config"] || p["POST /api/v1/ai/providers/test"])
 }
-func (s *Server) accessState(w http.ResponseWriter, r *http.Request) (ports.AccessStore, model.AccessState, bool) {
+func (s *Server) accessState(w http.ResponseWriter, r *http.Request) (model.AccessState, bool) {
 	store, err := s.accessStore()
 	if err != nil {
 		problem(w, http.StatusServiceUnavailable, "当前存储不支持权限管理")
-		return nil, model.AccessState{}, false
+		return model.AccessState{}, false
 	}
 	state, err := store.LoadAccessState(r.Context(), claims(r).TenantID)
 	if err != nil {
 		s.fail(w, r, err, "读取用户权限失败")
-		return nil, state, false
+		return state, false
 	}
-	return store, state, true
+	return state, true
 }
-func (s *Server) commitAccess(w http.ResponseWriter, r *http.Request, _ ports.AccessStore, state model.AccessState) bool {
+func (s *Server) commitAccess(w http.ResponseWriter, r *http.Request, state model.AccessState) bool {
 	if !s.saveAccessState(w, r, state) {
 		return false
 	}
@@ -233,7 +232,7 @@ func (s *Server) commitAccess(w http.ResponseWriter, r *http.Request, _ ports.Ac
 	return true
 }
 func (s *Server) accessList(w http.ResponseWriter, r *http.Request) {
-	_, state, ok := s.accessState(w, r)
+	state, ok := s.accessState(w, r)
 	if !ok {
 		return
 	}
@@ -285,6 +284,29 @@ var (
 	contactPhonePattern = regexp.MustCompile(`^\+?[0-9][0-9-]{5,19}$`)
 )
 
+func (s *Server) validateScopeGrants(w http.ResponseWriter, r *http.Request, allowInherit bool, scope string, deviceIDs, unitIDs []string, invalidDeviceMsg string) (string, []string, []string, bool) {
+	if scope == "" {
+		scope = "none"
+	}
+	validScope := scope == "none" || scope == "selected" || scope == "all" || (allowInherit && scope == "inherit")
+	if !validScope {
+		problem(w, 422, "设备范围无效")
+		return "", nil, nil, false
+	}
+	if deviceIDs == nil || scope != "selected" {
+		deviceIDs = []string{}
+	}
+	units, unitsValid := s.validUnitGrants(w, r, scope, unitIDs)
+	if !unitsValid {
+		return "", nil, nil, false
+	}
+	if !s.validDeviceGrants(r.Context(), claims(r).TenantID, deviceIDs) {
+		problem(w, 422, invalidDeviceMsg)
+		return "", nil, nil, false
+	}
+	return scope, deviceIDs, units, true
+}
+
 func (s *Server) accessSaveUser(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Username    string `json:"username"`
@@ -310,22 +332,9 @@ func (s *Server) accessSaveUser(w http.ResponseWriter, r *http.Request) {
 	if in.Permissions == nil {
 		in.Permissions = []string{}
 	}
-	if in.DeviceScope == "" {
-		in.DeviceScope = "none"
-	}
-	if in.DeviceScope != "none" && in.DeviceScope != "selected" && in.DeviceScope != "all" && in.DeviceScope != "inherit" {
-		problem(w, 422, "设备范围无效")
-		return
-	}
-	if in.DeviceIDs == nil || in.DeviceScope != "selected" {
-		in.DeviceIDs = []string{}
-	}
-	var unitsValid bool
-	if in.UnitIDs, unitsValid = s.validUnitGrants(w, r, in.DeviceScope, in.UnitIDs); !unitsValid {
-		return
-	}
-	if !s.validDeviceGrants(r.Context(), claims(r).TenantID, in.DeviceIDs) {
-		problem(w, 422, "授权设备不存在或不属于当前租户")
+	var scopeOK bool
+	in.DeviceScope, in.DeviceIDs, in.UnitIDs, scopeOK = s.validateScopeGrants(w, r, true, in.DeviceScope, in.DeviceIDs, in.UnitIDs, "授权设备不存在或不属于当前租户")
+	if !scopeOK {
 		return
 	}
 	if id := r.PathValue("id"); id != "" {
@@ -344,7 +353,7 @@ func (s *Server) accessSaveUser(w http.ResponseWriter, r *http.Request) {
 		problem(w, 422, "邮箱或手机号格式无效")
 		return
 	}
-	store, state, ok := s.accessState(w, r)
+	state, ok := s.accessState(w, r)
 	if !ok {
 		return
 	}
@@ -353,23 +362,12 @@ func (s *Server) accessSaveUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, id := range in.RoleIDs {
-		found := false
-		for _, role := range state.Roles {
-			if role.ID == id {
-				found = true
-			}
-		}
-		if !found {
+		if !slices.ContainsFunc(state.Roles, func(role model.PlatformRole) bool { return role.ID == id }) {
 			problem(w, 422, "角色不存在")
 			return
 		}
 	}
-	index := -1
-	for i, u := range state.Users {
-		if u.Username == in.Username {
-			index = i
-		}
-	}
+	index := slices.IndexFunc(state.Users, func(u model.PlatformUser) bool { return u.Username == in.Username })
 	if r.Method == "POST" && index >= 0 {
 		problem(w, 409, "用户名已存在")
 		return
@@ -401,7 +399,7 @@ func (s *Server) accessSaveUser(w http.ResponseWriter, r *http.Request) {
 	} else {
 		state.Users[index] = u
 	}
-	if s.commitAccess(w, r, store, state) {
+	if s.commitAccess(w, r, state) {
 		action := "access.user.update"
 		if index < 0 {
 			action = "access.user.create"
@@ -410,7 +408,7 @@ func (s *Server) accessSaveUser(w http.ResponseWriter, r *http.Request) {
 	}
 }
 func (s *Server) accessDeleteUser(w http.ResponseWriter, r *http.Request) {
-	store, state, ok := s.accessState(w, r)
+	state, ok := s.accessState(w, r)
 	if !ok {
 		return
 	}
@@ -419,18 +417,17 @@ func (s *Server) accessDeleteUser(w http.ResponseWriter, r *http.Request) {
 		problem(w, 422, "不能删除当前账户或内置管理员")
 		return
 	}
-	for i, u := range state.Users {
-		if u.Username == id {
-			state.Users = append(state.Users[:i], state.Users[i+1:]...)
-			// A user recreated with the same name must not inherit old API keys.
-			state.APIKeys = slices.DeleteFunc(state.APIKeys, func(k model.APIKey) bool { return k.Username == id })
-			if s.commitAccess(w, r, store, state) {
-				s.audit(r, "access.user.delete", "user", id, nil)
-			}
-			return
-		}
+	i := slices.IndexFunc(state.Users, func(u model.PlatformUser) bool { return u.Username == id })
+	if i < 0 {
+		problem(w, 404, "用户不存在")
+		return
 	}
-	problem(w, 404, "用户不存在")
+	state.Users = slices.Delete(state.Users, i, i+1)
+	// A user recreated with the same name must not inherit old API keys.
+	state.APIKeys = slices.DeleteFunc(state.APIKeys, func(k model.APIKey) bool { return k.Username == id })
+	if s.commitAccess(w, r, state) {
+		s.audit(r, "access.user.delete", "user", id, nil)
+	}
 }
 func (s *Server) accessResetPassword(w http.ResponseWriter, r *http.Request) {
 	var in struct {
@@ -445,51 +442,37 @@ func (s *Server) accessResetPassword(w http.ResponseWriter, r *http.Request) {
 		problem(w, 422, err.Error())
 		return
 	}
-	store, state, ok := s.accessState(w, r)
+	state, ok := s.accessState(w, r)
 	if !ok {
 		return
 	}
-	for i, u := range state.Users {
-		if u.Username == r.PathValue("id") {
-			if !grantsWithinCaller(r, state, u.Permissions, u.RoleIDs) {
-				problem(w, 403, "不能重置高于自身权限的账户密码")
-				return
-			}
-			state.Users[i].PasswordHash = hash
-			state.Users[i].SessionVersion++
-			state.Users[i].MustChangePassword = in.MustChangePassword
-			if s.commitAccess(w, r, store, state) {
-				s.audit(r, "access.user.password.reset", "user", u.Username, map[string]any{"mustChangePassword": in.MustChangePassword})
-			}
-			return
-		}
+	i := slices.IndexFunc(state.Users, func(u model.PlatformUser) bool { return u.Username == r.PathValue("id") })
+	if i < 0 {
+		problem(w, 404, "用户不存在")
+		return
 	}
-	problem(w, 404, "用户不存在")
+	u := state.Users[i]
+	if !grantsWithinCaller(r, state, u.Permissions, u.RoleIDs) {
+		problem(w, 403, "不能重置高于自身权限的账户密码")
+		return
+	}
+	state.Users[i].PasswordHash = hash
+	state.Users[i].SessionVersion++
+	state.Users[i].MustChangePassword = in.MustChangePassword
+	if s.commitAccess(w, r, state) {
+		s.audit(r, "access.user.password.reset", "user", u.Username, map[string]any{"mustChangePassword": in.MustChangePassword})
+	}
 }
 func (s *Server) accessSaveRole(w http.ResponseWriter, r *http.Request) {
 	var role model.PlatformRole
 	if decode(w, r, &role) != nil {
 		return
 	}
-	if role.DeviceScope == "" {
-		role.DeviceScope = "none"
-	}
-	if role.DeviceScope != "none" && role.DeviceScope != "selected" && role.DeviceScope != "all" {
-		problem(w, 422, "设备范围无效")
+	var scopeOK bool
+	role.DeviceScope, role.DeviceIDs, role.UnitIDs, scopeOK = s.validateScopeGrants(w, r, false, role.DeviceScope, role.DeviceIDs, role.UnitIDs, "设备不存在或不属于当前租户")
+	if !scopeOK {
 		return
 	}
-	if role.DeviceIDs == nil || role.DeviceScope != "selected" {
-		role.DeviceIDs = []string{}
-	}
-	var unitsValid bool
-	if role.UnitIDs, unitsValid = s.validUnitGrants(w, r, role.DeviceScope, role.UnitIDs); !unitsValid {
-		return
-	}
-	if !s.validDeviceGrants(r.Context(), claims(r).TenantID, role.DeviceIDs) {
-		problem(w, 422, "设备不存在或不属于当前租户")
-		return
-	}
-
 	if role.Permissions == nil {
 		role.Permissions = []string{}
 	}
@@ -500,16 +483,11 @@ func (s *Server) accessSaveRole(w http.ResponseWriter, r *http.Request) {
 		problem(w, 422, "请填写有效角色标识、名称及权限")
 		return
 	}
-	store, state, ok := s.accessState(w, r)
+	state, ok := s.accessState(w, r)
 	if !ok {
 		return
 	}
-	index := -1
-	for i, v := range state.Roles {
-		if v.ID == role.ID {
-			index = i
-		}
-	}
+	index := slices.IndexFunc(state.Roles, func(v model.PlatformRole) bool { return v.ID == role.ID })
 	if r.Method == "POST" && index >= 0 {
 		problem(w, 409, "角色标识已存在")
 		return
@@ -527,7 +505,7 @@ func (s *Server) accessSaveRole(w http.ResponseWriter, r *http.Request) {
 	} else {
 		state.Roles[index] = role
 	}
-	if s.commitAccess(w, r, store, state) {
+	if s.commitAccess(w, r, state) {
 		action := "access.role.update"
 		if index < 0 {
 			action = "access.role.create"
@@ -536,29 +514,26 @@ func (s *Server) accessSaveRole(w http.ResponseWriter, r *http.Request) {
 	}
 }
 func (s *Server) accessDeleteRole(w http.ResponseWriter, r *http.Request) {
-	store, state, ok := s.accessState(w, r)
+	state, ok := s.accessState(w, r)
 	if !ok {
 		return
 	}
 	id := r.PathValue("id")
 	for _, u := range state.Users {
-		for _, role := range u.RoleIDs {
-			if role == id {
-				problem(w, 409, "角色仍有用户使用，请先解除关联")
-				return
-			}
-		}
-	}
-	for i, v := range state.Roles {
-		if v.ID == id {
-			state.Roles = append(state.Roles[:i], state.Roles[i+1:]...)
-			if s.commitAccess(w, r, store, state) {
-				s.audit(r, "access.role.delete", "role", id, nil)
-			}
+		if slices.Contains(u.RoleIDs, id) {
+			problem(w, 409, "角色仍有用户使用，请先解除关联")
 			return
 		}
 	}
-	problem(w, 404, "角色不存在")
+	i := slices.IndexFunc(state.Roles, func(v model.PlatformRole) bool { return v.ID == id })
+	if i < 0 {
+		problem(w, 404, "角色不存在")
+		return
+	}
+	state.Roles = slices.Delete(state.Roles, i, i+1)
+	if s.commitAccess(w, r, state) {
+		s.audit(r, "access.role.delete", "role", id, nil)
+	}
 }
 func (s *Server) loginManaged(w http.ResponseWriter, r *http.Request, username, password, tenant string) {
 	store, err := s.accessStore()
@@ -623,8 +598,8 @@ func (s *Server) accessAudits(w http.ResponseWriter, r *http.Request) {
 		Action:     strings.TrimSpace(q.Get("action")),
 		TargetType: strings.TrimSpace(q.Get("targetType")),
 		TargetID:   strings.TrimSpace(q.Get("targetId")),
-		Start:      queryInt64(r, "start"),
-		End:        queryInt64(r, "end"),
+		Start:      i64(q.Get("start")),
+		End:        i64(q.Get("end")),
 		Limit:      pagination.PageSize,
 		Offset:     pagination.Offset,
 	}
@@ -691,16 +666,4 @@ func (s *Server) validPermissions(values []string) bool {
 		}
 	}
 	return true
-}
-
-func queryInt64(r *http.Request, name string) int64 {
-	raw := strings.TrimSpace(r.URL.Query().Get(name))
-	if raw == "" {
-		return 0
-	}
-	v, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		return 0
-	}
-	return v
 }

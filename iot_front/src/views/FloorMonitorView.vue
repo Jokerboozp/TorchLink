@@ -1,13 +1,15 @@
 <script setup>
 import { takeNavigation } from '../router/paths'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { AlertTriangle, Building2, ChevronDown, ChevronRight, Layers, MapPin, RefreshCw, Video } from '@lucide/vue'
-import { api, apiBlob, formatTime, isAbort, notifyError } from '../api'
-import { alarmLevels, alarmStatuses, alarmType, label, tagType } from '../labels'
+import { api, formatTime, isAbort, notifyError } from '../api'
+import { alarmLevels, alarmStatuses, alarmType, businessStatuses, businessStatusTones, cameraAccessLabel, isCritical, label, tagType, tone } from '../labels'
 import { can, permissionState } from '../permissions'
+import { useBlobUrl } from '../composables/useBlobUrl'
 import { useListLoader } from '../composables/useListLoader'
 import { useMediaQuery } from '../composables/useMediaQuery'
 import { useRealtime } from '../composables/useRealtime'
+import { siteTree, toggleSetValue } from '../sites'
 import { UiMessage } from '../ui/feedback.js'
 import StatusDot from '../components/layout/StatusDot.vue'
 import CameraPlayer from '../components/CameraPlayer.vue'
@@ -48,14 +50,12 @@ const selectedFloorId = ref('')
 const expandedUnits = ref(new Set())
 const expandedBuildings = ref(new Set())
 
-function toggleSet(setRef, id) {
-  const next = new Set(setRef.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  setRef.value = next
+const toggleUnit = id => {
+  expandedUnits.value = toggleSetValue(expandedUnits.value, id)
 }
-const toggleUnit = id => toggleSet(expandedUnits, id)
-const toggleBuilding = id => toggleSet(expandedBuildings, id)
+const toggleBuilding = id => {
+  expandedBuildings.value = toggleSetValue(expandedBuildings.value, id)
+}
 
 function collapseAll() {
   expandedUnits.value = new Set()
@@ -77,9 +77,7 @@ function expandPathForFloor(floorId) {
 }
 const statusFilter = ref('ALL')
 const monitor = ref(null)
-const planUrl = ref('')
-let planKey = ''
-const planLoading = ref(false)
+const { url: planUrl, loading: planLoading, load: loadPlanBlob, release: releasePlan } = useBlobUrl()
 
 const selectedPoint = ref(null)
 const drawerVisible = ref(false)
@@ -117,36 +115,8 @@ function openCameraLive(cam) {
 }
 
 const monitorLoader = useListLoader(monitorLoading)
-const planLoader = useListLoader(planLoading)
 
-function releasePlan() {
-  planKey = ''
-  planLoader.cancel()
-  if (planUrl.value) URL.revokeObjectURL(planUrl.value)
-  planUrl.value = ''
-}
-
-const floorTree = computed(() => {
-  const bByUnit = new Map()
-  for (const b of buildings.value) {
-    const list = bByUnit.get(b.unitId) || []
-    list.push(b)
-    bByUnit.set(b.unitId, list)
-  }
-  const fByBld = new Map()
-  for (const f of floors.value) {
-    const list = fByBld.get(f.buildingId) || []
-    list.push(f)
-    fByBld.set(f.buildingId, list)
-  }
-  return units.value.map(u => ({
-    ...u,
-    buildings: (bByUnit.get(u.id) || []).map(b => ({
-      ...b,
-      floors: fByBld.get(b.id) || []
-    }))
-  }))
-})
+const floorTree = computed(() => siteTree({ units: units.value, buildings: buildings.value, floors: floors.value }))
 
 const filteredPoints = computed(() => {
   const list = monitor.value?.points || []
@@ -156,19 +126,9 @@ const filteredPoints = computed(() => {
 
 const mappedPoints = computed(() => filteredPoints.value.filter(p => p.x != null && p.y != null))
 
-const markerClass = status => {
-  if (status === 'ALARM') return 'marker-alarm'
-  if (status === 'ONLINE') return 'marker-online'
-  return 'marker-offline'
-}
-
-const statusTone = status => {
-  if (status === 'ALARM') return 'danger'
-  if (status === 'ONLINE') return 'success'
-  return 'neutral'
-}
-
-const statusText = status => ({ ALARM: '告警中', ONLINE: '在线', OFFLINE: '离线', UNKNOWN: '未知' })[status] || status
+const markerClass = status => ({ ALARM: 'marker-alarm', ONLINE: 'marker-online' })[status] || 'marker-offline'
+const statusTone = status => tone(businessStatusTones, status)
+const statusText = status => label(businessStatuses, status, status)
 
 async function loadTree() {
   treeLoading.value = true
@@ -223,8 +183,7 @@ async function loadFloorMonitor() {
       }
     }
     if (data.floor?.hasPlan) {
-      const key = id + ':' + data.floor.version
-      if (planKey !== key) await loadFloorPlan(id, key)
+      await loadFloorPlan(id, id + ':' + data.floor.version)
     } else {
       releasePlan()
     }
@@ -234,17 +193,12 @@ async function loadFloorMonitor() {
 }
 
 async function loadFloorPlan(floorId, key) {
-  releasePlan()
   try {
-    const blob = await planLoader.run(signal => apiBlob(`/api/v1/sites/floors/${encodeURIComponent(floorId)}/plan`, { signal }))
-    planUrl.value = URL.createObjectURL(blob)
-    planKey = key
-    if (selectedPoint.value) void focusSelectedElements()
+    const loaded = await loadPlanBlob(`/api/v1/sites/floors/${encodeURIComponent(floorId)}/plan`, key)
+    if (loaded && selectedPoint.value) void focusSelectedElements()
   } catch (e) {
-    if (!isAbort(e)) {
-      releasePlan()
-      notifyError(e)
-    }
+    releasePlan()
+    notifyError(e)
   }
 }
 
@@ -327,10 +281,6 @@ useRealtime(
 )
 
 onMounted(loadTree)
-
-onBeforeUnmount(() => {
-  releasePlan()
-})
 </script>
 
 <template>
@@ -549,7 +499,7 @@ onBeforeUnmount(() => {
               <strong><Video class="camera-inline-icon" />{{ cam.name }}</strong>
               <ui-tag size="small" round type="primary">摄像头</ui-tag>
             </div>
-            <small class="point-card-id">{{ cam.accessType === 'gb28181' ? 'GB/T 28181' : String(cam.accessType || '').toUpperCase() }}</small>
+            <small class="point-card-id">{{ cameraAccessLabel(cam.accessType) }}</small>
           </button>
         </div>
       </div>
@@ -586,7 +536,7 @@ onBeforeUnmount(() => {
             <strong>当前最高等级活动告警（共 {{ selectedPoint.activeAlarmCount }} 条）</strong>
             <ui-tag
               :type="tagType(selectedPoint.topAlarm.alarmLevel)"
-              :class="{ 'tag-critical': String(selectedPoint.topAlarm.alarmLevel || '').toUpperCase() === 'CRITICAL' }"
+              :class="{ 'tag-critical': isCritical(selectedPoint.topAlarm.alarmLevel) }"
               size="small"
               round
               >{{ label(alarmLevels, selectedPoint.topAlarm.alarmLevel) }}</ui-tag

@@ -41,7 +41,7 @@ func aiRunFilterSQL(f ports.AIRunFilter) (string, []any) {
 func (r *Repository) ListAIRuns(ctx context.Context, f ports.AIRunFilter) ([]model.AIRunRecord, int, error) {
 	where, args := aiRunFilterSQL(f)
 	var total int
-	if err := r.reader().QueryRow(ctx, `SELECT count(*) FROM ai_workflow_run`+where, args...).Scan(&total); err != nil {
+	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM ai_workflow_run`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	limit := f.Limit
@@ -49,7 +49,7 @@ func (r *Repository) ListAIRuns(ctx context.Context, f ports.AIRunFilter) ([]mod
 		limit = 50
 	}
 	args = append(args, limit, max(f.Offset, 0))
-	rows, err := r.reader().Query(ctx, fmt.Sprintf(`SELECT run_id,tenant_id,actor,workflow_id,prompt_version,model,input_bytes,output_bytes,input_tokens,output_tokens,cache_read_tokens,reasoning_tokens,usage_reported,tool_calls,duration_ms,status,error,started_at,finished_at
+	rows, err := r.pool.Query(ctx, fmt.Sprintf(`SELECT run_id,tenant_id,actor,workflow_id,prompt_version,model,input_bytes,output_bytes,input_tokens,output_tokens,cache_read_tokens,reasoning_tokens,usage_reported,tool_calls,duration_ms,status,error,started_at,finished_at
  FROM ai_workflow_run%s ORDER BY started_at DESC, run_id DESC LIMIT $%d OFFSET $%d`, where, len(args)-1, len(args)), args...)
 	if err != nil {
 		return nil, 0, err
@@ -71,7 +71,7 @@ func (r *Repository) AIRunUsage(ctx context.Context, f ports.AIRunFilter) ([]mod
 	where, args := aiRunFilterSQL(f)
 	_, offset := time.Now().In(model.ReportZone).Zone()
 	args = append(args, int64(offset)*1000)
-	rows, err := r.reader().Query(ctx, fmt.Sprintf(`SELECT to_char(to_timestamp((started_at + $%d) / 1000.0) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, workflow_id,
+	rows, err := r.pool.Query(ctx, fmt.Sprintf(`SELECT to_char(to_timestamp((started_at + $%d) / 1000.0) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, workflow_id,
   count(*), count(*) FILTER (WHERE status<>'SUCCEEDED'), coalesce(sum(input_tokens),0), coalesce(sum(output_tokens),0), coalesce(sum(cache_read_tokens),0), coalesce(sum(reasoning_tokens),0),
   coalesce(sum(tool_calls),0), coalesce(sum(duration_ms),0)
  FROM ai_workflow_run%s GROUP BY 1, 2 ORDER BY 1, 2`, len(args), where), args...)

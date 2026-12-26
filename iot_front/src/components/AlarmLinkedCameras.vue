@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { Video } from '@lucide/vue'
 import { api, isAbort } from '../api'
 import { useListLoader } from '../composables/useListLoader'
+import { cameraAccessLabel } from '../labels'
 import { can } from '../permissions'
 import CameraPlayer from './CameraPlayer.vue'
 
@@ -101,7 +102,7 @@ watch(
         <span>{{ activeCamera.name }}</span>
         <ui-tag size="small" round type="primary">{{ matchSourceLabels[activeCamera.matchSource] || activeCamera.matchSource }}</ui-tag>
         <ui-tag size="small" round :type="activeCamera.accessType === 'gb28181' ? 'success' : 'info'">
-          {{ activeCamera.accessType === 'gb28181' ? 'GB/T 28181' : activeCamera.accessType.toUpperCase() }}
+          {{ cameraAccessLabel(activeCamera.accessType) }}
         </ui-tag>
       </div>
       <CameraPlayer

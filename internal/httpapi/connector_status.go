@@ -211,7 +211,8 @@ func (s *Server) deviceConnection(w http.ResponseWriter, r *http.Request) {
 			byProfile[candidate.ID] = append(byProfile[candidate.ID], copy)
 		}
 	}
-	selected := r.URL.Query().Get("profileId")
+	requestedProfileID := r.URL.Query().Get("profileId")
+	selected := requestedProfileID
 	if selected == "" {
 		for _, candidate := range candidates {
 			if candidate.ID == d.ConnectorProfileID {
@@ -227,7 +228,7 @@ func (s *Server) deviceConnection(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	if r.URL.Query().Get("profileId") != "" && profile == nil {
+	if requestedProfileID != "" && profile == nil {
 		problem(w, 422, "接入实例不属于该设备")
 		return
 	}
@@ -266,29 +267,68 @@ func (s *Server) deviceConnection(w http.ResponseWriter, r *http.Request) {
 			since = max(since, profile.UpdatedAt)
 		}
 	}
-	indexes, err := s.engine.Repo.ListRawIndexes(r.Context(), ports.RawFilter{TenantID: tenant, DeviceID: d.ID, Start: since, Limit: 30})
+	ingest, selectedRaw, err := s.evaluateDeviceIngestEvidence(ctx, tenant, d, p, profile, protocolID, version, since)
 	if err != nil {
 		s.fail(w, r, err, "")
 		return
 	}
-	ingest := map[string]any{"configurationSaved": true, "rawReceived": false, "parsed": false, "stage": "WAITING_FOR_DATA", "since": since, "recentCount": 0, "simulationCount": 0, "continuouslyUpdating": false}
+	var parent any
+	var parentGateway *model.ManagedDevice
+	if !devicescope.Allowed(ctx, tenant, d.GatewayID) {
+		d.GatewayID = ""
+	}
+	if d.GatewayID != "" {
+		if gateway, e := s.engine.Repo.GetManagedDevice(ctx, tenant, d.GatewayID); e == nil {
+			parentGateway = &gateway
+			parent = map[string]any{"id": gateway.ID, "name": gateway.Name}
+		}
+	}
+	release, _ := s.engine.Repo.GetProtocolRelease(ctx, tenant, protocolID, version)
+	canCommand := protocolworker.HasCapability(release, "encode") && (profile == nil || profile.EdgeNodeID == "")
+	if d.GatewayID != "" {
+		canCommand = canCommand && profile != nil
+		if profile != nil {
+			binding, e := s.engine.Repo.GetProductProtocolBinding(ctx, tenant, profile.ProductID)
+			if e != nil {
+				canCommand = false
+			} else {
+				outer, e := s.engine.Repo.GetProtocolRelease(ctx, tenant, binding.ProtocolID, binding.Version)
+				canCommand = canCommand && e == nil && protocolworker.HasCapability(outer, "encode")
+			}
+		}
+	}
+
+	diagnosis := s.connectionDiagnosis(ctx, tenant, d, p, productErr == nil, isChild, parentGateway, profile, ingest, selectedRaw)
+	write(w, 200, map[string]any{"diagnosis": diagnosis, "parent": parent, "accessInfo": s.deviceAccessInfo(d, p), "ingest": ingest, "recentAlarms": alarms, "revocations": revocations, "mqttCommandAvailable": d.Connector == "MQTT" && s.onboarding.PublishCommand != nil, "device": d.Public(p), "product": p, "connector": kind, "protocolId": protocolID, "protocolVersion": version, "canCommand": canCommand, "profile": profile, "profiles": candidates, "connection": state, "sessions": sessions, "latest": latest, "latestProperties": properties, "credentialSupported": d.UsesPlatformCredentials(p), "credentialEnabled": d.UsesPlatformCredentials(p) && d.SecretHash != ""})
+}
+
+func (s *Server) loadStandardsByRawIndexes(ctx context.Context, tenant string, indexes []model.RawArchiveIndex) map[string]model.StandardMessage {
+	if len(indexes) == 0 {
+		return map[string]model.StandardMessage{}
+	}
 	rawIDs := make([]string, len(indexes))
 	for i := range indexes {
 		rawIDs[i] = indexes[i].MessageID
 	}
-	standards := map[string]model.StandardMessage{}
-	if len(rawIDs) > 0 {
-		if loaded, e := s.engine.Repo.GetStandardMessagesByRawIDs(r.Context(), tenant, rawIDs); e == nil {
-			standards = loaded
-		}
+	if loaded, err := s.engine.Repo.GetStandardMessagesByRawIDs(ctx, tenant, rawIDs); err == nil {
+		return loaded
 	}
+	return map[string]model.StandardMessage{}
+}
+
+func (s *Server) evaluateDeviceIngestEvidence(ctx context.Context, tenant string, d model.ManagedDevice, p model.Product, profile *model.DeviceAccessProfile, protocolID, version string, since int64) (map[string]any, *model.RawArchiveIndex, error) {
+	indexes, err := s.engine.Repo.ListRawIndexes(ctx, ports.RawFilter{TenantID: tenant, DeviceID: d.ID, Start: since, Limit: 30})
+	if err != nil {
+		return nil, nil, err
+	}
+	ingest := map[string]any{"configurationSaved": true, "rawReceived": false, "parsed": false, "stage": "WAITING_FOR_DATA", "since": since, "recentCount": 0, "simulationCount": 0, "continuouslyUpdating": false}
+	standards := s.loadStandardsByRawIndexes(ctx, tenant, indexes)
+
 	var selectedRaw *model.RawArchiveIndex
-	validCount := 0
-	parsedCount := 0
-	simulationCount := 0
+	validCount, parsedCount, simulationCount := 0, 0, 0
 	for i := range indexes {
 		idx := &indexes[i]
-		raw, rawErr := s.engine.GetRaw(r.Context(), *idx)
+		raw, rawErr := s.engine.GetRaw(ctx, *idx)
 		if rawErr != nil || raw.TenantID != tenant || raw.ProductID != d.ProductID || raw.DeviceID != d.ID {
 			continue
 		}
@@ -343,23 +383,13 @@ func (s *Server) deviceConnection(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if since > 0 && ingest["parsed"] != true {
-		older, olderErr := s.engine.Repo.ListRawIndexes(r.Context(), ports.RawFilter{TenantID: tenant, DeviceID: d.ID, Start: 0, End: since - 1, Limit: 30})
-		if olderErr == nil {
-			olderIDs := make([]string, len(older))
-			for i, idx := range older {
-				olderIDs[i] = idx.MessageID
-			}
-			olderStandards := map[string]model.StandardMessage{}
-			if len(olderIDs) > 0 {
-				if loaded, e := s.engine.Repo.GetStandardMessagesByRawIDs(r.Context(), tenant, olderIDs); e == nil {
-					olderStandards = loaded
-				}
-			}
+		if older, olderErr := s.engine.Repo.ListRawIndexes(ctx, ports.RawFilter{TenantID: tenant, DeviceID: d.ID, Start: 0, End: since - 1, Limit: 30}); olderErr == nil {
+			olderStandards := s.loadStandardsByRawIndexes(ctx, tenant, older)
 			for _, idx := range older {
 				if _, ok := olderStandards[idx.MessageID]; !ok {
 					continue
 				}
-				raw, rawErr := s.engine.GetRaw(r.Context(), idx)
+				raw, rawErr := s.engine.GetRaw(ctx, idx)
 				if rawErr != nil || raw.TenantID != tenant || raw.ProductID != d.ProductID || raw.DeviceID != d.ID || !fieldSource(raw.Source) {
 					continue
 				}
@@ -368,34 +398,7 @@ func (s *Server) deviceConnection(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	var parent any
-	var parentGateway *model.ManagedDevice
-	if !devicescope.Allowed(ctx, tenant, d.GatewayID) {
-		d.GatewayID = ""
-	}
-	if d.GatewayID != "" {
-		if gateway, e := s.engine.Repo.GetManagedDevice(ctx, tenant, d.GatewayID); e == nil {
-			parentGateway = &gateway
-			parent = map[string]any{"id": gateway.ID, "name": gateway.Name}
-		}
-	}
-	release, _ := s.engine.Repo.GetProtocolRelease(ctx, tenant, protocolID, version)
-	canCommand := protocolworker.HasCapability(release, "encode") && (profile == nil || profile.EdgeNodeID == "")
-	if d.GatewayID != "" {
-		canCommand = canCommand && profile != nil
-		if profile != nil {
-			binding, e := s.engine.Repo.GetProductProtocolBinding(ctx, tenant, profile.ProductID)
-			if e != nil {
-				canCommand = false
-			} else {
-				outer, e := s.engine.Repo.GetProtocolRelease(ctx, tenant, binding.ProtocolID, binding.Version)
-				canCommand = canCommand && e == nil && protocolworker.HasCapability(outer, "encode")
-			}
-		}
-	}
-
-	diagnosis := s.connectionDiagnosis(ctx, tenant, d, p, productErr == nil, isChild, parentGateway, profile, ingest, selectedRaw)
-	write(w, 200, map[string]any{"diagnosis": diagnosis, "parent": parent, "accessInfo": s.deviceAccessInfo(d, p), "ingest": ingest, "recentAlarms": alarms, "revocations": revocations, "mqttCommandAvailable": d.Connector == "MQTT" && s.onboarding.PublishCommand != nil, "device": d.Public(p), "product": p, "connector": kind, "protocolId": protocolID, "protocolVersion": version, "canCommand": canCommand, "profile": profile, "profiles": candidates, "connection": state, "sessions": sessions, "latest": latest, "latestProperties": properties, "credentialSupported": d.UsesPlatformCredentials(p), "credentialEnabled": d.UsesPlatformCredentials(p) && d.SecretHash != ""})
+	return ingest, selectedRaw, nil
 }
 
 func profileTransport(p model.DeviceAccessProfile) string {

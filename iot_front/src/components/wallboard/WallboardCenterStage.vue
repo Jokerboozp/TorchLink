@@ -1,5 +1,5 @@
 <script setup>
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import {
   ArrowUpRight,
   ChevronDown,
@@ -17,7 +17,8 @@ import {
   Video,
   X
 } from '@lucide/vue'
-import { api, apiBlob, formatTime, isAbort } from '../../api'
+import { api, formatTime, isAbort } from '../../api'
+import { useBlobUrl } from '../../composables/useBlobUrl'
 import { useListLoader } from '../../composables/useListLoader'
 import { alarmType } from '../../labels'
 import { can } from '../../permissions'
@@ -42,8 +43,7 @@ const floor = computed(() => props.floors.find(f => f.id === floorId.value))
 const monitor = ref(null)
 const monitorError = ref(false)
 const monitorLoader = useListLoader()
-const planLoader = useListLoader()
-const plan = ref('')
+const { url: plan, loading: planLoading, load: loadPlanBlob, release: releasePlan } = useBlobUrl()
 const planError = ref(false)
 const ratio = ref(1)
 const zoom = ref(1)
@@ -65,15 +65,7 @@ const focusedPoint = computed(() => {
   return points.value.find(p => p.topAlarm?.alarmId === a.alarmId)
 })
 const showPlan = computed(() => plan.value && !listMode.value)
-let planKey = ''
 let drag = null
-
-function releasePlan() {
-  planLoader.cancel()
-  if (plan.value) URL.revokeObjectURL(plan.value)
-  plan.value = ''
-  planKey = ''
-}
 
 async function loadMonitor() {
   const id = floorId.value
@@ -87,18 +79,13 @@ async function loadMonitor() {
     return
   }
   const meta = monitor.value.floor
-  const key = `${id}:${meta.version}`
-  if (meta.hasPlan && key === planKey) return
-  releasePlan()
   planError.value = false
-  if (!meta.hasPlan) return
-  planKey = key
+  if (!meta.hasPlan) return releasePlan()
   ratio.value = floor.value?.plan?.width / floor.value?.plan?.height || 1
   try {
-    const blob = await planLoader.run(signal => apiBlob(path + '/plan', { signal }))
-    plan.value = URL.createObjectURL(blob)
-  } catch (err) {
-    if (!isAbort(err)) onImageError()
+    await loadPlanBlob(path + '/plan', `${id}:${meta.version}`)
+  } catch {
+    onImageError()
   }
 }
 
@@ -161,7 +148,6 @@ watch(
   },
   { immediate: true }
 )
-onBeforeUnmount(releasePlan)
 
 function toggleList() {
   listMode.value = !listMode.value
@@ -224,6 +210,11 @@ watch(wallSize, size => {
   const ids = new Set([...wallIds.value, ...channels.value.map(c => c.id)])
   wallIds.value = [...ids].slice(0, size)
 })
+const videoEmptyText = computed(() => {
+  if (!props.cameras) return '摄像头列表不可用'
+  if (!channels.value.length) return '暂无已启用的摄像头'
+  return '流媒体服务未配置'
+})
 function toggleCamera(id) {
   wallIds.value = wallIds.value.includes(id) ? wallIds.value.filter(i => i !== id) : [...wallIds.value, id].slice(-wallSize.value)
 }
@@ -253,7 +244,7 @@ function toggleCamera(id) {
     <template v-if="!video">
       <div v-if="monitorError" class="warning">楼层状态同步失败 <button @click="loadMonitor">重试</button></div>
       <div class="scene">
-        <div v-if="!monitor || (!plan && planLoader.loading.value)" class="wb-empty">
+        <div v-if="!monitor || (!plan && planLoading)" class="wb-empty">
           {{ monitorError ? '楼层信息不可用' : '正在加载楼层…' }}
         </div>
         <div
@@ -385,7 +376,7 @@ function toggleCamera(id) {
         <AlarmLinkedCameras :key="focus.alarmId" :alarm="focus" />
       </div>
       <div v-else-if="!channels.length || !cameras?.mediaConfigured" class="wb-empty">
-        {{ !cameras ? '摄像头列表不可用' : !channels.length ? '暂无已启用的摄像头' : '流媒体服务未配置' }}
+        {{ videoEmptyText }}
         <button v-if="can('menu:cameras')" class="wb-btn" @click="emit('navigate', 'cameras')">打开视频监控</button>
       </div>
       <template v-else>

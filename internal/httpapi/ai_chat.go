@@ -8,6 +8,7 @@ import (
 	"io"
 	"iot-platform/internal/devicescope"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -409,7 +410,7 @@ func (s *Server) aiProblem(w http.ResponseWriter, r *http.Request, err error) {
 // invoked by their dedicated business pages/services and must not be treated
 // as user-selectable chatbots or configurable chat Agents.
 func isChatWorkflowID(id string) bool {
-	return !oneOf(strings.TrimSpace(id), aiworkflow.BusinessWorkflowIDs()...)
+	return !slices.Contains(aiworkflow.BusinessWorkflowIDs(), strings.TrimSpace(id))
 }
 
 func chatWorkflowPlugins(items []ports.AIWorkflowPlugin) []ports.AIWorkflowPlugin {

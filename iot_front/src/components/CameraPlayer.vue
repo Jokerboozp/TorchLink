@@ -59,10 +59,25 @@ function formatLocalISO(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
-const playbackRange = ref({
-  start: formatLocalISO(new Date(Date.now() - 2 * 3600_000)),
-  end: formatLocalISO(new Date())
-})
+function defaultPlaybackRange() {
+  const now = new Date()
+  return {
+    start: formatLocalISO(new Date(now.getTime() - 2 * 3600_000)),
+    end: formatLocalISO(now)
+  }
+}
+
+const playbackRange = ref(defaultPlaybackRange())
+const ptzDirections = [
+  { command: 'up', title: '向上', icon: ChevronUp, col: 2, row: 1 },
+  { command: 'left', title: '向左', icon: ChevronLeft, col: 1, row: 2 },
+  { command: 'right', title: '向右', icon: ChevronRight, col: 3, row: 2 },
+  { command: 'down', title: '向下', icon: ChevronDown, col: 2, row: 3 }
+]
+const ptzZooms = [
+  { command: 'zoom_in', title: '放大', icon: ZoomIn },
+  { command: 'zoom_out', title: '缩小', icon: ZoomOut }
+]
 
 const isGB = computed(() => String(props.accessType || '').toLowerCase() === 'gb28181')
 const canPTZ = computed(() => isGB.value && can('POST /api/v1/cameras/:id/ptz'))
@@ -429,11 +444,7 @@ function stopPTZ(force = false) {
 }
 
 async function openRecordings() {
-  const now = new Date()
-  playbackRange.value = {
-    start: formatLocalISO(new Date(now.getTime() - 2 * 3600_000)),
-    end: formatLocalISO(now)
-  }
+  playbackRange.value = defaultPlaybackRange()
   recordingsOpen.value = true
   await queryRecordings()
 }
@@ -521,30 +532,33 @@ onBeforeUnmount(() => {
 
       <div v-if="canPTZ && ptzOpen" class="camera-player__ptz" aria-label="云台控制">
         <div class="ptz-pad">
-          <span />
-          <button type="button" title="向上" @pointerdown="startPTZ('up')" @pointerup="stopPTZ()" @pointercancel="stopPTZ()" @pointerleave="stopPTZ()">
-            <ChevronUp />
+          <button
+            v-for="dir in ptzDirections"
+            :key="dir.command"
+            type="button"
+            :title="dir.title"
+            :style="{ gridColumn: dir.col, gridRow: dir.row }"
+            @pointerdown="startPTZ(dir.command)"
+            @pointerup="stopPTZ()"
+            @pointercancel="stopPTZ()"
+            @pointerleave="stopPTZ()"
+          >
+            <component :is="dir.icon" />
           </button>
-          <span />
-          <button type="button" title="向左" @pointerdown="startPTZ('left')" @pointerup="stopPTZ()" @pointercancel="stopPTZ()" @pointerleave="stopPTZ()">
-            <ChevronLeft />
-          </button>
-          <button type="button" title="停止" @click="stopPTZ(true)">停</button>
-          <button type="button" title="向右" @pointerdown="startPTZ('right')" @pointerup="stopPTZ()" @pointercancel="stopPTZ()" @pointerleave="stopPTZ()">
-            <ChevronRight />
-          </button>
-          <span />
-          <button type="button" title="向下" @pointerdown="startPTZ('down')" @pointerup="stopPTZ()" @pointercancel="stopPTZ()" @pointerleave="stopPTZ()">
-            <ChevronDown />
-          </button>
-          <span />
+          <button type="button" title="停止" style="grid-column: 2; grid-row: 2" @click="stopPTZ(true)">停</button>
         </div>
         <div class="ptz-zoom">
-          <button type="button" title="放大" @pointerdown="startPTZ('zoom_in')" @pointerup="stopPTZ()" @pointercancel="stopPTZ()" @pointerleave="stopPTZ()">
-            <ZoomIn />
-          </button>
-          <button type="button" title="缩小" @pointerdown="startPTZ('zoom_out')" @pointerup="stopPTZ()" @pointercancel="stopPTZ()" @pointerleave="stopPTZ()">
-            <ZoomOut />
+          <button
+            v-for="zoom in ptzZooms"
+            :key="zoom.command"
+            type="button"
+            :title="zoom.title"
+            @pointerdown="startPTZ(zoom.command)"
+            @pointerup="stopPTZ()"
+            @pointercancel="stopPTZ()"
+            @pointerleave="stopPTZ()"
+          >
+            <component :is="zoom.icon" />
           </button>
         </div>
       </div>

@@ -424,14 +424,14 @@ func (r *Repository) LoadAIProviderConfig(ctx context.Context) (ports.AIPluginCo
 			return ports.AIPluginConfig{}, false, err
 		}
 	}
-	apiKey, err := r.decryptAISecret(values.APIKey)
+	apiKey, err := r.DecryptAISecret(values.APIKey)
 	if err != nil {
 		return ports.AIPluginConfig{}, false, err
 	}
 	return ports.AIPluginConfig{Provider: provider, BaseURL: values.BaseURL, Model: modelName, APIKey: apiKey, MaxTokens: values.MaxTokens, SupportsVision: values.SupportsVision}, true, nil
 }
 func (r *Repository) SaveAIProviderConfig(ctx context.Context, v ports.AIPluginConfig) error {
-	storedKey, err := r.encryptAISecret(v.APIKey)
+	storedKey, err := r.EncryptAISecret(v.APIKey)
 	if err != nil {
 		return err
 	}

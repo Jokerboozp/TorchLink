@@ -583,9 +583,9 @@ onMounted(async () => {
       @update:page="changePage"
       @update:page-size="changePageSize"
     >
-      <div v-if="selectedProductIds.length > 0" class="product-batch-bar" role="region" aria-label="批量操作栏">
-        <span class="product-batch-bar__count">已选 <strong>{{ selectedProductIds.length }}</strong> 个设备模板</span>
-        <div class="product-batch-bar__actions">
+      <div v-if="selectedProductIds.length > 0" class="resource-batch-bar" role="region" aria-label="批量操作栏">
+        <span class="resource-batch-bar__count">已选 <strong>{{ selectedProductIds.length }}</strong> 个设备模板</span>
+        <div class="resource-batch-bar__actions">
           <ui-button
             v-if="viewMode === 'cards' && products.length > 1"
             size="small"
@@ -977,27 +977,6 @@ onMounted(async () => {
 .product-card.is-selected {
   border-color: var(--primary);
   box-shadow: 0 0 0 1px var(--primary-border);
-}
-.product-batch-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-4);
-  padding: var(--space-2) var(--space-4);
-  background: var(--primary-soft);
-  border-bottom: 1px solid var(--primary-border);
-  font-size: var(--font-size-sm);
-  color: var(--primary-text);
-}
-.product-batch-bar__count strong {
-  font-weight: var(--font-weight-semibold);
-}
-.product-batch-bar__actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
 }
 .product-card__head {
   display: flex;

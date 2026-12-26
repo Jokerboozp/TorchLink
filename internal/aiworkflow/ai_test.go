@@ -622,7 +622,7 @@ func TestInspectionPromptSnapshotIsBounded(t *testing.T) {
 	for i := 0; i < 500; i++ {
 		items = append(items, model.DeviceHealthItem{DeviceID: "ok", Severity: "INFO"})
 	}
-	snapshot := inspectionPromptSnapshot(1, map[string]int{"total": len(items)}, items)
+	snapshot := inspectionPromptSnapshotWithLimit(1, map[string]int{"total": len(items)}, items, inspectionPromptLimit)
 	if listed := snapshot["devicesNeedingAttention"].([]model.DeviceHealthItem); len(listed) != inspectionPromptLimit {
 		t.Fatalf("prompt lists %d devices, want %d", len(listed), inspectionPromptLimit)
 	}

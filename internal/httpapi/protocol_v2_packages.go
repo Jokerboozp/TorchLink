@@ -210,11 +210,20 @@ func (s *Server) installProtocolPackageV2(w http.ResponseWriter, r *http.Request
 		problem(w, 409, "protocol release artifact already exists")
 		return
 	}
+	retained := false
+	var cleanupPaths = []string{packagePath}
+	defer func() {
+		if !retained {
+			for _, p := range cleanupPaths {
+				_ = os.Remove(p)
+			}
+		}
+	}()
 	if err = writeExclusiveFile(workerPath, worker, 0o700); err != nil {
-		_ = os.Remove(packagePath)
 		problem(w, 409, "protocol release worker already exists")
 		return
 	}
+	cleanupPaths = append(cleanupPaths, workerPath)
 	packageDigest := sha256.Sum256(data)
 	relativeWorker, _ := filepath.Rel(root, workerPath)
 	relativePackage, _ := filepath.Rel(root, packagePath)
@@ -259,35 +268,22 @@ func (s *Server) installProtocolPackageV2(w http.ResponseWriter, r *http.Request
 	// is uploaded as VALIDATED and published in a later operation.
 	testCount, testErr := validateSDKSamples(r.Context(), root, artifact, manifest)
 	if testErr != nil {
-		_ = os.Remove(workerPath)
-		_ = os.Remove(packagePath)
 		problem(w, 422, testErr.Error())
 		return
 	}
 	artifact["testCases"] = testCount
 	created, variantErr := storeProtocolVariants(root, directory, artifact, entries, manifest)
 	if variantErr != nil {
-		_ = os.Remove(workerPath)
-		_ = os.Remove(packagePath)
 		problem(w, 422, variantErr.Error())
 		return
 	}
-	retained := false
-	defer func() {
-		if !retained {
-			for _, path := range created {
-				_ = os.Remove(path)
-			}
-		}
-	}()
+	cleanupPaths = append(cleanupPaths, created...)
 
 	release := model.ProtocolRelease{TenantID: tenant, ProtocolID: protocolID, Version: manifest.Version, Transport: strings.ToUpper(manifest.Transport), PayloadFormat: strings.ToLower(manifest.PayloadFormat), ParserType: parser.GoProtocolParserName, Status: status, Capabilities: manifest.Capabilities, Config: map[string]any{"artifact": artifact, "timeoutMs": 5000}, Artifact: artifact, CreatedAt: now, PublishedAt: publishedAt}
 	if err = s.engine.Repo.SaveProtocolDefinition(r.Context(), definition); err == nil {
 		err = s.engine.Repo.CreateProtocolRelease(r.Context(), release)
 	}
 	if err != nil {
-		_ = os.Remove(workerPath)
-		_ = os.Remove(packagePath)
 		s.fail(w, r, err, "")
 		return
 	}

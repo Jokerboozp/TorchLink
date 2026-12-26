@@ -359,48 +359,32 @@ func evalExpr(expr ast.Expr, byName map[string]expressionBinding, msg model.Stan
 			return n, nil
 		}
 	case *ast.BinaryExpr:
-		if e.Op == token.LAND {
+		if e.Op == token.LAND || e.Op == token.LOR {
+			isAnd := e.Op == token.LAND
+			opName := "||"
+			if isAnd {
+				opName = "&&"
+			}
 			lv, err := evalExpr(e.X, byName, msg)
 			if err != nil {
 				return nil, err
 			}
+			lb := false
 			if isMissing(lv) {
-				return false, nil
-			}
-			lb, ok := lv.(bool)
-			if !ok {
-				return nil, fmt.Errorf("&& requires boolean operands")
-			}
-			if !lb {
-				return false, nil
-			}
-			rv, err := evalExpr(e.Y, byName, msg)
-			if err != nil {
-				return nil, err
-			}
-			if isMissing(rv) {
-				return false, nil
-			}
-			rb, ok := rv.(bool)
-			if !ok {
-				return nil, fmt.Errorf("&& requires boolean operands")
-			}
-			return rb, nil
-		}
-		if e.Op == token.LOR {
-			lv, err := evalExpr(e.X, byName, msg)
-			if err != nil {
-				return nil, err
-			}
-			var lb bool
-			if !isMissing(lv) {
+				if isAnd {
+					return false, nil
+				}
+			} else {
 				var ok bool
 				lb, ok = lv.(bool)
 				if !ok {
-					return nil, fmt.Errorf("|| requires boolean operands")
+					return nil, fmt.Errorf("%s requires boolean operands", opName)
 				}
 			}
-			if lb {
+			if isAnd && !lb {
+				return false, nil
+			}
+			if !isAnd && lb {
 				return true, nil
 			}
 			rv, err := evalExpr(e.Y, byName, msg)
@@ -412,7 +396,7 @@ func evalExpr(expr ast.Expr, byName map[string]expressionBinding, msg model.Stan
 			}
 			rb, ok := rv.(bool)
 			if !ok {
-				return nil, fmt.Errorf("|| requires boolean operands")
+				return nil, fmt.Errorf("%s requires boolean operands", opName)
 			}
 			return rb, nil
 		}

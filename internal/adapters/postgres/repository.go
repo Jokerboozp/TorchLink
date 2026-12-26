@@ -92,8 +92,6 @@ type Repository struct {
 	aiSecretKey []byte
 }
 
-func (r *Repository) reader() *pgxpool.Pool { return r.pool }
-
 // standardColumns encodes the stored body, properties, event and tags.
 func (r *Repository) standardColumns(v model.StandardMessage) (body, props, event, tags []byte) {
 	props, _ = json.Marshal(v.Properties)

@@ -189,7 +189,14 @@ export const rootCauseCategories = {
   REAL_FIRE: '真实火情/险情',
   OTHER: '其他原因'
 }
+export const isCritical = value =>
+  String(value ?? '')
+    .trim()
+    .toUpperCase() === 'CRITICAL'
+export const cameraAccessLabel = value => {
+  const code = String(value ?? '').trim()
+  return code.toLowerCase() === 'gb28181' ? 'GB/T 28181' : code.toUpperCase()
+}
 // 与服务端 Alarm.RequiresVerification 一致：紧急告警和火灾类告警关闭前须填写核实结论。
 const fireTypes = new Set(['FIRE', 'FIRE_RISK', 'SMOKE_DETECTED', 'FLAME_DETECTED', 'ELECTRICAL_FIRE', 'MANUAL_ALARM', 'GAS_LEAK'])
-export const requiresVerification = alarm =>
-  String(alarm?.alarmLevel || '').toUpperCase() === 'CRITICAL' || fireTypes.has(String(alarm?.alarmType || '').toUpperCase())
+export const requiresVerification = alarm => isCritical(alarm?.alarmLevel) || fireTypes.has(String(alarm?.alarmType || '').toUpperCase())

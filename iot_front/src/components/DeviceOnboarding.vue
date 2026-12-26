@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api, apiAll, formatTime, isAbort, pretty, session } from '../api'
 import { useListLoader } from '../composables/useListLoader'
-import { copyText } from '../clipboard'
+import { copyWithFeedback } from '../clipboard'
 import { createClientId } from '../clientId'
 import { confirmed } from '../deleteAction'
 import { statusLabel, transportLabel } from '../presentation'
@@ -22,8 +22,8 @@ import {
   restoreEnrollDraft
 } from '../onboardingPlan'
 
-const props = defineProps({ initialProductId: { type: String, default: '' }, draftId: { type: String, default: '' }, trial: Boolean })
-const emit = defineEmits(['close', 'done', 'navigate', 'detail', 'enrolled'])
+const props = defineProps({ initialProductId: { type: String, default: '' }, draftId: { type: String, default: '' } })
+const emit = defineEmits(['close', 'done', 'navigate', 'detail'])
 const steps = [
   { title: '选择设备模板', hint: '复用已验证的接入配置' },
   { title: '设备与连接', hint: '填写编号和连接参数' },
@@ -91,7 +91,6 @@ async function saveDraft() {
     while (draftDirty && activeIdentity()) {
       draftDirty = false
       const request = enrollRequest(draft, plan.value || { mode: '' })
-      request.trial = props.trial
       request.device.tags = Object.fromEntries(
         Object.entries(request.device.tags || {}).filter(([key]) => !isSensitiveKey(key))
       )
@@ -132,7 +131,7 @@ async function restoreServerDraft(id = props.draftId || serverDraftId.value) {
     }
 }
 
-const storageKey = () => `iot:device-onboarding:v3:${session.tenant}:${session.user}:${props.trial ? props.initialProductId : 'daily'}`
+const storageKey = () => `iot:device-onboarding:v3:${session.tenant}:${session.user}:daily`
 const product = computed(() => products.value.find(item => item.id === draft.productId))
 const plan = computed(() => preflight.value?.plan || null)
 const mode = computed(() => (plan.value?.mode === 'listener' && draft.connection.choice === 'dial' ? 'dial' : plan.value?.mode || ''))
@@ -215,7 +214,7 @@ async function load() {
   try {
     const productData = await apiAll('/api/v1/products')
     if (!activeIdentity()) return
-    products.value = (productData.items || []).filter(item => (props.trial ? item.id === props.initialProductId : item.reusable === true))
+    products.value = (productData.items || []).filter(item => item.reusable === true)
     if (draft.step < 2) await runPreflight()
     else await refreshStatus()
   } catch (cause) {
@@ -286,7 +285,7 @@ async function submit() {
   try {
     const result = await api('/api/v1/onboarding', {
       method: 'POST',
-      body: JSON.stringify({ ...enrollRequest(draft, plan.value), trial: props.trial })
+      body: JSON.stringify(enrollRequest(draft, plan.value))
     })
     if (!activeIdentity()) return
     credential.value = result.credential?.secret ? result.credential : null
@@ -300,7 +299,6 @@ async function submit() {
     }
     draft.checkSince = Number(result.device?.createdAt || Date.now())
     draft.step = 2
-    emit('enrolled', result.device)
     await saveDraft()
     status.value = null
     if (result.reused) UiMessage.info('这台设备此前已添加，已恢复接入信息；设备密钥只在首次创建时显示。')
@@ -353,10 +351,7 @@ useRealtime(['state', 'alarm', 'parsed', 'other'], ([event]) => {
   realtimeTimer = setTimeout(refreshStatus, 800)
 })
 
-async function copy(text, message = '已复制') {
-  if (await copyText(text)) UiMessage.success(message)
-  else UiMessage.warning('浏览器不允许复制，请手动选择文本')
-}
+const copy = (text, message = '已复制') => copyWithFeedback(text, message, '浏览器不允许复制，请手动选择文本')
 function copyAll() {
   copy(configurationText(draft.result, accessInfo.value, credential.value), '接入信息已复制')
 }
@@ -403,13 +398,6 @@ async function reloadDraft() {
     draftError.value = cause.message
   }
 }
-async function saveBeforeLeave() {
-  if (!(await confirmCredentialLeave())) throw new Error('设备密钥尚未确认保存，已留在当前页面')
-  clearTimeout(draftTimer)
-  await saveDraft()
-  if (draftError.value) throw new Error(draftError.value)
-}
-defineExpose({ saveBeforeLeave })
 async function close() {
   if (!(await confirmCredentialLeave())) return
   clearTimeout(draftTimer)
@@ -459,11 +447,9 @@ onMounted(async () => {
         Object.assign(draft, fresh(), { productId: props.initialProductId })
       }
     }
-    if (draft.step < 2 && !props.trial && !props.draftId) draft.step = 0
+    if (draft.step < 2 && !props.draftId) draft.step = 0
     await load()
     if (!activeIdentity()) return
-    if (props.trial && draft.step === 0 && canContinue.value) next()
-    if (draft.result?.device?.id) emit('enrolled', draft.result.device)
     draftReady = true
     schedulePolling()
   } catch (cause) {
@@ -481,9 +467,9 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="onboarding">
-    <header v-if="!props.trial" class="onboarding__header">
+    <header class="onboarding__header">
       <div>
-        <h2>{{ props.trial ? '首台设备验证' : '添加设备' }}</h2>
+        <h2>添加设备</h2>
         <p>选择设备模板，填写设备编号和连接方式，再按提示在现场设备上完成配置并确认数据。</p>
       </div>
       <div class="onboarding__header-actions">
@@ -492,7 +478,7 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <ol v-if="!props.trial" class="onboarding__steps" aria-label="添加设备进度">
+    <ol class="onboarding__steps" aria-label="添加设备进度">
       <li
         v-for="(item, index) in steps"
         :key="item.title"
@@ -523,7 +509,6 @@ onBeforeUnmount(() => {
           ><ui-select
             v-model="draft.productId"
             filterable
-            :disabled="props.trial"
             placeholder="选择已经验证的设备模板"
             :loading="loading"
             @change="chooseProduct"
@@ -537,7 +522,7 @@ onBeforeUnmount(() => {
         <p v-if="!loading && !products.length" class="onboarding__muted">
           还没有可复用的设备模板，请先完成模板的协议、公共连接与首台验证。
         </p>
-        <ui-button v-if="!props.trial" v-permission="'menu:products'" size="small" @click="navigate('products')">准备设备模板</ui-button>
+        <ui-button v-permission="'menu:products'" size="small" @click="navigate('products')">准备设备模板</ui-button>
       </div>
 
       <section v-if="checking || preflight || preflightError" class="onboarding__preflight" aria-live="polite">
@@ -679,8 +664,7 @@ onBeforeUnmount(() => {
 
       <ui-alert v-if="saveError" class="onboarding__alert" :title="saveError" type="error" :closable="false" show-icon />
       <footer class="onboarding__actions">
-        <ui-button v-if="!props.trial" :disabled="saving" @click="draft.step = 0">上一步</ui-button
-        ><ui-button v-else :disabled="saving" :loading="draftSaving" @click="close">保存草稿并返回验收</ui-button>
+        <ui-button :disabled="saving" @click="draft.step = 0">上一步</ui-button>
         <ui-button type="primary" :loading="saving" :disabled="!plan" @click="submit">保存并生成接入信息</ui-button>
       </footer>
     </section>

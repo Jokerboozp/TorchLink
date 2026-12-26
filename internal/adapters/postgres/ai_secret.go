@@ -28,15 +28,6 @@ func (r *Repository) SetAISecretKey(secret string) {
 
 // EncryptAISecret encrypts an AI or embedding API key with the configured secret key.
 func (r *Repository) EncryptAISecret(plain string) (string, error) {
-	return r.encryptAISecret(plain)
-}
-
-// DecryptAISecret decrypts a stored AI or embedding API key, keeping legacy plaintext readable.
-func (r *Repository) DecryptAISecret(stored string) (string, error) {
-	return r.decryptAISecret(stored)
-}
-
-func (r *Repository) encryptAISecret(plain string) (string, error) {
 	if plain == "" || len(r.aiSecretKey) == 0 || strings.HasPrefix(plain, encryptedSecretPrefix) {
 		return plain, nil
 	}
@@ -56,7 +47,8 @@ func (r *Repository) encryptAISecret(plain string) (string, error) {
 	return encryptedSecretPrefix + base64.StdEncoding.EncodeToString(ciphertext), nil
 }
 
-func (r *Repository) decryptAISecret(stored string) (string, error) {
+// DecryptAISecret decrypts a stored AI or embedding API key, keeping legacy plaintext readable.
+func (r *Repository) DecryptAISecret(stored string) (string, error) {
 	if !strings.HasPrefix(stored, encryptedSecretPrefix) {
 		// Backward-compatible with legacy plaintext records.
 		return stored, nil

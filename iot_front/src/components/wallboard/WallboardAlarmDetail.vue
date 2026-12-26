@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ArrowUpRight, MapPin, Sparkles, X } from '@lucide/vue'
 import { api, formatTime } from '../../api'
-import { alarmLevel, alarmStatuses, alarmType, dispositionResults, rootCauseCategories } from '../../labels'
+import { alarmLevel, alarmStatuses, alarmType, dispositionResults, isCritical, rootCauseCategories } from '../../labels'
 import { can, permissionState } from '../../permissions'
 import { UiMessage } from '../../ui/feedback.js'
 import { alarmHeadline, alarmLocationText } from '../../wallboard.js'
@@ -34,11 +34,19 @@ const form = reactive({
 const closeAfterSave = ref(false)
 const saving = ref(false)
 const saveError = ref('')
-let baseline = JSON.stringify(form)
+const formSnapshot = () => JSON.stringify(form)
+let baseline = formSnapshot()
 let savedBody = ''
 
+const statusLabel = computed(() => ({ ACTIVE: '待接警', ACKED: '已接警' })[props.alarm.status] || alarmStatuses[props.alarm.status])
+const submitLabel = computed(() => {
+  if (saving.value) return '保存中…'
+  return closeAfterSave.value && canClose.value ? '保存并关闭告警' : '保存核实结论'
+})
+const formatReading = value => (typeof value === 'boolean' ? (value ? '是' : '否') : value)
+
 function leave(openFull = false) {
-  if (saving.value || (JSON.stringify(form) !== baseline && !window.confirm('核实结论尚未保存，确定放弃修改？'))) return
+  if (saving.value || (formSnapshot() !== baseline && !window.confirm('核实结论尚未保存，确定放弃修改？'))) return
   dialog.value.close()
   if (openFull && can('menu:alarms')) emit('navigate', 'alarms', { alarmId: props.alarm.alarmId })
 }
@@ -47,7 +55,7 @@ async function save() {
   if (!canVerify.value || saving.value || !form.result) return
   saving.value = true
   saveError.value = ''
-  const body = JSON.stringify(form)
+  const body = formSnapshot()
   const close = closeAfterSave.value && canClose.value
   try {
     // 关闭失败后重试时，未改动的核实结论无需再次提交。
@@ -170,10 +178,10 @@ onBeforeUnmount(() => {
     </header>
     <div class="body">
       <div class="meta">
-        <strong :class="{ urgent: alarm.alarmLevel === 'CRITICAL' }"
+        <strong :class="{ urgent: isCritical(alarm.alarmLevel) }"
           >{{ alarmLevel(alarm.alarmLevel) }} · {{ alarmType(alarm.alarmType) }}</strong
         >
-        <span>{{ alarm.status === 'ACTIVE' ? '待接警' : alarm.status === 'ACKED' ? '已接警' : alarmStatuses[alarm.status] }}</span>
+        <span>{{ statusLabel }}</span>
         <time>{{ formatTime(alarm.lastTriggeredAt || alarm.firstTriggeredAt) }}</time>
       </div>
       <h2 id="wb-alarm-title">{{ alarm.deviceName || alarm.deviceId }}</h2>
@@ -232,7 +240,7 @@ onBeforeUnmount(() => {
           <dl v-else-if="readings.length" class="readings">
             <div v-for="[key, value] in readings" :key="key">
               <dt>{{ key }}</dt>
-              <dd>{{ typeof value === 'boolean' ? (value ? '是' : '否') : value }}</dd>
+              <dd>{{ formatReading(value) }}</dd>
             </div>
           </dl>
           <p v-else class="muted">{{ telemetryBusy ? '正在读取…' : '暂无遥测数据' }}</p>
@@ -269,7 +277,7 @@ onBeforeUnmount(() => {
       <button v-if="can('menu:alarms')" class="more" :disabled="saving" @click="leave(true)">完整详情<ArrowUpRight /></button>
       <button class="wb-btn" :disabled="saving" @click="leave()">{{ verifying ? '取消' : '返回' }}</button>
       <button v-if="verifying && canVerify" class="wb-btn primary" form="wb-verify" type="submit" :disabled="saving || !form.result">
-        {{ saving ? '保存中…' : closeAfterSave && canClose ? '保存并关闭告警' : '保存核实结论' }}
+        {{ submitLabel }}
       </button>
     </footer>
   </dialog>

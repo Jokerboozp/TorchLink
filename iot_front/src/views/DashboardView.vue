@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api, formatTime, isAbort, notifyError, pretty } from '../api'
 import { useListLoader } from '../composables/useListLoader'
-import { alarmLevels, alarmType, label, tagType } from '../labels'
+import { alarmLevels, alarmType, isCritical, label, tagType } from '../labels'
 import { RefreshCw } from '@lucide/vue'
 import DashboardTrend from '../components/DashboardTrend.vue'
 import { compactCount, deviceSegments, ringSegments, productBars, dashboardDistributions } from '../dashboard.js'
@@ -189,7 +189,7 @@ onBeforeUnmount(() => {
                 <strong :title="alarm.deviceName || alarm.deviceId">{{ alarm.deviceName || alarm.deviceId }}</strong
                 ><ui-tag
                   :type="tagType(alarm.alarmLevel)"
-                  :class="{ 'tag-critical': String(alarm.alarmLevel || '').toUpperCase() === 'CRITICAL' }"
+                  :class="{ 'tag-critical': isCritical(alarm.alarmLevel) }"
                   effect="light"
                   round
                   >{{ label(alarmLevels, alarm.alarmLevel, '未设置') }}</ui-tag
@@ -346,7 +346,7 @@ onBeforeUnmount(() => {
         ><ui-descriptions-item label="等级"
           ><ui-tag
             :type="tagType(detail.alarmLevel)"
-            :class="{ 'tag-critical': String(detail.alarmLevel || '').toUpperCase() === 'CRITICAL' }"
+            :class="{ 'tag-critical': isCritical(detail.alarmLevel) }"
             round
             >{{ label(alarmLevels, detail.alarmLevel, '未设置') }}</ui-tag
           ></ui-descriptions-item

@@ -55,6 +55,7 @@ const rows = computed(() =>
     const type = alarmType(alarm.alarmType)
     const content = alarmHeadline(alarm)
     const time = alarm.firstTriggeredAt || alarm.lastTriggeredAt
+    const elapsedMs = pending.value ? alarmElapsedMs(alarm, props.nowMs) : 0
     return {
       alarm,
       type,
@@ -64,10 +65,17 @@ const rows = computed(() =>
       device: alarm.deviceName || alarm.deviceId,
       location: alarmLocationText(alarm),
       at: formatTime(time),
-      icon: icons[alarm.alarmType] || TriangleAlert
+      icon: icons[alarm.alarmType] || TriangleAlert,
+      overdue: pending.value && isSlaBreached(alarm, props.nowMs),
+      elapsedText: time ? formatElapsedMs(elapsedMs) : '—'
     }
   })
 )
+const emptyMessage = computed(() => {
+  if (props.failed) return '暂时无法确认告警状态'
+  if (props.counts[props.status] == null) return '正在同步告警…'
+  return pending.value ? '暂无待接警记录' : '暂无已接警记录'
+})
 
 // 只移动队列内的滚动条，避免窄屏下定位警情时把整张平面图推离视口。
 watch(
@@ -125,11 +133,10 @@ watch(
           <span
             v-if="pending"
             class="elapsed"
-            :class="{ overdue: isSlaBreached(row.alarm, nowMs) }"
+            :class="{ overdue: row.overdue }"
             title="从首次触发开始计时，满 3 分钟标记超时"
           >
-            <Clock3 />{{ isSlaBreached(row.alarm, nowMs) ? '超时' : '等待' }}
-            {{ row.time ? formatElapsedMs(alarmElapsedMs(row.alarm, nowMs)) : '—' }}
+            <Clock3 />{{ row.overdue ? '超时' : '等待' }} {{ row.elapsedText }}
           </span>
           <span v-else class="elapsed"><Check />已接警</span>
           <template v-if="row.alarm.alarmId === focusId">
@@ -145,9 +152,7 @@ watch(
     <div v-else class="wb-empty" role="status">
       <TriangleAlert v-if="failed" class="failure" />
       <ShieldCheck v-else-if="counts[status] === 0" />
-      <strong>{{
-        failed ? '暂时无法确认告警状态' : counts[status] == null ? '正在同步告警…' : pending ? '暂无待接警记录' : '暂无已接警记录'
-      }}</strong>
+      <strong>{{ emptyMessage }}</strong>
       <button v-if="!failed && pending && counts.ACKED" class="wb-btn" @click="emit('switch', 'ACKED')">查看已接警记录</button>
     </div>
     <footer>

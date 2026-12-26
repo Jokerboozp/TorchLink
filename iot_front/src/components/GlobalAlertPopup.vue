@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, r
 import { UiMessage } from '../ui/feedback.js'
 import { AlertTriangle, BellRing, Clock3, Video, Volume2, X } from '@lucide/vue'
 import { formatTime, session } from '../api'
-import { alarmType } from '../labels'
+import { alarmType, isCritical } from '../labels'
 import { permissionState } from '../permissions'
 const AlarmLinkedCameras = defineAsyncComponent(() => import('./AlarmLinkedCameras.vue'))
 import {
@@ -230,7 +230,7 @@ onBeforeUnmount(() => {
             <ui-tag
               v-if="item.alarmLevel"
               :type="alertTagType(item.alarmLevel)"
-              :class="{ 'tag-critical': String(item.alarmLevel || '').toUpperCase() === 'CRITICAL' }"
+              :class="{ 'tag-critical': isCritical(item.alarmLevel) }"
               round
               >{{ item.alarmLevelLabel }}</ui-tag
             ><strong v-else>{{ item.alarmLevelLabel }}</strong>

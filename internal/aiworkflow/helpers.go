@@ -4,8 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-
-	"iot-platform/internal/model"
 )
 
 func id(prefix string) string {
@@ -15,7 +13,3 @@ func id(prefix string) string {
 }
 
 func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
-
-func truncateRunes(text string, limit int) string {
-	return model.TruncateRunes(text, limit)
-}

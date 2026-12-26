@@ -9,6 +9,7 @@ import (
 	"iot-platform/internal/logkey"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,7 +70,7 @@ func (s *Server) workflowKnowledgeBinding(w http.ResponseWriter, r *http.Request
 	if decode(w, r, &in) != nil {
 		return
 	}
-	if !oneOf(in.RetrievalMode, "auto", "always", "disabled") || !oneOf(in.NoMatchPolicy, "allow-model", "require-evidence") || in.TopK < 1 || in.TopK > 20 || in.MinScore < 0 || in.MinScore > 1 || in.RetrievalMode == "disabled" && in.NoMatchPolicy == "require-evidence" {
+	if !slices.Contains([]string{"auto", "always", "disabled"}, in.RetrievalMode) || !slices.Contains([]string{"allow-model", "require-evidence"}, in.NoMatchPolicy) || in.TopK < 1 || in.TopK > 20 || in.MinScore < 0 || in.MinScore > 1 || in.RetrievalMode == "disabled" && in.NoMatchPolicy == "require-evidence" {
 		problem(w, 422, "invalid knowledge binding policy")
 		return
 	}

@@ -92,7 +92,6 @@ func (s *Server) enrollCompatibleDevice(w http.ResponseWriter, r *http.Request, 
 		s.enrollProblem(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	response := map[string]any{"device": result.Device, "accessInfo": s.deviceAccessInfo(result.Device, result.Product)}
 	if result.Credential.Secret != "" {
 		response["credential"] = result.Credential

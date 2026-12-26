@@ -15,7 +15,8 @@ const shared = [
   '../../src/composables/useRealtime.ts',
   '../../src/knowledge.js',
   '../../src/composables/useKnowledgeBinding.js',
-  '../../src/composables/useMediaQuery.js'
+  '../../src/composables/useMediaQuery.js',
+  '../../src/composables/useBlobUrl.js'
 ].map(file =>
   (file.endsWith('.ts') ? stripTypeScriptTypes : String)(readFileSync(new URL(file, import.meta.url), 'utf8'))
     .replace(/^import\s[^'"]*['"][^'"]+['"];?$/gm, '')
@@ -27,6 +28,7 @@ const helpers = {
   useListLoader: shared.slice(0, 2).join('\n'),
   useDeviceSearch: shared.slice(0, 3).join('\n'),
   copyText: shared[3],
+  copyWithFeedback: shared[3],
   takeNavigation: shared[4],
   uploadWithProgress: shared[5],
   downloadWithProgress: shared[5],
@@ -42,7 +44,8 @@ const helpers = {
   needsChunkRefresh: shared[9],
   retryable: shared[9],
   useKnowledgeBinding: [shared[0], shared[1], shared[9], shared[10]].join('\n'),
-  useMediaQuery: shared[11]
+  useMediaQuery: shared[11],
+  useBlobUrl: [shared[0], shared[1], shared[12]].join('\n')
 }
 
 // vm contexts have no AbortController or Vue scope/async helpers unless a test provides its own.

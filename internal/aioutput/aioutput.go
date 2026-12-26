@@ -167,13 +167,13 @@ func DecodeAlarmAnalysis(content, alarmID, modelName string) (model.AIAnalysis, 
 	if !slices.Contains(AlarmRiskLevels, out.RiskLevel) {
 		return out, fmt.Errorf("decode model json: riskLevel %q is not one of %s", out.RiskLevel, strings.Join(AlarmRiskLevels, "|"))
 	}
-	out.Summary = truncateRunes(out.Summary, MaxAnalysisSummary)
+	out.Summary = model.TruncateRunes(out.Summary, MaxAnalysisSummary)
 	out.PossibleReasons = boundItems(out.PossibleReasons)
-	out.FalseAlarmBasis = truncateRunes(strings.TrimSpace(out.FalseAlarmBasis), MaxAnalysisItemRune)
-	out.Uncertainty = truncateRunes(strings.TrimSpace(out.Uncertainty), MaxAnalysisItemRune)
+	out.FalseAlarmBasis = model.TruncateRunes(strings.TrimSpace(out.FalseAlarmBasis), MaxAnalysisItemRune)
+	out.Uncertainty = model.TruncateRunes(strings.TrimSpace(out.Uncertainty), MaxAnalysisItemRune)
 	causes := out.Causes[:0]
 	for _, c := range out.Causes {
-		c.Reason = truncateRunes(strings.TrimSpace(c.Reason), MaxAnalysisItemRune)
+		c.Reason = model.TruncateRunes(strings.TrimSpace(c.Reason), MaxAnalysisItemRune)
 		if c.Reason == "" {
 			continue
 		}
@@ -209,15 +209,11 @@ func boundItems(items []string) []string {
 		if item = strings.TrimSpace(item); item == "" {
 			continue
 		}
-		if out = append(out, truncateRunes(item, MaxAnalysisItemRune)); len(out) == MaxAnalysisItems {
+		if out = append(out, model.TruncateRunes(item, MaxAnalysisItemRune)); len(out) == MaxAnalysisItems {
 			break
 		}
 	}
 	return out
-}
-
-func truncateRunes(s string, limit int) string {
-	return model.TruncateRunes(s, limit)
 }
 
 func normalizeAIConfidence(raw json.RawMessage) json.RawMessage {

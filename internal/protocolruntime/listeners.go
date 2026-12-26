@@ -305,7 +305,6 @@ func (r *Listeners) reconcile(ctx context.Context) {
 		if !p.Enabled || p.EdgeNodeID != "" || !strings.EqualFold(p.Mode, "listener") {
 			continue
 		}
-		executionCtx := ctx
 		p.Network = strings.ToLower(strings.TrimSpace(p.Network))
 		key := listenerKey(p.TenantID, p.ID)
 		wanted[key] = true
@@ -331,7 +330,7 @@ func (r *Listeners) reconcile(ctx context.Context) {
 			r.warn("protocol listener binding", err)
 			continue
 		}
-		hostCtx, cancel := context.WithCancel(executionCtx)
+		hostCtx, cancel := context.WithCancel(ctx)
 		h := &protocolListener{owner: r, ctx: hostCtx, cancel: cancel, sessions: make(map[string]*listenerSession), identified: make(map[string]*listenerSession)}
 		h.setProfile(p)
 		address := net.JoinHostPort(p.Host, strconv.Itoa(p.Port))
@@ -439,17 +438,21 @@ func (h *protocolListener) idleTimeout() time.Duration {
 	return listenerIdle
 }
 
-func (h *protocolListener) startPolling() {
+func (h *protocolListener) snapshotSessions() []*listenerSession {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	sessions := make([]*listenerSession, 0, len(h.sessions))
 	for _, s := range h.sessions {
-		if s.conn != nil {
-			sessions = append(sessions, s)
-		}
+		sessions = append(sessions, s)
 	}
-	h.mu.Unlock()
-	for _, s := range sessions {
-		s.ensurePoll()
+	return sessions
+}
+
+func (h *protocolListener) startPolling() {
+	for _, s := range h.snapshotSessions() {
+		if s.conn != nil {
+			s.ensurePoll()
+		}
 	}
 }
 
@@ -461,13 +464,7 @@ func (h *protocolListener) stop() {
 	if h.udp != nil {
 		_ = h.udp.Close()
 	}
-	h.mu.Lock()
-	sessions := make([]*listenerSession, 0, len(h.sessions))
-	for _, s := range h.sessions {
-		sessions = append(sessions, s)
-	}
-	h.mu.Unlock()
-	for _, s := range sessions {
+	for _, s := range h.snapshotSessions() {
 		s.close()
 	}
 }
@@ -655,13 +652,7 @@ func (h *protocolListener) expireUDPLoop() {
 
 func (h *protocolListener) expireUDP() {
 	idle := h.idleTimeout()
-	h.mu.Lock()
-	sessions := make([]*listenerSession, 0, len(h.sessions))
-	for _, s := range h.sessions {
-		sessions = append(sessions, s)
-	}
-	h.mu.Unlock()
-	for _, s := range sessions {
+	for _, s := range h.snapshotSessions() {
 		s.mu.Lock()
 		expired := time.Since(s.lastSeen) > idle && len(s.pending) == 0
 		s.mu.Unlock()

@@ -3,7 +3,7 @@ import { can } from '../permissions'
 import { aiProviderOptions as providerOptions, capabilityName } from '../presentation'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api, apiAll, apiStream, session } from '../api'
-import { copyText } from '../clipboard'
+import { copyWithFeedback } from '../clipboard'
 import { UiMessage } from '../ui/feedback.js'
 import { useAIConversation } from '../aiConversation'
 import { reconcileRuleDraftMessages, ruleDraftView } from '../ruleDraftStatus'
@@ -206,10 +206,7 @@ async function openConversation(id) {
 function conversationDeleted(id) {
   if (id === conversationId.value) newConversation()
 }
-async function copyMessage(message) {
-  if (await copyText(message.text)) UiMessage.success('回答已复制')
-  else UiMessage.warning('浏览器不允许复制，请手动选择文本')
-}
+const copyMessage = message => copyWithFeedback(message.text, '回答已复制', '浏览器不允许复制，请手动选择文本')
 function openTrace(value) {
   selectedRunKey.value = value?.runKey || value?.id || ''
   traceVisible.value = true

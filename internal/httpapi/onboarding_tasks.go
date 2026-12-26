@@ -100,7 +100,6 @@ func (s *Server) listOnboardingDrafts(w http.ResponseWriter, r *http.Request) {
 		s.onboardingTaskProblem(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	write(w, 200, map[string]any{"items": items, "total": total})
 }
 func (s *Server) listOnboardingBatches(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +115,6 @@ func (s *Server) listOnboardingBatches(w http.ResponseWriter, r *http.Request) {
 		s.onboardingTaskProblem(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	items := []onboarding.BatchSummary{}
 	for _, v := range rows {
 		item, e := onboarding.BatchRecordSummary(v)
@@ -134,7 +132,6 @@ func (s *Server) getOnboardingDraft(w http.ResponseWriter, r *http.Request) {
 		s.onboardingTaskProblem(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	write(w, 200, v)
 }
 func (s *Server) saveOnboardingDraft(w http.ResponseWriter, r *http.Request) {
@@ -147,7 +144,6 @@ func (s *Server) saveOnboardingDraft(w http.ResponseWriter, r *http.Request) {
 		s.onboardingTaskProblem(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	write(w, 200, v)
 }
 func (s *Server) preflightOnboardingBatch(w http.ResponseWriter, r *http.Request) {
@@ -160,7 +156,6 @@ func (s *Server) preflightOnboardingBatch(w http.ResponseWriter, r *http.Request
 		s.onboardingTaskProblem(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	write(w, 200, v)
 }
 func (s *Server) createOnboardingBatch(w http.ResponseWriter, r *http.Request) {
@@ -174,7 +169,6 @@ func (s *Server) createOnboardingBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, "device.batch.create", "onboarding", v.ID, map[string]any{"productId": v.ProductID, "count": v.Total})
-	w.Header().Set("Cache-Control", "no-store")
 	write(w, 202, v)
 }
 func (s *Server) getOnboardingBatch(w http.ResponseWriter, r *http.Request) {
@@ -192,7 +186,6 @@ func (s *Server) getOnboardingBatch(w http.ResponseWriter, r *http.Request) {
 		s.onboardingTaskProblem(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	write(w, 200, struct {
 		onboarding.BatchSummary
 		Rows                []onboarding.BatchPublicRow `json:"rows"`
@@ -213,7 +206,6 @@ func (s *Server) retryOnboardingBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, "device.batch.retry", "onboarding", v.ID, map[string]any{"count": len(q.Indices)})
-	w.Header().Set("Cache-Control", "no-store")
 	write(w, 202, v)
 }
 func (s *Server) claimOnboardingBatchCredentials(w http.ResponseWriter, r *http.Request) {

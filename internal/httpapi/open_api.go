@@ -430,7 +430,7 @@ func (in *apiKeyInput) validate() error {
 }
 
 func (s *Server) listAPIKeys(w http.ResponseWriter, r *http.Request) {
-	_, state, ok := s.accessState(w, r)
+	state, ok := s.accessState(w, r)
 	if !ok {
 		return
 	}
@@ -473,7 +473,7 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) {
 		problem(w, 422, err.Error())
 		return
 	}
-	_, state, ok := s.accessState(w, r)
+	state, ok := s.accessState(w, r)
 	if !ok {
 		return
 	}
@@ -513,7 +513,7 @@ func (s *Server) updateAPIKey(w http.ResponseWriter, r *http.Request) {
 		problem(w, 422, err.Error())
 		return
 	}
-	_, state, ok := s.accessState(w, r)
+	state, ok := s.accessState(w, r)
 	if !ok {
 		return
 	}
@@ -541,7 +541,7 @@ func (s *Server) updateAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
-	_, state, ok := s.accessState(w, r)
+	state, ok := s.accessState(w, r)
 	if !ok {
 		return
 	}
@@ -560,7 +560,7 @@ func (s *Server) deleteAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) rotateAPIKey(w http.ResponseWriter, r *http.Request) {
-	_, state, ok := s.accessState(w, r)
+	state, ok := s.accessState(w, r)
 	if !ok {
 		return
 	}

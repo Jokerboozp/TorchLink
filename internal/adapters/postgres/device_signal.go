@@ -18,7 +18,7 @@ func (r *Repository) DevicePropertyStats(ctx context.Context, tenant string, sta
 	for i, rg := range ranges {
 		products[i], properties[i], lows[i], highs[i] = rg.ProductID, rg.Property, rg.Min, rg.Max
 	}
-	rows, err := r.reader().Query(ctx, `
+	rows, err := r.pool.Query(ctx, `
  WITH r AS (SELECT * FROM unnest($4::text[], $5::text[], $6::float8[], $7::float8[]) AS r(product_id, property, lo, hi)),
  v AS (
   SELECT m.device_id, m.product_id, p.key AS property, (p.value #>> '{}')::float8 AS v
@@ -50,7 +50,7 @@ func (r *Repository) DevicePropertyStats(ctx context.Context, tenant string, sta
 }
 
 func (r *Repository) DeviceReportStats(ctx context.Context, tenant string, start, end int64) ([]model.DeviceReportStat, error) {
-	rows, err := r.reader().Query(ctx, `SELECT device_id, max(product_id), count(*), min(ts), max(ts) FROM standard_message
+	rows, err := r.pool.Query(ctx, `SELECT device_id, max(product_id), count(*), min(ts), max(ts) FROM standard_message
  WHERE tenant_id=$1 AND ts >= $2 AND ts <= $3 AND ($2::bigint <= 0 OR created_at >= $2 - 86400000) AND ($3::bigint <= 0 OR created_at <= $3 + 86400000) GROUP BY device_id ORDER BY device_id`, tenant, start, end)
 	if err != nil {
 		return nil, err
@@ -102,7 +102,7 @@ func (r *Repository) ListDeviceSignals(ctx context.Context, tenant string, devic
 	if limit <= 0 || limit > 5000 {
 		limit = 500
 	}
-	rows, err := r.reader().Query(ctx, `SELECT device_id, product_id, signal_type, property, strength, window_start, window_end, evidence, updated_at FROM device_signal
+	rows, err := r.pool.Query(ctx, `SELECT device_id, product_id, signal_type, property, strength, window_start, window_end, evidence, updated_at FROM device_signal
  WHERE tenant_id=$1 AND ($2::text[] IS NULL OR device_id = ANY($2)) ORDER BY strength DESC, device_id, signal_type, property LIMIT $3`, tenant, deviceIDs, limit)
 	if err != nil {
 		return nil, err
@@ -122,7 +122,7 @@ func (r *Repository) ListDeviceSignals(ctx context.Context, tenant string, devic
 }
 
 func (r *Repository) SignalTenants(ctx context.Context) ([]string, error) {
-	rows, err := r.reader().Query(ctx, `SELECT DISTINCT tenant_id FROM device_state ORDER BY tenant_id`)
+	rows, err := r.pool.Query(ctx, `SELECT DISTINCT tenant_id FROM device_state ORDER BY tenant_id`)
 	if err != nil {
 		return nil, err
 	}

@@ -42,8 +42,7 @@ export function wallboardOnlineStats(dashboard) {
     total,
     online,
     offline,
-    onlineRateText: rate == null ? '—' : `${(rate * 100).toFixed(1)}%`,
-    onlinePercent: rate == null ? 0 : Math.round(rate * 1000) / 10
+    onlineRateText: rate == null ? '—' : `${(rate * 100).toFixed(1)}%`
   }
 }
 
