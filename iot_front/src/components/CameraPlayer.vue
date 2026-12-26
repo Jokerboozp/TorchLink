@@ -552,6 +552,7 @@ onBeforeUnmount(() => {
 .camera-player {
   display: flex;
   flex-direction: column;
+  min-height: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   overflow: hidden;
@@ -568,6 +569,8 @@ onBeforeUnmount(() => {
   aspect-ratio: 16 / 10;
 }
 .camera-player__video {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -652,6 +655,7 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 6px #22c55e;
 }
 .camera-player__controls {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;

@@ -689,13 +689,44 @@ footer {
   margin-left: 0.6em;
   text-decoration: underline;
 }
-.point-list,
-.linked {
+.point-list {
   overflow: auto;
   flex: 1;
   min-width: 0;
   min-height: 0;
   padding: 1em;
+}
+.linked {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0 1em 1em;
+}
+.linked :deep(.alarm-cameras) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 0;
+  overflow: hidden;
+}
+.linked :deep(.alarm-cameras__head),
+.linked :deep(.alarm-cameras__meta),
+.linked :deep(.alarm-cameras__notice) {
+  flex: none;
+}
+.linked :deep(.camera-player) {
+  flex: 1;
+  min-height: 0;
+}
+.linked :deep(.camera-player__stage) {
+  flex: 1;
+  min-height: 0;
+  aspect-ratio: auto;
 }
 .point-list p {
   color: var(--muted);
@@ -771,9 +802,27 @@ aside p {
 }
 dialog {
   margin: auto;
-  width: min(840px, 94vw);
-  max-height: 90dvh;
-  overflow: auto;
+  width: min(920px, 92vw, calc((88dvh - 7.5em) * 16 / 9 + 2.5em));
+  max-height: 88dvh;
+  overflow: hidden;
+}
+dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65em;
+}
+dialog .point-heading {
+  flex: none;
+}
+dialog :deep(.camera-player) {
+  flex: 1;
+  min-height: 0;
+}
+dialog :deep(.camera-player__stage) {
+  flex: 1;
+  min-height: 0;
+  aspect-ratio: 16 / 9;
+  max-height: calc(88dvh - 7.5em);
 }
 dialog::backdrop {
   background: #020912bb;
@@ -792,22 +841,23 @@ dialog::backdrop {
   padding: 0;
   min-width: 0;
 }
-.linked {
-  padding-top: 0;
-}
 .wall {
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-auto-rows: minmax(200px, 1fr);
-  overflow: auto;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
   gap: 0.65em;
   padding: 0 1em 1em;
 }
 .wall.quad {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-auto-rows: minmax(160px, 1fr);
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+.wall :deep(.camera-player) {
+  height: 100%;
+  min-height: 0;
 }
 .wall :deep(.camera-player__stage) {
   min-height: 0;
@@ -838,6 +888,9 @@ dialog::backdrop {
   }
   .wall.quad {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-auto-rows: minmax(220px, 1fr);
+    overflow: auto;
   }
   .marker {
     font-size: 0.8em;
