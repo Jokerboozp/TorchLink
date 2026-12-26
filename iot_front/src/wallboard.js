@@ -1,4 +1,4 @@
-import { alarmLevels, alarmType, alarmTypes, inspectionSeverities, rootCauseCategories } from './labels.js'
+import { alarmType } from './labels.js'
 import { compactCount, count, ringSegments } from './dashboard.js'
 
 const PREF_PREFIX = 'iot:wallboard-prefs:'
@@ -10,22 +10,14 @@ const DEFAULT_PREFS = Object.freeze({
 })
 
 const LEVEL_PRIORITY = Object.freeze({ CRITICAL: 5, HIGH: 4, MEDIUM: 3, LOW: 2, INFO: 1 })
-const LEVEL_COLORS = Object.freeze({
-  CRITICAL: '#ff4d5a',
-  HIGH: '#fb923c',
-  MEDIUM: '#fbbf24',
-  LOW: '#38bdf8',
-  INFO: '#64748b'
-})
 const DEVICE_STATE_META = Object.freeze([
-  { key: 'ONLINE', name: '在线', color: '#10b981' },
-  { key: 'SUSPECTED_OFFLINE', name: '疑似离线', color: '#f59e0b' },
-  { key: 'OFFLINE', name: '离线', color: '#ef4444' },
-  { key: 'NEVER_SEEN', name: '待连接', color: '#38bdf8' },
+  { key: 'ONLINE', name: '在线', color: 'var(--mint)' },
+  { key: 'OFFLINE', name: '离线', color: 'var(--offline)' },
+  { key: 'SUSPECTED_OFFLINE', name: '疑似离线', color: 'var(--amber)' },
+  { key: 'NEVER_SEEN', name: '待连接', color: 'var(--blue)' },
   { key: 'UNKNOWN', name: '未知', color: '#64748b' }
 ])
 const KNOWN_STATE_KEYS = new Set(DEVICE_STATE_META.map(item => item.key))
-const RISK_TONES = Object.freeze({ CRITICAL: 'critical', HIGH: 'danger', MEDIUM: 'warning', LOW: 'info' })
 
 function upper(value) {
   return String(value ?? '')
@@ -39,17 +31,6 @@ export const isHighLevel = level => {
 }
 
 export const isActiveStatus = status => upper(status) === 'ACTIVE'
-
-function rankRows(rows, limit, tieKey = 'key') {
-  const sorted = rows.filter(item => item.count > 0).sort((a, b) => b.count - a.count || a[tieKey].localeCompare(b[tieKey]))
-  const total = sorted.reduce((sum, item) => sum + item.count, 0)
-  const max = sorted[0]?.count || 1
-  return sorted.slice(0, limit).map(item => ({
-    ...item,
-    share: total > 0 ? (item.count / total) * 100 : 0,
-    barPercent: Math.max(4, Math.round((item.count / max) * 100))
-  }))
-}
 
 export function wallboardOnlineStats(dashboard) {
   const states = dashboard?.states || {}
@@ -77,128 +58,49 @@ export function wallboardDeviceRings(states = {}) {
   return ringSegments(list)
 }
 
-export function wallboardLevelBreakdown(levels = {}) {
-  const keys = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO']
-  const total = Object.values(levels).reduce((sum, v) => sum + count(v), 0)
-  return keys.map(key => {
-    const n = count(levels[key])
-    return {
-      key,
-      name: alarmLevels[key] || key,
-      count: n,
-      color: LEVEL_COLORS[key] || '#64748b',
-      percent: total > 0 ? (n / total) * 100 : 0
-    }
-  })
-}
-
 export function wallboardTrendModel(trend = []) {
   const items = Array.isArray(trend)
     ? trend.map(item => ({
         date: String(item?.date || ''),
-        shortDate: String(item?.date || '').slice(5).replace('-', '/'),
+        shortDate: String(item?.date || '')
+          .slice(5)
+          .replace('-', '/'),
         count: count(item?.count ?? item?.total ?? 0)
       }))
     : []
   const total = items.reduce((sum, item) => sum + item.count, 0)
   const avg = items.length ? total / items.length : 0
   const maxRaw = Math.max(0, ...items.map(item => item.count))
-  const peak = items.reduce((best, item) => (!best || item.count > best.count ? item : best), null)
-
-  const ceilingBase = Math.max(4, maxRaw)
-  const mag = 10 ** Math.floor(Math.log10(ceilingBase))
-  const top = Math.max(4, Math.ceil(ceilingBase / mag) * mag)
-  const step = top / 4
-
-  const padLeft = 36
-  const padRight = 14
-  const padTop = 16
-  const width = 420
-  const height = 156
-  const plotW = width - padLeft - padRight
-  const plotH = height - padTop - 26
-  const bottomY = padTop + plotH
-
-  const points = items.map((item, index) => {
-    const x = items.length === 1 ? padLeft + plotW / 2 : padLeft + (index * plotW) / (items.length - 1)
-    const y = bottomY - (item.count / top) * plotH
-    return { ...item, index, x, y, barHeight: Math.max(0, bottomY - y) }
-  })
-
-  const ticks = Array.from({ length: 5 }, (_, i) => {
-    const value = Math.round(step * i)
-    return { value, label: compactCount(value, 1), y: bottomY - (i / 4) * plotH }
-  })
-
-  const avgY = bottomY - (Math.min(avg, top) / top) * plotH
-  const line = points.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
-  const area = points.length > 1 ? `${points[0].x.toFixed(1)},${bottomY} ${line} ${points.at(-1).x.toFixed(1)},${bottomY}` : ''
-
+  // 图形和坐标标签共用百分比坐标，缩放时文字大小保持不变。
+  const step = Math.max(1, Math.ceil(maxRaw / 4))
+  const points = items.map((item, index) => ({
+    ...item,
+    index,
+    x: items.length === 1 ? 50 : (index / (items.length - 1)) * 100,
+    y: 100 - (item.count / (step * 4)) * 100
+  }))
+  const ticks = Array.from({ length: 5 }, (_, i) => ({ label: compactCount(step * i, 2), y: 100 - i * 25 }))
+  const line = points.map(p => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' ')
   return {
-    width,
-    height,
-    padLeft,
-    padRight,
-    padTop,
-    bottomY,
-    plotW,
-    plotH,
-    barWidth: items.length > 16 ? 5 : 10,
     points,
     ticks,
     total,
     avg: Math.round(avg * 10) / 10,
-    avgY,
-    peak: peak && peak.count > 0 ? peak : null,
     line,
-    area
+    area: points.length > 1 ? `0,100 ${line} 100,100` : ''
   }
 }
 
-export function wallboardTopAlarmTypes(alarmTypeCounts = {}, limit = 6) {
+export function wallboardTopAlarmTypes(alarmTypeCounts = {}, limit = 4) {
   const merged = new Map()
   for (const [code, raw] of Object.entries(alarmTypeCounts || {})) {
     const n = count(raw)
     if (!n) continue
-    const name = alarmTypes[code] || alarmType(code)
+    const name = alarmType(code)
     merged.set(name, (merged.get(name) || 0) + n)
   }
-  return rankRows(
-    [...merged.entries()].map(([name, n]) => ({ key: name, name, count: n })),
-    limit,
-    'name'
-  )
-}
-
-export function wallboardRootCauseRows(rootCauseCounts = {}, limit = 6) {
-  return rankRows(
-    Object.entries(rootCauseCounts || {}).map(([code, raw]) => ({
-      code,
-      label: rootCauseCategories[code] || code,
-      count: count(raw)
-    })),
-    limit,
-    'code'
-  )
-}
-
-export function wallboardProductRows(products = [], limit = 6) {
-  const rows = (Array.isArray(products) ? products : []).map(item => ({
-    key: String(item?.key || item?.name || ''),
-    name: String(item?.name || item?.key || '未命名模板'),
-    count: count(item?.count)
-  }))
-  return rankRows(rows, limit, 'key')
-}
-
-export function normalizeRiskBadge(value, kind = 'inspection') {
-  const code = upper(value)
-  const map = kind === 'alarm' ? alarmLevels : inspectionSeverities
-  return {
-    code,
-    label: map[code] || alarmLevels[code] || inspectionSeverities[code] || code || '未分级',
-    tone: RISK_TONES[code] || 'neutral'
-  }
+  const rows = [...merged].sort(([a, n], [b, m]) => m - n || a.localeCompare(b))
+  return rows.slice(0, limit).map(([name, n]) => ({ name, count: n, barPercent: (n / rows[0][1]) * 100 }))
 }
 
 export function sortWallboardAlarms(alarms = []) {
@@ -268,15 +170,6 @@ export function formatElapsedMs(ms) {
   if (days > 0) return `${days}天 ${pad(hours)}:${pad(mins)}`
   if (hours > 0) return `${pad(hours)}:${pad(mins)}:${pad(secs)}`
   return `${pad(mins)}:${pad(secs)}`
-}
-
-export function formatSlaDuration(ms) {
-  const n = Number(ms || 0)
-  if (!Number.isFinite(n) || n <= 0) return '—'
-  const secs = n / 1000
-  if (secs < 60) return `${Math.round(secs)} 秒`
-  if (secs < 3600) return `${(secs / 60).toFixed(1)} 分钟`
-  return `${(secs / 3600).toFixed(1)} 小时`
 }
 
 export function alarmElapsedMs(alarm, nowMs = Date.now()) {

@@ -687,7 +687,7 @@
   .app-topbar {
     padding: 0 var(--page-padding-mobile);
   }
-  .app-content {
+  .app-content:not(.app-content--immersive) {
     padding: var(--space-4) var(--page-padding-mobile) var(--space-6);
     scrollbar-gutter: auto;
   }

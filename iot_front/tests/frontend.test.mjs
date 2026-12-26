@@ -691,9 +691,7 @@ test('wallboard helpers compute online rate, SLA breaches, alarm order, trend ge
     reconcileWallboardAlarms,
     isSlaBreached,
     wallboardTrendModel,
-    normalizeRiskBadge,
     formatElapsedMs,
-    formatSlaDuration,
     loadWallboardPrefs,
     saveWallboardPrefs
   } = await import('../src/wallboard.js')
@@ -780,17 +778,15 @@ test('wallboard helpers compute online rate, SLA breaches, alarm order, trend ge
   ])
   assert.equal(trend.total, 15)
   assert.equal(trend.avg, 5)
-  assert.equal(trend.peak?.date, '2026-12-21')
   assert.ok(trend.line.length > 0 && trend.area.length > 0)
 
   // Empty and single-point trend geometry edge cases
   const emptyTrend = wallboardTrendModel([])
   assert.equal(emptyTrend.points.length, 0)
-  assert.equal(emptyTrend.peak, null)
   assert.equal(emptyTrend.area, '')
   const singleTrend = wallboardTrendModel([{ date: '2026-12-26', count: 3 }])
   assert.equal(singleTrend.points.length, 1)
-  assert.equal(singleTrend.points[0].x, singleTrend.padLeft + singleTrend.plotW / 2)
+  assert.equal(singleTrend.points[0].x, 50)
   assert.equal(singleTrend.area, '')
 
   // Merges unknown alarm types that collapse to the same localized label and formats duration edge cases
@@ -804,15 +800,6 @@ test('wallboard helpers compute online rate, SLA breaches, alarm order, trend ge
   )
   assert.equal(formatElapsedMs(-1000), '00:00')
   assert.equal(formatElapsedMs(90_061_000), '1天 01:01')
-  assert.equal(formatSlaDuration(0), '—')
-  assert.equal(formatSlaDuration(Number.NaN), '—')
-  assert.equal(formatSlaDuration(45_000), '45 秒')
-  assert.equal(formatSlaDuration(180_000), '3.0 分钟')
-  assert.equal(formatSlaDuration(7_200_000), '2.0 小时')
-
-  // Normalizes lowercase/uppercase inspection severities and AI risk levels
-  assert.deepEqual(normalizeRiskBadge('critical', 'inspection'), { code: 'CRITICAL', label: '严重', tone: 'critical' })
-  assert.deepEqual(normalizeRiskBadge('high', 'alarm'), { code: 'HIGH', label: '高', tone: 'danger' })
 
   // Tenant & user isolated preferences
   const storage = enumerableStorage()
