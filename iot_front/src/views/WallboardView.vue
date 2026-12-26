@@ -438,13 +438,52 @@ onBeforeUnmount(() => {
   --gap: clamp(12px, 1.1vw, 24px);
   --pad: clamp(16px, 1.5vw, 34px);
   --surface: var(--panel);
+  --surface-elevated: #1b2a3c;
   --surface-inset: #0e1926;
+  --surface-muted: #162436;
+  --surface-sunken: #0b1420;
+  --surface-hover: #213247;
+  --input-bg: #0e1926;
   --border: var(--line);
+  --border-strong: #35465c;
+  --border-hover: #4b627e;
   --text: var(--ink);
   --text-strong: var(--ink);
   --text-secondary: #c0cfe0;
   --text-muted: var(--muted);
+  --text-disabled: #647b96;
+  --text-inverse: #082b29;
+  --primary: var(--mint);
+  --primary-hover: #7af1d4;
+  --primary-pressed: #36c9a5;
+  --primary-soft: rgba(78, 225, 189, 0.14);
+  --primary-soft-hover: rgba(78, 225, 189, 0.24);
+  --primary-border: rgba(78, 225, 189, 0.42);
   --primary-text: var(--mint);
+  --info: var(--blue);
+  --info-hover: #8ac9ff;
+  --info-pressed: #4ea5f5;
+  --info-soft: rgba(105, 185, 255, 0.14);
+  --info-border: rgba(105, 185, 255, 0.36);
+  --info-text: #8cc9ff;
+  --success: #34d399;
+  --success-hover: #6ee7b7;
+  --success-pressed: #10b981;
+  --success-soft: rgba(52, 211, 153, 0.14);
+  --success-border: rgba(52, 211, 153, 0.38);
+  --success-text: #6ee7b7;
+  --warning: var(--amber);
+  --warning-hover: #ffd094;
+  --warning-pressed: #f59e0b;
+  --warning-soft: rgba(255, 186, 106, 0.14);
+  --warning-border: rgba(255, 186, 106, 0.38);
+  --warning-text: #ffd094;
+  --danger: var(--red);
+  --danger-hover: #ff9898;
+  --danger-pressed: #ef4444;
+  --danger-soft: rgba(255, 120, 120, 0.15);
+  --danger-border: rgba(255, 120, 120, 0.4);
+  --danger-text: #ffa6a6;
   color-scheme: dark;
   background: var(--bg);
   color: var(--ink);
@@ -468,13 +507,27 @@ onBeforeUnmount(() => {
   flex: none;
   stroke-width: 1.9;
 }
-.wb :where(button, summary) {
+.wb :where(button:not(.ui-button), summary) {
   color: inherit;
   border: 0;
   padding: 0;
   background: none;
   cursor: pointer;
   font: inherit;
+}
+.wb .ui-button:not(.ui-button--primary):not(.ui-button--success):not(.ui-button--warning):not(.ui-button--error):not(.ui-button--info):not(.ui-button--text) {
+  background: #1b2a3c;
+  border-color: #35465c;
+  color: #d2dfed;
+}
+.wb .ui-button:not(.ui-button--primary):not(.ui-button--success):not(.ui-button--warning):not(.ui-button--error):not(.ui-button--info):not(.ui-button--text):hover:not(:disabled) {
+  background: #283a4f;
+  border-color: #4b627e;
+  color: #ffffff;
+}
+.wb .ui-button svg {
+  width: 14px;
+  height: 14px;
 }
 .wb button:disabled {
   cursor: default;

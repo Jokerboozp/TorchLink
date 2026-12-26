@@ -692,16 +692,18 @@ onBeforeUnmount(() => {
 }
 .camera-player__profile-switch {
   display: inline-flex;
+  align-items: stretch;
+  height: 28px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   overflow: hidden;
 }
 .camera-player__profile-switch button {
-  padding: 2px 7px;
+  padding: 0 8px;
   border: 0;
   background: transparent;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 12px;
   cursor: pointer;
 }
 .camera-player__profile-switch button.active {
