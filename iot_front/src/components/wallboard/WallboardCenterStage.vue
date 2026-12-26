@@ -424,7 +424,11 @@ function handlePointClick(pt) {
             @lostpointercapture="dragState = null"
             @wheel="onPlanWheel"
           >
-            <div class="wb-plan-canvas" :style="{ width: `${zoom * 100}%` }">
+            <div
+              class="wb-plan-canvas"
+              :class="{ 'is-fit': zoom === 1 }"
+              :style="zoom > 1 ? { width: `${zoom * 100}%` } : undefined"
+            >
               <img
                 :src="floorPlanUrl"
                 draggable="false"
@@ -1151,7 +1155,13 @@ function handlePointClick(pt) {
 .wb-plan-canvas {
   position: relative;
   min-width: 100%;
+}
+.wb-plan-canvas.is-fit {
+  min-width: 0;
+  width: fit-content;
+  max-width: 100%;
   max-height: 100%;
+  display: inline-flex;
 }
 .wb-plan-img {
   display: block;
@@ -1160,6 +1170,13 @@ function handlePointClick(pt) {
   border-radius: 4px;
   user-select: none;
   transition: filter 0.25s ease;
+}
+.wb-plan-canvas.is-fit .wb-plan-img {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: calc(100dvh - 455px);
+  min-height: 220px;
 }
 .wb-plan-img.is-blueprint {
   filter: invert(0.92) hue-rotate(188deg) saturate(1.35) brightness(0.88) contrast(1.08);
@@ -1506,6 +1523,9 @@ function handlePointClick(pt) {
   display: flex;
   flex-direction: column;
 }
+.wb-video-body :deep(.camera-player__stage) {
+  max-height: 310px;
+}
 .wb-wall-layout {
   display: flex;
   flex-direction: column;
@@ -1683,6 +1703,7 @@ function handlePointClick(pt) {
   flex-direction: column;
   gap: 7px;
   min-width: 0;
+  overflow: hidden;
 }
 .wb-dock__command {
   border-color: rgba(255, 77, 90, 0.36);
@@ -1923,15 +1944,19 @@ function handlePointClick(pt) {
   padding: 0;
   display: grid;
   gap: 3px;
+  min-width: 0;
 }
 .wb-ai-causes li {
   display: flex;
   justify-content: space-between;
   gap: 6px;
+  min-width: 0;
   font-size: 11px;
   color: #9bb4d4;
 }
 .wb-ai-causes li span {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
