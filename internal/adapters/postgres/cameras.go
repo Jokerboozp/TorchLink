@@ -127,10 +127,10 @@ func (s cameraStore) SaveGBDevice(ctx context.Context, dev cameras.GBDevice) (ca
 func (s cameraStore) UpdateGBDeviceRuntime(ctx context.Context, id, remoteIP string, remotePort int, status string, heartbeatAt int64) error {
 	_, err := s.r.pool.Exec(ctx, `
 		UPDATE gb_device
-		SET remote_ip = CASE WHEN $2 <> '' THEN $2 ELSE remote_ip END,
-		    remote_port = CASE WHEN $3 > 0 THEN $3 ELSE remote_port END,
+		SET remote_ip = CASE WHEN $2::text <> '' THEN $2::text ELSE remote_ip END,
+		    remote_port = CASE WHEN $3::int > 0 THEN $3::int ELSE remote_port END,
 		    status = $4,
-		    last_heartbeat_at = CASE WHEN $5 > 0 THEN $5 ELSE last_heartbeat_at END
+		    last_heartbeat_at = CASE WHEN $5::bigint > 0 THEN $5::bigint ELSE last_heartbeat_at END
 		WHERE id = $1`, id, remoteIP, remotePort, status, heartbeatAt)
 	return err
 }

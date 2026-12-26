@@ -841,11 +841,13 @@ onBeforeUnmount(() => {
 .cameras-banner {
   margin-bottom: 2px;
 }
-.cam-select.ui-select {
+.cam-select {
   width: 150px;
+  flex: 0 0 150px;
 }
-.cam-search.ui-input {
-  width: 240px;
+.cam-search {
+  width: 220px;
+  flex: 0 0 220px;
 }
 .cam-row-actions {
   display: inline-flex;
@@ -879,6 +881,7 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-md);
   background: var(--surface);
   overflow: hidden;
+  min-width: 0;
 }
 .live-wall-sidebar__head {
   display: flex;
@@ -905,11 +908,17 @@ onBeforeUnmount(() => {
   padding: 8px;
   max-height: 62vh;
   overflow-y: auto;
+  overflow-x: hidden;
   display: grid;
   gap: 6px;
 }
+.live-wall-list li {
+  min-width: 0;
+}
 .live-wall-item {
   width: 100%;
+  min-width: 0;
+  overflow: hidden;
   display: grid;
   gap: 4px;
   padding: 8px 10px;
@@ -930,6 +939,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 .live-wall-item__icon {
   width: 14px;
