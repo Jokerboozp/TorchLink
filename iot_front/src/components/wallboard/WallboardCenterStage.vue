@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Activity,
   AlertTriangle,
@@ -31,6 +31,7 @@ import {
   alarmHeadline,
   alarmLocationText,
   formatElapsedMs,
+  isActiveStatus,
   isSlaBreached,
   normalizeRiskBadge,
   wallboardLevelBreakdown,
@@ -52,6 +53,7 @@ const props = defineProps({
   allCameras: { type: Array, default: () => [] },
   mediaConfigured: { type: Boolean, default: true },
   camerasEnabled: { type: Boolean, default: false },
+  canListCameras: { type: Boolean, default: false },
   sitesEnabled: { type: Boolean, default: true },
   aiEnabled: { type: Boolean, default: false },
   canAck: { type: Boolean, default: false },
@@ -80,24 +82,22 @@ const emit = defineEmits([
   'select-alarm'
 ])
 
-// Floor map zoom & pan state
 const zoom = ref(1)
 const statusFilter = ref('ALL')
 const showCamerasOnMap = ref(true)
 const selectedPoint = ref(null)
 const popupCamera = ref(null)
-
-// Video wall state
-const videoSubMode = ref('linked') // 'linked' | 'wall'
-const wallLayout = ref(4) // 1 | 4
+const videoSubMode = ref('linked')
+const wallLayout = ref(4)
 const wallCameraIds = ref([])
+let wallInitialized = false
+
+const POINT_STATUS_LABELS = { ALARM: '告警中', ONLINE: '在线', OFFLINE: '离线', UNKNOWN: '未知' }
+const POINT_STATUS_RANK = { ALARM: 0, OFFLINE: 1, ONLINE: 2 }
 
 let dragState = null
 function adjustZoom(delta) {
   zoom.value = Math.min(3.5, Math.max(1, Math.round((zoom.value + delta) * 100) / 100))
-}
-function resetZoom() {
-  zoom.value = 1
 }
 function onPlanWheel(e) {
   if (!e.ctrlKey && !e.metaKey) return
@@ -128,7 +128,7 @@ watch(
   () => props.focusAlarm?.alarmId,
   id => {
     if (id) videoSubMode.value = 'linked'
-    else if (props.allCameras.length) videoSubMode.value = 'wall'
+    else if (props.canListCameras && props.allCameras.length) videoSubMode.value = 'wall'
   },
   { immediate: true }
 )
@@ -136,17 +136,22 @@ watch(
 watch(
   () => props.allCameras,
   list => {
-    if (!wallCameraIds.value.length && list.length) {
+    const validIds = new Set(list.map(c => c.id))
+    if (!wallInitialized) {
+      if (!list.length) return
       wallCameraIds.value = list
         .filter(c => c.enabled !== false)
         .slice(0, 4)
         .map(c => c.id)
+      wallInitialized = true
+      return
     }
+    const next = wallCameraIds.value.filter(id => validIds.has(id))
+    if (next.length !== wallCameraIds.value.length) wallCameraIds.value = next
   },
   { immediate: true }
 )
 
-// Flatten selectable floors with unit/building labels and live alarm counts
 const floorOptions = computed(() => {
   const unitMap = new Map((props.sites?.units || []).map(u => [u.id, u]))
   const bldMap = new Map((props.sites?.buildings || []).map(b => [b.id, b]))
@@ -171,6 +176,8 @@ const floorOptions = computed(() => {
     .sort((a, b) => b.alarmCount - a.alarmCount || Number(b.hasPlan) - Number(a.hasPlan) || a.fullLabel.localeCompare(b.fullLabel))
 })
 
+const alarmFloors = computed(() => floorOptions.value.filter(f => f.alarmCount > 0).slice(0, 6))
+
 const currentFloorMeta = computed(() => {
   const fl = props.floorMonitor?.floor
   if (fl) return [fl.unitName, fl.buildingName, fl.name].filter(Boolean).join(' · ')
@@ -179,9 +186,8 @@ const currentFloorMeta = computed(() => {
 
 const filteredPoints = computed(() => {
   const list = props.floorMonitor?.points || []
-  const rank = s => (s === 'ALARM' ? 0 : s === 'OFFLINE' ? 1 : s === 'ONLINE' ? 2 : 3)
   const filtered = statusFilter.value === 'ALL' ? list : list.filter(p => p.businessStatus === statusFilter.value)
-  return [...filtered].sort((a, b) => rank(a.businessStatus) - rank(b.businessStatus))
+  return [...filtered].sort((a, b) => (POINT_STATUS_RANK[a.businessStatus] ?? 3) - (POINT_STATUS_RANK[b.businessStatus] ?? 3))
 })
 
 const mappedPoints = computed(() => filteredPoints.value.filter(p => p.x != null && p.y != null))
@@ -206,7 +212,13 @@ function toggleWallCam(id) {
   wallCameraIds.value = next
 }
 
-// Focus telemetry entries (cap to 8 crisp cards)
+const focusLocation = computed(() => alarmLocationText(props.focusAlarm))
+const focusHeadline = computed(() => alarmHeadline(props.focusAlarm))
+const focusTiming = computed(() => ({
+  breached: isSlaBreached(props.focusAlarm, props.nowMs),
+  elapsed: formatElapsedMs(alarmElapsedMs(props.focusAlarm, props.nowMs))
+}))
+
 const telemetryEntries = computed(() => {
   const raw = props.focusTelemetry?.properties
   if (!raw || typeof raw !== 'object') return []
@@ -216,7 +228,6 @@ const telemetryEntries = computed(() => {
     .map(([k, v]) => ({ key: k, value: typeof v === 'boolean' ? (v ? '是' : '否') : String(v) }))
 })
 
-// Focus AI analysis badge & structured summary
 const aiRisk = computed(() => (props.focusAnalysis?.riskLevel ? normalizeRiskBadge(props.focusAnalysis.riskLevel, 'alarm') : null))
 const aiTopCauses = computed(() => {
   const structured = props.focusAnalysis?.causes
@@ -229,7 +240,6 @@ const aiTopCauses = computed(() => {
   return (props.focusAnalysis?.possibleReasons || []).slice(0, 2).map(r => ({ text: r, confidence: '' }))
 })
 
-// Overview mode data
 const levelRows = computed(() => wallboardLevelBreakdown(props.dashboard?.levels))
 const alarmTypeRows = computed(() => wallboardTopAlarmTypes(props.dashboard?.alarmTypes, 6))
 const statusCounts = computed(() => {
@@ -242,9 +252,7 @@ const statusCounts = computed(() => {
   ]
 })
 
-function statusLabel(status) {
-  return { ALARM: '告警中', ONLINE: '在线', OFFLINE: '离线', UNKNOWN: '未知' }[status] || status
-}
+const statusLabel = status => POINT_STATUS_LABELS[status] || status
 
 function handlePointClick(pt) {
   selectedPoint.value = pt
@@ -252,11 +260,25 @@ function handlePointClick(pt) {
     emit('select-alarm', pt.topAlarm.alarmId)
   }
 }
+
+function onModalKeyDown(e) {
+  if (e.key === 'Escape' && popupCamera.value) {
+    popupCamera.value = null
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onModalKeyDown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onModalKeyDown)
+})
 </script>
 
 <template>
   <div class="wb-stage">
-    <!-- Top mode header -->
+    <!-- 顶部主视口模式切换栏 -->
     <div class="wb-stage__head">
       <div class="wb-stage__title">
         <span class="wb-stage__dot" :class="{ 'is-alarm': Boolean(focusAlarm) }" />
@@ -266,7 +288,7 @@ function handlePointClick(pt) {
           </strong>
           <small v-if="focusAlarm">
             {{ alarmType(focusAlarm.alarmType) }} · {{ label(alarmStatuses, focusAlarm.status) }}
-            <template v-if="alarmLocationText(focusAlarm)"> · {{ alarmLocationText(focusAlarm) }}</template>
+            <template v-if="focusLocation"> · {{ focusLocation }}</template>
           </small>
           <small v-else>{{ currentFloorMeta || '实时监测各楼层点位、设备状态与联动视频' }}</small>
         </div>
@@ -282,7 +304,7 @@ function handlePointClick(pt) {
           <MapPin />平面态势
         </button>
         <button
-          v-if="camerasEnabled"
+          v-if="canListCameras || (camerasEnabled && focusAlarm)"
           type="button"
           :class="{ active: mode === 'video' }"
           @click="emit('update:mode', 'video')"
@@ -345,7 +367,7 @@ function handlePointClick(pt) {
 
           <div class="wb-mapbar__right">
             <button
-              v-if="camerasEnabled && floorCameras.length"
+              v-if="canListCameras && floorCameras.length"
               type="button"
               class="wb-mini-btn"
               :class="{ active: showCamerasOnMap }"
@@ -367,7 +389,7 @@ function handlePointClick(pt) {
               <button type="button" class="wb-mini-btn" :disabled="zoom <= 1" title="缩小" @click="adjustZoom(-0.5)">
                 <ZoomOut />
               </button>
-              <button type="button" class="wb-mini-btn" :disabled="zoom === 1" title="重置缩放" @click="resetZoom">
+              <button type="button" class="wb-mini-btn" :disabled="zoom === 1" title="重置缩放" @click="zoom = 1">
                 {{ Math.round(zoom * 100) }}%
               </button>
               <button type="button" class="wb-mini-btn" :disabled="zoom >= 3.5" title="放大" @click="adjustZoom(0.5)">
@@ -386,11 +408,10 @@ function handlePointClick(pt) {
           </div>
         </div>
 
-        <!-- Quick floor alarm jump strip when multiple floors have alarms -->
-        <div v-if="floorOptions.some(f => f.alarmCount > 0)" class="wb-alarm-floors">
+        <div v-if="alarmFloors.length" class="wb-alarm-floors">
           <span class="wb-alarm-floors__label">告警楼层快切</span>
           <button
-            v-for="fl in floorOptions.filter(f => f.alarmCount > 0).slice(0, 6)"
+            v-for="fl in alarmFloors"
             :key="fl.id"
             type="button"
             class="wb-alarm-floors__pill"
@@ -461,8 +482,8 @@ function handlePointClick(pt) {
                 <span class="wb-marker__tag">{{ pt.name || pt.deviceName || pt.deviceId }}</span>
               </button>
 
-              <!-- Mapped cameras -->
-              <template v-if="camerasEnabled && showCamerasOnMap">
+              <!-- 平面图摄像头点位 -->
+              <template v-if="canListCameras && showCamerasOnMap">
                 <button
                   v-for="cam in mappedCameras"
                   :key="`cam-${cam.id}`"
@@ -486,7 +507,7 @@ function handlePointClick(pt) {
               <span>当前楼层暂未上传平面图，已切换为实时点位态势矩阵</span>
               <button v-if="can('menu:sites')" type="button" @click="emit('navigate', 'sites')">去上传平面图</button>
             </div>
-            <div v-if="!filteredPoints.length && !(camerasEnabled && floorCameras.length)" class="wb-stage-empty is-compact">
+            <div v-if="!filteredPoints.length && !(canListCameras && floorCameras.length)" class="wb-stage-empty is-compact">
               <p>该楼层当前筛选条件下暂无布点设备</p>
             </div>
             <div v-else class="wb-point-matrix">
@@ -510,7 +531,7 @@ function handlePointClick(pt) {
                 <p v-if="pt.topAlarm">{{ alarmType(pt.topAlarm.alarmType) }} · {{ alarmLevel(pt.topAlarm.alarmLevel) }}</p>
               </button>
               <button
-                v-for="cam in camerasEnabled && showCamerasOnMap ? floorCameras : []"
+                v-for="cam in canListCameras && showCamerasOnMap ? floorCameras : []"
                 :key="`mcam-${cam.id}`"
                 type="button"
                 class="wb-pt-tile is-camera"
@@ -552,7 +573,7 @@ function handlePointClick(pt) {
                 设备详情
               </button>
               <button
-                v-if="selectedPoint.topAlarm?.alarmId"
+                v-if="selectedPoint.topAlarm?.alarmId && can('menu:alarms')"
                 type="button"
                 class="wb-mini-btn active"
                 @click="emit('navigate', 'alarms', { alarmId: selectedPoint.topAlarm.alarmId })"
@@ -564,20 +585,21 @@ function handlePointClick(pt) {
         </div>
       </template>
 
-      <!-- MODE 2: VIDEO LINKAGE & DUTY MONITOR WALL -->
-      <template v-else-if="mode === 'video' && camerasEnabled">
+      <!-- 模式二：告警联动视频与值守视频墙 -->
+      <template v-else-if="mode === 'video' && (canListCameras || (camerasEnabled && focusAlarm))">
         <div class="wb-videobar">
           <div class="wb-videobar__left">
             <button
               v-if="focusAlarm"
               type="button"
               class="wb-mini-btn"
-              :class="{ active: videoSubMode === 'linked' }"
+              :class="{ active: videoSubMode === 'linked' || !canListCameras }"
               @click="videoSubMode = 'linked'"
             >
               <Radio />告警联动视频
             </button>
             <button
+              v-if="canListCameras"
               type="button"
               class="wb-mini-btn"
               :class="{ active: videoSubMode === 'wall' || !focusAlarm }"
@@ -586,7 +608,7 @@ function handlePointClick(pt) {
               <Grid2x2 />值守视频墙
             </button>
           </div>
-          <div v-if="videoSubMode === 'wall' || !focusAlarm" class="wb-videobar__right">
+          <div v-if="canListCameras && (videoSubMode === 'wall' || !focusAlarm)" class="wb-videobar__right">
             <button type="button" class="wb-mini-btn" :class="{ active: wallLayout === 1 }" @click="wallLayout = 1">
               <Square />单画
             </button>
@@ -600,8 +622,15 @@ function handlePointClick(pt) {
         </div>
 
         <div class="wb-video-body">
-          <template v-if="focusAlarm && videoSubMode === 'linked'">
+          <template v-if="focusAlarm && (videoSubMode === 'linked' || !canListCameras)">
             <AlarmLinkedCameras :alarm="focusAlarm" :auto-play="true" />
+          </template>
+          <template v-else-if="!canListCameras">
+            <div class="wb-stage-empty">
+              <Video class="wb-stage-empty__icon" />
+              <strong>当前账号仅支持告警联动视频</strong>
+              <p>新告警到达时将自动匹配关联摄像头进行实时监看。</p>
+            </div>
           </template>
           <template v-else>
             <div v-if="!allCameras.length" class="wb-stage-empty">
@@ -702,8 +731,8 @@ function handlePointClick(pt) {
         <section class="wb-dock__box wb-dock__command">
           <div class="wb-dock__head">
             <strong><AlertTriangle />警情处置台</strong>
-            <span class="wb-dock__clock" :class="{ 'is-overdue': isSlaBreached(focusAlarm, nowMs) }">
-              <Clock3 />{{ formatElapsedMs(alarmElapsedMs(focusAlarm, nowMs)) }}
+            <span class="wb-dock__clock" :class="{ 'is-overdue': focusTiming.breached }">
+              <Clock3 />{{ focusTiming.elapsed }}
             </span>
           </div>
           <div class="wb-dock__facts">
@@ -717,12 +746,12 @@ function handlePointClick(pt) {
             </div>
             <div class="is-full">
               <span>告警内容</span>
-              <b :title="alarmHeadline(focusAlarm)">{{ alarmHeadline(focusAlarm) }}</b>
+              <b :title="focusHeadline">{{ focusHeadline }}</b>
             </div>
           </div>
           <div class="wb-dock__actions">
             <button
-              v-if="canAck && focusAlarm.status === 'ACTIVE'"
+              v-if="canAck && isActiveStatus(focusAlarm.status)"
               type="button"
               class="wb-act-btn is-ack"
               :disabled="ackingId === focusAlarm.alarmId"
@@ -739,6 +768,7 @@ function handlePointClick(pt) {
               <ClipboardCheck />核实处置
             </button>
             <button
+              v-if="can('menu:alarms')"
               type="button"
               class="wb-act-btn"
               @click="emit('navigate', 'alarms', { alarmId: focusAlarm.alarmId })"
@@ -848,8 +878,15 @@ function handlePointClick(pt) {
       </template>
     </div>
 
-    <!-- Inline Fullscreen-Safe Camera Modal (triggered by clicking camera marker on floor plan) -->
-    <div v-if="popupCamera" class="wb-inline-modal" role="dialog" aria-modal="true" :aria-label="`实时画面：${popupCamera.name}`">
+    <!-- 平面图摄像头实时监看弹窗（全屏兼容） -->
+    <div
+      v-if="popupCamera"
+      class="wb-inline-modal"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="`实时画面：${popupCamera.name}`"
+      @click.self="popupCamera = null"
+    >
       <div class="wb-inline-modal__card">
         <header class="wb-inline-modal__head">
           <strong><Video />实时监看 · {{ popupCamera.name }}</strong>

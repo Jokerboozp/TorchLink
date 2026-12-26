@@ -685,10 +685,15 @@ test('useListLoader cancels in-flight requests automatically when effectScope di
 test('wallboard helpers compute online rate, SLA breaches, alarm order, trend geometry and tenant-scoped prefs', async () => {
   const {
     wallboardOnlineStats,
+    wallboardDeviceRings,
+    wallboardTopAlarmTypes,
     sortWallboardAlarms,
+    reconcileWallboardAlarms,
     isSlaBreached,
     wallboardTrendModel,
     normalizeRiskBadge,
+    formatElapsedMs,
+    formatSlaDuration,
     loadWallboardPrefs,
     saveWallboardPrefs
   } = await import('../src/wallboard.js')
@@ -698,6 +703,11 @@ test('wallboard helpers compute online rate, SLA breaches, alarm order, trend ge
   assert.equal(stats.onlineRateText, '92.5%')
   assert.equal(stats.offline, 2)
   assert.equal(wallboardOnlineStats({ devices: 0, online: 0 }).onlineRateText, '—')
+
+  // Device rings drop zero UNKNOWN and fold unknown future keys into OTHER
+  const rings = wallboardDeviceRings({ ONLINE: 8, OFFLINE: 2, UNKNOWN: 0, MAINTENANCE: 2 })
+  assert.equal(rings.some(r => r.key === 'UNKNOWN'), false)
+  assert.equal(rings.find(r => r.key === 'OTHER')?.count, 2)
 
   // Active before ACKED, CRITICAL before HIGH before MEDIUM, newest first on ties
   const ordered = sortWallboardAlarms([
@@ -709,6 +719,53 @@ test('wallboard helpers compute online rate, SLA breaches, alarm order, trend ge
   assert.deepEqual(
     ordered.map(a => a.alarmId),
     ['a4', 'a3', 'a2', 'a1']
+  )
+
+  // Alarm reconciliation preserves previous alarms on outage instead of wiping to false-calm state
+  const prev = [
+    { alarmId: 'a1', status: 'ACTIVE', alarmLevel: 'CRITICAL', lastTriggeredAt: 900 },
+    { alarmId: 'a2', status: 'ACTIVE', alarmLevel: 'HIGH', lastTriggeredAt: 800 },
+    { alarmId: 'a3', status: 'ACKED', alarmLevel: 'MEDIUM', lastTriggeredAt: 700 }
+  ]
+  const outageErr = new Error('502 Bad Gateway')
+  const outage = reconcileWallboardAlarms(prev, { status: 'rejected', reason: outageErr }, { status: 'rejected', reason: outageErr })
+  assert.equal(outage.activeOk, false)
+  assert.equal(outage.ackedOk, false)
+  assert.equal(outage.activeTotal, null)
+  assert.equal(outage.error, outageErr)
+  assert.deepEqual(
+    outage.alarms.map(a => a.alarmId),
+    ['a1', 'a2', 'a3']
+  )
+
+  // Partial failure: fresh ACKED state overrides stale ACTIVE for same alarmId while keeping other ACTIVE alarms
+  const partial = reconcileWallboardAlarms(
+    prev,
+    { status: 'rejected', reason: outageErr },
+    { status: 'fulfilled', value: { items: [{ alarmId: 'a1', status: 'ACKED', alarmLevel: 'CRITICAL', lastTriggeredAt: 950 }], total: 4 } }
+  )
+  assert.equal(partial.activeOk, false)
+  assert.equal(partial.ackedOk, true)
+  assert.equal(partial.activeTotal, null)
+  assert.equal(partial.ackedTotal, 4)
+  assert.deepEqual(
+    partial.alarms.map(a => `${a.alarmId}:${a.status}`),
+    ['a2:ACTIVE', 'a1:ACKED']
+  )
+
+  // Healthy sync preserves exact server totals even when list page is truncated
+  const synced = reconcileWallboardAlarms(
+    prev,
+    { status: 'fulfilled', value: { items: [{ alarmId: 'a9', status: 'ACTIVE', alarmLevel: 'HIGH', lastTriggeredAt: 1000 }], total: 42 } },
+    { status: 'fulfilled', value: { items: [], total: 0 } }
+  )
+  assert.equal(synced.activeOk && synced.ackedOk, true)
+  assert.equal(synced.activeTotal, 42)
+  assert.equal(synced.ackedTotal, 0)
+  assert.equal(synced.error, null)
+  assert.deepEqual(
+    synced.alarms.map(a => a.alarmId),
+    ['a9']
   )
 
   const now = 1_000_000
@@ -725,6 +782,33 @@ test('wallboard helpers compute online rate, SLA breaches, alarm order, trend ge
   assert.equal(trend.avg, 5)
   assert.equal(trend.peak?.date, '2026-12-21')
   assert.ok(trend.line.length > 0 && trend.area.length > 0)
+
+  // Empty and single-point trend geometry edge cases
+  const emptyTrend = wallboardTrendModel([])
+  assert.equal(emptyTrend.points.length, 0)
+  assert.equal(emptyTrend.peak, null)
+  assert.equal(emptyTrend.area, '')
+  const singleTrend = wallboardTrendModel([{ date: '2026-12-26', count: 3 }])
+  assert.equal(singleTrend.points.length, 1)
+  assert.equal(singleTrend.points[0].x, singleTrend.padLeft + singleTrend.plotW / 2)
+  assert.equal(singleTrend.area, '')
+
+  // Merges unknown alarm types that collapse to the same localized label and formats duration edge cases
+  const types = wallboardTopAlarmTypes({ FIRE: 2, CUSTOM_A: 3, CUSTOM_B: 1 }, 5)
+  assert.deepEqual(
+    types.map(t => [t.name, t.count]),
+    [
+      ['其他告警类型', 4],
+      ['火灾告警', 2]
+    ]
+  )
+  assert.equal(formatElapsedMs(-1000), '00:00')
+  assert.equal(formatElapsedMs(90_061_000), '1天 01:01')
+  assert.equal(formatSlaDuration(0), '—')
+  assert.equal(formatSlaDuration(Number.NaN), '—')
+  assert.equal(formatSlaDuration(45_000), '45 秒')
+  assert.equal(formatSlaDuration(180_000), '3.0 分钟')
+  assert.equal(formatSlaDuration(7_200_000), '2.0 小时')
 
   // Normalizes lowercase/uppercase inspection severities and AI risk levels
   assert.deepEqual(normalizeRiskBadge('critical', 'inspection'), { code: 'CRITICAL', label: '严重', tone: 'critical' })

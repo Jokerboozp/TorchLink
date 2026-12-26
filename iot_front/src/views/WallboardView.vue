@@ -39,10 +39,12 @@ import {
   alarmLocationText,
   formatElapsedMs,
   formatSlaDuration,
+  isActiveStatus,
+  isHighLevel,
   loadWallboardPrefs,
   normalizeRiskBadge,
+  reconcileWallboardAlarms,
   saveWallboardPrefs,
-  sortWallboardAlarms,
   wallboardDeviceRings,
   wallboardOnlineStats,
   wallboardProductRows,
@@ -70,26 +72,25 @@ const rightStatTab = ref('rootCause') // 'rootCause' | 'falseAlarm' | 'alarmType
 const selectedUnitId = ref('')
 const hoveredStateKey = ref('')
 
-// High-precision wallboard clock & 1-second tick for live SLA timers
-const nowMs = ref(Date.now())
+const alarmNowMs = ref(Date.now())
 const timeClock = ref('')
 const dateClock = ref('')
 let clockTimer = 0
 let cycleTimer = 0
 
-// Core datasets
 const loading = ref(false)
 const loadError = ref('')
 const lastSyncAt = ref(0)
 const dashboard = ref(null)
 const rawAlarms = ref([])
+const activeAlarmTotal = ref(null)
+const ackedAlarmTotal = ref(null)
 const compliance = ref(null)
 const topHazards = ref([])
 const sites = ref({ units: [], buildings: [], floors: [] })
 const allCameras = ref([])
 const mediaConfigured = ref(true)
 
-// Focus & floor state
 const focusAlarmId = ref('')
 const selectedFloorId = ref('')
 const floorMonitor = ref(null)
@@ -98,17 +99,17 @@ const floorLoading = ref(false)
 const floorCameras = ref([])
 const ackingId = ref('')
 
-// Focus alarm telemetry & Cloud AI analysis
 const focusTelemetry = ref(null)
 const focusTelemetryLoading = ref(false)
 const focusAnalysis = ref(null)
 const focusAnalysisLoading = ref(false)
 const focusAnalysisProgress = ref(null)
 
-// Live realtime pulse log
 const realtimeLog = ref([])
 let logSeq = 1
 let lastToneAt = 0
+let lastMetaSyncAt = 0
+let loadedHazardReportId = ''
 let knownAlarmIds = new Set()
 let initializedAlarms = false
 let disposed = false
@@ -116,13 +117,19 @@ let mainSeq = 0
 let floorPlanKey = ''
 let aiPollTimer = 0
 let aiViewToken = 0
+let aiController = null
 
+const AI_POLL_INTERVAL_MS = 1000
+const AI_POLL_MAX_ATTEMPTS = 120
+
+const dashboardLoader = useListLoader()
 const floorLoader = useListLoader(floorLoading)
 const planLoader = useListLoader()
 const floorCamLoader = useListLoader()
 const telemetryLoader = useListLoader(focusTelemetryLoading)
+const hazardLoader = useListLoader()
 
-// Inline quick disposition modal state
+// 快捷核实处置弹窗状态
 const dispAlarm = ref(null)
 const dispSaving = ref(false)
 const dispError = ref('')
@@ -134,16 +141,21 @@ const dispForm = reactive({
   closeAfterSave: false
 })
 
-// Capability & permission gates
+// 插件能力与 RBAC 权限门控（严格对齐后端 route_meta.go）
 const camerasEnabled = computed(() => permissionState.menuEnabled('cameras'))
-const sitesEnabled = computed(() => permissionState.menuEnabled('sites') || permissionState.menuEnabled('floorplan'))
-const aiEnabled = computed(() => can('menu:ai'))
+const canListCameras = computed(() => camerasEnabled.value && can(['menu:cameras', 'menu:floorplan', 'menu:sites']))
+const sitesEnabled = computed(() => can(['menu:sites', 'menu:floorplan']))
+const canReadTelemetry = computed(() => can(['menu:devices', 'menu:floorplan']))
+const aiPluginEnabled = computed(() => permissionState.menuEnabled('ai'))
+const aiEnabled = computed(() => aiPluginEnabled.value && can(['menu:alarms', 'menu:floorplan']))
+const canReadAiProgress = computed(() => aiPluginEnabled.value && can('menu:alarms'))
 const inspectionEnabled = computed(() => can('menu:inspection'))
+const canOpenAlarms = computed(() => can('menu:alarms'))
 const canAck = computed(() => can('POST /api/v1/alarms/:id/actions'))
 const canDispose = computed(() => can('POST /api/v1/alarms/:id/disposition'))
-const canRunAi = computed(() => aiEnabled.value && can('POST /api/v1/ai/alarm-analysis/:alarmId/run'))
+const canRunAi = computed(() => canReadAiProgress.value && can('POST /api/v1/ai/alarm-analysis/:alarmId/run'))
 
-// Unit selector options (union of configured units + compliance unit ranks)
+// 单位筛选选项（合并场所树与合规统计中的联网单位）
 const unitOptions = computed(() => {
   const map = new Map()
   for (const u of sites.value?.units || []) {
@@ -157,13 +169,10 @@ const unitOptions = computed(() => {
   return [...map.values()]
 })
 
-// Alarms filtered by selected unit (when chosen) and sorted by priority
-const activeAlarms = computed(() => {
-  const list = selectedUnitId.value
-    ? rawAlarms.value.filter(a => a.location?.unitId === selectedUnitId.value)
-    : rawAlarms.value
-  return sortWallboardAlarms(list)
-})
+// 按所选单位过滤的活动告警（rawAlarms 已按优先级排好序）
+const activeAlarms = computed(() =>
+  selectedUnitId.value ? rawAlarms.value.filter(a => a.location?.unitId === selectedUnitId.value) : rawAlarms.value
+)
 
 const focusAlarm = computed(
   () => activeAlarms.value.find(a => a.alarmId === focusAlarmId.value) || activeAlarms.value[0] || null
@@ -172,42 +181,51 @@ const focusAlarm = computed(
 const criticalAlarms = computed(() =>
   activeAlarms.value.filter(a => String(a.alarmLevel || '').toUpperCase() === 'CRITICAL')
 )
-const highUrgentAlarms = computed(() =>
-  activeAlarms.value.filter(a => ['CRITICAL', 'HIGH'].includes(String(a.alarmLevel || '').toUpperCase()))
-)
-const unackedActiveCount = computed(() => {
-  const local = activeAlarms.value.filter(a => String(a.status || '').toUpperCase() === 'ACTIVE').length
-  if (!selectedUnitId.value && dashboard.value?.activeAlarms != null) {
-    return Math.max(Number(dashboard.value.activeAlarms), local)
+const highUrgentAlarms = computed(() => activeAlarms.value.filter(a => isHighLevel(a.alarmLevel)))
+const topUrgent = computed(() => {
+  const alarm = highUrgentAlarms.value[0]
+  if (!alarm) return null
+  return {
+    raw: alarm,
+    deviceLabel: alarm.deviceName || alarm.deviceId,
+    typeLabel: alarmType(alarm.alarmType),
+    headline: alarmHeadline(alarm),
+    location: alarmLocationText(alarm),
+    isActive: isActiveStatus(alarm.status)
   }
-  return local
 })
-const ackedOngoingCount = computed(() =>
+const localActiveCount = computed(() => activeAlarms.value.filter(a => isActiveStatus(a.status)).length)
+const localAckedCount = computed(() =>
   activeAlarms.value.filter(a => String(a.status || '').toUpperCase() === 'ACKED').length
 )
-const kpiActiveTotal = computed(() =>
-  !selectedUnitId.value ? unackedActiveCount.value + ackedOngoingCount.value : activeAlarms.value.length
+const unackedActiveCount = computed(() => {
+  if (selectedUnitId.value) return localActiveCount.value
+  if (activeAlarmTotal.value != null) return activeAlarmTotal.value
+  return dashboard.value?.activeAlarms != null ? Number(dashboard.value.activeAlarms) : localActiveCount.value
+})
+const ackedOngoingCount = computed(() => {
+  if (selectedUnitId.value) return localAckedCount.value
+  return ackedAlarmTotal.value != null ? ackedAlarmTotal.value : localAckedCount.value
+})
+const kpiActiveTotal = computed(() => unackedActiveCount.value + ackedOngoingCount.value)
+const isAlarmListTruncated = computed(() => !selectedUnitId.value && unackedActiveCount.value > localActiveCount.value)
+const kpiCriticalCount = computed(() =>
+  isAlarmListTruncated.value && dashboard.value?.levels?.CRITICAL != null
+    ? Math.max(Number(dashboard.value.levels.CRITICAL), criticalAlarms.value.length)
+    : criticalAlarms.value.length
 )
-const kpiCriticalCount = computed(() => {
-  if (!selectedUnitId.value && dashboard.value?.levels?.CRITICAL != null) {
-    return Math.max(Number(dashboard.value.levels.CRITICAL), criticalAlarms.value.length)
-  }
-  return criticalAlarms.value.length
-})
-const kpiHighUrgentCount = computed(() => {
-  if (!selectedUnitId.value && dashboard.value?.highAlarms != null) {
-    return Math.max(Number(dashboard.value.highAlarms), highUrgentAlarms.value.length)
-  }
-  return highUrgentAlarms.value.length
-})
+const kpiHighUrgentCount = computed(() =>
+  isAlarmListTruncated.value && dashboard.value?.highAlarms != null
+    ? Math.max(Number(dashboard.value.highAlarms), highUrgentAlarms.value.length)
+    : highUrgentAlarms.value.length
+)
 
 const systemPosture = computed(() => {
-  if (criticalAlarms.value.length > 0) return { key: 'critical', label: '紧急火警处置', short: '紧急火警' }
-  if (activeAlarms.value.length > 0) return { key: 'warning', label: '预警值守中', short: '预警值守' }
-  return { key: 'calm', label: '全域平稳值守', short: '运行平稳' }
+  if (criticalAlarms.value.length > 0) return { key: 'critical', label: '紧急火警处置' }
+  if (activeAlarms.value.length > 0) return { key: 'warning', label: '预警值守中' }
+  return { key: 'calm', label: '全域平稳值守' }
 })
 
-// Top KPI & analytics derivations
 const onlineStats = computed(() => wallboardOnlineStats(dashboard.value))
 const deviceRings = computed(() => wallboardDeviceRings(dashboard.value?.states))
 const visibleDeviceRings = computed(() => {
@@ -220,21 +238,15 @@ const visibleDeviceRings = computed(() => {
 })
 const hoveredState = computed(() => deviceRings.value.find(seg => seg.key === hoveredStateKey.value) || null)
 
-const connectionSummary = computed(() => {
-  const conn = dashboard.value?.connections || {}
-  const connected = Number(conn.CONNECTED || 0)
-  const disconnected = Number(conn.DISCONNECTED || 0)
-  const total = connected + disconnected + Number(conn.UNKNOWN || 0)
-  return { connected, disconnected, total, rate: total > 0 ? Math.round((connected / total) * 100) : 0 }
-})
+function ratioSummary(source, primaryKey, secondaryKey) {
+  const map = source || {}
+  const primary = Number(map[primaryKey] || 0)
+  const total = primary + Number(map[secondaryKey] || 0) + Number(map.UNKNOWN || 0)
+  return { primary, total, rate: total > 0 ? Math.round((primary / total) * 100) : 0 }
+}
 
-const dataActivitySummary = computed(() => {
-  const ds = dashboard.value?.dataStatuses || {}
-  const active = Number(ds.ACTIVE || 0)
-  const silent = Number(ds.SILENT || 0)
-  const total = active + silent + Number(ds.UNKNOWN || 0)
-  return { active, silent, total, rate: total > 0 ? Math.round((active / total) * 100) : 0 }
-})
+const connectionSummary = computed(() => ratioSummary(dashboard.value?.connections, 'CONNECTED', 'DISCONNECTED'))
+const dataActivitySummary = computed(() => ratioSummary(dashboard.value?.dataStatuses, 'ACTIVE', 'SILENT'))
 
 const productRows = computed(() => wallboardProductRows(dashboard.value?.products, 6))
 const rootCauseRows = computed(() => wallboardRootCauseRows(compliance.value?.rootCauseCounts, 5))
@@ -243,16 +255,13 @@ const falseAlarmRows = computed(() => (compliance.value?.topFalseAlarmDevices ||
 
 const slaStats = computed(() => {
   const c = compliance.value
-  const total = Number(c?.totalAlarms || 0)
-  const hasData = Boolean(c && total > 0)
+  const hasData = Boolean(c && Number(c.totalAlarms || 0) > 0)
   const r3 = hasData ? Math.min(1, Math.max(0, Number(c.sla?.within3MinRate || 0))) : null
   const r5 = hasData ? Math.min(1, Math.max(0, Number(c.sla?.within5MinRate || 0))) : null
-  const arcTotal = 188.5 // half circumference of r=60
+  const arcTotal = 188.5
   const tone =
     r3 == null ? '#38bdf8' : r3 >= 0.95 ? '#10b981' : r3 >= 0.85 ? '#38bdf8' : r3 >= 0.7 ? '#fbbf24' : '#ff4d5a'
   return {
-    hasData,
-    rate3: r3,
     rate3Text: r3 == null ? '—' : `${(r3 * 100).toFixed(1)}%`,
     rate5Text: r5 == null ? '—' : `${(r5 * 100).toFixed(1)}%`,
     avgAckText: formatSlaDuration(c?.sla?.avgAckMs),
@@ -268,21 +277,28 @@ const hazardStats = computed(() => {
   const h = compliance.value?.hazards
   const total = Number(h?.total || 0)
   const resolved = Number(h?.resolved || 0)
-  const pending = Number(h?.pending || 0)
-  const processing = Number(h?.processing || 0)
-  const rechecked = Number(h?.rechecked || 0)
   const rate = total > 0 ? Math.min(1, Number(h?.closureRate || resolved / total)) : null
   return {
-    total,
     resolved,
-    pending,
-    processing,
-    rechecked,
+    pending: Number(h?.pending || 0),
+    processing: Number(h?.processing || 0),
+    rechecked: Number(h?.rechecked || 0),
     unresolved: Math.max(0, total - resolved),
     rateText: rate == null ? '—' : `${Math.round(rate * 100)}%`,
     ratePercent: rate == null ? 0 : Math.round(rate * 100)
   }
 })
+
+const hazardActionLabels = { pending: '待处理', processing: '处理中', rechecked: '已复查', resolved: '已消除' }
+const hazardCards = computed(() =>
+  topHazards.value.map(h => ({
+    deviceId: h.deviceId,
+    name: h.deviceName || h.deviceId,
+    badge: normalizeRiskBadge(h.severity, 'inspection'),
+    actionLabel: hazardActionLabels[h.actions?.at(-1)?.status || 'pending'] || '待处理',
+    summary: (h.findings || []).join('；') || '待现场复核'
+  }))
+)
 
 const onlineCameraCount = computed(() => allCameras.value.filter(c => c.status === 'online').length)
 
@@ -293,9 +309,6 @@ const realtimeBadge = computed(() => {
   return { tone: 'err', text: '通道中断' }
 })
 
-const hazardActionLabels = { pending: '待处理', processing: '处理中', rechecked: '已复查', resolved: '已消除' }
-
-// Persist user wallboard preferences per tenant & user
 watch([autoPopup, soundEnabled, autoCycle, blueprintMode], () => {
   saveWallboardPrefs(typeof localStorage !== 'undefined' ? localStorage : null, prefIdentity(), {
     autoPopup: autoPopup.value,
@@ -305,20 +318,20 @@ watch([autoPopup, soundEnabled, autoCycle, blueprintMode], () => {
   })
 })
 
+const pad2 = n => String(n).padStart(2, '0')
+const formatHMS = date => `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
+
 function updateClock() {
   const now = new Date()
-  nowMs.value = now.getTime()
-  const pad = n => String(n).padStart(2, '0')
+  // 常态无活动告警时不推进 alarmNowMs，避免每秒驱动告警队列与主舞台无意义重渲染。
+  if (activeAlarms.value.length > 0) alarmNowMs.value = now.getTime()
   const week = ['日', '一', '二', '三', '四', '五', '六'][now.getDay()]
-  timeClock.value = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
-  dateClock.value = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} 周${week}`
+  timeClock.value = formatHMS(now)
+  dateClock.value = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())} 周${week}`
 }
 
 function pushRealtimeLog(text, tone = 'info') {
-  const now = new Date()
-  const pad = n => String(n).padStart(2, '0')
-  const time = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
-  realtimeLog.value = [{ id: logSeq++, text, tone, time }, ...realtimeLog.value].slice(0, 20)
+  realtimeLog.value = [{ id: logSeq++, text, tone, time: formatHMS(new Date()) }, ...realtimeLog.value].slice(0, 20)
 }
 
 async function triggerAlertSound(force = false) {
@@ -353,15 +366,17 @@ async function loadFloorContext(floorId) {
     releaseFloorPlan()
     return
   }
-  if (camerasEnabled.value) {
+  if (canListCameras.value) {
     void floorCamLoader
       .run(signal => api(`/api/v1/cameras?floorId=${encodeURIComponent(floorId)}`, { signal }))
       .then(res => {
         if (res && !disposed) floorCameras.value = res.items || []
       })
-      .catch(() => {
-        if (!disposed) floorCameras.value = []
+      .catch(err => {
+        if (!isAbort(err) && !disposed) floorCameras.value = []
       })
+  } else {
+    floorCameras.value = []
   }
   try {
     const mon = await floorLoader.run(signal => api(`/api/v1/sites/floors/${encodeURIComponent(floorId)}/monitor`, { signal }))
@@ -385,16 +400,21 @@ async function loadFloorContext(floorId) {
   }
 }
 
-function stopAiPoll() {
+function stopAiWork() {
   if (aiPollTimer) window.clearTimeout(aiPollTimer)
   aiPollTimer = 0
+  aiController?.abort()
+  aiController = null
 }
 
-async function pollFocusAi(jobId, alarmId, token) {
-  if (disposed || token !== aiViewToken) return
+async function pollFocusAi(jobId, alarmId, token, signal, attempt = 0) {
+  if (disposed || token !== aiViewToken || signal?.aborted) return
   try {
-    const progress = await api(`/api/v1/ai/alarm-analysis/${encodeURIComponent(alarmId)}/progress/${encodeURIComponent(jobId)}`)
-    if (disposed || token !== aiViewToken) return
+    const progress = await api(
+      `/api/v1/ai/alarm-analysis/${encodeURIComponent(alarmId)}/progress/${encodeURIComponent(jobId)}`,
+      { signal }
+    )
+    if (disposed || token !== aiViewToken || signal?.aborted) return
     focusAnalysisProgress.value = progress
     if (progress.status === 'succeeded') {
       focusAnalysis.value = progress.analysis || null
@@ -408,18 +428,27 @@ async function pollFocusAi(jobId, alarmId, token) {
       notifyError(progress.error || '云端 AI 研判失败')
       return
     }
-    aiPollTimer = window.setTimeout(() => void pollFocusAi(jobId, alarmId, token), 1000)
+    if (attempt + 1 >= AI_POLL_MAX_ATTEMPTS) {
+      focusAnalysisLoading.value = false
+      focusAnalysisProgress.value = { ...progress, message: '云端 AI 研判等待超时，请稍后刷新查看结果' }
+      UiMessage.warning('云端 AI 研判耗时较长，后台将继续执行，请稍后刷新')
+      return
+    }
+    aiPollTimer = window.setTimeout(
+      () => void pollFocusAi(jobId, alarmId, token, signal, attempt + 1),
+      AI_POLL_INTERVAL_MS
+    )
   } catch (err) {
-    if (disposed || token !== aiViewToken) return
+    if (isAbort(err) || disposed || token !== aiViewToken) return
     focusAnalysisLoading.value = false
-    stopAiPoll()
+    stopAiWork()
     notifyError(err)
   }
 }
 
 async function loadFocusDetails(alarm) {
   telemetryLoader.cancel()
-  stopAiPoll()
+  stopAiWork()
   const token = ++aiViewToken
   focusTelemetry.value = null
   focusAnalysis.value = null
@@ -428,13 +457,13 @@ async function loadFocusDetails(alarm) {
 
   if (!alarm) return
 
-  // Sync map floor automatically to focus alarm's floor when available
+  // 有楼层位置时自动同步平面图到焦点告警所在楼层
   if (sitesEnabled.value && alarm.location?.floorId && alarm.location.floorId !== selectedFloorId.value) {
     selectedFloorId.value = alarm.location.floorId
   }
 
-  // Load device live telemetry
-  if (alarm.deviceId) {
+  // 加载焦点设备最新遥测快照
+  if (canReadTelemetry.value && alarm.deviceId) {
     void telemetryLoader
       .run(signal =>
         api(`/api/v1/devices/${encodeURIComponent(alarm.deviceId)}/latest`, { signal }).catch(err => {
@@ -448,19 +477,23 @@ async function loadFocusDetails(alarm) {
       .catch(() => {})
   }
 
-  // Load saved Cloud AI analysis or running progress
+  // 加载已保存的云端 AI 归因或运行中进度
   if (aiEnabled.value && alarm.alarmId) {
+    const controller = new AbortController()
+    aiController = controller
     const [savedRes, progRes] = await Promise.allSettled([
-      api(`/api/v1/ai/alarm-analysis/${encodeURIComponent(alarm.alarmId)}`),
-      api(`/api/v1/ai/alarm-analysis/${encodeURIComponent(alarm.alarmId)}/progress`)
+      api(`/api/v1/ai/alarm-analysis/${encodeURIComponent(alarm.alarmId)}`, { signal: controller.signal }),
+      canReadAiProgress.value
+        ? api(`/api/v1/ai/alarm-analysis/${encodeURIComponent(alarm.alarmId)}/progress`, { signal: controller.signal })
+        : Promise.resolve(null)
     ])
-    if (disposed || token !== aiViewToken) return
+    if (disposed || token !== aiViewToken || controller.signal.aborted) return
     focusAnalysis.value = savedRes.status === 'fulfilled' ? savedRes.value : null
     if (progRes.status === 'fulfilled' && progRes.value) {
       focusAnalysisProgress.value = progRes.value
       if (progRes.value.status === 'running') {
         focusAnalysisLoading.value = true
-        void pollFocusAi(progRes.value.jobId, alarm.alarmId, token)
+        void pollFocusAi(progRes.value.jobId, alarm.alarmId, token, controller.signal)
       } else if (progRes.value.status === 'succeeded' && progRes.value.analysis) {
         focusAnalysis.value = progRes.value.analysis
       }
@@ -470,13 +503,19 @@ async function loadFocusDetails(alarm) {
 
 async function runFocusAi(alarm) {
   if (!alarm?.alarmId || !canRunAi.value || focusAnalysisLoading.value) return
-  stopAiPoll()
+  stopAiWork()
   const token = ++aiViewToken
+  const controller = new AbortController()
+  aiController = controller
   focusAnalysisLoading.value = true
   focusAnalysisProgress.value = { status: 'running', message: '正在提交云端 AI 研判任务…', progress: 8 }
   try {
-    const job = await api(`/api/v1/ai/alarm-analysis/${encodeURIComponent(alarm.alarmId)}/run`, { method: 'POST', body: '{}' })
-    if (disposed || token !== aiViewToken) return
+    const job = await api(`/api/v1/ai/alarm-analysis/${encodeURIComponent(alarm.alarmId)}/run`, {
+      method: 'POST',
+      body: '{}',
+      signal: controller.signal
+    })
+    if (disposed || token !== aiViewToken || controller.signal.aborted) return
     focusAnalysisProgress.value = job
     if (job.status === 'succeeded') {
       focusAnalysis.value = job.analysis || null
@@ -484,9 +523,9 @@ async function runFocusAi(alarm) {
       UiMessage.success('云端 AI 告警归因已完成')
       return
     }
-    await pollFocusAi(job.jobId, alarm.alarmId, token)
+    await pollFocusAi(job.jobId, alarm.alarmId, token, controller.signal)
   } catch (err) {
-    if (disposed || token !== aiViewToken) return
+    if (isAbort(err) || disposed || token !== aiViewToken) return
     focusAnalysisLoading.value = false
     notifyError(err)
   }
@@ -506,113 +545,151 @@ function pickDefaultFloor(siteData) {
   return (withPlan || list[0]).id
 }
 
-async function loadAll(options = {}) {
+async function loadHazards(reportId, force = false) {
+  if (!inspectionEnabled.value || !reportId) {
+    topHazards.value = []
+    loadedHazardReportId = ''
+    return
+  }
+  if (!force && loadedHazardReportId === reportId) return
+  try {
+    const rep = await hazardLoader.run(signal =>
+      api(`/api/v1/ai/health-inspection/reports/${encodeURIComponent(reportId)}?limit=50&offset=0`, { signal })
+    )
+    if (!rep || disposed) return
+    loadedHazardReportId = reportId
+    const sevRank = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1, INFO: 0 }
+    topHazards.value = (rep.items || [])
+      .filter(it => {
+        const sev = String(it.severity || '').toUpperCase()
+        const st = it.actions?.at(-1)?.status || 'pending'
+        return sev !== 'INFO' && st !== 'resolved'
+      })
+      .sort((a, b) => (sevRank[String(b.severity || '').toUpperCase()] || 0) - (sevRank[String(a.severity || '').toUpperCase()] || 0))
+      .slice(0, 8)
+  } catch (err) {
+    if (!isAbort(err) && !disposed) topHazards.value = []
+  }
+}
+
+async function loadAll({ full = true } = {}) {
   const seq = ++mainSeq
   loading.value = true
   const tzOffset = -new Date().getTimezoneOffset()
+  // 场所树、摄像头台账、巡检批次列表属低频元数据，实时推送时 60 秒内复用以削减后台并发压力。
+  const refreshMeta = full || Date.now() - lastMetaSyncAt >= 60000
+  const prevFloorId = selectedFloorId.value
   try {
-    const [dash, activeRes, ackedRes, comp, siteRes, camRes, repList] = await Promise.all([
-      api(`/api/v1/dashboard?days=${trendDays.value}&offset=${tzOffset}`).catch(() => null),
-      api('/api/v1/alarms?status=ACTIVE&page=1&pageSize=30').catch(() => ({ items: [] })),
-      api('/api/v1/alarms?status=ACKED&page=1&pageSize=15').catch(() => ({ items: [] })),
-      api('/api/v1/reports/fire-compliance').catch(() => null),
-      sitesEnabled.value ? api('/api/v1/sites').catch(() => null) : Promise.resolve(null),
-      camerasEnabled.value ? api('/api/v1/cameras').catch(() => null) : Promise.resolve(null),
-      inspectionEnabled.value
-        ? api('/api/v1/ai/health-inspection/reports?page=1&pageSize=1').catch(() => null)
-        : Promise.resolve(null)
+    const [dashRes, activeRes, ackedRes, compRes, siteRes, camRes, repRes] = await Promise.allSettled([
+      dashboardLoader.run(signal => api(`/api/v1/dashboard?days=${trendDays.value}&offset=${tzOffset}`, { signal })),
+      api('/api/v1/alarms?status=ACTIVE&page=1&pageSize=30'),
+      api('/api/v1/alarms?status=ACKED&page=1&pageSize=15'),
+      api('/api/v1/reports/fire-compliance'),
+      refreshMeta && sitesEnabled.value ? api('/api/v1/sites') : Promise.resolve(undefined),
+      refreshMeta && canListCameras.value ? api('/api/v1/cameras') : Promise.resolve(undefined),
+      refreshMeta && inspectionEnabled.value ? api('/api/v1/ai/health-inspection/reports?page=1&pageSize=1') : Promise.resolve(undefined)
     ])
     if (disposed || seq !== mainSeq) return
 
-    if (dash) dashboard.value = dash
+    const dashAborted = dashRes.status === 'rejected' && isAbort(dashRes.reason)
+    const dashOk = dashRes.status === 'fulfilled' && dashRes.value != null
+    if (dashOk) dashboard.value = dashRes.value
+    const comp = compRes.status === 'fulfilled' ? compRes.value : null
     if (comp) compliance.value = comp
-    if (siteRes) sites.value = { units: siteRes.units || [], buildings: siteRes.buildings || [], floors: siteRes.floors || [] }
-    else if (sitesEnabled.value && !sites.value.floors.length && centerMode.value === 'floorplan') {
-      centerMode.value = camerasEnabled.value ? 'video' : 'overview'
-    }
-    if (camRes) {
-      allCameras.value = camRes.items || []
-      mediaConfigured.value = camRes.mediaConfigured !== false
-    }
 
-    // Merge ACTIVE + ACKED alarms deduplicated by alarmId
-    const byId = new Map()
-    for (const item of [...(activeRes?.items || []), ...(ackedRes?.items || [])]) {
-      if (item?.alarmId && !byId.has(item.alarmId)) byId.set(item.alarmId, item)
-    }
-    const merged = sortWallboardAlarms([...byId.values()])
-    rawAlarms.value = merged
-
-    // Detect newly raised high/critical active alarms for auto-focus & audio
-    if (initializedAlarms) {
-      const newlyRaised = merged.filter(
-        a =>
-          !knownAlarmIds.has(a.alarmId) &&
-          String(a.status || '').toUpperCase() === 'ACTIVE' &&
-          ['CRITICAL', 'HIGH'].includes(String(a.alarmLevel || '').toUpperCase())
-      )
-      if (newlyRaised.length) {
-        const urgent = newlyRaised[0]
-        pushRealtimeLog(`新${alarmLevel(urgent.alarmLevel)}告警：${urgent.deviceName || urgent.deviceId} · ${alarmType(urgent.alarmType)}`, 'danger')
-        if (autoPopup.value) {
-          focusAlarmId.value = urgent.alarmId
-          if (sitesEnabled.value && urgent.location?.floorId) {
-            selectedFloorId.value = urgent.location.floorId
-            centerMode.value = 'floorplan'
-          } else if (camerasEnabled.value) {
-            centerMode.value = 'video'
-          }
+    if (refreshMeta) {
+      const siteOk = !sitesEnabled.value || siteRes.status === 'fulfilled'
+      const camOk = !canListCameras.value || camRes.status === 'fulfilled'
+      const repOk = !inspectionEnabled.value || repRes.status === 'fulfilled'
+      if (siteRes.status === 'fulfilled' && siteRes.value) {
+        sites.value = {
+          units: siteRes.value.units || [],
+          buildings: siteRes.value.buildings || [],
+          floors: siteRes.value.floors || []
         }
-        void triggerAlertSound(false)
       }
+      if (camRes.status === 'fulfilled' && camRes.value) {
+        allCameras.value = camRes.value.items || []
+        mediaConfigured.value = camRes.value.mediaConfigured !== false
+      }
+      if (siteOk && camOk && repOk) lastMetaSyncAt = Date.now()
     }
-    knownAlarmIds = new Set(merged.map(a => a.alarmId))
-    initializedAlarms = true
 
-    // Maintain valid focus alarm
+    const reconciled = reconcileWallboardAlarms(rawAlarms.value, activeRes, ackedRes)
+    rawAlarms.value = reconciled.alarms
+    if (reconciled.activeOk) activeAlarmTotal.value = reconciled.activeTotal
+    if (reconciled.ackedOk) ackedAlarmTotal.value = reconciled.ackedTotal
+    if (reconciled.alarms.length) alarmNowMs.value = Date.now()
+
+    if (reconciled.activeOk) {
+      if (initializedAlarms) {
+        const newlyRaised = reconciled.alarms.filter(
+          a => !knownAlarmIds.has(a.alarmId) && isActiveStatus(a.status) && isHighLevel(a.alarmLevel)
+        )
+        if (newlyRaised.length) {
+          const urgent = newlyRaised[0]
+          pushRealtimeLog(`新${alarmLevel(urgent.alarmLevel)}告警：${urgent.deviceName || urgent.deviceId} · ${alarmType(urgent.alarmType)}`, 'danger')
+          if (autoPopup.value) {
+            focusAlarmId.value = urgent.alarmId
+            if (sitesEnabled.value && urgent.location?.floorId) {
+              selectedFloorId.value = urgent.location.floorId
+              centerMode.value = 'floorplan'
+            } else if (camerasEnabled.value) {
+              centerMode.value = 'video'
+            }
+          }
+          void triggerAlertSound(false)
+        }
+      }
+      knownAlarmIds = new Set(reconciled.alarms.map(a => a.alarmId))
+      initializedAlarms = true
+    }
+
     if (activeAlarms.value.length) {
       if (!focusAlarmId.value || !activeAlarms.value.some(a => a.alarmId === focusAlarmId.value)) {
         focusAlarmId.value = activeAlarms.value[0].alarmId
       }
     } else {
       focusAlarmId.value = ''
+      if (centerMode.value === 'video' && !canListCameras.value) {
+        centerMode.value = sitesEnabled.value && (sites.value.floors || []).length ? 'floorplan' : 'overview'
+      }
     }
 
-    // Ensure a valid floor is selected when sites are enabled
-    if (sitesEnabled.value) {
-      const allFloors = sites.value.floors || []
-      if (!selectedFloorId.value || !allFloors.some(f => f.id === selectedFloorId.value)) {
-        selectedFloorId.value = pickDefaultFloor(sites.value)
-      } else if (options.refreshFloor !== false) {
-        void loadFloorContext(selectedFloorId.value)
-      }
-    } else if (centerMode.value === 'floorplan') {
-      centerMode.value = camerasEnabled.value ? 'video' : 'overview'
-    }
-
-    // Load unresolved high-risk hazards from latest inspection report
-    const latestReportId = comp?.hazards?.reportId || repList?.items?.[0]?.reportId
-    if (inspectionEnabled.value && latestReportId) {
-      const rep = await api(`/api/v1/ai/health-inspection/reports/${encodeURIComponent(latestReportId)}?limit=50&offset=0`).catch(
-        () => null
-      )
-      if (!disposed && seq === mainSeq) {
-        const sevRank = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1, INFO: 0 }
-        topHazards.value = (rep?.items || [])
-          .filter(it => {
-            const sev = String(it.severity || '').toUpperCase()
-            const st = it.actions?.at(-1)?.status || 'pending'
-            return sev !== 'INFO' && st !== 'resolved'
-          })
-          .sort((a, b) => (sevRank[String(b.severity || '').toUpperCase()] || 0) - (sevRank[String(a.severity || '').toUpperCase()] || 0))
-          .slice(0, 8)
-      }
+    const allFloors = sites.value.floors || []
+    if (!sitesEnabled.value || (refreshMeta && siteRes.status === 'fulfilled' && !allFloors.length)) {
+      if (centerMode.value === 'floorplan') centerMode.value = canListCameras.value ? 'video' : 'overview'
     } else {
-      topHazards.value = []
+      const focusFloorId = focusAlarm.value?.location?.floorId
+      const targetFloor =
+        !selectedFloorId.value || !allFloors.some(f => f.id === selectedFloorId.value)
+          ? pickDefaultFloor(sites.value)
+          : selectedFloorId.value
+      const nextFloor = focusFloorId && !prevFloorId && allFloors.some(f => f.id === focusFloorId) ? focusFloorId : targetFloor
+      if (nextFloor !== selectedFloorId.value) {
+        selectedFloorId.value = nextFloor
+      } else if (nextFloor && nextFloor === prevFloorId) {
+        // 楼层未变更时仅刷新点位状态；楼层切换由 selectedFloorId 的 watch 触发，避免首屏重复请求。
+        void loadFloorContext(nextFloor)
+      }
     }
 
-    lastSyncAt.value = Date.now()
-    loadError.value = ''
+    // 隐患明细异步加载，不阻塞主态势渲染与 loading 态。
+    const repList = repRes.status === 'fulfilled' ? repRes.value : null
+    const latestReportId = comp?.hazards?.reportId || repList?.items?.[0]?.reportId || loadedHazardReportId
+    void loadHazards(latestReportId, full)
+
+    const alarmsOk = reconciled.activeOk && reconciled.ackedOk
+    if (!alarmsOk) {
+      const reason = reconciled.error?.message
+      loadError.value = reason ? `告警态势同步失败：${reason}（已保留上次数据）` : '告警态势同步失败，已保留上次数据，请检查服务连接'
+    } else if (!dashOk && !dashAborted) {
+      const reason = dashRes.status === 'rejected' ? dashRes.reason?.message : ''
+      loadError.value = reason ? `统计指标同步失败：${reason}` : '统计指标同步失败，请稍后重试'
+    } else {
+      lastSyncAt.value = Date.now()
+      loadError.value = ''
+    }
   } catch (err) {
     if (!disposed && seq === mainSeq) {
       loadError.value = err?.message || '态势数据同步失败，请稍后重试'
@@ -627,10 +704,10 @@ async function changeTrendDays(nextDays) {
   trendDays.value = nextDays
   const tzOffset = -new Date().getTimezoneOffset()
   try {
-    const dash = await api(`/api/v1/dashboard?days=${nextDays}&offset=${tzOffset}`)
+    const dash = await dashboardLoader.run(signal => api(`/api/v1/dashboard?days=${nextDays}&offset=${tzOffset}`, { signal }))
     if (!disposed && dash) dashboard.value = dash
   } catch (err) {
-    if (!disposed) notifyError(err)
+    if (!disposed && !isAbort(err)) notifyError(err)
   }
 }
 
@@ -672,7 +749,7 @@ function toggleUnitFilter(unitId) {
   selectedUnitId.value = selectedUnitId.value === unitId ? '' : unitId
 }
 
-// Inline quick disposition modal handlers
+// 快捷核实处置弹窗交互
 function openDisposition(alarm) {
   if (!alarm || !canDispose.value) return
   dispAlarm.value = alarm
@@ -704,6 +781,13 @@ async function submitDisposition() {
         notes: dispForm.notes.trim()
       })
     })
+  } catch (err) {
+    dispError.value = err?.message || '保存核实结论失败'
+    dispSaving.value = false
+    return
+  }
+
+  try {
     if (dispForm.closeAfterSave && canAck.value) {
       await api(`/api/v1/alarms/${encodeURIComponent(alarm.alarmId)}/actions`, {
         method: 'POST',
@@ -713,15 +797,17 @@ async function submitDisposition() {
     UiMessage.success(dispForm.closeAfterSave ? '核实结论已保存并关闭告警' : '核实结论与根因已保存')
     pushRealtimeLog(`已核实处置：${alarm.deviceName || alarm.deviceId}（${dispositionResults[dispForm.result] || dispForm.result}）`, 'success')
     dispAlarm.value = null
-    await loadAll()
+    await loadAll({ full: false })
   } catch (err) {
-    dispError.value = err?.message || '保存核实结论失败'
+    dispError.value = `核实结论已保存，但关闭告警失败：${err?.message || '请稍后重试'}`
+    pushRealtimeLog(`已保存核实结论（关闭告警失败）：${alarm.deviceName || alarm.deviceId}`, 'warning')
+    void loadAll({ full: false })
   } finally {
     dispSaving.value = false
   }
 }
 
-// Auto-cycle floors every 15s when enabled and no unacked critical alarm is demanding focus
+// 开启轮巡且无未确认紧急火警时，每 15 秒在当前单位筛选范围内轮切楼层平面图
 function startOrStopCycle() {
   if (cycleTimer) {
     window.clearInterval(cycleTimer)
@@ -730,9 +816,15 @@ function startOrStopCycle() {
   if (!autoCycle.value) return
   cycleTimer = window.setInterval(() => {
     if (disposed || !sitesEnabled.value || centerMode.value !== 'floorplan') return
-    if (criticalAlarms.value.some(a => a.status === 'ACTIVE')) return
-    const floors = (sites.value.floors || []).filter(f => f.plan)
-    const pool = floors.length > 1 ? floors : sites.value.floors || []
+    if (criticalAlarms.value.some(a => isActiveStatus(a.status))) return
+    const allFloors = sites.value.floors || []
+    let scoped = allFloors
+    if (selectedUnitId.value) {
+      const bldById = new Map((sites.value.buildings || []).map(b => [b.id, b]))
+      scoped = allFloors.filter(f => bldById.get(f.buildingId)?.unitId === selectedUnitId.value)
+    }
+    const withPlan = scoped.filter(f => f.plan)
+    const pool = withPlan.length > 1 ? withPlan : scoped
     if (pool.length <= 1) return
     const idx = pool.findIndex(f => f.id === selectedFloorId.value)
     selectedFloorId.value = pool[(idx + 1) % pool.length].id
@@ -799,7 +891,7 @@ useRealtime(
         }
       }
     }
-    void loadAll()
+    void loadAll({ full: false })
   },
   { debounce: 450 }
 )
@@ -811,23 +903,26 @@ onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('pointerdown', unlockAlarmAudio, { once: true, capture: true })
   if (!sitesEnabled.value) {
-    centerMode.value = camerasEnabled.value ? 'video' : 'overview'
+    centerMode.value = canListCameras.value ? 'video' : 'overview'
   }
   pushRealtimeLog('消控室态势大屏已上线，实时订阅已就绪', 'info')
   startOrStopCycle()
-  void loadAll()
+  void loadAll({ full: true })
 })
 
 onBeforeUnmount(() => {
   disposed = true
   window.clearInterval(clockTimer)
   window.clearInterval(cycleTimer)
-  stopAiPoll()
+  stopAiWork()
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('pointerdown', unlockAlarmAudio, true)
+  dashboardLoader.cancel()
   floorLoader.cancel()
   floorCamLoader.cancel()
   telemetryLoader.cancel()
+  hazardLoader.cancel()
   releaseFloorPlan()
 })
 </script>
@@ -930,7 +1025,7 @@ onBeforeUnmount(() => {
           >
             <Pause v-if="autoCycle" /><Play v-else /><span>轮巡</span>
           </button>
-          <button type="button" class="wb-tbtn" :disabled="loading" title="立即刷新全屏态势" @click="loadAll">
+          <button type="button" class="wb-tbtn" :disabled="loading" title="立即刷新全屏态势" @click="loadAll()">
             <RefreshCw :class="{ 'is-spin': loading }" />
           </button>
           <button type="button" class="wb-tbtn" :title="isFullscreen ? '退出全屏' : '全屏值守'" @click="toggleFullscreen">
@@ -943,26 +1038,25 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <!-- EMERGENCY BROADCAST TICKER (only visible when critical or unacked high alarms exist) -->
-    <div v-if="highUrgentAlarms.length" class="wb-ticker" role="alert">
+    <div v-if="topUrgent" class="wb-ticker" role="alert">
       <div class="wb-ticker__badge">
         <Flame />
         <span>{{ criticalAlarms.length ? `紧急火警 ${criticalAlarms.length} 条` : `高危警情 ${highUrgentAlarms.length} 条` }}</span>
       </div>
       <div class="wb-ticker__body">
-        <strong>{{ highUrgentAlarms[0].deviceName || highUrgentAlarms[0].deviceId }}</strong>
-        <span>{{ alarmType(highUrgentAlarms[0].alarmType) }} · {{ alarmHeadline(highUrgentAlarms[0]) }}</span>
-        <small v-if="alarmLocationText(highUrgentAlarms[0])">[{{ alarmLocationText(highUrgentAlarms[0]) }}]</small>
-        <time>持续 {{ formatElapsedMs(alarmElapsedMs(highUrgentAlarms[0], nowMs)) }}</time>
+        <strong>{{ topUrgent.deviceLabel }}</strong>
+        <span>{{ topUrgent.typeLabel }} · {{ topUrgent.headline }}</span>
+        <small v-if="topUrgent.location">[{{ topUrgent.location }}]</small>
+        <time>持续 {{ formatElapsedMs(alarmElapsedMs(topUrgent.raw, alarmNowMs)) }}</time>
       </div>
       <div class="wb-ticker__ops">
-        <button type="button" @click="focusAndLocate(highUrgentAlarms[0])">立即聚焦</button>
+        <button type="button" @click="focusAndLocate(topUrgent.raw)">立即聚焦</button>
         <button
-          v-if="canAck && highUrgentAlarms[0].status === 'ACTIVE'"
+          v-if="canAck && topUrgent.isActive"
           type="button"
           class="is-ack"
-          :disabled="ackingId === highUrgentAlarms[0].alarmId"
-          @click="ackAlarm(highUrgentAlarms[0])"
+          :disabled="ackingId === topUrgent.raw.alarmId"
+          @click="ackAlarm(topUrgent.raw)"
         >
           <Check />一键接警
         </button>
@@ -972,7 +1066,7 @@ onBeforeUnmount(() => {
     <!-- INLINE SYNC ERROR BANNER -->
     <div v-if="loadError" class="wb-error-bar">
       <span>{{ loadError }}（上次成功同步：{{ lastSyncAt ? formatTime(lastSyncAt) : '—' }}）</span>
-      <button type="button" @click="loadAll">立即重试</button>
+      <button type="button" @click="loadAll()">立即重试</button>
     </div>
 
     <!-- TOP 6-COLUMN GLOWING KPI RIBBON -->
@@ -1040,7 +1134,7 @@ onBeforeUnmount(() => {
       </button>
 
       <button
-        v-if="camerasEnabled"
+        v-if="canListCameras"
         type="button"
         class="wb-kpi is-teal"
         @click="centerMode = 'video'"
@@ -1055,7 +1149,7 @@ onBeforeUnmount(() => {
         </div>
       </button>
       <button
-        v-else
+        v-else-if="sitesEnabled"
         type="button"
         class="wb-kpi is-teal"
         @click="can('menu:sites') && emit('navigate', 'sites')"
@@ -1069,6 +1163,16 @@ onBeforeUnmount(() => {
           <span>{{ sites.buildings.length }} 栋建筑 · {{ sites.floors.length }} 个楼层</span>
         </div>
       </button>
+      <div v-else class="wb-kpi is-teal">
+        <div class="wb-kpi__top">
+          <span>本月核实误报率</span>
+          <ShieldCheck />
+        </div>
+        <strong>{{ slaStats.falseRateText }}</strong>
+        <div class="wb-kpi__sub">
+          <span>已核实 {{ slaStats.verifiedCount }} 条告警</span>
+        </div>
+      </div>
     </section>
 
     <!-- MAIN 3-COLUMN TACTICAL COMMAND GRID -->
@@ -1076,19 +1180,20 @@ onBeforeUnmount(() => {
       <!-- LEFT COLUMN: ALARM QUEUE + DEVICE HEALTH RING + UNIT/PRODUCT RANKS -->
       <section class="wb-col wb-col--left">
         <div class="wb-panel wb-panel--grow" :class="{ 'is-alert-panel': criticalAlarms.length > 0 }">
-          <span class="wb-corner tl" /><span class="wb-corner tr" /><span class="wb-corner bl" /><span class="wb-corner br" />
           <header class="wb-phead">
             <strong><AlertTriangle />实时警情指挥队列</strong>
             <span class="wb-phead__meta">{{ lastSyncAt ? `同步 ${formatTime(lastSyncAt).slice(-8)}` : '' }}</span>
           </header>
           <WallboardAlarmQueue
             :alarms="activeAlarms"
+            :total-count="!selectedUnitId ? kpiActiveTotal : activeAlarms.length"
             :focus-alarm-id="focusAlarm?.alarmId || ''"
-            :now-ms="nowMs"
+            :now-ms="activeAlarms.length ? alarmNowMs : 0"
             :acking-id="ackingId"
             :cameras-enabled="camerasEnabled"
             :sites-enabled="sitesEnabled"
             :can-ack="canAck"
+            :can-open-alarms="canOpenAlarms"
             :realtime-log="realtimeLog"
             @select="id => (focusAlarmId = id)"
             @ack="ackAlarm"
@@ -1099,7 +1204,6 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="wb-panel wb-panel--compact">
-          <span class="wb-corner tl" /><span class="wb-corner tr" /><span class="wb-corner bl" /><span class="wb-corner br" />
           <header class="wb-phead">
             <strong><Cpu />设备健康与链路快照</strong>
             <span class="wb-phead__meta">总计 {{ compactCount(onlineStats.total) }} 台</span>
@@ -1150,14 +1254,14 @@ onBeforeUnmount(() => {
             <div class="wb-link-bar">
               <div class="wb-link-bar__meta">
                 <span>通信连接</span>
-                <b>{{ connectionSummary.connected }}/{{ connectionSummary.total }} ({{ connectionSummary.rate }}%)</b>
+                <b>{{ connectionSummary.primary }}/{{ connectionSummary.total }} ({{ connectionSummary.rate }}%)</b>
               </div>
               <div class="wb-bar-track"><div class="wb-bar-fill is-emerald" :style="{ width: `${connectionSummary.rate}%` }" /></div>
             </div>
             <div class="wb-link-bar">
               <div class="wb-link-bar__meta">
                 <span>数据活跃</span>
-                <b>{{ dataActivitySummary.active }}/{{ dataActivitySummary.total }} ({{ dataActivitySummary.rate }}%)</b>
+                <b>{{ dataActivitySummary.primary }}/{{ dataActivitySummary.total }} ({{ dataActivitySummary.rate }}%)</b>
               </div>
               <div class="wb-bar-track"><div class="wb-bar-fill is-cyan" :style="{ width: `${dataActivitySummary.rate}%` }" /></div>
             </div>
@@ -1165,7 +1269,6 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="wb-panel wb-panel--medium">
-          <span class="wb-corner tl" /><span class="wb-corner tr" /><span class="wb-corner bl" /><span class="wb-corner br" />
           <header class="wb-phead">
             <strong><Building2 />{{ leftBottomTab === 'units' ? '单位在线率态势' : '消防设备品类分布' }}</strong>
             <div class="wb-mini-tabs">
@@ -1223,7 +1326,6 @@ onBeforeUnmount(() => {
 
       <!-- CENTER COLUMN: COMMAND STAGE + FOCUS AI & TELEMETRY DOCK -->
       <section class="wb-panel wb-panel--center" :class="{ 'is-alert-panel': Boolean(focusAlarm) }">
-        <span class="wb-corner tl" /><span class="wb-corner tr" /><span class="wb-corner bl" /><span class="wb-corner br" />
         <WallboardCenterStage
           v-model:mode="centerMode"
           v-model:selected-floor-id="selectedFloorId"
@@ -1238,12 +1340,13 @@ onBeforeUnmount(() => {
           :all-cameras="allCameras"
           :media-configured="mediaConfigured"
           :cameras-enabled="camerasEnabled"
+          :can-list-cameras="canListCameras"
           :sites-enabled="sitesEnabled"
           :ai-enabled="aiEnabled"
           :can-ack="canAck"
           :can-dispose="canDispose"
           :can-run-ai="canRunAi"
-          :now-ms="nowMs"
+          :now-ms="focusAlarm ? alarmNowMs : 0"
           :acking-id="ackingId"
           :focus-telemetry="focusTelemetry"
           :focus-telemetry-loading="focusTelemetryLoading"
@@ -1263,7 +1366,6 @@ onBeforeUnmount(() => {
       <!-- RIGHT COLUMN: TREND CHART + SLA GAUGE & DISTRIBUTIONS + HAZARD CLOSURE -->
       <section class="wb-col wb-col--right">
         <div class="wb-panel wb-panel--compact">
-          <span class="wb-corner tl" /><span class="wb-corner tr" /><span class="wb-corner bl" /><span class="wb-corner br" />
           <header class="wb-phead">
             <strong><Activity />告警发生趋势态势</strong>
             <span class="wb-phead__meta">按日统计</span>
@@ -1272,7 +1374,6 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="wb-panel wb-panel--compact">
-          <span class="wb-corner tl" /><span class="wb-corner tr" /><span class="wb-corner bl" /><span class="wb-corner br" />
           <header class="wb-phead">
             <strong><Gauge />接警 SLA 与核实归因</strong>
             <span class="wb-phead__meta">{{ compliance?.month || '本月' }}</span>
@@ -1352,7 +1453,6 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="wb-panel wb-panel--grow">
-          <span class="wb-corner tl" /><span class="wb-corner tr" /><span class="wb-corner bl" /><span class="wb-corner br" />
           <header class="wb-phead">
             <strong><Wrench />高风险隐患整改闭环</strong>
             <button v-if="can('menu:hazards')" type="button" class="wb-link-btn" @click="emit('navigate', 'hazards')">整改台账</button>
@@ -1367,26 +1467,22 @@ onBeforeUnmount(() => {
 
           <div class="wb-scroll">
             <p v-if="!inspectionEnabled" class="wb-empty">当前账号未授权智能巡检模块</p>
-            <p v-else-if="!topHazards.length" class="wb-empty">当前无待整改高风险隐患</p>
+            <p v-else-if="!hazardCards.length" class="wb-empty">当前无待整改高风险隐患</p>
             <button
-              v-for="h in topHazards"
+              v-for="h in hazardCards"
               :key="h.deviceId"
               type="button"
               class="wb-hazard-card"
               @click="can('menu:hazards') && emit('navigate', 'hazards')"
             >
               <div class="wb-hazard-card__head">
-                <strong :title="h.deviceName || h.deviceId">{{ h.deviceName || h.deviceId }}</strong>
+                <strong :title="h.name">{{ h.name }}</strong>
                 <div class="wb-hazard-card__tags">
-                  <span class="wb-sev-pill" :class="`tone-${normalizeRiskBadge(h.severity, 'inspection').tone}`">
-                    {{ normalizeRiskBadge(h.severity, 'inspection').label }}
-                  </span>
-                  <span class="wb-act-pill">
-                    {{ hazardActionLabels[h.actions?.at(-1)?.status || 'pending'] || '待处理' }}
-                  </span>
+                  <span class="wb-sev-pill" :class="`tone-${h.badge.tone}`">{{ h.badge.label }}</span>
+                  <span class="wb-act-pill">{{ h.actionLabel }}</span>
                 </div>
               </div>
-              <p>{{ (h.findings || []).join('；') || '待现场复核' }}</p>
+              <p>{{ h.summary }}</p>
             </button>
           </div>
         </div>
@@ -2011,6 +2107,7 @@ button.wb-kpi:hover {
   min-height: 0;
 }
 .wb-panel {
+  --wb-corner: rgba(56, 189, 248, 0.72);
   position: relative;
   padding: 10px 12px;
   border-radius: 8px;
@@ -2035,49 +2132,24 @@ button.wb-kpi:hover {
   min-width: 0;
 }
 .wb-panel.is-alert-panel {
+  --wb-corner: rgba(255, 77, 90, 0.78);
   border-color: rgba(255, 77, 90, 0.42);
 }
-/* 4-corner delicate HUD brackets */
-.wb-corner {
+.wb-panel::after {
+  content: '';
   position: absolute;
-  width: 9px;
-  height: 9px;
+  inset: -1px;
+  border-radius: inherit;
   pointer-events: none;
-  border-color: #38bdf8;
-  border-style: solid;
-  border-width: 0;
-  opacity: 0.72;
-}
-.wb-panel.is-alert-panel > .wb-corner {
-  border-color: #ff4d5a;
-}
-.wb-corner.tl {
-  top: -1px;
-  left: -1px;
-  border-top-width: 2px;
-  border-left-width: 2px;
-  border-top-left-radius: 4px;
-}
-.wb-corner.tr {
-  top: -1px;
-  right: -1px;
-  border-top-width: 2px;
-  border-right-width: 2px;
-  border-top-right-radius: 4px;
-}
-.wb-corner.bl {
-  bottom: -1px;
-  left: -1px;
-  border-bottom-width: 2px;
-  border-left-width: 2px;
-  border-bottom-left-radius: 4px;
-}
-.wb-corner.br {
-  bottom: -1px;
-  right: -1px;
-  border-bottom-width: 2px;
-  border-right-width: 2px;
-  border-bottom-right-radius: 4px;
+  background:
+    linear-gradient(var(--wb-corner), var(--wb-corner)) top left / 10px 2px no-repeat,
+    linear-gradient(var(--wb-corner), var(--wb-corner)) top left / 2px 10px no-repeat,
+    linear-gradient(var(--wb-corner), var(--wb-corner)) top right / 10px 2px no-repeat,
+    linear-gradient(var(--wb-corner), var(--wb-corner)) top right / 2px 10px no-repeat,
+    linear-gradient(var(--wb-corner), var(--wb-corner)) bottom left / 10px 2px no-repeat,
+    linear-gradient(var(--wb-corner), var(--wb-corner)) bottom left / 2px 10px no-repeat,
+    linear-gradient(var(--wb-corner), var(--wb-corner)) bottom right / 10px 2px no-repeat,
+    linear-gradient(var(--wb-corner), var(--wb-corner)) bottom right / 2px 10px no-repeat;
 }
 .wb-phead {
   display: flex;

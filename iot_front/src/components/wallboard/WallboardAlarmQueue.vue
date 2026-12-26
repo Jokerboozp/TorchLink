@@ -2,62 +2,94 @@
 import { computed, ref } from 'vue'
 import { AlertTriangle, Check, Clock3, MapPin, ShieldCheck, Video } from '@lucide/vue'
 import { alarmLevel, alarmStatuses, alarmType, label } from '../../labels'
-import { alarmElapsedMs, alarmHeadline, alarmLocationText, formatElapsedMs, isSlaBreached } from '../../wallboard.js'
+import { alarmElapsedMs, alarmHeadline, alarmLocationText, formatElapsedMs, isActiveStatus, isHighLevel, isSlaBreached } from '../../wallboard.js'
 
 const props = defineProps({
   alarms: { type: Array, default: () => [] },
+  totalCount: { type: Number, default: 0 },
   focusAlarmId: { type: String, default: '' },
   nowMs: { type: Number, default: () => Date.now() },
   ackingId: { type: String, default: '' },
   camerasEnabled: { type: Boolean, default: false },
   sitesEnabled: { type: Boolean, default: true },
   canAck: { type: Boolean, default: false },
+  canOpenAlarms: { type: Boolean, default: true },
   realtimeLog: { type: Array, default: () => [] }
 })
 
 const emit = defineEmits(['select', 'ack', 'locate', 'watch-video', 'open-alarms'])
 
-const filterMode = ref('all') // 'all' | 'high' | 'active'
+const filterMode = ref('all')
 
-const highCount = computed(
-  () => props.alarms.filter(a => ['CRITICAL', 'HIGH'].includes(String(a.alarmLevel || '').toUpperCase())).length
+const LEVEL_CLASSES = { CRITICAL: 'is-critical', HIGH: 'is-high', MEDIUM: 'is-medium' }
+
+const cards = computed(() =>
+  props.alarms.map(raw => {
+    const code = String(raw.alarmLevel || '').toUpperCase()
+    const typeText = alarmType(raw.alarmType)
+    const headline = alarmHeadline(raw)
+    return {
+      raw,
+      id: raw.alarmId,
+      deviceLabel: raw.deviceName || raw.deviceId,
+      levelClass: LEVEL_CLASSES[code] || 'is-low',
+      levelText: alarmLevel(raw.alarmLevel),
+      isHigh: isHighLevel(code),
+      isActive: isActiveStatus(raw.status),
+      statusText: label(alarmStatuses, raw.status, raw.status),
+      typeText,
+      headline,
+      descTitle: `${typeText} · ${headline}`,
+      location: alarmLocationText(raw)
+    }
+  })
 )
-const unackedCount = computed(() => props.alarms.filter(a => String(a.status || '').toUpperCase() === 'ACTIVE').length)
 
-const filtered = computed(() => {
-  if (filterMode.value === 'high') {
-    return props.alarms.filter(a => ['CRITICAL', 'HIGH'].includes(String(a.alarmLevel || '').toUpperCase()))
+const counts = computed(() => {
+  let high = 0
+  let unacked = 0
+  for (const c of cards.value) {
+    if (c.isHigh) high++
+    if (c.isActive) unacked++
   }
-  if (filterMode.value === 'active') {
-    return props.alarms.filter(a => String(a.status || '').toUpperCase() === 'ACTIVE')
-  }
-  return props.alarms
+  return { high, unacked }
 })
 
-function levelClass(level) {
-  const code = String(level || '').toUpperCase()
-  if (code === 'CRITICAL') return 'is-critical'
-  if (code === 'HIGH') return 'is-high'
-  if (code === 'MEDIUM') return 'is-medium'
-  return 'is-low'
-}
+const filtered = computed(() => {
+  if (filterMode.value === 'high') return cards.value.filter(c => c.isHigh)
+  if (filterMode.value === 'active') return cards.value.filter(c => c.isActive)
+  return cards.value
+})
+
+const timedCards = computed(() =>
+  filtered.value.map(card => ({
+    ...card,
+    breached: isSlaBreached(card.raw, props.nowMs),
+    elapsed: formatElapsedMs(alarmElapsedMs(card.raw, props.nowMs))
+  }))
+)
 </script>
 
 <template>
   <div class="wb-queue">
     <div class="wb-queue__filters">
       <div class="wb-queue__tabs" role="tablist" aria-label="活动告警筛选">
-        <button type="button" :class="{ active: filterMode === 'all' }" @click="filterMode = 'all'">
-          全部 <b>{{ alarms.length }}</b>
+        <button
+          type="button"
+          :class="{ active: filterMode === 'all' }"
+          :title="totalCount > alarms.length ? `当前仅展示优先级最高的 ${alarms.length} 条，共 ${totalCount} 条活动告警` : undefined"
+          @click="filterMode = 'all'"
+        >
+          全部 <b>{{ totalCount > alarms.length ? `${alarms.length}/${totalCount}` : alarms.length }}</b>
         </button>
-        <button type="button" :class="{ active: filterMode === 'high', 'has-alert': highCount > 0 }" @click="filterMode = 'high'">
-          高危 <b>{{ highCount }}</b>
+        <button type="button" :class="{ active: filterMode === 'high', 'has-alert': counts.high > 0 }" @click="filterMode = 'high'">
+          高危 <b>{{ counts.high }}</b>
         </button>
         <button type="button" :class="{ active: filterMode === 'active' }" @click="filterMode = 'active'">
-          待确认 <b>{{ unackedCount }}</b>
+          待确认 <b>{{ counts.unacked }}</b>
         </button>
       </div>
-      <button type="button" class="wb-queue__more" @click="emit('open-alarms')">告警中心</button>
+      <button v-if="canOpenAlarms" type="button" class="wb-queue__more" @click="emit('open-alarms')">告警中心</button>
     </div>
 
     <div v-if="!alarms.length" class="wb-queue__calm">
@@ -84,69 +116,59 @@ function levelClass(level) {
 
     <div v-else class="wb-queue__list">
       <article
-        v-for="item in filtered"
-        :key="item.alarmId"
+        v-for="card in timedCards"
+        :key="card.id"
         class="wb-acard"
-        :class="[
-          levelClass(item.alarmLevel),
-          {
-            'is-focus': focusAlarmId === item.alarmId,
-            'is-breached': isSlaBreached(item, nowMs)
-          }
-        ]"
+        :class="[card.levelClass, { 'is-focus': focusAlarmId === card.id, 'is-breached': card.breached }]"
         tabindex="0"
-        @click="emit('select', item.alarmId)"
-        @keydown.enter.prevent="emit('select', item.alarmId)"
+        @click="emit('select', card.id)"
+        @keydown.enter.prevent="emit('select', card.id)"
       >
         <div class="wb-acard__head">
-          <span class="wb-acard__level" :class="levelClass(item.alarmLevel)">
-            <AlertTriangle v-if="['CRITICAL', 'HIGH'].includes(String(item.alarmLevel || '').toUpperCase())" />
-            {{ alarmLevel(item.alarmLevel) }}
+          <span class="wb-acard__level" :class="card.levelClass">
+            <AlertTriangle v-if="card.isHigh" />
+            {{ card.levelText }}
           </span>
-          <span class="wb-acard__status" :class="{ 'is-acked': item.status === 'ACKED' }">
-            {{ label(alarmStatuses, item.status, item.status) }}
-          </span>
-          <span class="wb-acard__timer" :class="{ 'is-overdue': isSlaBreached(item, nowMs) }" title="告警已持续时长">
+          <span class="wb-acard__status" :class="{ 'is-acked': !card.isActive }">{{ card.statusText }}</span>
+          <span class="wb-acard__timer" :class="{ 'is-overdue': card.breached }" title="告警已持续时长">
             <Clock3 />
-            {{ formatElapsedMs(alarmElapsedMs(item, nowMs)) }}
+            {{ card.elapsed }}
           </span>
         </div>
 
-        <div class="wb-acard__device" :title="item.deviceName || item.deviceId">
-          {{ item.deviceName || item.deviceId }}
-        </div>
+        <div class="wb-acard__device" :title="card.deviceLabel">{{ card.deviceLabel }}</div>
 
-        <p class="wb-acard__desc" :title="`${alarmType(item.alarmType)} · ${alarmHeadline(item)}`">
-          <b>{{ alarmType(item.alarmType) }}</b> · {{ alarmHeadline(item) }}
+        <p class="wb-acard__desc" :title="card.descTitle">
+          <b>{{ card.typeText }}</b> · {{ card.headline }}
         </p>
 
-        <div v-if="alarmLocationText(item)" class="wb-acard__loc" :title="alarmLocationText(item)">
+        <div v-if="card.location" class="wb-acard__loc" :title="card.location">
           <MapPin />
-          <span>{{ alarmLocationText(item) }}</span>
+          <span>{{ card.location }}</span>
         </div>
 
         <div class="wb-acard__foot" @click.stop>
-          <span v-if="isSlaBreached(item, nowMs)" class="wb-acard__sla-flag">超 3 分钟 SLA</span>
-          <span v-else-if="Number(item.triggerCount) > 1" class="wb-acard__repeat">累计 {{ item.triggerCount }} 次</span>
-          <span v-else class="wb-acard__id">{{ item.deviceId }}</span>
+          <span v-if="card.breached" class="wb-acard__sla-flag">超 3 分钟 SLA</span>
+          <span v-else-if="Number(card.raw.triggerCount) > 1" class="wb-acard__repeat">累计 {{ card.raw.triggerCount }} 次</span>
+          <span v-else class="wb-acard__id">{{ card.raw.deviceId }}</span>
 
           <div class="wb-acard__ops">
             <button
-              v-if="canAck && item.status === 'ACTIVE'"
+              v-if="canAck && card.isActive"
               type="button"
               class="wb-op-btn is-ack"
-              :disabled="ackingId === item.alarmId"
+              :disabled="ackingId === card.id"
               title="一键确认接警"
-              @click="emit('ack', item)"
+              @click="emit('ack', card.raw)"
             >
-              <Check />{{ ackingId === item.alarmId ? '确认中' : '接警' }}
+              <Check />{{ ackingId === card.id ? '确认中' : '接警' }}
             </button>
             <button
-              v-if="sitesEnabled && item.location?.floorId"
+              v-if="sitesEnabled && card.raw.location?.floorId"
               type="button"
               class="wb-op-btn"
               title="平面图定位"
-              @click="emit('locate', item)"
+              @click="emit('locate', card.raw)"
             >
               <MapPin />定位
             </button>
@@ -155,7 +177,7 @@ function levelClass(level) {
               type="button"
               class="wb-op-btn"
               title="查看联动视频"
-              @click="emit('watch-video', item)"
+              @click="emit('watch-video', card.raw)"
             >
               <Video />视频
             </button>

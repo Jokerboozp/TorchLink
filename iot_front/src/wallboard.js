@@ -2,36 +2,30 @@ import { alarmLevels, alarmType, alarmTypes, inspectionSeverities, rootCauseCate
 import { compactCount, count, ringSegments } from './dashboard.js'
 
 const PREF_PREFIX = 'iot:wallboard-prefs:'
-export const DEFAULT_WALLBOARD_PREFS = Object.freeze({
+const DEFAULT_PREFS = Object.freeze({
   autoPopup: true,
   soundEnabled: true,
   autoCycle: false,
   blueprintMode: true
 })
 
-export const LEVEL_PRIORITY = Object.freeze({
-  CRITICAL: 5,
-  HIGH: 4,
-  MEDIUM: 3,
-  LOW: 2,
-  INFO: 1
-})
-
-export const LEVEL_COLORS = Object.freeze({
+const LEVEL_PRIORITY = Object.freeze({ CRITICAL: 5, HIGH: 4, MEDIUM: 3, LOW: 2, INFO: 1 })
+const LEVEL_COLORS = Object.freeze({
   CRITICAL: '#ff4d5a',
   HIGH: '#fb923c',
   MEDIUM: '#fbbf24',
   LOW: '#38bdf8',
   INFO: '#64748b'
 })
-
-export const DEVICE_STATE_META = Object.freeze([
+const DEVICE_STATE_META = Object.freeze([
   { key: 'ONLINE', name: '在线', color: '#10b981' },
   { key: 'SUSPECTED_OFFLINE', name: '疑似离线', color: '#f59e0b' },
   { key: 'OFFLINE', name: '离线', color: '#ef4444' },
   { key: 'NEVER_SEEN', name: '待连接', color: '#38bdf8' },
   { key: 'UNKNOWN', name: '未知', color: '#64748b' }
 ])
+const KNOWN_STATE_KEYS = new Set(DEVICE_STATE_META.map(item => item.key))
+const RISK_TONES = Object.freeze({ CRITICAL: 'critical', HIGH: 'danger', MEDIUM: 'warning', LOW: 'info' })
 
 function upper(value) {
   return String(value ?? '')
@@ -39,37 +33,45 @@ function upper(value) {
     .toUpperCase()
 }
 
+export const isHighLevel = level => {
+  const code = upper(level)
+  return code === 'CRITICAL' || code === 'HIGH'
+}
+
+export const isActiveStatus = status => upper(status) === 'ACTIVE'
+
+function rankRows(rows, limit, tieKey = 'key') {
+  const sorted = rows.filter(item => item.count > 0).sort((a, b) => b.count - a.count || a[tieKey].localeCompare(b[tieKey]))
+  const total = sorted.reduce((sum, item) => sum + item.count, 0)
+  const max = sorted[0]?.count || 1
+  return sorted.slice(0, limit).map(item => ({
+    ...item,
+    share: total > 0 ? (item.count / total) * 100 : 0,
+    barPercent: Math.max(4, Math.round((item.count / max) * 100))
+  }))
+}
+
 export function wallboardOnlineStats(dashboard) {
   const states = dashboard?.states || {}
-  const total = count(dashboard?.devices ?? dashboard?.summary?.totalDevices ?? 0)
-  const online = count(
-    dashboard?.online ??
-      (states.ONLINE != null ? count(states.ONLINE) + count(states.ALARM) : count(dashboard?.summary?.onlineDevices) + count(dashboard?.summary?.alarmDevices))
-  )
+  const total = count(dashboard?.devices ?? 0)
+  const online = count(dashboard?.online ?? states.ONLINE ?? 0)
   const offline = count(states.OFFLINE)
-  const suspected = count(states.SUSPECTED_OFFLINE)
-  const neverSeen = count(states.NEVER_SEEN)
   const rate = total > 0 ? Math.min(1, online / total) : null
   return {
     total,
     online,
     offline,
-    suspected,
-    neverSeen,
-    onlineRate: rate,
     onlineRateText: rate == null ? '—' : `${(rate * 100).toFixed(1)}%`,
     onlinePercent: rate == null ? 0 : Math.round(rate * 1000) / 10
   }
 }
 
 export function wallboardDeviceRings(states = {}) {
-  const knownKeys = new Set(DEVICE_STATE_META.map(item => item.key))
-  const list = DEVICE_STATE_META.map(meta => ({
-    ...meta,
-    count: count(states[meta.key])
-  })).filter(item => item.key !== 'UNKNOWN' || item.count > 0)
+  const list = DEVICE_STATE_META.map(meta => ({ ...meta, count: count(states[meta.key]) })).filter(
+    item => item.key !== 'UNKNOWN' || item.count > 0
+  )
   const other = Object.entries(states)
-    .filter(([k]) => !knownKeys.has(k))
+    .filter(([k]) => !KNOWN_STATE_KEYS.has(k))
     .reduce((sum, [, v]) => sum + count(v), 0)
   if (other > 0) list.push({ key: 'OTHER', name: '其他', color: '#818cf8', count: other })
   return ringSegments(list)
@@ -111,34 +113,26 @@ export function wallboardTrendModel(trend = []) {
   const padLeft = 36
   const padRight = 14
   const padTop = 16
-  const padBottom = 26
   const width = 420
   const height = 156
   const plotW = width - padLeft - padRight
-  const plotH = height - padTop - padBottom
+  const plotH = height - padTop - 26
   const bottomY = padTop + plotH
 
-  const points = items.map((item, idx) => {
-    const x = items.length === 1 ? padLeft + plotW / 2 : padLeft + (idx * plotW) / (items.length - 1)
+  const points = items.map((item, index) => {
+    const x = items.length === 1 ? padLeft + plotW / 2 : padLeft + (index * plotW) / (items.length - 1)
     const y = bottomY - (item.count / top) * plotH
-    return { ...item, index: idx, x, y, barHeight: Math.max(0, bottomY - y) }
+    return { ...item, index, x, y, barHeight: Math.max(0, bottomY - y) }
   })
 
   const ticks = Array.from({ length: 5 }, (_, i) => {
     const value = Math.round(step * i)
-    return {
-      value,
-      label: compactCount(value, 1),
-      y: bottomY - (i / 4) * plotH
-    }
+    return { value, label: compactCount(value, 1), y: bottomY - (i / 4) * plotH }
   })
 
   const avgY = bottomY - (Math.min(avg, top) / top) * plotH
   const line = points.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
-  const area =
-    points.length > 1
-      ? `${points[0].x.toFixed(1)},${bottomY} ${line} ${points.at(-1).x.toFixed(1)},${bottomY}`
-      : ''
+  const area = points.length > 1 ? `${points[0].x.toFixed(1)},${bottomY} ${line} ${points.at(-1).x.toFixed(1)},${bottomY}` : ''
 
   return {
     width,
@@ -150,7 +144,6 @@ export function wallboardTrendModel(trend = []) {
     plotW,
     plotH,
     barWidth: items.length > 16 ? 5 : 10,
-    items,
     points,
     ticks,
     total,
@@ -170,91 +163,93 @@ export function wallboardTopAlarmTypes(alarmTypeCounts = {}, limit = 6) {
     const name = alarmTypes[code] || alarmType(code)
     merged.set(name, (merged.get(name) || 0) + n)
   }
-  const sorted = [...merged.entries()]
-    .map(([name, value]) => ({ key: name, name, count: value }))
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
-  const total = sorted.reduce((sum, item) => sum + item.count, 0)
-  const max = sorted[0]?.count || 1
-  return sorted.slice(0, limit).map(item => ({
-    ...item,
-    share: total > 0 ? (item.count / total) * 100 : 0,
-    barPercent: Math.max(4, Math.round((item.count / max) * 100))
-  }))
+  return rankRows(
+    [...merged.entries()].map(([name, n]) => ({ key: name, name, count: n })),
+    limit,
+    'name'
+  )
 }
 
 export function wallboardRootCauseRows(rootCauseCounts = {}, limit = 6) {
-  const sorted = Object.entries(rootCauseCounts || {})
-    .map(([code, raw]) => ({
+  return rankRows(
+    Object.entries(rootCauseCounts || {}).map(([code, raw]) => ({
       code,
       label: rootCauseCategories[code] || code,
       count: count(raw)
-    }))
-    .filter(item => item.count > 0)
-    .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code))
-  const total = sorted.reduce((sum, item) => sum + item.count, 0)
-  const max = sorted[0]?.count || 1
-  return sorted.slice(0, limit).map(item => ({
-    ...item,
-    share: total > 0 ? (item.count / total) * 100 : 0,
-    barPercent: Math.max(4, Math.round((item.count / max) * 100))
-  }))
+    })),
+    limit,
+    'code'
+  )
 }
 
 export function wallboardProductRows(products = [], limit = 6) {
-  const sorted = (Array.isArray(products) ? products : [])
-    .map(item => ({
-      key: String(item?.key || item?.name || ''),
-      name: String(item?.name || item?.key || '未命名模板'),
-      count: count(item?.count)
-    }))
-    .filter(item => item.count > 0)
-    .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key))
-  const total = sorted.reduce((sum, item) => sum + item.count, 0)
-  const max = sorted[0]?.count || 1
-  return sorted.slice(0, limit).map(item => ({
-    ...item,
-    share: total > 0 ? (item.count / total) * 100 : 0,
-    barPercent: Math.max(4, Math.round((item.count / max) * 100))
+  const rows = (Array.isArray(products) ? products : []).map(item => ({
+    key: String(item?.key || item?.name || ''),
+    name: String(item?.name || item?.key || '未命名模板'),
+    count: count(item?.count)
   }))
+  return rankRows(rows, limit, 'key')
 }
 
 export function normalizeRiskBadge(value, kind = 'inspection') {
   const code = upper(value)
   const map = kind === 'alarm' ? alarmLevels : inspectionSeverities
-  const tone =
-    code === 'CRITICAL'
-      ? 'critical'
-      : code === 'HIGH'
-        ? 'danger'
-        : code === 'MEDIUM'
-          ? 'warning'
-          : code === 'LOW'
-            ? 'info'
-            : 'neutral'
   return {
     code,
-    label: map[code] || alarmLevels[code] || inspectionSeverities[code] || (code || '未分级'),
-    tone
+    label: map[code] || alarmLevels[code] || inspectionSeverities[code] || code || '未分级',
+    tone: RISK_TONES[code] || 'neutral'
   }
 }
 
 export function sortWallboardAlarms(alarms = []) {
   return [...alarms].sort((a, b) => {
-    const aActive = upper(a?.status) === 'ACTIVE' ? 1 : 0
-    const bActive = upper(b?.status) === 'ACTIVE' ? 1 : 0
-    if (aActive !== bActive) return bActive - aActive
-    const aPrio = LEVEL_PRIORITY[upper(a?.alarmLevel)] || 0
-    const bPrio = LEVEL_PRIORITY[upper(b?.alarmLevel)] || 0
-    if (aPrio !== bPrio) return bPrio - aPrio
+    const activeDiff = Number(isActiveStatus(b?.status)) - Number(isActiveStatus(a?.status))
+    if (activeDiff) return activeDiff
+    const prioDiff = (LEVEL_PRIORITY[upper(b?.alarmLevel)] || 0) - (LEVEL_PRIORITY[upper(a?.alarmLevel)] || 0)
+    if (prioDiff) return prioDiff
     return Number(b?.lastTriggeredAt || b?.firstTriggeredAt || 0) - Number(a?.lastTriggeredAt || a?.firstTriggeredAt || 0)
   })
+}
+
+export function reconcileWallboardAlarms(prevAlarms = [], activeSettled = null, ackedSettled = null) {
+  const prev = Array.isArray(prevAlarms) ? prevAlarms : []
+  const activeOk = activeSettled?.status === 'fulfilled' && activeSettled.value != null
+  const ackedOk = ackedSettled?.status === 'fulfilled' && ackedSettled.value != null
+
+  const freshBuckets = []
+  const fallbackBuckets = []
+  if (activeOk) {
+    freshBuckets.push(Array.isArray(activeSettled.value.items) ? activeSettled.value.items : [])
+  } else {
+    fallbackBuckets.push(prev.filter(a => isActiveStatus(a?.status)))
+  }
+  if (ackedOk) {
+    freshBuckets.push(Array.isArray(ackedSettled.value.items) ? ackedSettled.value.items : [])
+  } else {
+    fallbackBuckets.push(prev.filter(a => !isActiveStatus(a?.status)))
+  }
+
+  const byId = new Map()
+  for (const list of [...freshBuckets, ...fallbackBuckets]) {
+    for (const item of list) {
+      if (item?.alarmId && !byId.has(item.alarmId)) byId.set(item.alarmId, item)
+    }
+  }
+
+  return {
+    alarms: sortWallboardAlarms([...byId.values()]),
+    activeOk,
+    ackedOk,
+    activeTotal: activeOk ? count(activeSettled.value.total ?? activeSettled.value.items?.length ?? 0) : null,
+    ackedTotal: ackedOk ? count(ackedSettled.value.total ?? ackedSettled.value.items?.length ?? 0) : null,
+    error: !activeOk ? activeSettled?.reason || null : !ackedOk ? ackedSettled?.reason || null : null
+  }
 }
 
 export function alarmHeadline(alarm) {
   if (!alarm) return '—'
   const text = String(alarm.content || alarm.details?.description || alarm.details?.reason || '').trim()
-  if (text) return text
-  return alarmType(alarm.alarmType)
+  return text || alarmType(alarm.alarmType)
 }
 
 export function alarmLocationText(alarm) {
@@ -286,50 +281,48 @@ export function formatSlaDuration(ms) {
 
 export function alarmElapsedMs(alarm, nowMs = Date.now()) {
   const anchor = Number(alarm?.firstTriggeredAt || alarm?.lastTriggeredAt || 0)
-  if (!anchor || nowMs <= anchor) return 0
-  return nowMs - anchor
+  return anchor && nowMs > anchor ? nowMs - anchor : 0
 }
 
 export function isSlaBreached(alarm, nowMs = Date.now(), thresholdMs = 180000) {
-  if (!alarm || upper(alarm.status) !== 'ACTIVE') return false
-  return alarmElapsedMs(alarm, nowMs) >= thresholdMs
+  return Boolean(alarm && isActiveStatus(alarm.status) && alarmElapsedMs(alarm, nowMs) >= thresholdMs)
 }
 
 function prefKey(identity = {}) {
-  const tenant = encodeURIComponent(String(identity.tenant || 'default'))
-  const user = encodeURIComponent(String(identity.user || 'default'))
-  return `${PREF_PREFIX}${tenant}:${user}`
+  return `${PREF_PREFIX}${encodeURIComponent(String(identity.tenant || 'default'))}:${encodeURIComponent(String(identity.user || 'default'))}`
+}
+
+function normalizePrefs(raw) {
+  return {
+    autoPopup: raw?.autoPopup !== false,
+    soundEnabled: raw?.soundEnabled !== false,
+    autoCycle: Boolean(raw?.autoCycle),
+    blueprintMode: raw?.blueprintMode !== false
+  }
+}
+
+function resolveStorage(storage) {
+  return storage || (typeof localStorage !== 'undefined' ? localStorage : null)
 }
 
 export function loadWallboardPrefs(storage, identity) {
-  const target = storage || (typeof localStorage !== 'undefined' ? localStorage : null)
-  if (!target) return { ...DEFAULT_WALLBOARD_PREFS }
+  const target = resolveStorage(storage)
+  if (!target) return { ...DEFAULT_PREFS }
   try {
-    const raw = JSON.parse(target.getItem(prefKey(identity)) || '{}')
-    return {
-      autoPopup: raw.autoPopup !== false,
-      soundEnabled: raw.soundEnabled !== false,
-      autoCycle: Boolean(raw.autoCycle),
-      blueprintMode: raw.blueprintMode !== false
-    }
+    return normalizePrefs(JSON.parse(target.getItem(prefKey(identity)) || '{}'))
   } catch {
-    return { ...DEFAULT_WALLBOARD_PREFS }
+    return { ...DEFAULT_PREFS }
   }
 }
 
 export function saveWallboardPrefs(storage, identity, prefs) {
-  const normalized = {
-    autoPopup: prefs?.autoPopup !== false,
-    soundEnabled: prefs?.soundEnabled !== false,
-    autoCycle: Boolean(prefs?.autoCycle),
-    blueprintMode: prefs?.blueprintMode !== false
-  }
-  const target = storage || (typeof localStorage !== 'undefined' ? localStorage : null)
+  const normalized = normalizePrefs(prefs)
+  const target = resolveStorage(storage)
   if (target) {
     try {
       target.setItem(prefKey(identity), JSON.stringify(normalized))
     } catch {
-      /* Ignore quota or private-mode storage errors. */
+      /* 隐私模式或存储配额满时仅保留当前会话生效 */
     }
   }
   return normalized

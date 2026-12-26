@@ -14,6 +14,7 @@ const emit = defineEmits(['update:days'])
 const hoveredIdx = ref(-1)
 const model = computed(() => wallboardTrendModel(props.items))
 const activePoint = computed(() => (hoveredIdx.value >= 0 ? model.value.points[hoveredIdx.value] || null : null))
+const hitWidth = computed(() => Math.max(16, model.value.plotW / Math.max(1, model.value.points.length)))
 
 const xLabelIndices = computed(() => {
   const n = model.value.points.length
@@ -79,7 +80,6 @@ const tooltipPos = computed(() => {
           </linearGradient>
         </defs>
 
-        <!-- Horizontal grid lines & Y ticks -->
         <g v-for="tick in model.ticks" :key="tick.value">
           <line
             :x1="model.padLeft"
@@ -92,20 +92,17 @@ const tooltipPos = computed(() => {
           <text :x="model.padLeft - 6" :y="tick.y + 3.5" text-anchor="end" class="wb-trend__axis">{{ tick.label }}</text>
         </g>
 
-        <!-- Average reference line -->
-        <g v-if="model.total > 0">
-          <line
-            :x1="model.padLeft"
-            :x2="model.width - model.padRight"
-            :y1="model.avgY"
-            :y2="model.avgY"
-            stroke="rgba(251, 191, 36, 0.45)"
-            stroke-width="1"
-            stroke-dasharray="4 3"
-          />
-        </g>
+        <line
+          v-if="model.total > 0"
+          :x1="model.padLeft"
+          :x2="model.width - model.padRight"
+          :y1="model.avgY"
+          :y2="model.avgY"
+          stroke="rgba(251, 191, 36, 0.45)"
+          stroke-width="1"
+          stroke-dasharray="4 3"
+        />
 
-        <!-- Subtle vertical bars -->
         <rect
           v-for="pt in model.points"
           :key="`bar-${pt.date}`"
@@ -117,7 +114,6 @@ const tooltipPos = computed(() => {
           :fill="hoveredIdx === pt.index ? 'rgba(56, 189, 248, 0.62)' : 'url(#wb-trend-bar)'"
         />
 
-        <!-- Area fill & main glow line -->
         <polygon v-if="model.area" :points="model.area" fill="url(#wb-trend-area)" />
         <polyline
           v-if="model.points.length > 1"
@@ -129,7 +125,6 @@ const tooltipPos = computed(() => {
           stroke-linecap="round"
         />
 
-        <!-- Hover crosshair -->
         <line
           v-if="activePoint"
           :x1="activePoint.x"
@@ -140,15 +135,14 @@ const tooltipPos = computed(() => {
           stroke-dasharray="2 3"
         />
 
-        <!-- Data nodes + X labels + wide hover targets -->
         <g v-for="pt in model.points" :key="pt.date">
           <circle
-            v-if="model.points.length <= 14 || hoveredIdx === pt.index || (model.peak && model.peak.date === pt.date)"
+            v-if="model.points.length <= 14 || hoveredIdx === pt.index || model.peak?.date === pt.date"
             :cx="pt.x"
             :cy="pt.y"
-            :r="hoveredIdx === pt.index ? 4.5 : model.peak && model.peak.date === pt.date ? 3.5 : 2.5"
-            :fill="hoveredIdx === pt.index ? '#f8fafc' : model.peak && model.peak.date === pt.date ? '#fbbf24' : '#0b1830'"
-            :stroke="model.peak && model.peak.date === pt.date && hoveredIdx !== pt.index ? '#fbbf24' : '#38bdf8'"
+            :r="hoveredIdx === pt.index ? 4.5 : model.peak?.date === pt.date ? 3.5 : 2.5"
+            :fill="hoveredIdx === pt.index ? '#f8fafc' : model.peak?.date === pt.date ? '#fbbf24' : '#0b1830'"
+            :stroke="model.peak?.date === pt.date && hoveredIdx !== pt.index ? '#fbbf24' : '#38bdf8'"
             stroke-width="1.8"
           />
           <text
@@ -161,9 +155,9 @@ const tooltipPos = computed(() => {
             {{ pt.shortDate }}
           </text>
           <rect
-            :x="pt.x - Math.max(8, model.plotW / Math.max(1, model.points.length) / 2)"
+            :x="pt.x - hitWidth / 2"
             :y="model.padTop"
-            :width="Math.max(16, model.plotW / Math.max(1, model.points.length))"
+            :width="hitWidth"
             :height="model.plotH + 14"
             fill="transparent"
             class="wb-trend__hit"
@@ -171,7 +165,6 @@ const tooltipPos = computed(() => {
           />
         </g>
 
-        <!-- Floating SVG tooltip -->
         <g v-if="activePoint && tooltipPos" class="wb-trend__tip" :transform="`translate(${tooltipPos.x}, ${tooltipPos.y})`">
           <rect :width="tooltipPos.w" :height="tooltipPos.h" rx="5" fill="rgba(4, 12, 28, 0.94)" stroke="rgba(56, 189, 248, 0.55)" />
           <text :x="tooltipPos.w / 2" y="15" text-anchor="middle" class="wb-trend__tip-date">{{ activePoint.date }}</text>
