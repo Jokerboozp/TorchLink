@@ -20,6 +20,7 @@ const (
 	alarmAIQualityPath  = "/api/v1/alarms/statistics/ai-analysis"
 	alarmExportPath     = "/api/v1/alarms/export"
 	alarmMonthlyPath    = "/api/v1/alarms/reports/monthly"
+	fireCompliancePath  = "/api/v1/reports/fire-compliance"
 	// alarmExportFlushRows is how often the export pushes rows to the client.
 	alarmExportFlushRows = 500
 )
@@ -32,6 +33,7 @@ func (s *Server) alarmDispositionRoutes() {
 	}
 	s.router.GET(alarmExportPath, s.authorize("viewer"), s.endpoint(s.exportAlarms))
 	s.router.GET(alarmMonthlyPath, s.authorize("viewer"), s.endpoint(s.alarmMonthlyReport))
+	s.router.GET(fireCompliancePath, s.authorize("viewer"), s.endpoint(s.fireComplianceReport))
 }
 
 func (s *Server) verifyAlarm(w http.ResponseWriter, r *http.Request) {
@@ -200,4 +202,59 @@ func (s *Server) alarmMonthlyReport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(pdf)
 	s.audit(r, "alarm.monthly-report", "alarm", "", map[string]any{"month": report.Month, "alarms": report.Stats.Total})
+}
+
+// fireComplianceReport returns the monthly SLA & fire compliance report in
+// JSON (default), CSV (?format=csv), or PDF (?format=pdf).
+func (s *Server) fireComplianceReport(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().In(model.ReportZone)
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, model.ReportZone)
+	if v := strings.TrimSpace(r.URL.Query().Get("month")); v != "" {
+		parsed, err := time.ParseInLocation("2006-01", v, model.ReportZone)
+		if err != nil || parsed.After(now) || parsed.Year() < 2000 {
+			problem(w, http.StatusUnprocessableEntity, "月份格式为 YYYY-MM，且不能晚于本月")
+			return
+		}
+		month = parsed
+	}
+	report, err := s.engine.FireComplianceReport(r.Context(), claims(r).TenantID, month)
+	if err != nil {
+		s.log.ErrorContext(r.Context(), "fire compliance report failed", "error", err)
+		s.fail(w, r, err, "生成消防合规报表失败")
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format"))) {
+	case "pdf":
+		pdf, err := core.RenderFireCompliancePDF(report)
+		if err != nil {
+			s.fail(w, r, err, "渲染合规报表 PDF 失败")
+			return
+		}
+		w.Header().Set("Content-Type", "application/pdf")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="fire-compliance-%s.pdf"`, report.Month))
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(pdf)
+	case "csv":
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="fire-compliance-%s.csv"`, report.Month))
+		_, _ = w.Write([]byte("\ufeff"))
+		cw := csv.NewWriter(w)
+		_ = cw.Write([]string{"指标分类", "指标名称", "数值", "说明"})
+		_ = cw.Write([]string{"SLA", "统计月份", report.Month, ""})
+		_ = cw.Write([]string{"SLA", "当月告警总数", strconv.FormatInt(report.TotalAlarms, 10), fmt.Sprintf("活动告警 %d", report.ActiveAlarms)})
+		_ = cw.Write([]string{"SLA", "3分钟接警达标率", fmt.Sprintf("%.1f%%", report.SLA.Within3MinRate*100), fmt.Sprintf("%d / %d", report.SLA.Within3MinCount, report.TotalAlarms)})
+		_ = cw.Write([]string{"SLA", "5分钟接警达标率", fmt.Sprintf("%.1f%%", report.SLA.Within5MinRate*100), fmt.Sprintf("%d / %d", report.SLA.Within5MinCount, report.TotalAlarms)})
+		_ = cw.Write([]string{"SLA", "平均确认耗时(ms)", strconv.FormatInt(report.SLA.AvgAckMs, 10), fmt.Sprintf("P90 %d ms", report.SLA.P90AckMs)})
+		_ = cw.Write([]string{"核实", "误报率", fmt.Sprintf("%.1f%%", report.Disposition.FalseAlarmRate*100), fmt.Sprintf("已核实 %d 条", report.Disposition.Verified)})
+		_ = cw.Write([]string{"隐患", "整改闭环率", fmt.Sprintf("%.1f%%", report.Hazards.ClosureRate*100), fmt.Sprintf("已消除 %d / 总 %d", report.Hazards.Resolved, report.Hazards.Total)})
+		for _, u := range report.UnitOnlineRanks {
+			_ = cw.Write([]string{"单位在线率", u.UnitName, fmt.Sprintf("%.1f%%", u.OnlineRate*100), fmt.Sprintf("在线 %d/%d，告警 %d", u.OnlineCount, u.TotalDevices, u.AlarmCount)})
+		}
+		for _, d := range report.TopFalseAlarmDevices {
+			_ = cw.Write([]string{"高频误报点位", d.DeviceName, strconv.FormatInt(d.FalseAlarms, 10), fmt.Sprintf("设备 %s，总告警 %d", d.DeviceID, d.Alarms)})
+		}
+		cw.Flush()
+	default:
+		write(w, 200, report)
+	}
 }

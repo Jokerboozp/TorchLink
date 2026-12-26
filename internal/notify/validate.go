@@ -35,7 +35,7 @@ const (
 // ValidChannelType reports whether the type is supported.
 func ValidChannelType(kind string) bool {
 	switch kind {
-	case ChannelSMTP, ChannelWeCom, ChannelDingTalk, ChannelFeishu, ChannelWebhook:
+	case ChannelSMTP, ChannelWeCom, ChannelDingTalk, ChannelFeishu, ChannelWebhook, ChannelSMS, ChannelVoice:
 		return true
 	}
 	return false
@@ -110,6 +110,17 @@ func ValidateChannel(c Channel) error {
 	}
 	if c.Type == ChannelSMTP && !emailPattern.MatchString(c.Config.From) {
 		return errors.New("发件人邮箱格式无效")
+	}
+	if c.Type == ChannelSMS || c.Type == ChannelVoice {
+		if m := strings.ToUpper(strings.TrimSpace(c.Config.Method)); m != "" && m != "POST" && m != "PUT" && m != "GET" {
+			return errors.New("短信/语音网关请求方法仅支持 POST、PUT 或 GET")
+		}
+		if len([]rune(c.Config.BodyTemplate)) > 4000 {
+			return errors.New("请求体模板不超过 4000 字符")
+		}
+		if strings.ContainsAny(c.Config.AuthHeader, "\r\n:") || strings.ContainsAny(c.Config.ContentType, "\r\n") {
+			return errors.New("请求头或 Content-Type 格式无效")
+		}
 	}
 	return nil
 }

@@ -3,9 +3,14 @@ export const channelTypes = [
   { value: 'dingtalk', label: '钉钉机器人', urlHint: 'https://oapi.dingtalk.com/robot/send?access_token=…', sign: true },
   { value: 'wecom', label: '企业微信机器人', urlHint: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…', sign: false },
   { value: 'feishu', label: '飞书机器人', urlHint: 'https://open.feishu.cn/open-apis/bot/v2/hook/…', sign: true },
+  { value: 'sms', label: '短信网关（HTTP 模板）', urlHint: 'https://sms-gateway.example.com/send', sign: true, template: true },
+  { value: 'voice', label: '语音外呼（HTTP 模板）', urlHint: 'https://voice-gateway.example.com/call', sign: true, template: true },
   { value: 'webhook', label: '通用 Webhook', urlHint: 'https://…，请求头 X-IoT-Signature 为 HMAC-SHA256 签名', sign: true },
   { value: 'smtp', label: 'SMTP 邮件', urlHint: '', sign: false }
 ]
+
+export const defaultMobileBodyTemplate =
+  '{"mobile":"{{mobile}}","title":"{{alarmTitle}}","device":"{{deviceName}}","location":"{{location}}","level":"{{level}}","content":"{{content}}","url":"{{url}}"}'
 
 export const taskStatuses = { PENDING: '等待发送', SENDING: '发送中', SENT: '已发送', FAILED: '发送失败', CANCELLED: '已取消' }
 export const taskTone = status =>
@@ -19,15 +24,30 @@ export function blankChannel() {
     enabled: true,
     version: 0,
     secretSet: false,
-    config: { host: '', port: 465, security: 'tls', username: '', from: '' },
-    secret: { url: '', signSecret: '', password: '' }
+    config: {
+      host: '',
+      port: 465,
+      security: 'tls',
+      username: '',
+      from: '',
+      method: 'POST',
+      contentType: 'application/json',
+      authHeader: 'Authorization',
+      bodyTemplate: ''
+    },
+    secret: { url: '', signSecret: '', password: '', authToken: '' }
   }
 }
 
 export function channelForm(value) {
   const base = blankChannel()
   if (!value) return base
-  return { ...base, ...value, config: { ...base.config, ...(value.config || {}) }, secret: { url: '', signSecret: '', password: '' } }
+  return {
+    ...base,
+    ...value,
+    config: { ...base.config, ...(value.config || {}) },
+    secret: { url: '', signSecret: '', password: '', authToken: '' }
+  }
 }
 
 // 新建时提交凭据；编辑时只有填写了任一凭据字段才提交，未填写的字段由服务端保留。
@@ -36,6 +56,13 @@ export function channelPayload(form) {
   if (form.type === 'smtp') {
     const { host, port, security, username, from } = form.config
     payload.config = { host: host.trim(), port: Number(port) || 0, security, username: username.trim(), from: from.trim() }
+  } else if (form.type === 'sms' || form.type === 'voice') {
+    payload.config = {
+      method: String(form.config.method || 'POST').trim().toUpperCase(),
+      contentType: String(form.config.contentType || 'application/json').trim(),
+      authHeader: String(form.config.authHeader || '').trim(),
+      bodyTemplate: String(form.config.bodyTemplate || '').trim()
+    }
   }
   const secret = Object.fromEntries(
     Object.entries(form.secret)
@@ -109,7 +136,8 @@ export function stageSummary(stage, index, channelName) {
   const who = [
     stage.users?.length && `${stage.users.length} 名用户`,
     stage.roles?.length && `${stage.roles.length} 个角色`,
-    stage.emails?.length && `${stage.emails.length} 个邮箱`
+    stage.emails?.length && `${stage.emails.length} 个邮箱`,
+    stage.mobiles?.length && `${stage.mobiles.length} 个手机号`
   ]
     .filter(Boolean)
     .join('、')

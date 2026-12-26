@@ -13,6 +13,7 @@ import {
   Library,
   Map as MapIcon,
   Megaphone,
+  Monitor,
   Network,
   ShieldCheck,
   SlidersHorizontal,
@@ -36,6 +37,7 @@ export interface MenuGroup {
 
 const pageIcons: Record<string, Component> = {
   dashboard: LayoutDashboard,
+  wallboard: Monitor,
   floorplan: MapIcon,
   cameras: Video,
   alarms: Bell,
@@ -64,13 +66,13 @@ export const pages: Record<string, PageMetaItem> = Object.fromEntries(
     {
       ...guide[name],
       icon,
-      ...(name === 'ai' ? { layout: 'full' as const } : {})
+      ...(name === 'ai' || name === 'wallboard' ? { layout: 'full' as const } : {})
     }
   ])
 )
 
 export const menuGroups: MenuGroup[] = [
-  { label: '运行监控', items: ['dashboard', 'floorplan', 'cameras', 'alarms', 'rules', 'notifications'] },
+  { label: '运行监控', items: ['dashboard', 'wallboard', 'floorplan', 'cameras', 'alarms', 'rules', 'notifications'] },
   { label: '设备与场所', items: ['sites', 'products', 'devices'] },
   { label: '协议与调试', items: ['protocols', 'raw', 'integration'] },
   { label: '智能运维', items: ['ai', 'inspection', 'hazards', 'knowledge'] },

@@ -16,6 +16,10 @@ export const pageGuide = {
     title: '运行总览',
     sub: '设备在线情况与待处理告警一览。'
   },
+  wallboard: {
+    title: '消控室大屏',
+    sub: '全屏深色值守态势大屏，实时联动告警、平面图与现场视频。'
+  },
   products: {
     title: '设备模板',
     sub: '选择已发布的 Go 协议包或内置标准协议，自动继承物模型、故障码与监听端口配置。'

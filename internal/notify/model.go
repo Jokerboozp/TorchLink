@@ -15,6 +15,8 @@ const (
 	ChannelDingTalk = "dingtalk"
 	ChannelFeishu   = "feishu"
 	ChannelWebhook  = "webhook"
+	ChannelSMS      = "sms"
+	ChannelVoice    = "voice"
 
 	KindTrigger  = "trigger"
 	KindRecovery = "recovery"
@@ -55,6 +57,11 @@ type ChannelConfig struct {
 	Security string `json:"security,omitempty"` // starttls, tls or none
 	Username string `json:"username,omitempty"`
 	From     string `json:"from,omitempty"`
+	// HTTP template settings for sms / voice gateways.
+	Method       string `json:"method,omitempty"`
+	ContentType  string `json:"contentType,omitempty"`
+	BodyTemplate string `json:"bodyTemplate,omitempty"`
+	AuthHeader   string `json:"authHeader,omitempty"`
 }
 
 // ChannelSecret is sealed as one value.
@@ -62,6 +69,7 @@ type ChannelSecret struct {
 	URL        string `json:"url,omitempty"`
 	SignSecret string `json:"signSecret,omitempty"`
 	Password   string `json:"password,omitempty"`
+	AuthToken  string `json:"authToken,omitempty"`
 }
 
 // Policy selects alarms and the staged notifications sent for them.

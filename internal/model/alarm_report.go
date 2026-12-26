@@ -196,3 +196,54 @@ type AlarmMonthlyReport struct {
 	Highlights []Alarm `json:"highlights"`
 	Omitted    int     `json:"omitted"`
 }
+
+// AlarmSLAStats captures acknowledgement timeliness compliance metrics.
+type AlarmSLAStats struct {
+	AckedCount      int64   `json:"ackedCount"`
+	UnackedCount    int64   `json:"unackedCount"`
+	AvgAckMs        int64   `json:"avgAckMs"`
+	P90AckMs        int64   `json:"p90AckMs"`
+	Within3MinCount int64   `json:"within3MinCount"`
+	Within3MinRate  float64 `json:"within3MinRate"`
+	Within5MinCount int64   `json:"within5MinCount"`
+	Within5MinRate  float64 `json:"within5MinRate"`
+}
+
+// UnitOnlineRank summarizes device online rate and alarms per unit/building.
+type UnitOnlineRank struct {
+	UnitID       string  `json:"unitId"`
+	UnitName     string  `json:"unitName"`
+	TotalDevices int     `json:"totalDevices"`
+	OnlineCount  int     `json:"onlineCount"`
+	AlarmCount   int64   `json:"alarmCount"`
+	OnlineRate   float64 `json:"onlineRate"`
+}
+
+// HazardClosureStats summarizes remediation closure rate from the latest inspection.
+type HazardClosureStats struct {
+	ReportID    string  `json:"reportId,omitempty"`
+	GeneratedAt int64   `json:"generatedAt,omitempty"`
+	Total       int     `json:"total"`
+	Pending     int     `json:"pending"`
+	Processing  int     `json:"processing"`
+	Rechecked   int     `json:"rechecked"`
+	Resolved    int     `json:"resolved"`
+	ClosureRate float64 `json:"closureRate"`
+}
+
+// FireComplianceReport is the deterministic monthly SLA & fire compliance report.
+type FireComplianceReport struct {
+	TenantID             string                `json:"tenantId"`
+	Month                string                `json:"month"`
+	Start                int64                 `json:"start"`
+	End                  int64                 `json:"end"`
+	GeneratedAt          int64                 `json:"generatedAt"`
+	TotalAlarms          int64                 `json:"totalAlarms"`
+	ActiveAlarms         int64                 `json:"activeAlarms"`
+	SLA                  AlarmSLAStats         `json:"sla"`
+	Disposition          AlarmDispositionStats `json:"disposition"`
+	RootCauseCounts      map[string]int64      `json:"rootCauseCounts"`
+	TopFalseAlarmDevices []AlarmDeviceCount    `json:"topFalseAlarmDevices"`
+	UnitOnlineRanks      []UnitOnlineRank      `json:"unitOnlineRanks"`
+	Hazards              HazardClosureStats    `json:"hazards"`
+}

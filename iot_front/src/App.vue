@@ -89,11 +89,12 @@ const currentRole = computed(() =>
   identity.value.role === 'admin' ? '管理员' : identity.value.roleNames?.length ? identity.value.roleNames.join('、') : '平台用户'
 )
 
+const menuPerm = name => 'menu:' + (name === 'wallboard' ? 'dashboard' : name)
 const current = computed(() => pages[active.value] || { title: '暂无可用功能' })
 const currentGroup = computed(() => menuGroups.find(group => group.items.includes(active.value))?.label || '')
-const hasActivePage = computed(() => Boolean(active.value && pages[active.value] && can('menu:' + active.value)))
+const hasActivePage = computed(() => Boolean(active.value && pages[active.value] && can(menuPerm(active.value))))
 const showHeader = computed(() => current.value.layout !== 'full' && current.value.header !== false && hasActivePage.value)
-const navigable = name => can('menu:' + name)
+const navigable = name => can(menuPerm(name))
 const visibleGroups = computed(() =>
   menuGroups.map(group => ({ ...group, items: group.items.filter(navigable) })).filter(group => group.items.length)
 )
@@ -138,7 +139,7 @@ watch(
     if (!authenticated.value || value === old) return
     // 智能助手的回答可在其他页面后台生成；授权变化后停止旧授权下的运行。
     resetAIConversation()
-    if (!can('menu:' + active.value)) {
+    if (!can(menuPerm(active.value))) {
       void router.replace(pathOf(firstAllowedPage() || 'dashboard'))
       return
     }
@@ -425,6 +426,10 @@ function handleUIAction(payload) {
     }
     if (type === 'TRIGGER_AI_DIAGNOSIS') {
       UiMessage.info('规则联动：已自动启动 AI 告警归因分析')
+      return
+    }
+    if (type === 'CAPTURE_CAMERA_SNAPSHOT') {
+      UiMessage.success('规则联动：已触发关联摄像头自动抓拍留证')
       return
     }
     if (type === 'LOCATE_FLOORPLAN') {

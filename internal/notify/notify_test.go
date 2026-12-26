@@ -566,3 +566,54 @@ func TestNotifyQuietHoursAndConcurrentDeliverDue(t *testing.T) {
 		t.Fatalf("expected deferred non-CRITICAL notifications delivered after quiet hours, total=%d", hook.count())
 	}
 }
+
+func TestSMSAndVoiceTemplateChannelAndSnapshotLink(t *testing.T) {
+	f := newFixture(t)
+	f.svc.WebURL = "https://fire.example.com"
+	var gotAuth string
+	var gotBodies []string
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		gotAuth = r.Header.Get("X-Gateway-Key")
+		gotBodies = append(gotBodies, string(body))
+		mu.Unlock()
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	f.channel(t, "sms-1", ChannelSMS, ChannelConfig{
+		Method:       "POST",
+		ContentType:  "application/json",
+		AuthHeader:   "X-Gateway-Key",
+		BodyTemplate: `{"phone":"{{mobile}}","device":"{{deviceName}}","url":"{{url}}"}`,
+	}, ChannelSecret{URL: srv.URL, AuthToken: "secret-api-key"})
+
+	ctx := context.Background()
+	_, _ = f.store.SavePolicy(ctx, Policy{
+		ID: "p-sms", TenantID: "t", Name: "短信外呼", Enabled: true,
+		Stages: []Stage{{ChannelIDs: []string{"sms-1"}, Mobiles: []string{"13800138000", "13900139000"}}},
+	})
+	a := fireAlarm("a-sms")
+	a.DeviceName = `烟感"1号"`
+	a.Attachments = []model.AlarmAttachment{{ID: "att-1", Name: "snap.jpg", ContentType: "image/jpeg", Size: 123}}
+	f.report(t, a)
+	if err := f.svc.DeliverDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if gotAuth != "secret-api-key" {
+		t.Fatalf("expected auth header, got %q", gotAuth)
+	}
+	if len(gotBodies) != 2 {
+		t.Fatalf("expected per-mobile dispatch for 2 mobiles, got %d", len(gotBodies))
+	}
+	var parsed map[string]string
+	if err := json.Unmarshal([]byte(gotBodies[0]), &parsed); err != nil {
+		t.Fatalf("template JSON escaping broken: %v body=%s", err, gotBodies[0])
+	}
+	if parsed["device"] != `烟感"1号"` || !strings.Contains(parsed["url"], "/alarms/a-sms") {
+		t.Fatalf("unexpected rendered payload: %+v", parsed)
+	}
+}

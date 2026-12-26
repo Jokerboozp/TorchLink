@@ -155,7 +155,10 @@ onBeforeUnmount(() => {
           <h2 id="alarm-section-title">告警分析</h2>
           <span>发生趋势与处置进展</span>
         </div>
-        <div style="display: flex; align-items: center; gap: 8px">
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+          <ui-button v-permission="'menu:dashboard'" size="small" plain type="primary" @click="emit('navigate', 'wallboard')"
+            >消控室大屏</ui-button
+          >
           <ui-button v-permission="'menu:floorplan'" size="small" @click="emit('navigate', 'floorplan')">进入平面监控</ui-button>
           <ui-radio-group v-model="days" size="small" class="segmented-choice-group" aria-label="告警统计时段" @change="load"
             ><ui-radio-button :value="7">近 7 天</ui-radio-button><ui-radio-button :value="30">近 30 天</ui-radio-button></ui-radio-group

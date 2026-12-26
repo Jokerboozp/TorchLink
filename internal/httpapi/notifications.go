@@ -162,7 +162,12 @@ func (s *Server) saveNotificationChannel(w http.ResponseWriter, r *http.Request)
 	}
 	// Empty secret fields keep the stored values.
 	if in.Secret != nil {
-		for _, field := range []struct{ from, to *string }{{&in.Secret.URL, &secret.URL}, {&in.Secret.SignSecret, &secret.SignSecret}, {&in.Secret.Password, &secret.Password}} {
+		for _, field := range []struct{ from, to *string }{
+			{&in.Secret.URL, &secret.URL},
+			{&in.Secret.SignSecret, &secret.SignSecret},
+			{&in.Secret.Password, &secret.Password},
+			{&in.Secret.AuthToken, &secret.AuthToken},
+		} {
 			if v := strings.TrimSpace(*field.from); v != "" {
 				*field.to = v
 			}

@@ -8,7 +8,16 @@ import { errorMessage } from '../presentation'
 import { confirmDelete } from '../deleteAction'
 import { UiMessage } from '../ui/feedback.js'
 import { alarmLevels, alarmTypes } from '../labels'
-import { channelForm, channelPayload, channelTypes, blankStage, policyForm, policyPayload, stageSummary } from '../notifications'
+import {
+  channelForm,
+  channelPayload,
+  channelTypes,
+  defaultMobileBodyTemplate,
+  blankStage,
+  policyForm,
+  policyPayload,
+  stageSummary
+} from '../notifications'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
@@ -261,7 +270,7 @@ onMounted(load)
       <span class="notify-hint">{{
         tab === 'policies'
           ? '告警首次上报时按策略立即通知；超过等待时间仍未确认则逐级升级，确认、恢复或关闭后停止。'
-          : '凭据加密保存且不会回显；短信、语音可由外部系统通过 Webhook 转发。'
+          : '凭据 AES-256-GCM 加密落库且只写不读；支持企微/钉钉/飞书、邮件、Webhook 及短信/语音 HTTP 模板网关。'
       }}</span>
       <template #actions>
         <ui-button :loading="loading" @click="load"><RefreshCw />刷新</ui-button>
@@ -437,19 +446,62 @@ onMounted(load)
           </div>
         </template>
         <template v-else>
-          <ui-form-item :label="channel.type === 'webhook' ? 'Webhook 地址' : '机器人地址'" :required="!channel.version"
+          <ui-form-item
+            :label="channel.type === 'sms' || channel.type === 'voice' ? '网关请求地址' : channel.type === 'webhook' ? 'Webhook 地址' : '机器人地址'"
+            :required="!channel.version"
             ><ui-input
               v-model="channel.secret.url"
               autocomplete="off"
               :placeholder="channel.secretSet ? `已保存（${channel.config.urlHint}），留空保持不变` : typeInfo.urlHint"
           /></ui-form-item>
+          <template v-if="channel.type === 'sms' || channel.type === 'voice'">
+            <div class="notify-grid">
+              <ui-form-item label="请求方法">
+                <ui-select v-model="channel.config.method">
+                  <ui-option value="POST" label="POST" />
+                  <ui-option value="PUT" label="PUT" />
+                  <ui-option value="GET" label="GET（参数拼在 URL）" />
+                </ui-select>
+              </ui-form-item>
+              <ui-form-item label="Content-Type">
+                <ui-select v-model="channel.config.contentType">
+                  <ui-option value="application/json" label="application/json" />
+                  <ui-option value="application/x-www-form-urlencoded" label="application/x-www-form-urlencoded" />
+                </ui-select>
+              </ui-form-item>
+              <ui-form-item label="认证请求头名（可选）">
+                <ui-input v-model="channel.config.authHeader" placeholder="Authorization 或 X-API-Key" />
+              </ui-form-item>
+              <ui-form-item label="认证令牌 / API Key（加密保存）">
+                <ui-input
+                  v-model="channel.secret.authToken"
+                  type="password"
+                  show-password
+                  autocomplete="new-password"
+                  :placeholder="channel.secretSet ? '已保存，留空保持不变' : '例如：Bearer xxx'"
+                />
+              </ui-form-item>
+            </div>
+            <ui-form-item label="请求体模板（留空使用标准 JSON；支持 {{mobile}} {{alarmTitle}} {{deviceName}} {{location}} {{level}} {{url}}）">
+              <ui-input
+                v-model="channel.config.bodyTemplate"
+                type="textarea"
+                :rows="3"
+                maxlength="4000"
+                :placeholder="defaultMobileBodyTemplate"
+              />
+              <ui-button size="small" text type="primary" @click="channel.config.bodyTemplate = defaultMobileBodyTemplate">
+                填入默认 JSON 模板
+              </ui-button>
+            </ui-form-item>
+          </template>
           <ui-form-item v-if="typeInfo.sign" label="签名密钥"
             ><ui-input
               v-model="channel.secret.signSecret"
               type="password"
               show-password
               autocomplete="new-password"
-              :placeholder="channel.secretSet ? '留空保持不变' : '机器人开启“加签”时填写'"
+              :placeholder="channel.secretSet ? '留空保持不变' : '开启加签或网关 HMAC 校验时填写'"
           /></ui-form-item>
         </template>
         <div class="notify-switch"><span>启用</span><ui-switch v-model="channel.enabled" /></div>
@@ -528,7 +580,7 @@ onMounted(load)
                 :model-value="Array.isArray(stage.emails) ? stage.emails.join(', ') : stage.emails"
                 @update:model-value="v => (stage.emails = v)"
             /></ui-form-item>
-            <ui-form-item label="其他手机号（机器人 @ 提醒）"
+            <ui-form-item label="其他手机号（短信/语音外呼与机器人 @ 提醒，逗号分隔）"
               ><ui-input
                 :model-value="Array.isArray(stage.mobiles) ? stage.mobiles.join(', ') : stage.mobiles"
                 @update:model-value="v => (stage.mobiles = v)"
@@ -556,7 +608,7 @@ onMounted(load)
       <ui-alert v-if="saveError" type="error" :title="saveError" :closable="false" class="notify-gap" />
       <ui-form label-position="top" :disabled="saving">
         <ui-form-item label="测试邮箱（邮件渠道必填）"><ui-input v-model="testTarget.emails" placeholder="多个以逗号分隔" /></ui-form-item>
-        <ui-form-item label="提醒手机号（可选）"><ui-input v-model="testTarget.mobiles" placeholder="机器人 @ 提醒" /></ui-form-item>
+        <ui-form-item label="测试手机号（短信/语音渠道必填，或机器人 @ 提醒）"><ui-input v-model="testTarget.mobiles" placeholder="多个以逗号分隔" /></ui-form-item>
       </ui-form>
       <template #footer
         ><ui-button :disabled="saving" @click="dialog = ''">取消</ui-button

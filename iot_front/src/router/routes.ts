@@ -21,6 +21,7 @@ export interface PageRouteDef {
 // Every menu page, in menu order.
 export const PAGES: PageRouteDef[] = [
   { name: 'dashboard', linkable: true },
+  { name: 'wallboard', linkable: true, layout: 'full' },
   { name: 'floorplan', linkable: true },
   { name: 'cameras', linkable: true },
   { name: 'alarms', linkable: true },

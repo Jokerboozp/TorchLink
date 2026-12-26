@@ -261,3 +261,55 @@ func TestBatchAlarmActions(t *testing.T) {
 		t.Fatalf("expected closed alarm with disposition, got %+v err=%v", got, err)
 	}
 }
+
+func TestFireComplianceReportJSONCSVPDF(t *testing.T) {
+	ctx := context.Background()
+	repo := memory.NewRepository()
+	now := time.Now().In(model.ReportZone)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 10, 0, 0, 0, model.ReportZone).UnixMilli()
+	_ = repo.SaveManagedDevice(ctx, model.ManagedDevice{ID: "d1", TenantID: "t", ProductID: "p1", Name: "烟感1", AccessKey: "ak1", Status: "ENABLED"})
+	_ = repo.UpsertDeviceState(ctx, model.DeviceState{TenantID: "t", DeviceID: "d1", BusinessStatus: "ONLINE"})
+	_, _, _ = repo.UpsertAlarm(ctx, model.Alarm{
+		ID: "a-sla-1", TenantID: "t", DeviceID: "d1", DeviceName: "烟感1", RuleID: "r1",
+		AlarmType: "SMOKE_DETECTED", AlarmLevel: "CRITICAL", Status: "ACKED",
+		FirstTriggeredAt: monthStart, LastTriggeredAt: monthStart, AckedAt: monthStart + 90_000, TriggerCount: 1,
+	})
+	cfg := config.Load()
+	cfg.AdminUser, cfg.AdminPassword = "root", "compliance-root-password"
+	cfg.AdminTenants = []string{"t"}
+	cfg.JWTSecret = "compliance-test-secret-at-least-32-bytes"
+	cfg.DevMode = true
+	api := New(cfg, &core.Engine{Repo: devicescope.Wrap(repo), Clock: ports.RealClock{}, Bus: local.NewBus(), Realtime: local.NewRealtime()}, metrics.New(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv := httptest.NewServer(api.Handler())
+	defer srv.Close()
+	root := requestJSON(t, srv.Client(), "POST", srv.URL+"/api/v1/auth/login", "", map[string]any{"username": "root", "password": cfg.AdminPassword, "tenantId": "t"}, 200)["accessToken"].(string)
+
+	month := now.Format("2006-01")
+	res := requestJSON(t, srv.Client(), "GET", srv.URL+fireCompliancePath+"?month="+month, root, nil, 200)
+	sla := res["sla"].(map[string]any)
+	if int(sla["within3MinCount"].(float64)) != 1 || sla["within3MinRate"].(float64) != 1 {
+		t.Fatalf("unexpected SLA stats: %+v", sla)
+	}
+	reqPDF, _ := http.NewRequest("GET", srv.URL+fireCompliancePath+"?month="+month+"&format=pdf", nil)
+	reqPDF.Header.Set("Authorization", "Bearer "+root)
+	respPDF, err := srv.Client().Do(reqPDF)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pdfBytes, _ := io.ReadAll(respPDF.Body)
+	respPDF.Body.Close()
+	if respPDF.StatusCode != 200 || !strings.HasPrefix(string(pdfBytes), "%PDF-1.4") {
+		t.Fatalf("expected valid PDF, status=%d", respPDF.StatusCode)
+	}
+	reqCSV, _ := http.NewRequest("GET", srv.URL+fireCompliancePath+"?month="+month+"&format=csv", nil)
+	reqCSV.Header.Set("Authorization", "Bearer "+root)
+	respCSV, err := srv.Client().Do(reqCSV)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csvBytes, _ := io.ReadAll(respCSV.Body)
+	respCSV.Body.Close()
+	if respCSV.StatusCode != 200 || !strings.Contains(string(csvBytes), "3分钟接警达标率") {
+		t.Fatalf("expected valid CSV, status=%d", respCSV.StatusCode)
+	}
+}

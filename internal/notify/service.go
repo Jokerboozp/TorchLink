@@ -357,6 +357,9 @@ func (s *Service) deliver(ctx context.Context, t Task) error {
 	if channel.Type == ChannelSMTP && len(msg.Emails) == 0 {
 		return finish(StatusFailed, "没有可用的收件邮箱")
 	}
+	if (channel.Type == ChannelSMS || channel.Type == ChannelVoice) && len(msg.Mobiles) == 0 {
+		return finish(StatusFailed, "没有可用的接收手机号")
+	}
 	sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	err = s.Sender.Send(sendCtx, channel, secret, msg)
 	cancel()
@@ -454,7 +457,8 @@ func (s *Service) render(ctx context.Context, a model.Alarm, p Policy, stage Sta
 			locParts = append(locParts, s)
 		}
 	}
-	if location := strings.Join(locParts, " / "); location != "" {
+	location := strings.Join(locParts, " / ")
+	if location != "" {
 		lines = append(lines, "位置："+location)
 	}
 	at := a.FirstTriggeredAt
@@ -467,14 +471,26 @@ func (s *Service) render(ctx context.Context, a model.Alarm, p Policy, stage Sta
 	if t.Kind == KindTrigger && t.Stage > 0 {
 		lines = append(lines, fmt.Sprintf("升级通知（第 %d 级）：告警 %d 分钟内未确认", t.Stage+1, stage.DelaySeconds/60))
 	}
+	hasSnapshots := false
+	for _, att := range a.Attachments {
+		if strings.HasPrefix(att.ContentType, "image/") {
+			hasSnapshots = true
+			break
+		}
+	}
 	link := ""
 	if s.WebURL != "" {
 		link = strings.TrimRight(s.WebURL, "/") + "/alarms/" + a.ID
-		lines = append(lines, "详情："+link)
+		if hasSnapshots {
+			lines = append(lines, "现场留证：已自动抓拍现场画面，点击查看告警与实时视频 "+link)
+		} else {
+			lines = append(lines, "详情："+link)
+		}
 	}
 	alarmPayload := map[string]any{
 		"alarmId": a.ID, "deviceId": a.DeviceID, "deviceName": a.DeviceName, "alarmType": a.AlarmType, "alarmLevel": a.AlarmLevel,
 		"status": a.Status, "content": a.Content, "firstTriggeredAt": a.FirstTriggeredAt, "componentLocation": a.ComponentLocation,
+		"hasSnapshots": hasSnapshots,
 	}
 	if a.Location != nil {
 		alarmPayload["location"] = a.Location
@@ -483,7 +499,20 @@ func (s *Service) render(ctx context.Context, a model.Alarm, p Policy, stage Sta
 	if len(recipients) == 0 {
 		recipients = append(append(recipients, emails...), mobiles...)
 	}
-	return Message{Title: head + " " + device, Text: strings.Join(lines, "\n"), Link: link, Emails: emails, Mobiles: mobiles, Event: event}, recipients, nil
+	return Message{
+		Title:        head + " " + device,
+		Text:         strings.Join(lines, "\n"),
+		Link:         link,
+		Emails:       emails,
+		Mobiles:      mobiles,
+		AlarmTitle:   head,
+		DeviceName:   device,
+		Location:     location,
+		Level:        model.AlarmLevelName(a.AlarmLevel),
+		Content:      a.Content,
+		HasSnapshots: hasSnapshots,
+		Event:        event,
+	}, recipients, nil
 }
 
 // Test sends a sample message through a channel.
@@ -496,7 +525,19 @@ func (s *Service) Test(ctx context.Context, tenant, channelID string, emails, mo
 	if err != nil {
 		return err
 	}
-	msg := Message{Title: "【测试】烽哨告警通知", Text: "这是一条测试消息，收到即表示通知渠道配置可用。", Emails: emails, Mobiles: mobiles, Event: map[string]any{"event": "test", "tenantId": tenant}}
+	msg := Message{
+		Title:      "【测试】烽哨告警通知",
+		Text:       "这是一条测试消息，收到即表示通知渠道配置可用。",
+		AlarmTitle: "测试告警",
+		DeviceName: "测试消防主机",
+		Location:   "消控室",
+		Level:      "高",
+		Content:    "测试渠道连通性",
+		Link:       s.WebURL,
+		Emails:     emails,
+		Mobiles:    mobiles,
+		Event:      map[string]any{"event": "test", "tenantId": tenant},
+	}
 	sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	return s.Sender.Send(sendCtx, channel, secret, msg)

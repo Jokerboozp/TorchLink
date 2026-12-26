@@ -80,11 +80,17 @@ func (c *Cipher) Open(tenant, channel, value string) (ChannelSecret, error) {
 
 // Message is one rendered notification.
 type Message struct {
-	Title   string
-	Text    string
-	Link    string
-	Emails  []string
-	Mobiles []string
+	Title        string
+	Text         string
+	Link         string
+	Emails       []string
+	Mobiles      []string
+	AlarmTitle   string
+	DeviceName   string
+	Location     string
+	Level        string
+	Content      string
+	HasSnapshots bool
 	// Event is the structured payload of signed webhooks.
 	Event map[string]any
 }
@@ -223,8 +229,139 @@ func (s *Sender) Send(ctx context.Context, c Channel, secret ChannelSecret, m Me
 		return s.postRobot(ctx, secret.URL, body, "code")
 	case ChannelWebhook:
 		return s.postWebhook(ctx, secret, m)
+	case ChannelSMS, ChannelVoice:
+		return s.sendMobileTemplate(ctx, c.Type, c.Config, secret, m)
 	}
 	return fmt.Errorf("unsupported channel type %q", c.Type)
+}
+
+func (s *Sender) sendMobileTemplate(ctx context.Context, kind string, cfg ChannelConfig, secret ChannelSecret, m Message) error {
+	if len(m.Mobiles) == 0 {
+		return errors.New("没有可用的接收手机号")
+	}
+	method := strings.ToUpper(strings.TrimSpace(cfg.Method))
+	if method == "" {
+		method = http.MethodPost
+	}
+	contentType := strings.TrimSpace(cfg.ContentType)
+	if contentType == "" {
+		contentType = "application/json; charset=utf-8"
+	}
+	tmpl := strings.TrimSpace(cfg.BodyTemplate)
+	isForm := strings.Contains(strings.ToLower(contentType), "x-www-form-urlencoded")
+	isJSON := strings.Contains(strings.ToLower(contentType), "json")
+
+	encodeVal := func(v string) string {
+		if isForm {
+			return url.QueryEscape(v)
+		}
+		if isJSON {
+			b, _ := json.Marshal(v)
+			if len(b) >= 2 {
+				return string(b[1 : len(b)-1])
+			}
+		}
+		return v
+	}
+
+	renderBody := func(mobile string, allMobiles []string) []byte {
+		if tmpl == "" {
+			payload := map[string]any{
+				"channel":    kind,
+				"mobile":     mobile,
+				"mobiles":    allMobiles,
+				"title":      m.Title,
+				"alarmTitle": m.AlarmTitle,
+				"text":       m.Text,
+				"content":    m.Content,
+				"deviceName": m.DeviceName,
+				"location":   m.Location,
+				"level":      m.Level,
+				"url":        m.Link,
+			}
+			b, _ := json.Marshal(payload)
+			return b
+		}
+		repl := strings.NewReplacer(
+			"{{mobile}}", encodeVal(mobile),
+			"{{mobiles}}", encodeVal(strings.Join(allMobiles, ",")),
+			"{{alarmTitle}}", encodeVal(m.AlarmTitle),
+			"{{title}}", encodeVal(m.Title),
+			"{{text}}", encodeVal(m.Text),
+			"{{content}}", encodeVal(m.Content),
+			"{{deviceName}}", encodeVal(m.DeviceName),
+			"{{location}}", encodeVal(m.Location),
+			"{{level}}", encodeVal(m.Level),
+			"{{url}}", encodeVal(m.Link),
+		)
+		return []byte(repl.Replace(tmpl))
+	}
+
+	sendOne := func(targetURL string, body []byte) error {
+		var bodyReader io.Reader
+		if method != http.MethodGet {
+			bodyReader = bytes.NewReader(body)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, targetURL, bodyReader)
+		if err != nil {
+			return err
+		}
+		if method != http.MethodGet {
+			req.Header.Set("Content-Type", contentType)
+		}
+		if secret.AuthToken != "" {
+			hdr := strings.TrimSpace(cfg.AuthHeader)
+			if hdr == "" {
+				hdr = "Authorization"
+			}
+			req.Header.Set(hdr, secret.AuthToken)
+		}
+		if secret.SignSecret != "" {
+			ts, sig := signWebhookPayload(secret.SignSecret, body)
+			req.Header.Set("X-IoT-Timestamp", ts)
+			req.Header.Set("X-IoT-Signature", sig)
+		}
+		resp, err := s.client.Do(req)
+		if err != nil {
+			return sanitize(err, targetURL)
+		}
+		defer resp.Body.Close()
+		_, _ = io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+		if resp.StatusCode/100 != 2 {
+			return fmt.Errorf("短信/语音网关返回 HTTP %d", resp.StatusCode)
+		}
+		return nil
+	}
+
+	// If template references {{mobile}} (or URL query references {{mobile}}),
+	// dispatch per mobile; otherwise send one batch request.
+	perMobile := strings.Contains(tmpl, "{{mobile}}") || strings.Contains(secret.URL, "{{mobile}}")
+	if !perMobile {
+		return sendOne(secret.URL, renderBody(m.Mobiles[0], m.Mobiles))
+	}
+	var errs []error
+	for _, mobile := range m.Mobiles {
+		urlRepl := strings.NewReplacer(
+			"{{mobile}}", url.QueryEscape(mobile),
+			"{{alarmTitle}}", url.QueryEscape(m.AlarmTitle),
+			"{{deviceName}}", url.QueryEscape(m.DeviceName),
+			"{{location}}", url.QueryEscape(m.Location),
+			"{{level}}", url.QueryEscape(m.Level),
+			"{{url}}", url.QueryEscape(m.Link),
+		)
+		if err := sendOne(urlRepl.Replace(secret.URL), renderBody(mobile, []string{mobile})); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func signWebhookPayload(secret string, body []byte) (timestamp, signature string) {
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(ts + "."))
+	mac.Write(body)
+	return ts, hex.EncodeToString(mac.Sum(nil))
 }
 
 func (s *Sender) post(ctx context.Context, target string, body []byte, headers map[string]string) ([]byte, error) {
@@ -288,10 +425,7 @@ func (s *Sender) postWebhook(ctx context.Context, secret ChannelSecret, m Messag
 	data, _ := json.Marshal(event)
 	headers := map[string]string{}
 	if secret.SignSecret != "" {
-		ts := strconv.FormatInt(time.Now().Unix(), 10)
-		mac := hmac.New(sha256.New, []byte(secret.SignSecret))
-		mac.Write([]byte(ts + "." + string(data)))
-		headers["X-IoT-Timestamp"], headers["X-IoT-Signature"] = ts, hex.EncodeToString(mac.Sum(nil))
+		headers["X-IoT-Timestamp"], headers["X-IoT-Signature"] = signWebhookPayload(secret.SignSecret, data)
 	}
 	_, err := s.post(ctx, secret.URL, data, headers)
 	return err
