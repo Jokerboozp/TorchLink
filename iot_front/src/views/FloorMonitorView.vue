@@ -48,19 +48,14 @@ const selectedFloorId = ref('')
 const expandedUnits = ref(new Set())
 const expandedBuildings = ref(new Set())
 
-function toggleUnit(id) {
-  const next = new Set(expandedUnits.value)
+function toggleSet(setRef, id) {
+  const next = new Set(setRef.value)
   if (next.has(id)) next.delete(id)
   else next.add(id)
-  expandedUnits.value = next
+  setRef.value = next
 }
-
-function toggleBuilding(id) {
-  const next = new Set(expandedBuildings.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  expandedBuildings.value = next
-}
+const toggleUnit = id => toggleSet(expandedUnits, id)
+const toggleBuilding = id => toggleSet(expandedBuildings, id)
 
 function collapseAll() {
   expandedUnits.value = new Set()
@@ -334,9 +329,6 @@ useRealtime(
 onMounted(loadTree)
 
 onBeforeUnmount(() => {
-  monitorLoader.cancel()
-  planLoader.cancel()
-  camerasLoader.cancel()
   releasePlan()
 })
 </script>
@@ -406,11 +398,7 @@ onBeforeUnmount(() => {
     <section class="floor-stage surface-card" v-loading="monitorLoading">
       <div class="stage-toolbar">
         <div class="stage-title">
-          <strong>{{
-            monitor?.floor
-              ? [monitor.floor.unitName, monitor.floor.buildingName, monitor.floor.name].filter(Boolean).join(' · ')
-              : '请选择楼层'
-          }}</strong>
+          <strong>{{ currentFloorPath || '请选择楼层' }}</strong>
           <div v-if="monitor?.summary" class="summary-chips">
             <button type="button" class="chip" :class="{ 'is-active': statusFilter === 'ALL' }" @click="statusFilter = 'ALL'">
               共 {{ monitor.summary.total }} 点位

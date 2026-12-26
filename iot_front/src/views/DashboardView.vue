@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { api, formatTime, notifyError } from '../api'
+import { api, formatTime, isAbort, notifyError, pretty } from '../api'
+import { useListLoader } from '../composables/useListLoader'
 import { alarmLevels, alarmType, label, tagType } from '../labels'
 import { RefreshCw } from '@lucide/vue'
 import DashboardTrend from '../components/DashboardTrend.vue'
@@ -65,30 +66,24 @@ const ring = computed(() => {
   const gap = shown.length > 1 ? 0.5 : 0
   return shown.map(item => ({ ...item, dash: `${Math.max(item.percent - gap, 0.1)} ${100 - Math.max(item.percent - gap, 0.1)}` }))
 })
-let controller,
-  revision = 0,
-  disposed = false
+let disposed = false
+const loader = useListLoader(loading)
 async function load() {
-  const current = ++revision
-  controller?.abort()
-  controller = new AbortController()
-  const options = { signal: controller.signal }
-  loading.value = true
   try {
-    const [overview, active] = await Promise.all([
-      api(`/api/v1/dashboard?days=${days.value}&offset=${-new Date().getTimezoneOffset()}`, options),
-      api('/api/v1/alarms?status=ACTIVE&limit=6', options)
-    ])
-    if (disposed || current !== revision) return
+    const [overview, active] = await loader.run(signal =>
+      Promise.all([
+        api(`/api/v1/dashboard?days=${days.value}&offset=${-new Date().getTimezoneOffset()}`, { signal }),
+        api('/api/v1/alarms?status=ACTIVE&limit=6', { signal })
+      ])
+    )
+    if (disposed) return
     data.value = overview
     alarms.value = active.items || []
     loadError.value = ''
   } catch (error) {
-    if (disposed || current !== revision || error?.name === 'AbortError') return
+    if (disposed || isAbort(error)) return
     loadError.value = data.value ? '刷新失败，当前显示上次成功获取的数据。' : '统计读取失败，请重试。'
     notifyError(error)
-  } finally {
-    if (!disposed && current === revision) loading.value = false
   }
 }
 const openingDetail = ref('')
@@ -119,7 +114,6 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   disposed = true
-  controller?.abort()
 })
 </script>
 
@@ -240,7 +234,7 @@ onBeforeUnmount(() => {
           <template #header
             ><div class="card-header">
               <strong>{{ chart.title }}</strong
-              ><span class="chart-meta">{{ chart.unit === '台' ? '当前快照' : `近 ${stats.days || days} 天` }}</span>
+              ><span class="chart-meta">近 {{ stats.days || days }} 天</span>
             </div></template
           >
           <p class="chart-description">{{ chart.subtitle }}</p>
@@ -311,7 +305,7 @@ onBeforeUnmount(() => {
           <template #header
             ><div class="card-header">
               <strong>{{ chart.title }}</strong
-              ><span class="chart-meta">{{ chart.unit === '台' ? '当前快照' : `近 ${stats.days || days} 天` }}</span>
+              ><span class="chart-meta">当前快照</span>
             </div></template
           >
           <p class="chart-description">{{ chart.subtitle }}</p>
@@ -360,7 +354,7 @@ onBeforeUnmount(() => {
       >
       <details class="technical-details">
         <summary>查看原始记录</summary>
-        <pre>{{ JSON.stringify(detail, null, 2) }}</pre>
+        <pre>{{ pretty(detail) }}</pre>
       </details>
       <template #footer
         ><ui-button @click="detailVisible = false">关闭</ui-button

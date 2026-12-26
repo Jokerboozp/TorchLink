@@ -205,6 +205,21 @@ func (s *Server) batchDeviceOperations(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UnixMilli()
 	succeeded := 0
 	errs := make([]batchDeviceError, 0)
+	var preloaded map[string]model.ManagedDevice
+	if action != "delete" {
+		allowedIDs := make([]string, 0, len(ids))
+		for _, devID := range ids {
+			if devicescope.Allowed(r.Context(), tenantID, devID) {
+				allowedIDs = append(allowedIDs, devID)
+			}
+		}
+		loaded, err := loadDevicesByIDs(r.Context(), s.engine.Repo, tenantID, allowedIDs)
+		if err != nil {
+			s.fail(w, r, err, "读取设备失败")
+			return
+		}
+		preloaded = loaded
+	}
 	for _, devID := range ids {
 		if !devicescope.Allowed(r.Context(), tenantID, devID) {
 			errs = append(errs, batchDeviceError{DeviceID: devID, Error: "无权操作该设备"})
@@ -213,9 +228,9 @@ func (s *Server) batchDeviceOperations(w http.ResponseWriter, r *http.Request) {
 		var opErr error
 		switch action {
 		case "enable", "disable":
-			dev, err := s.engine.Repo.GetManagedDevice(r.Context(), tenantID, devID)
-			if err != nil {
-				opErr = err
+			dev, ok := preloaded[devID]
+			if !ok {
+				opErr = model.ErrNotFound
 				break
 			}
 			if action == "enable" {
@@ -231,9 +246,9 @@ func (s *Server) batchDeviceOperations(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		case "maintenance":
-			dev, err := s.engine.Repo.GetManagedDevice(r.Context(), tenantID, devID)
-			if err != nil {
-				opErr = err
+			dev, ok := preloaded[devID]
+			if !ok {
+				opErr = model.ErrNotFound
 				break
 			}
 			prevUntil := dev.MaintenanceUntil
@@ -533,7 +548,7 @@ func (s *Server) ingestRaw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := claims(r)
-	v.TenantID = tenant(c, v.TenantID)
+	v.TenantID = c.TenantID
 	start := time.Now()
 	idx, created, err := s.engine.IngestRaw(r.Context(), v)
 	s.metrics.ObserveIn("raw_archive_duration_seconds", metrics.RequestBuckets, time.Since(start).Seconds())

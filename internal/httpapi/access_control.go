@@ -47,12 +47,15 @@ func effectivePermissions(state model.AccessState, user model.PlatformUser) map[
 		for _, menu := range []string{"inspection", "profiles", "integration", "rules", "access", "notifications"} {
 			delete(p, "menu:"+menu)
 		}
-		for _, action := range []string{"POST /api/v1/device-registry", "POST /api/v1/device-registry/:id/children", "POST /api/v1/device-states", "POST /api/v1/raw-messages", "POST /api/v1/raw-messages/replay", "POST /api/v1/cameras", "PUT /api/v1/cameras/:id", "DELETE /api/v1/cameras/:id", "POST /api/v1/cameras/:id/test", "PUT /api/v1/cameras/:id/bindings", "POST /api/v1/cameras/gb-devices", "PUT /api/v1/cameras/gb-devices/:id", "DELETE /api/v1/cameras/gb-devices/:id", "POST /api/v1/cameras/gb-devices/:id/sync-catalog"} {
-			delete(p, action)
-		}
-	}
-	if !p["menu:devices"] || user.DeviceScope != "all" {
-		for _, action := range []string{"POST /api/v1/ai/reports", "GET /api/v1/ai/workflows/admin", "POST /api/v1/ai/workflows", "PUT /api/v1/ai/workflows/:id", "DELETE /api/v1/ai/workflows/:id"} {
+		for _, action := range []string{
+			"POST /api/v1/device-registry", "POST /api/v1/device-registry/:id/children", "POST /api/v1/device-states",
+			"POST /api/v1/raw-messages", "POST /api/v1/raw-messages/replay",
+			"POST /api/v1/cameras", "PUT /api/v1/cameras/:id", "DELETE /api/v1/cameras/:id", "POST /api/v1/cameras/:id/test",
+			"PUT /api/v1/cameras/:id/bindings", "POST /api/v1/cameras/gb-devices", "PUT /api/v1/cameras/gb-devices/:id",
+			"DELETE /api/v1/cameras/gb-devices/:id", "POST /api/v1/cameras/gb-devices/:id/sync-catalog",
+			"POST /api/v1/ai/reports", "GET /api/v1/ai/workflows/admin", "POST /api/v1/ai/workflows",
+			"PUT /api/v1/ai/workflows/:id", "DELETE /api/v1/ai/workflows/:id",
+		} {
 			delete(p, action)
 		}
 	}
@@ -222,14 +225,8 @@ func (s *Server) accessState(w http.ResponseWriter, r *http.Request) (ports.Acce
 	}
 	return store, state, true
 }
-func (s *Server) commitAccess(w http.ResponseWriter, r *http.Request, store ports.AccessStore, state model.AccessState) bool {
-	ok, err := store.SaveAccessState(r.Context(), claims(r).TenantID, state)
-	if err != nil {
-		s.fail(w, r, err, "保存用户权限失败")
-		return false
-	}
-	if !ok {
-		problem(w, 409, "配置已被其他操作更新，请刷新重试")
+func (s *Server) commitAccess(w http.ResponseWriter, r *http.Request, _ ports.AccessStore, state model.AccessState) bool {
+	if !s.saveAccessState(w, r, state) {
 		return false
 	}
 	write(w, 200, map[string]any{"success": true})
@@ -241,7 +238,7 @@ func (s *Server) accessList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Stored roles may still name routes that were removed or merged.
-	known := s.knownPermissionsFor(claims(r).TenantID)
+	known := s.knownPermissions()
 	for i := range state.Roles {
 		state.Roles[i].Permissions = keepKnown(state.Roles[i].Permissions, known)
 	}
@@ -338,7 +335,7 @@ func (s *Server) accessSaveUser(w http.ResponseWriter, r *http.Request) {
 		problem(w, 422, "用户名须为3至64位字母、数字、点、横线或下划线，且不能使用内置管理员名称")
 		return
 	}
-	if !s.validPermissionsFor(claims(r).TenantID, in.Permissions) {
+	if !s.validPermissions(in.Permissions) {
 		problem(w, 422, "存在无效权限")
 		return
 	}
@@ -499,7 +496,7 @@ func (s *Server) accessSaveRole(w http.ResponseWriter, r *http.Request) {
 	if id := r.PathValue("id"); id != "" {
 		role.ID = id
 	}
-	if !identityPattern.MatchString(role.ID) || strings.TrimSpace(role.Name) == "" || !s.validPermissionsFor(claims(r).TenantID, role.Permissions) {
+	if !identityPattern.MatchString(role.ID) || strings.TrimSpace(role.Name) == "" || !s.validPermissions(role.Permissions) {
 		problem(w, 422, "请填写有效角色标识、名称及权限")
 		return
 	}
@@ -658,11 +655,7 @@ func (s *Server) platformActionAllowed(r *http.Request) bool {
 	return p["*"]
 }
 
-func (s *Server) protocolCodeAllowed(r *http.Request) bool {
-	return s.platformActionAllowed(r)
-}
-
-func (s *Server) knownPermissionsFor(_ string) map[string]bool {
+func (s *Server) knownPermissions() map[string]bool {
 	known := map[string]bool{}
 	for _, item := range s.permissionCatalog() {
 		known[item.ID] = true
@@ -686,22 +679,12 @@ func (s *Server) validDeviceGrants(ctx context.Context, tenantID string, ids []s
 		seen[id] = struct{}{}
 		unique = append(unique, id)
 	}
-	for start := 0; start < len(unique); start += 500 {
-		batch := unique[start:min(start+500, len(unique))]
-		found, _, err := s.unscopedRepo().ListManagedDevicesFiltered(ctx, ports.DeviceFilter{
-			TenantID:        tenantID,
-			RestrictDevices: true,
-			DeviceIDs:       batch,
-		}, len(batch), 0)
-		if err != nil || len(found) != len(batch) {
-			return false
-		}
-	}
-	return true
+	found, err := loadDevicesByIDs(ctx, s.unscopedRepo(), tenantID, unique)
+	return err == nil && len(found) == len(unique)
 }
 
-func (s *Server) validPermissionsFor(tenantID string, values []string) bool {
-	known := s.knownPermissionsFor(tenantID)
+func (s *Server) validPermissions(values []string) bool {
+	known := s.knownPermissions()
 	for _, value := range values {
 		if !known[value] {
 			return false

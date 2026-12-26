@@ -50,7 +50,6 @@ import (
 	"iot-platform/internal/protocolruntime"
 	"iot-platform/internal/ratelimit"
 	"iot-platform/internal/retention"
-	"iot-platform/internal/sites"
 	"iot-platform/internal/version"
 )
 
@@ -599,8 +598,8 @@ func (a *app) captureAlarmCameraSnapshot(ctx context.Context, alarm model.Alarm)
 		floorID = alarm.Location.FloorID
 		buildingID = alarm.Location.BuildingID
 		unitID = alarm.Location.UnitID
-	} else if st, err := sites.New(a.repo).Snapshot(ctx, alarm.TenantID); err == nil {
-		if loc := sites.Locate(st, alarm.DeviceID, alarm.ComponentID); loc != nil {
+	} else if a.engine.Locator != nil {
+		if loc := a.engine.Locator.AlarmLocation(ctx, alarm.TenantID, alarm.DeviceID, alarm.ComponentID); loc != nil {
 			floorID, buildingID, unitID = loc.FloorID, loc.BuildingID, loc.UnitID
 		}
 	}

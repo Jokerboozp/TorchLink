@@ -54,10 +54,6 @@ func claims(r *http.Request) auth.Claims {
 	return v
 }
 
-func tenant(c auth.Claims, _ string) string {
-	return c.TenantID
-}
-
 // defaultTenant is the tenant a login without tenantId signs in to: the first
 // tenant configured in IOT_ADMIN_TENANTS, or tenant_001.
 func defaultTenant(configured []string) string {

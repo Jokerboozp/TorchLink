@@ -252,9 +252,12 @@ function saveHistoryWidth(value) {
   }
 }
 
+let stopResizeListeners = null
+
 function startResize(event) {
   if (event.button !== 0) return
   event.preventDefault()
+  stopResizeListeners?.()
   const startX = event.clientX
   const startWidth = historyWidth.value
   const target = event.currentTarget
@@ -263,13 +266,18 @@ function startResize(event) {
   const onMove = e => {
     historyWidth.value = clampHistoryWidth(startWidth + (e.clientX - startX))
   }
-  const onUp = () => {
-    resizing.value = false
-    saveHistoryWidth(historyWidth.value)
+  const cleanup = () => {
     window.removeEventListener('pointermove', onMove)
     window.removeEventListener('pointerup', onUp)
     window.removeEventListener('pointercancel', onUp)
+    if (stopResizeListeners === cleanup) stopResizeListeners = null
+    resizing.value = false
   }
+  const onUp = () => {
+    cleanup()
+    saveHistoryWidth(historyWidth.value)
+  }
+  stopResizeListeners = cleanup
   window.addEventListener('pointermove', onMove)
   window.addEventListener('pointerup', onUp)
   window.addEventListener('pointercancel', onUp)
@@ -288,8 +296,9 @@ function stepHistoryWidth(delta) {
 onMounted(() => {
   return Promise.all([loadRuntime(), refreshRuleDraftStatuses()])
 })
-// 离开页面只停止滚动并保存记录，不中断正在生成的回答。
+// 离开页面只停止滚动、清理拖拽监听并保存记录，不中断正在生成的回答。
 onBeforeUnmount(() => {
+  stopResizeListeners?.()
   stopConversationUpdates()
   conversation.persist()
 })

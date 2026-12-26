@@ -1,11 +1,12 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { api, apiAll, formatTime, isAbort, session } from '../api'
+import { api, apiAll, formatTime, isAbort, pretty, session } from '../api'
 import { useListLoader } from '../composables/useListLoader'
 import { copyText } from '../clipboard'
 import { createClientId } from '../clientId'
+import { confirmed } from '../deleteAction'
 import { statusLabel, transportLabel } from '../presentation'
-import { UiMessage, UiMessageBox } from '../ui/feedback.js'
+import { UiMessage } from '../ui/feedback.js'
 import { useUnsavedGuard } from '../composables/unsavedGuard.js'
 import { CheckCircle2, CircleDashed, Copy, XCircle } from '@lucide/vue'
 import OnboardingDiagnosis from './OnboardingDiagnosis.vue'
@@ -14,6 +15,7 @@ import {
   configurationText,
   enrollRequest,
   fieldConfiguration,
+  isSensitiveKey,
   modeLabels,
   preflightQuery,
   usesPlatformIdentity,
@@ -54,15 +56,12 @@ const credential = ref(null)
 useUnsavedGuard(() => Boolean(credential.value))
 async function confirmCredentialLeave() {
   if (!credential.value) return true
-  try {
-    await UiMessageBox.confirm(
-      '设备密钥（Secret）只显示这一次，离开后无法再次查看，只能到设备详情中重新生成凭据。请确认已复制并交给现场人员。',
-      '设备密钥尚未确认保存',
-      { confirmButtonText: '已保存，继续离开', cancelButtonText: '返回保存' }
-    )
-  } catch {
-    return false
-  }
+  const ok = await confirmed(
+    '设备密钥（Secret）只显示这一次，离开后无法再次查看，只能到设备详情中重新生成凭据。请确认已复制并交给现场人员。',
+    '设备密钥尚未确认保存',
+    { confirmButtonText: '已保存，继续离开', cancelButtonText: '返回保存' }
+  )
+  if (!ok) return false
   credential.value = null
   return true
 }
@@ -94,7 +93,7 @@ async function saveDraft() {
       const request = enrollRequest(draft, plan.value || { mode: '' })
       request.trial = props.trial
       request.device.tags = Object.fromEntries(
-        Object.entries(request.device.tags || {}).filter(([key]) => !/(secret|token|password|access.?key|密钥|令牌|密码)/i.test(key))
+        Object.entries(request.device.tags || {}).filter(([key]) => !isSensitiveKey(key))
       )
       const record = await api(`/api/v1/onboarding/drafts/${encodeURIComponent(serverDraftId.value)}`, {
         method: 'PUT',
@@ -162,7 +161,7 @@ function listenerLabel(profile) {
 function persist() {
   if (!activeIdentity()) return
   const saved = { ...JSON.parse(JSON.stringify(draft)), serverDraftId: serverDraftId.value, draftRevision: draftRevision.value }
-  saved.labels = saved.labels.filter(row => !/(secret|token|password|access.?key|密钥|令牌|密码)/i.test(row.key || ''))
+  saved.labels = saved.labels.filter(row => !isSensitiveKey(row.key))
   try {
     localStorage.setItem(storageKey(), JSON.stringify(saved))
   } catch {
@@ -473,8 +472,6 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => {
   disposed = true
-  preflightLoader.cancel()
-  statusLoader.cancel()
   credential.value = null
   clearTimeout(draftTimer)
   stopPolling()
@@ -730,7 +727,7 @@ onBeforeUnmount(() => {
         </p>
         <details v-if="accessInfo?.sample" class="onboarding__more">
           <summary>示例报文</summary>
-          <pre>{{ JSON.stringify(accessInfo.sample, null, 2) }}</pre>
+          <pre>{{ pretty(accessInfo.sample) }}</pre>
         </details>
       </section>
 

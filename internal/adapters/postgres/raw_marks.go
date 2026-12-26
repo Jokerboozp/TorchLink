@@ -133,6 +133,56 @@ FROM unnest($1::text[],$2::text[],$3::bigint[]) AS v(tenant,id,at) WHERE r.tenan
 FROM unnest($1::text[],$2::text[],$3::bigint[],$4::text[]) AS v(tenant,id,at,message) WHERE r.tenant_id=v.tenant AND r.message_id=v.id`
 )
 
+func bucketMarksByMonth[V any](marks map[rawKey]V) map[time.Time]map[rawKey]V {
+	byMonth := make(map[time.Time]map[rawKey]V)
+	for k, v := range marks {
+		month := markMonth(k.receivedAt)
+		if byMonth[month] == nil {
+			byMonth[month] = map[rawKey]V{}
+		}
+		byMonth[month][k] = v
+	}
+	return byMonth
+}
+
+func requeueFailedMarks[V any](
+	mu *sync.Mutex,
+	pending map[rawKey]V,
+	group map[rawKey]V,
+	batchErr error,
+	execOne func(rawKey, V) error,
+	nextAttempt func(V) (V, bool),
+	dropMsg string,
+) {
+	failed := group
+	lastErr := batchErr
+	if len(group) > 1 {
+		failed = make(map[rawKey]V, len(group))
+		for k, v := range group {
+			if err := execOne(k, v); err != nil {
+				lastErr = err
+				failed[k] = v
+			}
+		}
+	}
+	dropped := 0
+	mu.Lock()
+	for k, v := range failed {
+		next, keep := nextAttempt(v)
+		if !keep {
+			dropped++
+			continue
+		}
+		if _, newer := pending[k]; !newer && len(pending) < rawMarkMaxPending {
+			pending[k] = next
+		}
+	}
+	mu.Unlock()
+	if dropped > 0 {
+		slog.Default().Warn(dropMsg, "dropped", dropped, "error", lastErr)
+	}
+}
+
 // flush writes the pending marks, one statement per kind and partition
 // month; on failure it isolates failing entries and bounds retries so one
 // invalid mark cannot poison the entire month or grow memory unboundedly.
@@ -146,26 +196,10 @@ func (m *rawMarks) flush() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	publishByMonth := map[time.Time]map[rawKey]publishMark{}
-	for k, v := range publish {
-		month := markMonth(k.receivedAt)
-		if publishByMonth[month] == nil {
-			publishByMonth[month] = map[rawKey]publishMark{}
-		}
-		publishByMonth[month][k] = v
-	}
-	for month, group := range publishByMonth {
+	for month, group := range bucketMarksByMonth(publish) {
 		m.flushPublishGroup(ctx, month, group)
 	}
-	parseByMonth := map[time.Time]map[rawKey]parseMark{}
-	for k, v := range parse {
-		month := markMonth(k.receivedAt)
-		if parseByMonth[month] == nil {
-			parseByMonth[month] = map[rawKey]parseMark{}
-		}
-		parseByMonth[month][k] = v
-	}
-	for month, group := range parseByMonth {
+	for month, group := range bucketMarksByMonth(parse) {
 		m.flushParseGroup(ctx, month, group)
 	}
 }
@@ -176,90 +210,41 @@ func (m *rawMarks) flushPublishGroup(ctx context.Context, month time.Time, group
 		tenants, ids, ats = append(tenants, k.tenant), append(ids, k.id), append(ats, v.at)
 	}
 	query := publishBatchSQL + monthRange(month)
-	if _, err := m.r.pool.Exec(ctx, query, tenants, ids, ats); err == nil {
-		return
-	} else {
-		m.requeuePublish(ctx, query, group, err)
-	}
-}
-
-func (m *rawMarks) requeuePublish(ctx context.Context, query string, group map[rawKey]publishMark, batchErr error) {
-	failed := make(map[rawKey]publishMark, len(group))
-	lastErr := batchErr
-	if len(group) > 1 {
-		for k, v := range group {
-			if _, err := m.r.pool.Exec(ctx, query, []string{k.tenant}, []string{k.id}, []int64{v.at}); err != nil {
-				lastErr = err
-				failed[k] = v
-			}
-		}
-	} else {
-		failed = group
-	}
-	dropped := 0
-	m.mu.Lock()
-	for k, v := range failed {
-		if v.attempts+1 >= rawMarkMaxRetries {
-			dropped++
-			continue
-		}
-		if _, newer := m.publish[k]; !newer && len(m.publish) < rawMarkMaxPending {
-			v.attempts++
-			m.publish[k] = v
-		}
-	}
-	m.mu.Unlock()
-	if dropped > 0 {
-		slog.Default().Warn("dropped raw publish marks after retry limit", "dropped", dropped, "error", lastErr)
+	if _, err := m.r.pool.Exec(ctx, query, tenants, ids, ats); err != nil {
+		requeueFailedMarks(&m.mu, m.publish, group, err,
+			func(k rawKey, v publishMark) error {
+				_, e := m.r.pool.Exec(ctx, query, []string{k.tenant}, []string{k.id}, []int64{v.at})
+				return e
+			},
+			func(v publishMark) (publishMark, bool) {
+				v.attempts++
+				return v, v.attempts < rawMarkMaxRetries
+			},
+			"dropped raw publish marks after retry limit",
+		)
 	}
 }
 
 func (m *rawMarks) flushParseGroup(ctx context.Context, month time.Time, group map[rawKey]parseMark) {
 	tenants, ids, ats, messages := make([]string, 0, len(group)), make([]string, 0, len(group)), make([]int64, 0, len(group)), make([]string, 0, len(group))
 	for k, v := range group {
-		clean := model.SanitizePGText(v.message)
-		v.message = clean
+		v.message = model.SanitizePGText(v.message)
 		group[k] = v
-		tenants, ids, ats, messages = append(tenants, k.tenant), append(ids, k.id), append(ats, v.at), append(messages, clean)
+		tenants, ids, ats, messages = append(tenants, k.tenant), append(ids, k.id), append(ats, v.at), append(messages, v.message)
 	}
 	query := parseBatchSQL + monthRange(month)
-	if _, err := m.r.pool.Exec(ctx, query, tenants, ids, ats, messages); err == nil {
-		return
-	} else {
-		m.requeueParse(ctx, query, group, err)
-	}
-}
-
-func (m *rawMarks) requeueParse(ctx context.Context, query string, group map[rawKey]parseMark, batchErr error) {
-	failed := make(map[rawKey]parseMark, len(group))
-	lastErr := batchErr
-	if len(group) > 1 {
-		for k, v := range group {
-			clean := model.SanitizePGText(v.message)
-			v.message = clean
-			if _, err := m.r.pool.Exec(ctx, query, []string{k.tenant}, []string{k.id}, []int64{v.at}, []string{clean}); err != nil {
-				lastErr = err
-				failed[k] = v
-			}
-		}
-	} else {
-		failed = group
-	}
-	dropped := 0
-	m.mu.Lock()
-	for k, v := range failed {
-		if v.attempts+1 >= rawMarkMaxRetries {
-			dropped++
-			continue
-		}
-		if _, newer := m.parse[k]; !newer && len(m.parse) < rawMarkMaxPending {
-			v.attempts++
-			m.parse[k] = v
-		}
-	}
-	m.mu.Unlock()
-	if dropped > 0 {
-		slog.Default().Warn("dropped raw parse marks after retry limit", "dropped", dropped, "error", lastErr)
+	if _, err := m.r.pool.Exec(ctx, query, tenants, ids, ats, messages); err != nil {
+		requeueFailedMarks(&m.mu, m.parse, group, err,
+			func(k rawKey, v parseMark) error {
+				_, e := m.r.pool.Exec(ctx, query, []string{k.tenant}, []string{k.id}, []int64{v.at}, []string{model.SanitizePGText(v.message)})
+				return e
+			},
+			func(v parseMark) (parseMark, bool) {
+				v.attempts++
+				return v, v.attempts < rawMarkMaxRetries
+			},
+			"dropped raw parse marks after retry limit",
+		)
 	}
 }
 

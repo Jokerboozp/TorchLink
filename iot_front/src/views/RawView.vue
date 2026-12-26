@@ -83,60 +83,59 @@ async function resolveEach(ids, store, lookup) {
   }
   await Promise.all(Array.from({ length: Math.min(4, pending.length) }, worker))
 }
+async function resolveCatalog({ ids, allowed, endpoint, store, getState, setState, unwrap = item => item }) {
+  if (!ids.length || !allowed) return
+  if (!getState().loaded) {
+    setState({ loaded: true })
+    try {
+      const data = await api(`${endpoint}?page=1&pageSize=100`)
+      const list = (data.items || []).map(unwrap)
+      for (const item of list) if (item?.id) store[item.id] = item.name || ''
+      setState({ complete: Number(data.total ?? list.length) <= list.length })
+    } catch {
+      setState({ loaded: false })
+    }
+  }
+  const missing = ids.filter(id => !(id in store))
+  if (!missing.length) return
+  if (getState().complete) {
+    for (const id of missing) store[id] = ''
+  } else {
+    void resolveEach(missing, store, async id => {
+      const data = await api(`${endpoint}?page=1&pageSize=20&q=${encodeURIComponent(id)}`)
+      return (data.items || []).map(unwrap).find(item => item.id === id)?.name || ''
+    })
+  }
+}
+
 async function resolveNames(rows) {
   const productIds = [...new Set(rows.map(row => row.productId).filter(Boolean))]
   const deviceIds = [...new Set(rows.map(row => row.deviceId).filter(Boolean))]
-
-  if (productIds.length && can(['menu:products', 'menu:raw'])) {
-    if (!productsCatalogLoaded) {
-      productsCatalogLoaded = true
-      try {
-        const data = await api('/api/v1/products?page=1&pageSize=100')
-        const list = data.items || []
-        for (const item of list) if (item?.id) names.products[item.id] = item.name || ''
-        productsCatalogComplete = Number(data.total ?? list.length) <= list.length
-      } catch {
-        productsCatalogLoaded = false
+  await Promise.all([
+    resolveCatalog({
+      ids: productIds,
+      allowed: can(['menu:products', 'menu:raw']),
+      endpoint: '/api/v1/products',
+      store: names.products,
+      getState: () => ({ loaded: productsCatalogLoaded, complete: productsCatalogComplete }),
+      setState: patch => {
+        if ('loaded' in patch) productsCatalogLoaded = patch.loaded
+        if ('complete' in patch) productsCatalogComplete = patch.complete
       }
-    }
-    const missingProducts = productIds.filter(id => !(id in names.products))
-    if (missingProducts.length) {
-      if (productsCatalogComplete) {
-        for (const id of missingProducts) names.products[id] = ''
-      } else {
-        void resolveEach(missingProducts, names.products, async id => {
-          const data = await api(`/api/v1/products?page=1&pageSize=20&q=${encodeURIComponent(id)}`)
-          return (data.items || []).find(item => item.id === id)?.name || ''
-        })
+    }),
+    resolveCatalog({
+      ids: deviceIds,
+      allowed: can(['menu:devices', 'menu:raw']),
+      endpoint: '/api/v1/device-registry',
+      store: names.devices,
+      unwrap: item => item.device || item,
+      getState: () => ({ loaded: devicesCatalogLoaded, complete: devicesCatalogComplete }),
+      setState: patch => {
+        if ('loaded' in patch) devicesCatalogLoaded = patch.loaded
+        if ('complete' in patch) devicesCatalogComplete = patch.complete
       }
-    }
-  }
-
-  if (deviceIds.length && can(['menu:devices', 'menu:raw'])) {
-    if (!devicesCatalogLoaded) {
-      devicesCatalogLoaded = true
-      try {
-        const data = await api('/api/v1/device-registry?page=1&pageSize=100')
-        const list = (data.items || []).map(item => item.device || item)
-        for (const item of list) if (item?.id) names.devices[item.id] = item.name || ''
-        devicesCatalogComplete = Number(data.total ?? list.length) <= list.length
-      } catch {
-        devicesCatalogLoaded = false
-      }
-    }
-    const missingDevices = deviceIds.filter(id => !(id in names.devices))
-    if (missingDevices.length) {
-      if (devicesCatalogComplete) {
-        for (const id of missingDevices) names.devices[id] = ''
-      } else {
-        void resolveEach(missingDevices, names.devices, async id => {
-          const data = await api(`/api/v1/device-registry?page=1&pageSize=20&q=${encodeURIComponent(id)}`)
-          const found = (data.items || []).map(item => item.device || item).find(item => item.id === id)
-          return found?.name || ''
-        })
-      }
-    }
-  }
+    })
+  ])
 }
 const deviceName = (id, fallback = '') => names.devices[id] || fallback || ''
 const productName = id => names.products[id] || ''
@@ -445,11 +444,13 @@ onMounted(async () => {
     appliedFilters.value = { ...filters.value }
     page.value = 1
   }
-  await load()
   // 告警弹窗传 messageId，接入与设备页传 rawMessageId，二者都指原始报文编号。
   const messageId = navigation.messageId || navigation.rawMessageId
-  if (messageId) await show(messageId)
+  await Promise.all([load(), messageId ? show(messageId) : null])
 })
+const detailParse = computed(() => detailParseTag(detail.value?.parseStatus))
+const prettyRawMessage = computed(() => (detail.value?.message ? pretty(detail.value.message) : ''))
+const prettyStandardMessage = computed(() => (detail.value?.standardMessage ? pretty(detail.value.standardMessage) : ''))
 function rowActions(row) {
   return [
     {
@@ -627,9 +628,7 @@ function rowActions(row) {
     <ui-descriptions v-if="detail" :column="2" border
       ><ui-descriptions-item label="消息标识">{{ detail.message?.messageId }}</ui-descriptions-item
       ><ui-descriptions-item label="解析状态"
-        ><ui-tag :type="detailParseTag(detail.parseStatus).type" round>{{
-          detailParseTag(detail.parseStatus).label
-        }}</ui-tag></ui-descriptions-item
+        ><ui-tag :type="detailParse.type" round>{{ detailParse.label }}</ui-tag></ui-descriptions-item
       ><ui-descriptions-item label="设备 / 产品"
         ><span>{{ deviceName(detail.message?.deviceId, detail.message?.deviceName) || detail.message?.deviceId }}</span
         ><small v-if="deviceName(detail.message?.deviceId, detail.message?.deviceName)" class="subline raw-id">{{
@@ -657,12 +656,12 @@ function rowActions(row) {
       :closable="false"
       show-icon
     />
-    <pre v-if="detail && detail.parseStatus !== 'PARSED'">{{ pretty(detail.message) }}</pre>
+    <pre v-if="detail && detail.parseStatus !== 'PARSED'">{{ prettyRawMessage }}</pre>
     <ui-tabs v-else v-model="detailTab" class="top-gap"
       ><ui-tab-pane name="parsed" label="标准解析结果">
-        <pre>{{ pretty(detail?.standardMessage) }}</pre></ui-tab-pane
+        <pre>{{ prettyStandardMessage }}</pre></ui-tab-pane
       ><ui-tab-pane name="raw" label="原始报文">
-        <pre>{{ pretty(detail?.message) }}</pre>
+        <pre>{{ prettyRawMessage }}</pre>
       </ui-tab-pane></ui-tabs
     >
     <template #footer
@@ -750,9 +749,6 @@ function rowActions(row) {
   width: 340px;
   max-width: 100%;
 }
-.raw-filter-range {
-  grid-column: auto;
-}
 .raw-quick-time {
   display: flex;
   align-items: center;
@@ -784,9 +780,6 @@ function rowActions(row) {
 @media (max-width: 600px) {
   .raw-filter-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .raw-filter-range {
-    grid-column: auto;
   }
 }
 

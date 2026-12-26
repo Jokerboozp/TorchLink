@@ -148,8 +148,15 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 			break
 		}
 		productIDs := make([]string, 0, len(devices))
+		seenProduct := make(map[string]struct{}, len(devices))
 		for _, d := range devices {
-			productIDs = append(productIDs, d.ProductID)
+			if d.ProductID == "" {
+				continue
+			}
+			if _, ok := seenProduct[d.ProductID]; !ok {
+				seenProduct[d.ProductID] = struct{}{}
+				productIDs = append(productIDs, d.ProductID)
+			}
 		}
 		products, err := e.engine.Repo.GetProductsByIDs(ctx, tenantID, productIDs)
 		if err != nil {
@@ -331,9 +338,8 @@ func (e *Service) scanHealth(ctx context.Context, req plugin.InspectionRequest, 
 		}
 	}
 	sort.Slice(items, func(i, j int) bool {
-		severityRank := map[string]int{"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
-		if severityRank[items[i].Severity] != severityRank[items[j].Severity] {
-			return severityRank[items[i].Severity] < severityRank[items[j].Severity]
+		if rank[items[i].Severity] != rank[items[j].Severity] {
+			return rank[items[i].Severity] < rank[items[j].Severity]
 		}
 		return items[i].DeviceID < items[j].DeviceID
 	})

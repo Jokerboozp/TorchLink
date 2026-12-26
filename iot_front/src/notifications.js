@@ -100,7 +100,7 @@ export function policyForm(value) {
   )
 }
 
-const splitList = value =>
+export const splitList = value =>
   Array.isArray(value)
     ? value
     : String(value || '')

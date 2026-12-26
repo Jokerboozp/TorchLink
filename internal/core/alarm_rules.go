@@ -493,33 +493,35 @@ func (e *Engine) recoverMatchingAlarms(ctx context.Context, filter ports.AlarmFi
 	}
 }
 
-func (e *Engine) recoverRuleAlarm(ctx context.Context, rule model.AlarmRule, msg model.StandardMessage) error {
+func (e *Engine) recoverOpenAlarms(ctx context.Context, base ports.AlarmFilter, match func(model.Alarm) bool) error {
 	recovered := false
 	defer func() {
 		if recovered {
 			e.flushOutbox(ctx)
 		}
 	}()
+	base.Summary = true
+	base.Limit = alarmRecoveryBatchSize
 	// Acknowledged alarms are still open: a recovery report must close them
 	// the same way as direct and component alarms, or the device stays ALARM.
 	for _, status := range []string{"ACTIVE", "ACKED"} {
-		err := e.recoverMatchingAlarms(ctx, ports.AlarmFilter{
-			TenantID: msg.TenantID,
-			DeviceID: msg.DeviceID,
-			Status:   status,
-			RuleID:   rule.ID,
-			Summary:  true,
-			Limit:    alarmRecoveryBatchSize,
-		}, func(listed model.Alarm) bool {
-			return listed.RuleID == rule.ID
-		}, func(model.Alarm) {
-			recovered = true
-		})
-		if err != nil {
+		filter := base
+		filter.Status = status
+		if err := e.recoverMatchingAlarms(ctx, filter, match, func(model.Alarm) { recovered = true }); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (e *Engine) recoverRuleAlarm(ctx context.Context, rule model.AlarmRule, msg model.StandardMessage) error {
+	return e.recoverOpenAlarms(ctx, ports.AlarmFilter{
+		TenantID: msg.TenantID,
+		DeviceID: msg.DeviceID,
+		RuleID:   rule.ID,
+	}, func(listed model.Alarm) bool {
+		return listed.RuleID == rule.ID
+	})
 }
 
 // DeleteRule removes a rule and closes any alarms that can no longer be

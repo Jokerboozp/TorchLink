@@ -4,6 +4,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, r
 import { UiMessage } from '../ui/feedback.js'
 import { api, apiAll, formatTime, isAbort, notifyError } from '../api'
 import { useListLoader } from '../composables/useListLoader'
+import { usePagedList } from '../composables/usePagedList'
 import { useDeviceSearch } from '../composables/useDeviceSearch'
 import { errorMessage } from '../presentation'
 import { usePageState } from '../composables/usePageState.js'
@@ -60,7 +61,9 @@ async function showRecords(kind = 'drafts', page = 1) {
       api(`/api/v1/onboarding/${kind}?limit=10&offset=${(page - 1) * 10}${kind === 'drafts' ? '&purpose=device' : ''}`, { signal })
     )
     recordsTotal.value = result.total || 0
-    records.value = (result.items || []).filter(row => kind !== 'drafts' || !String(recordBody(row).step || '').startsWith('preparation:'))
+    records.value = (result.items || [])
+      .map(row => ({ ...row, _body: recordBody(row) }))
+      .filter(row => kind !== 'drafts' || !String(row._body.step || '').startsWith('preparation:'))
   } catch (error) {
     if (!isAbort(error)) recordsError.value = error.message
   }
@@ -99,6 +102,7 @@ function maintenanceText(device) {
 const filters = reactive({ category: '', productId: '', status: '', q: '', runtime: '', tag: '' })
 const viewMode = ref('table')
 const selectedDeviceIds = ref([])
+const selectedDeviceIdSet = computed(() => new Set(selectedDeviceIds.value))
 const batchAction = ref('')
 const batchSubmitting = computed(() => Boolean(batchAction.value))
 const products = ref([])
@@ -212,11 +216,12 @@ function handleBatchMaintenance(command) {
   void runBatchAction('maintenance', { maintenanceMinutes: minutes })
 }
 
+const productById = computed(() => new Map(products.value.map(item => [item.id, item])))
 function categoryOf(productId) {
-  return products.value.find(item => item.id === productId)?.category || 'other'
+  return productById.value.get(productId)?.category || 'other'
 }
 function productName(id) {
-  return products.value.find(item => item.id === id)?.name || id
+  return productById.value.get(id)?.name || id
 }
 function roleOf(device) {
   return device.deviceRole || 'DIRECT'
@@ -293,24 +298,14 @@ function search() {
   clearTimeout(searchTimer)
   searchTimer = setTimeout(changeFilter, 300)
 }
-function changeRegistryPage(value) {
-  registryPage.value = value
-  load({ catalog: false })
-}
-function changeRegistryPageSize(value) {
-  registryPageSize.value = value
-  registryPage.value = 1
-  load({ catalog: false })
-}
-function changeUnregisteredPage(value) {
-  unregisteredPage.value = value
-  load({ catalog: false })
-}
-function changeUnregisteredPageSize(value) {
-  unregisteredPageSize.value = value
-  unregisteredPage.value = 1
-  load({ catalog: false })
-}
+const { changePage: changeRegistryPage, changePageSize: changeRegistryPageSize } = usePagedList(
+  () => load({ catalog: false }),
+  { page: registryPage, pageSize: registryPageSize }
+)
+const { changePage: changeUnregisteredPage, changePageSize: changeUnregisteredPageSize } = usePagedList(
+  () => load({ catalog: false }),
+  { page: unregisteredPage, pageSize: unregisteredPageSize }
+)
 
 // 编辑设备；新设备统一通过“添加设备”向导创建。
 const blank = () => ({
@@ -425,10 +420,10 @@ function removeDevice(row) {
     onDeleted: () => load({ catalog: false })
   })
 }
-const togglingDeviceIds = ref(new Set())
+const togglingDeviceIds = reactive(new Set())
 async function toggleDeviceStatus(row) {
   const id = row?.device?.id
-  if (!id || togglingDeviceIds.value.has(id)) return
+  if (!id || togglingDeviceIds.has(id)) return
   const disabling = row.device.status !== 'DISABLED'
   const verb = disabling ? '停用' : '启用'
   const isGateway = roleOf(row.device) === 'GATEWAY'
@@ -440,9 +435,7 @@ async function toggleDeviceStatus(row) {
     )
     if (!ok) return
   }
-  const next = new Set(togglingDeviceIds.value)
-  next.add(id)
-  togglingDeviceIds.value = next
+  togglingDeviceIds.add(id)
   try {
     const res = await api('/api/v1/device-registry/batch', {
       method: 'POST',
@@ -457,9 +450,7 @@ async function toggleDeviceStatus(row) {
   } catch (error) {
     notifyError(error)
   } finally {
-    const done = new Set(togglingDeviceIds.value)
-    done.delete(id)
-    togglingDeviceIds.value = done
+    togglingDeviceIds.delete(id)
   }
 }
 function rowActions(row) {
@@ -477,8 +468,8 @@ function rowActions(row) {
       label: isDisabled ? '启用' : '停用',
       type: isDisabled ? 'primary' : 'warning',
       permission: 'PUT /api/v1/device-registry/:id',
-      loading: togglingDeviceIds.value.has(row.device.id),
-      disabled: togglingDeviceIds.value.has(row.device.id),
+      loading: togglingDeviceIds.has(row.device.id),
+      disabled: togglingDeviceIds.has(row.device.id),
       onClick: () => toggleDeviceStatus(row)
     },
     { key: 'raw', label: '查看数据', permission: 'menu:raw', disabled: !hasReported(row), onClick: () => openRaw(row.device.id) }, // 未上报时禁用而不隐藏，各行操作位置保持一致。
@@ -546,9 +537,6 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   clearTimeout(searchTimer)
-  loader.cancel()
-  productsLoader.cancel()
-  recordsLoader.cancel()
   disposeGateways()
 })
 </script>
@@ -682,15 +670,15 @@ onBeforeUnmount(() => {
       <ui-table :data="records" :loading="recordsLoading" empty-text="暂无记录"
         ><ui-table-column label="设备 / 模板"
           ><template #default="{ row }">{{
-            recordBody(row).request?.device?.name ||
-            recordBody(row).request?.newProduct?.name ||
-            productName(row.productId || recordBody(row).productId) ||
+            row._body.request?.device?.name ||
+            row._body.request?.newProduct?.name ||
+            productName(row.productId || row._body.productId) ||
             row.id
           }}</template></ui-table-column
         ><ui-table-column label="状态"
           ><template #default="{ row }">{{
             recordKind === 'drafts'
-              ? { template: '选择模板', connection: '设备与连接', verify: '现场验证' }[recordBody(row).step] || '草稿'
+              ? { template: '选择模板', connection: '设备与连接', verify: '现场验证' }[row._body.step] || '草稿'
               : { PENDING: '待处理', RUNNING: '登记中', COMPLETED: '已登记', PARTIAL: '部分失败', FAILED: '登记失败' }[row.status] ||
                 row.status
           }}</template></ui-table-column
@@ -776,14 +764,14 @@ onBeforeUnmount(() => {
             :key="row.device.id"
             class="jet-device-card"
             :class="{
-              'is-selected': selectedDeviceIds.includes(row.device.id),
+              'is-selected': selectedDeviceIdSet.has(row.device.id),
               'is-disabled': row.device.status === 'DISABLED'
             }"
           >
             <header class="jet-device-card__head">
               <div class="jet-device-card__pick">
                 <ui-checkbox
-                  :model-value="selectedDeviceIds.includes(row.device.id)"
+                  :model-value="selectedDeviceIdSet.has(row.device.id)"
                   :aria-label="`选择设备 ${row.device.name}`"
                   @update:model-value="checked => toggleCardSelect(row.device.id, checked)"
                 />
@@ -868,11 +856,11 @@ onBeforeUnmount(() => {
             v-for="row in registry"
             :key="row.device.id"
             class="device-card"
-            :class="{ 'is-selected': selectedDeviceIds.includes(row.device.id) }"
+            :class="{ 'is-selected': selectedDeviceIdSet.has(row.device.id) }"
           >
             <div class="device-card__head">
               <ui-checkbox
-                :model-value="selectedDeviceIds.includes(row.device.id)"
+                :model-value="selectedDeviceIdSet.has(row.device.id)"
                 :aria-label="`选择设备 ${row.device.name}`"
                 @update:model-value="checked => toggleCardSelect(row.device.id, checked)"
               />

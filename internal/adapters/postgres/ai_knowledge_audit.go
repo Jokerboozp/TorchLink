@@ -19,14 +19,8 @@ func (r *Repository) SaveAIAnalysis(ctx context.Context, v model.AIAnalysis) err
 	return err
 }
 func (r *Repository) GetAIAnalysis(ctx context.Context, tenant, id, knowledgeScope string) (model.AIAnalysis, error) {
-	var v model.AIAnalysis
-	var b []byte
-	err := r.pool.QueryRow(ctx, `SELECT body FROM alarm_ai_analysis WHERE tenant_id=$1 AND alarm_id=$2 AND knowledge_scope=$3`, tenant, id, knowledgeScope).Scan(&b)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return v, ErrNotFound
-	}
+	v, err := queryJSONOne[model.AIAnalysis](ctx, r.pool, `SELECT body FROM alarm_ai_analysis WHERE tenant_id=$1 AND alarm_id=$2 AND knowledge_scope=$3`, tenant, id, knowledgeScope)
 	if err == nil {
-		err = json.Unmarshal(b, &v)
 		v.KnowledgeScope = knowledgeScope // 迁移前的记录正文中没有该字段，以列值为准。
 	}
 	return v, err
@@ -55,16 +49,7 @@ func (r *Repository) UpdateRunningAlarmAnalysisJob(ctx context.Context, v model.
 	return err == nil && tag.RowsAffected() == 1, err
 }
 func (r *Repository) LatestAlarmAnalysisJob(ctx context.Context, tenant, alarmID, knowledgeScope string) (model.AlarmAnalysisJob, error) {
-	var v model.AlarmAnalysisJob
-	var b []byte
-	err := r.pool.QueryRow(ctx, `SELECT body FROM alarm_analysis_job WHERE tenant_id=$1 AND alarm_id=$2 AND knowledge_scope=$3 ORDER BY started_at DESC, updated_at DESC LIMIT 1`, tenant, alarmID, knowledgeScope).Scan(&b)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return v, ErrNotFound
-	}
-	if err == nil {
-		err = json.Unmarshal(b, &v)
-	}
-	return v, err
+	return queryJSONOne[model.AlarmAnalysisJob](ctx, r.pool, `SELECT body FROM alarm_analysis_job WHERE tenant_id=$1 AND alarm_id=$2 AND knowledge_scope=$3 ORDER BY started_at DESC, updated_at DESC LIMIT 1`, tenant, alarmID, knowledgeScope)
 }
 func (r *Repository) SaveKnowledgeDoc(ctx context.Context, v model.KnowledgeDoc) error {
 	if v.Tags == nil {
@@ -155,26 +140,8 @@ func (r *Repository) ListKnowledgeDocsPage(ctx context.Context, tenant string, l
 	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM ai_knowledge_doc WHERE tenant_id=$1`, tenant).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := r.pool.Query(ctx, `SELECT id,tenant_id,coalesce(workflow_id,''),coalesce(product_id,''),coalesce(category,''),coalesce(tags,'{}'),object_bucket,object_key,filename,status,metadata,(extract(epoch from created_at)*1000)::bigint FROM ai_knowledge_doc WHERE tenant_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3`, tenant, limit, offset)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	items := make([]model.KnowledgeDoc, 0, limit)
-	for rows.Next() {
-		var item model.KnowledgeDoc
-		var metadata []byte
-		if err = rows.Scan(&item.ID, &item.TenantID, &item.WorkflowID, &item.ProductID, &item.Category, &item.Tags, &item.ObjectBucket, &item.ObjectKey, &item.Filename, &item.Status, &metadata, &item.CreatedAt); err != nil {
-			return nil, 0, err
-		}
-		if len(metadata) > 0 {
-			if err = json.Unmarshal(metadata, &item.Metadata); err != nil {
-				return nil, 0, err
-			}
-		}
-		items = append(items, item)
-	}
-	return items, total, rows.Err()
+	items, err := r.queryKnowledgeDocs(ctx, `SELECT id,tenant_id,coalesce(workflow_id,''),coalesce(product_id,''),coalesce(category,''),coalesce(tags,'{}'),object_bucket,object_key,filename,status,metadata,(extract(epoch from created_at)*1000)::bigint FROM ai_knowledge_doc WHERE tenant_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3`, tenant, limit, offset)
+	return items, total, err
 }
 
 // KnowledgeDocSummary counts in the database so totals do not depend on the
@@ -200,14 +167,9 @@ func (r *Repository) SaveWorkflowKnowledgeBinding(ctx context.Context, v model.W
 }
 
 func (r *Repository) GetWorkflowKnowledgeBinding(ctx context.Context, tenant, workflowID string) (model.WorkflowKnowledgeBinding, error) {
-	var v model.WorkflowKnowledgeBinding
-	var b []byte
-	err := r.pool.QueryRow(ctx, `SELECT body FROM ai_workflow_knowledge_binding WHERE tenant_id=$1 AND workflow_id=$2`, tenant, workflowID).Scan(&b)
-	if errors.Is(err, pgx.ErrNoRows) {
+	v, err := queryJSONOne[model.WorkflowKnowledgeBinding](ctx, r.pool, `SELECT body FROM ai_workflow_knowledge_binding WHERE tenant_id=$1 AND workflow_id=$2`, tenant, workflowID)
+	if errors.Is(err, ErrNotFound) {
 		return v, nil
-	}
-	if err == nil {
-		err = json.Unmarshal(b, &v)
 	}
 	return v, err
 }
@@ -228,12 +190,8 @@ func (r *Repository) UpdateReplay(ctx context.Context, v model.ReplayRequest) er
 	_, err := r.pool.Exec(ctx, `UPDATE replay_task SET status=$2,body=$3,updated_at=now() WHERE id=$1`, v.ID, v.Status, b)
 	return err
 }
-func (r *Repository) ReserveReplay(ctx context.Context, req model.ReplayRequest, maxPerTenant, maxTotal int, now, staleBefore int64) error {
-	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, replayQuotaLock); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE replay_task
+
+const expireStaleReplaySQL = `UPDATE replay_task
 SET status = CASE WHEN COALESCE((body->>'cancelRequested')::boolean, false) THEN 'CANCELLED' ELSE 'INTERRUPTED' END,
     body = jsonb_set(
       jsonb_set(
@@ -247,11 +205,19 @@ SET status = CASE WHEN COALESCE((body->>'cancelRequested')::boolean, false) THEN
       true
     ),
     updated_at = now()
-WHERE status IN ('PENDING', 'RUNNING')
+WHERE ($3 = '' OR id = $3)
+  AND status IN ('PENDING', 'RUNNING')
   AND GREATEST(
         COALESCE((body->>'heartbeatAt')::bigint, 0),
         COALESCE((body->>'createdAt')::bigint, (EXTRACT(EPOCH FROM created_at) * 1000)::bigint)
-      ) < $1`, staleBefore, now); err != nil {
+      ) < $1`
+
+func (r *Repository) ReserveReplay(ctx context.Context, req model.ReplayRequest, maxPerTenant, maxTotal int, now, staleBefore int64) error {
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, replayQuotaLock); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, expireStaleReplaySQL, staleBefore, now, ""); err != nil {
 			return err
 		}
 		var totalActive, tenantActive int
@@ -351,62 +317,17 @@ func (r *Repository) RequestReplayCancel(ctx context.Context, tenant, id string,
 	})
 }
 func (r *Repository) ExpireStaleReplay(ctx context.Context, id string, now, staleBefore int64) error {
-	_, err := r.pool.Exec(ctx, `UPDATE replay_task
-SET status = CASE WHEN COALESCE((body->>'cancelRequested')::boolean, false) THEN 'CANCELLED' ELSE 'INTERRUPTED' END,
-    body = jsonb_set(
-      jsonb_set(
-        body,
-        '{status}',
-        to_jsonb(CASE WHEN COALESCE((body->>'cancelRequested')::boolean, false) THEN 'CANCELLED'::text ELSE 'INTERRUPTED'::text END),
-        true
-      ),
-      '{completedAt}',
-      to_jsonb($3::bigint),
-      true
-    ),
-    updated_at = now()
-WHERE id = $1
-  AND status IN ('PENDING', 'RUNNING')
-  AND GREATEST(
-        COALESCE((body->>'heartbeatAt')::bigint, 0),
-        COALESCE((body->>'createdAt')::bigint, (EXTRACT(EPOCH FROM created_at) * 1000)::bigint)
-      ) < $2`, id, staleBefore, now)
+	_, err := r.pool.Exec(ctx, expireStaleReplaySQL, staleBefore, now, id)
 	return err
 }
 func (r *Repository) GetReplay(ctx context.Context, id string) (model.ReplayRequest, error) {
-	var v model.ReplayRequest
-	var b []byte
-	err := r.pool.QueryRow(ctx, `SELECT body FROM replay_task WHERE id=$1`, id).Scan(&b)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return v, ErrNotFound
-	}
-	if err == nil {
-		err = json.Unmarshal(b, &v)
-	}
-	return v, err
+	return queryJSONOne[model.ReplayRequest](ctx, r.pool, `SELECT body FROM replay_task WHERE id=$1`, id)
 }
 func (r *Repository) ListReplays(ctx context.Context, tenant string, limit int) ([]model.ReplayRequest, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	rows, err := r.pool.Query(ctx, `SELECT body FROM replay_task WHERE tenant_id=$1 ORDER BY created_at DESC, id DESC LIMIT $2`, tenant, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.ReplayRequest{}
-	for rows.Next() {
-		var b []byte
-		var v model.ReplayRequest
-		if err = rows.Scan(&b); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal(b, &v); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return queryJSON[model.ReplayRequest](ctx, r.pool, limit, `SELECT body FROM replay_task WHERE tenant_id=$1 ORDER BY created_at DESC, id DESC LIMIT $2`, tenant, limit)
 }
 func (r *Repository) SaveAudit(ctx context.Context, v model.AuditLog) error {
 	b, _ := json.Marshal(v.Details)
@@ -564,9 +485,6 @@ func (r *Repository) Close() error {
 	r.pool.Close()
 	return nil
 }
-
-var _ = fmt.Sprintf
-var _ = strings.Builder{}
 
 func (r *Repository) MarkRawParseResult(ctx context.Context, tenant, id string, receivedAt, at int64, message string) error {
 	message = model.SanitizePGText(message)

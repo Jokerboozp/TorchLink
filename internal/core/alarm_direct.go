@@ -243,33 +243,16 @@ func (e *Engine) recoverDirectAlarms(ctx context.Context, msg model.StandardMess
 	if len(clearedTypes) == 0 {
 		return nil
 	}
-	recovered := false
-	defer func() {
-		if recovered {
-			e.flushOutbox(ctx)
-		}
-	}()
-	for _, status := range []string{"ACTIVE", "ACKED"} {
-		err := e.recoverMatchingAlarms(ctx, ports.AlarmFilter{
-			TenantID:         msg.TenantID,
-			DeviceID:         msg.DeviceID,
-			Status:           status,
-			RuleIDPrefix:     directAlarmRulePrefix,
-			ExcludeComponent: true,
-			AlarmTypes:       clearedTypes,
-			Summary:          true,
-			Limit:            alarmRecoveryBatchSize,
-		}, func(listed model.Alarm) bool {
-			return listed.ComponentID == "" &&
-				!strings.Contains(listed.RuleID, ":external:") &&
-				strings.HasPrefix(listed.RuleID, directAlarmRulePrefix) &&
-				directAlarmTypeCleared(msg, listed.AlarmType)
-		}, func(model.Alarm) {
-			recovered = true
-		})
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return e.recoverOpenAlarms(ctx, ports.AlarmFilter{
+		TenantID:         msg.TenantID,
+		DeviceID:         msg.DeviceID,
+		RuleIDPrefix:     directAlarmRulePrefix,
+		ExcludeComponent: true,
+		AlarmTypes:       clearedTypes,
+	}, func(listed model.Alarm) bool {
+		return listed.ComponentID == "" &&
+			!strings.Contains(listed.RuleID, ":external:") &&
+			strings.HasPrefix(listed.RuleID, directAlarmRulePrefix) &&
+			directAlarmTypeCleared(msg, listed.AlarmType)
+	})
 }

@@ -1,11 +1,11 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { UiMessage } from '../ui/feedback.js'
 import { AlertTriangle, BellRing, Clock3, Video, Volume2, X } from '@lucide/vue'
 import { formatTime, session } from '../api'
 import { alarmType } from '../labels'
 import { permissionState } from '../permissions'
-import AlarmLinkedCameras from './AlarmLinkedCameras.vue'
+const AlarmLinkedCameras = defineAsyncComponent(() => import('./AlarmLinkedCameras.vue'))
 import {
   alertKeys,
   alertTagType,

@@ -8,7 +8,7 @@ import { notifyError } from '../../api'
 import { uploadWithProgress } from '../../transfer'
 import { useUnsavedGuard } from '../../composables/unsavedGuard.js'
 import { formatBytes } from '../../format'
-import { agentKey, agentName } from '../../knowledge'
+import { agentKey, agentLabel, agentName } from '../../knowledge'
 
 const visible = defineModel({ type: Boolean, default: false })
 // 可关联的智能体；默认关联第一个。
@@ -30,11 +30,6 @@ watch(
   },
   { immediate: true }
 )
-function agentLabel(id) {
-  if (!id) return '未关联智能体'
-  const agent = props.agents.find(item => agentKey(item) === id)
-  return agent ? agentName(agent) : id
-}
 function chooseFile(file) {
   if (Number(file.size || file.raw?.size || 0) > 32 * 1024 * 1024) {
     selectedFile.value = null
@@ -86,7 +81,7 @@ async function upload() {
     const created = await task.promise
     // 用户已取消或离开页面时，迟到的结果不再关闭弹窗或切换标签。
     if (disposed || uploadTask !== task) return
-    UiMessage.success(`文档已上传并绑定到 ${agentLabel(created.workflowId)}，索引将在后台建立`)
+    UiMessage.success(`文档已上传并绑定到 ${agentLabel(props.agents, created.workflowId)}，索引将在后台建立`)
     selectedFile.value = null
     category.value = 'manual'
     tags.value = []

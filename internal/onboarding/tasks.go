@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"iot-platform/internal/model"
+	"iot-platform/internal/ports"
 )
 
 const DraftKind = "device-draft"
@@ -339,6 +340,32 @@ func (s *TaskService) PreflightBatch(ctx context.Context, tenant string, owner T
 		return BatchPreflight{}, err
 	}
 	out := BatchPreflight{Fingerprint: Hash(fingerprint + "\x00" + batchInputHash(q)), Total: len(q.Rows), Rows: []BatchCheck{}}
+	existingIDs := map[string]bool{}
+	lookupIDs := make([]string, 0, len(q.Rows))
+	lookupSeen := map[string]bool{}
+	for i := range q.Rows {
+		id := batchEnroll(q, i).Device.ID
+		if segment.MatchString(id) && !lookupSeen[id] {
+			lookupSeen[id] = true
+			lookupIDs = append(lookupIDs, id)
+		}
+	}
+	const batchLookupChunk = 500
+	for start := 0; start < len(lookupIDs); start += batchLookupChunk {
+		chunk := lookupIDs[start:min(start+batchLookupChunk, len(lookupIDs))]
+		rows, _, e := s.Service.Repo.ListManagedDevicesFiltered(ctx, ports.DeviceFilter{
+			TenantID:        tenant,
+			RestrictDevices: true,
+			DeviceIDs:       chunk,
+		}, len(chunk), 0)
+		if e != nil {
+			return BatchPreflight{}, e
+		}
+		for _, dev := range rows {
+			existingIDs[dev.ID] = true
+		}
+	}
+	cache := s.Service.newEnrollCache(ctx, tenant, q.ProductID)
 	seen := map[string]bool{}
 	for i := range q.Rows {
 		r := batchEnroll(q, i)
@@ -351,11 +378,9 @@ func (s *TaskService) PreflightBatch(ctx context.Context, tenant string, owner T
 		case r.Connection.Listener != nil:
 			check.Error = "请先配置共享接入点，再批量选择该接入点"
 		default:
-			if _, e := s.Service.Repo.GetManagedDevice(ctx, tenant, r.Device.ID); e == nil {
+			if existingIDs[r.Device.ID] {
 				check.Error = "设备编号已登记"
-			} else if !errors.Is(e, model.ErrNotFound) {
-				return BatchPreflight{}, e
-			} else if _, _, e = s.Service.planEnroll(ctx, tenant, r); e != nil {
+			} else if _, _, e := s.Service.planEnrollWithCache(ctx, tenant, r, cache); e != nil {
 				check.Error = publicTaskError(e)
 			}
 		}
@@ -385,10 +410,11 @@ func (s *TaskService) CreateBatch(ctx context.Context, tenant string, owner Task
 	if !segment.MatchString(q.ID) {
 		return BatchSummary{}, invalid("批量任务标识无效")
 	}
+	inputHash := batchInputHash(q)
 	if existing, e := s.Service.Repo.GetOnboardingRecord(ctx, tenant, q.ID); e == nil {
 		var old batchBody
 		_ = json.Unmarshal(existing.Body, &old)
-		if existing.Kind != BatchKind || existing.OwnerID != owner.Username || old.InputHash != batchInputHash(q) {
+		if existing.Kind != BatchKind || existing.OwnerID != owner.Username || old.InputHash != inputHash {
 			return BatchSummary{}, conflict("任务标识已被其他请求使用")
 		}
 		return summarizeBatch(existing, old), nil
@@ -414,10 +440,10 @@ func (s *TaskService) CreateBatch(ctx context.Context, tenant string, owner Task
 	if err != nil {
 		return BatchSummary{}, err
 	}
-	if Hash(template+"\x00"+batchInputHash(q)) != checked.Fingerprint {
+	if Hash(template+"\x00"+inputHash) != checked.Fingerprint {
 		return BatchSummary{}, conflict("模板在预检期间发生变化，请重试")
 	}
-	b := batchBody{Owner: owner, ProductID: q.ProductID, Fingerprint: q.Fingerprint, TemplateFingerprint: template, InputHash: batchInputHash(q), Input: &q, Total: len(q.Rows), Pending: len(q.Rows)}
+	b := batchBody{Owner: owner, ProductID: q.ProductID, Fingerprint: q.Fingerprint, TemplateFingerprint: template, InputHash: inputHash, Input: &q, Total: len(q.Rows), Pending: len(q.Rows)}
 	data, _ := json.Marshal(b)
 	v, err := s.Service.Repo.SaveOnboardingRecord(ctx, model.OnboardingRecord{TenantID: tenant, ID: q.ID, OwnerID: owner.Username, Kind: BatchKind, Status: "INITIALIZING", Body: data}, 0)
 	return summarizeBatch(v, b), err
@@ -428,14 +454,11 @@ func (s *TaskService) Batch(ctx context.Context, tenant string, owner TaskOwner,
 	if err != nil {
 		return BatchSummary{}, nil, err
 	}
-	summary, err := BatchRecordSummary(v)
-	if err != nil {
-		return summary, nil, err
-	}
 	var b batchBody
 	if err = json.Unmarshal(v.Body, &b); err != nil {
-		return summary, nil, err
+		return BatchSummary{}, nil, err
 	}
+	summary := summarizeBatch(v, b)
 	var rows []model.OnboardingRecord
 	if b.Input != nil {
 		// A task can pause before its first worker pass. Its durable input still

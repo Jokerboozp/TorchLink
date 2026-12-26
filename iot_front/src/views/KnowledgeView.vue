@@ -16,7 +16,7 @@ import { useKnowledgeBinding } from '../composables/useKnowledgeBinding'
 import { confirmDelete } from '../deleteAction'
 import { usePagedList } from '../composables/usePagedList'
 import { formatBytes } from '../format'
-import { agentKey, agentName, categoryLabel, isIndexing, needsChunkRefresh, retryable } from '../knowledge'
+import { agentLabel, categoryLabel, isIndexing, needsChunkRefresh, retryable } from '../knowledge'
 
 const emit = defineEmits(['navigate'])
 const documents = ref([])
@@ -62,7 +62,7 @@ const filteredDocuments = computed(() => {
       }
     }
     if (!q) return true
-    return [doc.filename, doc.title, categoryLabel(doc.category), agentLabel(doc.workflowId)]
+    return [doc.filename, doc.title, categoryLabel(doc.category), agentLabel(agents.value, doc.workflowId)]
       .some(v => String(v || '').toLowerCase().includes(q))
   })
 })
@@ -72,12 +72,6 @@ const binding = useKnowledgeBinding(agents)
 const canUpload = computed(() => can('POST /api/v1/knowledge/documents'))
 // 概况统计由服务端按整个租户汇总，不随翻页变化。
 const summary = ref({ documents: 0, indexed: 0, failed: 0, chunks: 0, bytes: 0 })
-
-function agentLabel(id) {
-  if (!id) return '未关联智能体'
-  const agent = agents.value.find(item => agentKey(item) === id)
-  return agent ? agentName(agent) : id
-}
 
 async function load(silent = false) {
   silent = silent === true
@@ -356,7 +350,7 @@ function removeDocument(row) {
               ></ui-table-column
             >
             <ui-table-column label="关联智能体" min-width="150"
-              ><template #default="{ row }">{{ agentLabel(row.workflowId) }}</template></ui-table-column
+              ><template #default="{ row }">{{ agentLabel(agents, row.workflowId) }}</template></ui-table-column
             >
             <ui-table-column label="索引状态与进度" min-width="165"
               ><template #default="{ row }"><KnowledgeIndexStatus :document="row" /></template
@@ -383,7 +377,7 @@ function removeDocument(row) {
                 </div>
               </div>
               <div class="knowledge-mobile-document-meta">
-                <span>{{ agentLabel(row.workflowId) }}</span
+                <span>{{ agentLabel(agents, row.workflowId) }}</span
                 ><KnowledgeIndexStatus :document="row" />
               </div>
               <div class="knowledge-mobile-document-foot">
@@ -522,9 +516,6 @@ function removeDocument(row) {
 .knowledge-mobile-list {
   display: none;
 }
-.knowledge-stats small.knowledge-stat-warn {
-  color: var(--warning-text);
-}
 .knowledge-filter-bar {
   margin-bottom: var(--space-3);
 }
@@ -537,39 +528,9 @@ function removeDocument(row) {
 :deep(.ui-card__content) {
   overflow-x: hidden;
 }
-@media (max-width: 900px) {
-  .knowledge-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 @media (max-width: 640px) {
   .knowledge-page {
     gap: 14px;
-  }
-  .knowledge-intro {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 14px;
-  }
-  .knowledge-intro-actions {
-    width: 100%;
-  }
-  .knowledge-intro-actions .ui-button {
-    flex: 1;
-    padding-inline: 8px;
-  }
-  .knowledge-stats > div {
-    min-height: 88px;
-    padding: 12px;
-  }
-  .knowledge-stats strong {
-    font-size: 22px;
-  }
-  .knowledge-stats .knowledge-index-state strong {
-    font-size: 16px;
-  }
-  .documents-heading p {
-    display: none;
   }
   .knowledge-table {
     display: none;

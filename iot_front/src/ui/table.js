@@ -113,12 +113,12 @@ export const UiTable = defineComponent({
     }
 
     function renderCards(columns) {
+      const fields = columns.filter(column => typeof column.title === 'string' && column.title)
+      const actions = columns.filter(column => typeof column.title === 'string' && !column.title)
       const body = props.data.length
         ? props.data.map((row, index) => {
             const extra = attrs.rowProps?.(row, index) || {}
             const className = props.rowClassName?.({ row, rowIndex: index })
-            const fields = columns.filter(column => typeof column.title === 'string' && column.title)
-            const actions = columns.filter(column => typeof column.title === 'string' && !column.title)
             return h('article', { ...extra, key: keyOf(row, index), class: ['ui-table-card', className, extra.class] }, [
               h(
                 'dl',
@@ -180,12 +180,12 @@ export const UiTable = defineComponent({
       const fixedClass = col => (col.fixed === 'right' ? 'is-fixed-right' : col.fixed === 'left' ? 'is-fixed-left' : '')
 
       const tbodyRows = []
+      const expandCol = columns.find(c => c.type === 'expand')
       if (props.data.length) {
         props.data.forEach((row, rowIndex) => {
           const rk = keyOf(row, rowIndex)
           const extra = attrs.rowProps?.(row, rowIndex) || {}
           const customClass = props.rowClassName?.({ row, rowIndex })
-          const expandCol = columns.find(c => c.type === 'expand')
           const isExpanded = expandCol && expandedKeys.value.has(rk)
 
           tbodyRows.push(

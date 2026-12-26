@@ -69,14 +69,23 @@ export const useSessionStore = defineStore('session', () => {
     localStorage.setItem('iot_permissions', JSON.stringify(values))
   }
 
-  async function loadCapabilities() {
+  function applyCapabilities(caps: Record<string, unknown> | null) {
+    if (!caps) return
+    capabilities.value = caps
+    enabledMenus.value = Array.isArray(caps.enabledMenus) ? (caps.enabledMenus as string[]) : null
+  }
+
+  async function fetchCapabilities(): Promise<Record<string, unknown> | null> {
     try {
-      const caps = await api('/api/v1/capabilities')
-      capabilities.value = caps
-      enabledMenus.value = Array.isArray(caps?.enabledMenus) ? caps.enabledMenus : null
+      return await api('/api/v1/capabilities')
     } catch {
       /* Capabilities fall back to full static menu when unavailable. */
+      return null
     }
+  }
+
+  async function loadCapabilities() {
+    applyCapabilities(await fetchCapabilities())
   }
 
   /** Starts a session from a login or password-change response. */
@@ -91,11 +100,11 @@ export const useSessionStore = defineStore('session', () => {
 
   /** Reloads permissions and active plugin capabilities from the server. */
   async function refresh() {
-    const me = await api('/api/v1/auth/me')
+    const [me, caps] = await Promise.all([api('/api/v1/auth/me'), fetchCapabilities()])
     applyAccessVersion(String(me.accessVersion ?? ''))
     setPermissions(me.permissions || [])
     identity.value = { ...identity.value, roleNames: Array.isArray(me.roleNames) ? me.roleNames : [] }
-    await loadCapabilities()
+    applyCapabilities(caps)
     return me
   }
 

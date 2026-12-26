@@ -140,6 +140,9 @@ export function parseDeviceRows(text, mode = '', deviceRole = 'DIRECT') {
   })
 }
 
+const SENSITIVE_KEY_RE = /(secret|token|password|access.?key|密钥|令牌|密码)/i
+export const isSensitiveKey = key => SENSITIVE_KEY_RE.test(String(key || ''))
+
 export function restoreEnrollDraft(request = {}) {
   const c = request.connection || {}
   return {
@@ -152,7 +155,7 @@ export function restoreEnrollDraft(request = {}) {
       description: request.device?.description || ''
     },
     labels: Object.entries(request.device?.tags || {})
-      .filter(([key]) => !/(secret|token|password|access.?key|密钥|令牌|密码)/i.test(key))
+      .filter(([key]) => !isSensitiveKey(key))
       .map(([key, value]) => ({ key, value })),
     connection: {
       choice: c.mode === 'dial' ? 'dial' : c.profileId || '',

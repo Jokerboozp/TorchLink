@@ -113,22 +113,15 @@ func (s *Server) listSites(w http.ResponseWriter, r *http.Request) {
 	}
 	state.Points = points
 	sites.SortState(&state)
-	names := map[string]string{}
-	for start := 0; start < len(ids); start += 1000 {
-		end := min(start+1000, len(ids))
-		// The IDs are already limited to the caller's scope.
-		devices, _, err := s.unscopedRepo().ListManagedDevicesFiltered(r.Context(), ports.DeviceFilter{TenantID: tenant, RestrictDevices: true, DeviceIDs: ids[start:end]}, end-start, 0)
-		if err != nil {
-			s.siteError(w, r, err)
-			return
-		}
-		for _, d := range devices {
-			names[d.ID] = d.Name
-		}
+	// The IDs are already limited to the caller's scope.
+	devicesByID, err := loadDevicesByIDs(r.Context(), s.unscopedRepo(), tenant, ids)
+	if err != nil {
+		s.siteError(w, r, err)
+		return
 	}
 	views := make([]sitePointView, len(state.Points))
 	for i, p := range state.Points {
-		views[i] = sitePointView{SitePoint: p, DeviceName: names[p.DeviceID]}
+		views[i] = sitePointView{SitePoint: p, DeviceName: devicesByID[p.DeviceID].Name}
 	}
 	write(w, 200, map[string]any{"revision": state.Revision, "units": state.Units, "buildings": state.Buildings, "floors": state.Floors, "points": views})
 }
@@ -437,7 +430,28 @@ func (s *Server) importSites(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := claims(r)
-	result, err := s.sites.Import(r.Context(), c.TenantID, c.Username, rows, func(deviceID string) bool { return s.checkPointDevice(r, deviceID) == nil })
+	deviceIDs := make([]string, 0, len(rows))
+	seenDevices := make(map[string]struct{}, len(rows))
+	for _, row := range rows {
+		id := strings.TrimSpace(row.DeviceID)
+		if id == "" || !devicescope.Allowed(r.Context(), c.TenantID, id) {
+			continue
+		}
+		if _, dup := seenDevices[id]; dup {
+			continue
+		}
+		seenDevices[id] = struct{}{}
+		deviceIDs = append(deviceIDs, id)
+	}
+	allowedDevices, err := loadDevicesByIDs(r.Context(), s.engine.Repo, c.TenantID, deviceIDs)
+	if err != nil {
+		s.siteError(w, r, err)
+		return
+	}
+	result, err := s.sites.Import(r.Context(), c.TenantID, c.Username, rows, func(deviceID string) bool {
+		_, ok := allowedDevices[deviceID]
+		return ok
+	})
 	if err != nil {
 		if errors.Is(err, sites.ErrValidation) && len(result.Errors) > 0 {
 			write(w, 422, map[string]any{"detail": err.Error(), "status": 422, "title": "Unprocessable Entity", "result": result})
@@ -528,17 +542,10 @@ func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		for start := 0; start < len(ids); start += 500 {
-			end := min(start+500, len(ids))
-			batch := ids[start:end]
-			devs, _, err := s.unscopedRepo().ListManagedDevicesFiltered(r.Context(), ports.DeviceFilter{TenantID: tenant, RestrictDevices: true, DeviceIDs: batch}, len(batch), 0)
-			if err != nil {
-				devErr = err
-				return
-			}
-			for _, d := range devs {
-				deviceInfo[d.ID] = d
-			}
+		var err error
+		deviceInfo, err = loadDevicesByIDs(r.Context(), s.unscopedRepo(), tenant, ids)
+		if err != nil {
+			devErr = err
 		}
 	}()
 	go func() {
@@ -587,16 +594,14 @@ func (s *Server) floorMonitor(w http.ResponseWriter, r *http.Request) {
 		seenGW[d.GatewayID] = true
 		missingGateways = append(missingGateways, d.GatewayID)
 	}
-	for start := 0; start < len(missingGateways); start += 500 {
-		end := min(start+500, len(missingGateways))
-		batch := missingGateways[start:end]
-		gws, _, gwErr := s.unscopedRepo().ListManagedDevicesFiltered(r.Context(), ports.DeviceFilter{TenantID: tenant, RestrictDevices: true, DeviceIDs: batch}, len(batch), 0)
+	if len(missingGateways) > 0 {
+		gws, gwErr := loadDevicesByIDs(r.Context(), s.unscopedRepo(), tenant, missingGateways)
 		if gwErr != nil {
 			s.siteError(w, r, gwErr)
 			return
 		}
-		for _, gw := range gws {
-			deviceInfo[gw.ID] = gw
+		for id, gw := range gws {
+			deviceInfo[id] = gw
 		}
 	}
 	floorCounts := map[string]int{}

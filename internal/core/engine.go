@@ -541,7 +541,7 @@ func (e *Engine) completeStandard(ctx context.Context, msg model.StandardMessage
 		}
 	}
 	defer release()
-	disabled := e.deviceOrGatewayDisabled(ctx, msg.TenantID, msg.DeviceID)
+	disabled := e.DeviceOrGatewayDisabled(ctx, msg.TenantID, msg.DeviceID)
 	recoveredOffline := false
 	for attempt := 0; attempt < casAttempts; attempt++ {
 		current, open, err := e.Repo.LoadDeviceStateWithAlarms(ctx, msg.TenantID, msg.DeviceID)

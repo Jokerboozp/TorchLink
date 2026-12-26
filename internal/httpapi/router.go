@@ -22,7 +22,6 @@ type routeParam struct {
 }
 
 type registeredRoute struct {
-	method     string
 	pattern    string
 	paramNames []string
 	handlers   []routerHandler
@@ -114,7 +113,6 @@ func (e *routerEngine) Handle(method, pattern string, handlers ...routerHandler)
 		}
 	}
 	node.methods[method] = &registeredRoute{
-		method:     method,
 		pattern:    pattern,
 		paramNames: paramNames,
 		handlers:   append([]routerHandler(nil), handlers...),

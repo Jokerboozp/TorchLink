@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -41,7 +42,7 @@ func deviceUsesProfile(d model.ManagedDevice, p model.DeviceAccessProfile, sessi
 	return false
 }
 
-func (s *Server) profileSnapshot(ctx context.Context, tenant string, p model.DeviceAccessProfile) (model.DeviceAccessProfile, []map[string]any) {
+func (s *Server) profileSnapshot(tenant string, p model.DeviceAccessProfile) (model.DeviceAccessProfile, []map[string]any) {
 	sessions := []map[string]any{}
 	if p.Mode == "listener" && p.EdgeNodeID == "" {
 		if runtime, ok := s.protocolListeners.(listenerSnapshot); ok {
@@ -65,17 +66,19 @@ func (s *Server) profileSnapshot(ctx context.Context, tenant string, p model.Dev
 
 func (s *Server) connectorStatus(w http.ResponseWriter, r *http.Request) {
 	tenant := claims(r).TenantID
-	profiles, err := s.engine.Repo.ListDeviceAccessProfiles(r.Context(), tenant)
-	if err != nil {
-		s.fail(w, r, err, "")
-		return
-	}
-	if devicescope.Limited(r.Context()) {
-		profiles = nil
-	} else if products, prodErr := s.engine.Repo.ListProducts(r.Context(), tenant); prodErr == nil {
-		for _, prod := range products {
-			if lp, ok := prod.ListenerProfile(); ok {
-				profiles = append(profiles, lp)
+	var profiles []model.DeviceAccessProfile
+	if !devicescope.Limited(r.Context()) {
+		var err error
+		profiles, err = s.engine.Repo.ListDeviceAccessProfiles(r.Context(), tenant)
+		if err != nil {
+			s.fail(w, r, err, "")
+			return
+		}
+		if products, prodErr := s.engine.Repo.ListProducts(r.Context(), tenant); prodErr == nil {
+			for _, prod := range products {
+				if lp, ok := prod.ListenerProfile(); ok {
+					profiles = append(profiles, lp)
+				}
 			}
 		}
 	}
@@ -92,11 +95,8 @@ func (s *Server) connectorStatus(w http.ResponseWriter, r *http.Request) {
 		return devices[i].CreatedAt > devices[j].CreatedAt
 	})
 	for _, p := range profiles {
-		p, sessions := s.profileSnapshot(r.Context(), tenant, p)
+		p, sessions := s.profileSnapshot(tenant, p)
 		kind := profileTransport(p)
-		if p.Mode == "listener" {
-			kind = strings.ToUpper(p.Network)
-		}
 		recent := []map[string]any{}
 		for _, d := range devices {
 			if deviceUsesProfile(d, p, sessions) && len(recent) < 20 {
@@ -119,31 +119,83 @@ func (s *Server) deviceConnection(w http.ResponseWriter, r *http.Request) {
 		problem(w, 404, "device not found")
 		return
 	}
-	p, productErr := s.engine.Repo.GetProduct(r.Context(), tenant, d.ProductID)
+	ctx := r.Context()
+	var (
+		p           model.Product
+		productErr  error
+		state       model.DeviceState
+		latest      model.StandardMessage
+		properties  []model.StandardMessage
+		propErr     error
+		all         []model.DeviceAccessProfile
+		allErr      error
+		alarms      []model.Alarm
+		alarmErr    error
+		revocations []model.CredentialRevocation
+		revErr      error
+		wg          sync.WaitGroup
+	)
+	limited := devicescope.Limited(ctx)
+	wg.Add(6)
+	go func() {
+		defer wg.Done()
+		p, productErr = s.engine.Repo.GetProduct(ctx, tenant, d.ProductID)
+	}()
+	go func() {
+		defer wg.Done()
+		state, _ = s.engine.Repo.GetDeviceState(ctx, tenant, d.ID)
+	}()
+	go func() {
+		defer wg.Done()
+		latest, _ = s.engine.Repo.GetLatestMessage(ctx, tenant, d.ID)
+	}()
+	go func() {
+		defer wg.Done()
+		properties, _, propErr = s.engine.Repo.ListDeviceMessages(ctx, tenant, d.ID, model.PropertyReport, 1, 0)
+	}()
+	go func() {
+		defer wg.Done()
+		alarms, alarmErr = s.engine.Repo.ListAlarms(ctx, ports.AlarmFilter{TenantID: tenant, DeviceID: d.ID, Limit: 5})
+	}()
+	go func() {
+		defer wg.Done()
+		revocations, revErr = s.engine.Repo.ListCredentialRevocations(ctx, tenant, d.ID, false)
+	}()
+	if !limited {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			all, allErr = s.engine.Repo.ListDeviceAccessProfiles(ctx, tenant)
+		}()
+	}
+	wg.Wait()
+	if propErr != nil {
+		s.fail(w, r, propErr, "")
+		return
+	}
+	if allErr != nil {
+		s.fail(w, r, allErr, "")
+		return
+	}
+	if alarmErr != nil {
+		s.fail(w, r, alarmErr, "")
+		return
+	}
+	if revErr != nil {
+		s.fail(w, r, revErr, "")
+		return
+	}
 	isChild := d.IsChild()
-	state, _ := s.engine.Repo.GetDeviceState(r.Context(), tenant, d.ID)
-	latest, _ := s.engine.Repo.GetLatestMessage(r.Context(), tenant, d.ID)
-	properties, _, err := s.engine.Repo.ListDeviceMessages(r.Context(), tenant, d.ID, model.PropertyReport, 1, 0)
-	if err != nil {
-		s.fail(w, r, err, "")
-		return
-	}
 	var profile *model.DeviceAccessProfile
-	all, err := s.engine.Repo.ListDeviceAccessProfiles(r.Context(), tenant)
-	if err != nil {
-		s.fail(w, r, err, "")
-		return
-	}
-	if listener, ok := p.ListenerProfile(); ok {
-		all = append(all, listener)
-	}
-	if devicescope.Limited(r.Context()) {
-		all = nil
+	if !limited {
+		if listener, ok := p.ListenerProfile(); ok {
+			all = append(all, listener)
+		}
 	}
 	candidates := []model.DeviceAccessProfile{}
 	byProfile := map[string][]map[string]any{}
 	for _, candidate := range all {
-		candidate, live := s.profileSnapshot(r.Context(), tenant, candidate)
+		candidate, live := s.profileSnapshot(tenant, candidate)
 		if !deviceUsesProfile(d, candidate, live) {
 			continue
 		}
@@ -188,29 +240,16 @@ func (s *Server) deviceConnection(w http.ResponseWriter, r *http.Request) {
 	kind := d.Connector
 	if kind == "" && profile != nil {
 		kind = profileTransport(*profile)
-		if profile.Mode == "listener" {
-			kind = strings.ToUpper(profile.Network)
-		}
 	}
 	protocolID, version := "", ""
 	bindingRevision := int64(0)
 	if d.Connector == "HTTP" || d.Connector == "MQTT" {
 		protocolID, version = parser.StandardProtocolID, "1.0.0"
-	} else if binding, e := s.engine.Repo.GetProductProtocolBinding(r.Context(), tenant, d.ProductID); e == nil {
+	} else if binding, e := s.engine.Repo.GetProductProtocolBinding(ctx, tenant, d.ProductID); e == nil {
 		protocolID, version = binding.ProtocolID, binding.Version
 		bindingRevision = binding.UpdatedAt
 	} else if profile != nil {
 		protocolID, version = profile.ProtocolID, profile.ProtocolVersion
-	}
-	alarms, err := s.engine.Repo.ListAlarms(r.Context(), ports.AlarmFilter{TenantID: tenant, DeviceID: d.ID, Limit: 5})
-	if err != nil {
-		s.fail(w, r, err, "")
-		return
-	}
-	revocations, err := s.engine.Repo.ListCredentialRevocations(r.Context(), tenant, d.ID, false)
-	if err != nil {
-		s.fail(w, r, err, "")
-		return
 	}
 	// A check starts at a caller-selected observation time, but never predates the
 	// saved device and selected connection revisions. The ordinary detail view
@@ -317,42 +356,45 @@ func (s *Server) deviceConnection(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			for _, idx := range older {
+				if _, ok := olderStandards[idx.MessageID]; !ok {
+					continue
+				}
 				raw, rawErr := s.engine.GetRaw(r.Context(), idx)
 				if rawErr != nil || raw.TenantID != tenant || raw.ProductID != d.ProductID || raw.DeviceID != d.ID || !fieldSource(raw.Source) {
 					continue
 				}
-				if _, ok := olderStandards[idx.MessageID]; ok {
-					ingest["previousParsedAt"] = idx.ReceivedAt
-					break
-				}
+				ingest["previousParsedAt"] = idx.ReceivedAt
+				break
 			}
 		}
 	}
 	var parent any
-	if !devicescope.Allowed(r.Context(), tenant, d.GatewayID) {
+	var parentGateway *model.ManagedDevice
+	if !devicescope.Allowed(ctx, tenant, d.GatewayID) {
 		d.GatewayID = ""
 	}
 	if d.GatewayID != "" {
-		if gateway, e := s.engine.Repo.GetManagedDevice(r.Context(), tenant, d.GatewayID); e == nil {
+		if gateway, e := s.engine.Repo.GetManagedDevice(ctx, tenant, d.GatewayID); e == nil {
+			parentGateway = &gateway
 			parent = map[string]any{"id": gateway.ID, "name": gateway.Name}
 		}
 	}
-	release, _ := s.engine.Repo.GetProtocolRelease(r.Context(), tenant, protocolID, version)
+	release, _ := s.engine.Repo.GetProtocolRelease(ctx, tenant, protocolID, version)
 	canCommand := protocolworker.HasCapability(release, "encode") && (profile == nil || profile.EdgeNodeID == "")
 	if d.GatewayID != "" {
 		canCommand = canCommand && profile != nil
 		if profile != nil {
-			binding, e := s.engine.Repo.GetProductProtocolBinding(r.Context(), tenant, profile.ProductID)
+			binding, e := s.engine.Repo.GetProductProtocolBinding(ctx, tenant, profile.ProductID)
 			if e != nil {
 				canCommand = false
 			} else {
-				outer, e := s.engine.Repo.GetProtocolRelease(r.Context(), tenant, binding.ProtocolID, binding.Version)
+				outer, e := s.engine.Repo.GetProtocolRelease(ctx, tenant, binding.ProtocolID, binding.Version)
 				canCommand = canCommand && e == nil && protocolworker.HasCapability(outer, "encode")
 			}
 		}
 	}
 
-	diagnosis := s.connectionDiagnosis(r.Context(), tenant, d, p, productErr == nil, isChild, parent != nil, profile, ingest, selectedRaw)
+	diagnosis := s.connectionDiagnosis(ctx, tenant, d, p, productErr == nil, isChild, parentGateway, profile, ingest, selectedRaw)
 	write(w, 200, map[string]any{"diagnosis": diagnosis, "parent": parent, "accessInfo": s.deviceAccessInfo(d, p), "ingest": ingest, "recentAlarms": alarms, "revocations": revocations, "mqttCommandAvailable": d.Connector == "MQTT" && s.onboarding.PublishCommand != nil, "device": d.Public(p), "product": p, "connector": kind, "protocolId": protocolID, "protocolVersion": version, "canCommand": canCommand, "profile": profile, "profiles": candidates, "connection": state, "sessions": sessions, "latest": latest, "latestProperties": properties, "credentialSupported": d.UsesPlatformCredentials(p), "credentialEnabled": d.UsesPlatformCredentials(p) && d.SecretHash != ""})
 }
 
@@ -370,7 +412,7 @@ func fieldSource(source string) bool {
 	return strings.HasPrefix(source, "go-protocol-")
 }
 
-func (s *Server) connectionDiagnosis(ctx context.Context, tenant string, d model.ManagedDevice, p model.Product, productFound, isChild, parentVisible bool, profile *model.DeviceAccessProfile, ingest map[string]any, selected *model.RawArchiveIndex) onboarding.Diagnosis {
+func (s *Server) connectionDiagnosis(ctx context.Context, tenant string, d model.ManagedDevice, p model.Product, productFound, isChild bool, parentGateway *model.ManagedDevice, profile *model.DeviceAccessProfile, ingest map[string]any, selected *model.RawArchiveIndex) onboarding.Diagnosis {
 	plan, planErr := s.onboarding.Plan(ctx, tenant, p)
 	in := onboarding.DiagnosisInput{
 		ProductEnabled:  productFound && p.Status == "ENABLED",
@@ -378,7 +420,7 @@ func (s *Server) connectionDiagnosis(ctx context.Context, tenant string, d model
 		DeviceEnabled:   d.Status == "ENABLED",
 		UsesCredentials: d.UsesPlatformCredentials(p),
 		IsChild:         isChild,
-		ParentVisible:   parentVisible,
+		ParentVisible:   parentGateway != nil,
 		Profile:         profile,
 	}
 	if verification, err := s.onboarding.VerifyDevice(ctx, tenant, d.ID); err == nil {
@@ -388,12 +430,10 @@ func (s *Server) connectionDiagnosis(ctx context.Context, tenant string, d model
 	if d.Connector == "MQTT" {
 		address = s.cfg.MQTTPublicURL
 	}
-	if isChild && profile == nil && d.GatewayID != "" {
+	if isChild && profile == nil && parentGateway != nil {
 		// Children of a credential gateway report through the gateway's HTTP ingress.
-		if gateway, err := s.engine.Repo.GetManagedDevice(ctx, tenant, d.GatewayID); err == nil {
-			if gatewayProduct, err := s.engine.Repo.GetProduct(ctx, tenant, gateway.ProductID); err == nil && gateway.UsesPlatformCredentials(gatewayProduct) {
-				in.UsesCredentials, address = true, s.cfg.DeviceHTTPPublicURL
-			}
+		if gatewayProduct, err := s.engine.Repo.GetProduct(ctx, tenant, parentGateway.ProductID); err == nil && parentGateway.UsesPlatformCredentials(gatewayProduct) {
+			in.UsesCredentials, address = true, s.cfg.DeviceHTTPPublicURL
 		}
 	}
 	in.AddressReady = publicEndpoint(address) != ""

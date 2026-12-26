@@ -147,7 +147,7 @@ func (s *Server) stateEvent(w http.ResponseWriter, r *http.Request) {
 	if decode(w, r, &v) != nil {
 		return
 	}
-	v.TenantID = tenant(claims(r), v.TenantID)
+	v.TenantID = claims(r).TenantID
 	if err := s.engine.UpdateDeviceState(r.Context(), v); err != nil {
 		problem(w, 422, err.Error())
 		return

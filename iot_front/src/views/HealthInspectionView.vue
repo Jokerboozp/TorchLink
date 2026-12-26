@@ -58,9 +58,9 @@ async function loadHistory() {
     historyLoading.value = false
   }
 }
-const pageLoading = ref(false)
-const pageLoader = useListLoader(pageLoading)
+const pageLoader = useListLoader()
 const error = ref('')
+const trendHistory = computed(() => [...history.value].slice(0, 10).reverse())
 const progressPercentage = computed(() => Math.max(0, Math.min(100, Number(progress.value?.progress || 0))))
 const progressStatus = computed(() =>
   progress.value?.status === 'failed' ? 'exception' : progress.value?.status === 'succeeded' ? 'success' : undefined
@@ -338,7 +338,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="inspection-trend-bars">
             <button
-              v-for="h in [...history].slice(0, 10).reverse()"
+              v-for="h in trendHistory"
               :key="h.reportId"
               type="button"
               class="trend-col"
@@ -434,12 +434,6 @@ onBeforeUnmount(() => {
   gap: 8px;
   margin-left: auto;
 }
-.inspection-history-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
 .inspection-report-head {
   display: flex;
   align-items: center;
@@ -448,16 +442,29 @@ onBeforeUnmount(() => {
   gap: 10px 16px;
 }
 .inspection-report-meta {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  margin: 0;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
   color: var(--text-muted);
   font-size: var(--font-size-sm);
 }
 .inspection-report-meta strong {
   color: var(--text-strong);
+}
+.inspection-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.inspection-scope span {
+  padding: 3px 9px;
+  color: var(--text-secondary);
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-size: 12px;
 }
 .inspection-scope .is-hit {
   color: var(--primary-text);
@@ -489,10 +496,6 @@ button.count-tile {
 }
 button.count-tile:hover {
   border-color: var(--primary-border);
-}
-button.count-tile.is-active {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 24%, transparent);
 }
 .inspection-counts span {
   color: var(--text-secondary);
@@ -538,12 +541,6 @@ button.count-tile.is-active {
 .inspection-counts .alarm strong {
   color: var(--flame-text);
 }
-.top-gap-sm {
-  margin-top: var(--space-3);
-}
-.inspection-findings {
-  margin-left: var(--space-2);
-}
 .report-text {
   color: var(--text-secondary);
   font-size: var(--font-size-sm);
@@ -557,59 +554,6 @@ button.count-tile.is-active {
 }
 .inspection-page {
   min-width: 0;
-}
-.inspection-hero {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  padding: 16px 20px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-left: 4px solid var(--primary);
-  border-radius: 10px;
-}
-.inspection-hero-copy {
-  min-width: 0;
-}
-.inspection-scope {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-}
-.inspection-scope span {
-  padding: 3px 9px;
-  color: var(--text-secondary);
-  background: var(--surface-inset);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  font-size: 12px;
-}
-.inspection-hero-side {
-  flex: none;
-  display: grid;
-  justify-items: end;
-  gap: 10px;
-}
-.inspection-hero-side > small,
-.inspection-schedule-meta small {
-  color: var(--text-muted);
-  font-size: 12px;
-}
-.inspection-hero-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.inspection-hero-actions :deep(.ui-button) {
-  min-width: 112px;
-}
-.inspection-hero-actions :deep(.ui-button--primary) {
-  min-width: 132px;
-  height: 38px;
 }
 .inspection-empty {
   min-height: 122px;
@@ -662,27 +606,6 @@ button.count-tile.is-active {
   justify-content: space-between;
   gap: 12px;
   margin-top: 8px;
-}
-.inspection-findings {
-  display: inline-block;
-  margin-left: 8px;
-  color: var(--text);
-  line-height: 1.6;
-}
-@media (max-width: 760px) {
-  .inspection-hero {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 18px;
-    padding: 17px;
-  }
-  .inspection-hero-side {
-    justify-items: stretch;
-  }
-  .inspection-hero-actions :deep(.ui-button) {
-    flex: 1;
-    min-width: 0;
-  }
 }
 .inspection-trend {
   padding: var(--space-3);
@@ -751,78 +674,7 @@ button.count-tile.is-active {
   font-size: 11px;
   color: var(--text-muted);
 }
-.findings-filter-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4) var(--space-2);
-}
-.findings-severity-select {
-  flex: 0 0 150px;
-  width: 150px;
-  max-width: 150px;
-}
-.findings-keyword-input {
-  flex: 0 1 280px;
-  width: 280px;
-  max-width: 280px;
-}
-.remediation-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.remediation-cell__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.remediation-cell__actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-.remediation-history {
-  font-size: var(--font-size-xs);
-  color: var(--text-muted);
-}
-.remediation-history summary {
-  cursor: pointer;
-  color: var(--text-secondary);
-}
-.remediation-history p {
-  margin: 4px 0 0;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-.remediation-empty {
-  color: var(--text-subtle);
-}
-.cascade-badge {
-  margin-left: var(--space-1);
-}
-.inspection-schedule-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-}
-.inspection-report-meta {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0 0 var(--space-3);
-}
 @media (max-width: 560px) {
-  .findings-severity-select,
-  .findings-keyword-input {
-    width: 100%;
-  }
   .inspection-progress-meta {
     display: grid;
     gap: 2px;

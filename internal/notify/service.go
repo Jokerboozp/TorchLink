@@ -384,7 +384,7 @@ func (s *Service) retry(ctx context.Context, t Task, cause error) error {
 		return ctx.Err()
 	}
 	t.Attempts++
-	t.LastError = truncate(cause.Error(), 500)
+	t.LastError = model.TruncateRunes(cause.Error(), 500)
 	if t.Attempts >= s.maxAttempts() {
 		t.Status = StatusFailed
 		s.count("notification_failed_total")
@@ -397,21 +397,8 @@ func (s *Service) retry(ctx context.Context, t Task, cause error) error {
 	return s.Store.FinishTask(ctx, t)
 }
 
-func truncate(v string, n int) string {
-	return model.TruncateRunes(v, n)
-}
-
-// render builds the message and resolves the stage's recipients.
-func (s *Service) render(ctx context.Context, a model.Alarm, p Policy, stage Stage, t Task) (Message, []string, error) {
-	contacts := []Contact{}
-	if len(stage.Users) > 0 || len(stage.Roles) > 0 {
-		users, err := s.Directory.UserContacts(ctx, a.TenantID, a.DeviceID, stage.Users, stage.Roles)
-		if err != nil {
-			return Message{}, nil, err
-		}
-		contacts = append(contacts, users...)
-	}
-	emails, mobiles, recipients := []string{}, []string{}, []string{}
+func (s *Service) resolveStageContacts(ctx context.Context, tenant, deviceID string, stage Stage) (emails, mobiles, recipients []string, err error) {
+	emails, mobiles, recipients = []string{}, []string{}, []string{}
 	seen := map[string]bool{}
 	add := func(list *[]string, v string) {
 		if v = strings.TrimSpace(v); v != "" && !seen[v] {
@@ -419,11 +406,17 @@ func (s *Service) render(ctx context.Context, a model.Alarm, p Policy, stage Sta
 			*list = append(*list, v)
 		}
 	}
-	for _, c := range contacts {
-		add(&emails, c.Email)
-		add(&mobiles, c.Phone)
-		if c.Name != "" {
-			recipients = append(recipients, c.Name)
+	if len(stage.Users) > 0 || len(stage.Roles) > 0 {
+		users, err := s.Directory.UserContacts(ctx, tenant, deviceID, stage.Users, stage.Roles)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		for _, c := range users {
+			add(&emails, c.Email)
+			add(&mobiles, c.Phone)
+			if c.Name != "" {
+				recipients = append(recipients, c.Name)
+			}
 		}
 	}
 	for _, v := range stage.Emails {
@@ -431,6 +424,15 @@ func (s *Service) render(ctx context.Context, a model.Alarm, p Policy, stage Sta
 	}
 	for _, v := range stage.Mobiles {
 		add(&mobiles, v)
+	}
+	return emails, mobiles, recipients, nil
+}
+
+// render builds the message and resolves the stage's recipients.
+func (s *Service) render(ctx context.Context, a model.Alarm, p Policy, stage Stage, t Task) (Message, []string, error) {
+	emails, mobiles, recipients, err := s.resolveStageContacts(ctx, a.TenantID, a.DeviceID, stage)
+	if err != nil {
+		return Message{}, nil, err
 	}
 	device := a.DeviceName
 	if device == "" {
@@ -543,6 +545,11 @@ func (s *Service) Test(ctx context.Context, tenant, channelID string, emails, mo
 	return s.Sender.Send(sendCtx, channel, secret, msg)
 }
 
+func (s *Service) resolveStageEmails(ctx context.Context, tenant, deviceID string, stage Stage) ([]string, error) {
+	emails, _, _, err := s.resolveStageContacts(ctx, tenant, deviceID, stage)
+	return emails, err
+}
+
 // SendSummary counts only devices covered by the first stage of a matching
 // policy. SMTP recipients get separate counts, robots use the channel scope.
 func (s *Service) SendSummary(ctx context.Context, tenant string, items []model.DeviceHealthItem) error {
@@ -577,6 +584,8 @@ func (s *Service) SendSummary(ctx context.Context, tenant string, items []model.
 				continue
 			}
 			stage := p.Stages[0]
+			var smtpEmails []string
+			smtpResolved := false
 			for _, id := range stage.ChannelIDs {
 				kind := enabled[id]
 				if kind == "" {
@@ -586,11 +595,14 @@ func (s *Service) SendSummary(ctx context.Context, tenant string, items []model.
 					seen[target{id, ""}] = true
 					continue
 				}
-				msg, _, err := s.render(ctx, alarm, p, stage, Task{})
-				if err != nil {
-					return err
+				if !smtpResolved {
+					smtpEmails, err = s.resolveStageEmails(ctx, tenant, item.DeviceID, stage)
+					if err != nil {
+						return err
+					}
+					smtpResolved = true
 				}
-				for _, email := range msg.Emails {
+				for _, email := range smtpEmails {
 					seen[target{id, email}] = true
 				}
 			}
@@ -602,22 +614,37 @@ func (s *Service) SendSummary(ctx context.Context, tenant string, items []model.
 			totals[k][level]++
 		}
 	}
+	type loadedChannel struct {
+		channel Channel
+		secret  ChannelSecret
+		usable  bool
+		err     error
+	}
+	channelCache := map[string]loadedChannel{}
 	var failures []error
 	for k, n := range totals {
 		if n["CRITICAL"]+n["HIGH"] == 0 {
 			continue
 		}
-		c, sealed, err := s.Store.GetChannel(ctx, tenant, k.channel)
-		if err != nil {
-			failures = append(failures, err)
+		entry, cached := channelCache[k.channel]
+		if !cached {
+			c, sealed, loadErr := s.Store.GetChannel(ctx, tenant, k.channel)
+			if loadErr != nil {
+				entry = loadedChannel{err: loadErr}
+			} else if !c.Enabled || c.Type != enabled[k.channel] {
+				entry = loadedChannel{usable: false}
+			} else if secret, openErr := s.Cipher.Open(tenant, c.ID, sealed); openErr != nil {
+				entry = loadedChannel{err: openErr}
+			} else {
+				entry = loadedChannel{channel: c, secret: secret, usable: true}
+			}
+			channelCache[k.channel] = entry
+		}
+		if entry.err != nil {
+			failures = append(failures, entry.err)
 			continue
 		}
-		if !c.Enabled || c.Type != enabled[k.channel] {
-			continue
-		}
-		secret, err := s.Cipher.Open(tenant, c.ID, sealed)
-		if err != nil {
-			failures = append(failures, err)
+		if !entry.usable {
 			continue
 		}
 		msg := Message{Title: "【智能巡检预警】", Text: fmt.Sprintf("严重 %d 项，高危 %d 项，中危 %d 项。请登录平台查看智能巡检报告。", n["CRITICAL"], n["HIGH"], n["MEDIUM"]), Event: map[string]any{"event": "inspection_summary", "tenantId": tenant}}
@@ -626,7 +653,7 @@ func (s *Service) SendSummary(ctx context.Context, tenant string, items []model.
 			msg.Emails = []string{k.email}
 		}
 		sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		err = s.Sender.Send(sendCtx, c, secret, msg)
+		err = s.Sender.Send(sendCtx, entry.channel, entry.secret, msg)
 		cancel()
 		if err != nil {
 			failures = append(failures, err)

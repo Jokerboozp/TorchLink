@@ -76,7 +76,7 @@ func (s *Server) aiProviderConfigView(r *http.Request, config ports.AIPluginConf
 	if s.canConfigureAI(r) {
 		view["baseUrl"] = config.BaseURL
 		if key != "" {
-			view["apiKeyHint"] = key[:minInt(len(key), 4)] + "***"
+			view["apiKeyHint"] = key[:min(len(key), 4)] + "***"
 		}
 	}
 	return view
@@ -246,13 +246,6 @@ func (s *Server) validateAIProviderURL(raw string) error {
 		return errors.New("公网模型接口须使用 HTTPS，明文 HTTP 只用于局域网内的模型服务")
 	}
 	return nil
-}
-
-func minInt(left, right int) int {
-	if left < right {
-		return left
-	}
-	return right
 }
 
 func validAIModelName(value string) bool {

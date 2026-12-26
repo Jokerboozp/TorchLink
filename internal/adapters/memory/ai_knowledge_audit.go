@@ -3,7 +3,6 @@ package memory
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"iot-platform/internal/model"
 	"iot-platform/internal/ports"
 	"math"
@@ -492,8 +491,6 @@ func cloneManaged(v model.ManagedDevice) model.ManagedDevice {
 	}
 	return v
 }
-
-var _ = fmt.Sprintf
 
 func (r *Repository) MarkRawParseResult(_ context.Context, tenant, id string, _, at int64, message string) error {
 	r.mu.Lock()

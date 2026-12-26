@@ -16,7 +16,6 @@ import (
 // Store is implemented by the PostgreSQL repository.
 type Store interface {
 	PurgeRange(ctx context.Context, table string, from, to time.Time, limit int) (int64, error)
-	OldestRetained(ctx context.Context, table string) (time.Time, bool, error)
 }
 
 // PartitionStore is implemented by a store whose large tables are

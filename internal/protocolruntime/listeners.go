@@ -71,155 +71,77 @@ func (r *Listeners) DroppedFrames() int64 { return r.dropped.Load() }
 // immediately for local changes.
 const admissionTTL = 2 * time.Second
 
-type admissionCache struct {
-	mu       sync.RWMutex
-	profiles map[string]cachedAdmission
-	products map[string]cachedAdmission
-	bindings map[string]cachedBinding
-	releases map[string]cachedRelease
-	devices  map[string]cachedDevice
+type ttlEntry[T any] struct {
+	value T
+	at    time.Time
+}
+
+type ttlMap[T any] struct {
+	items map[string]ttlEntry[T]
+}
+
+func (m *ttlMap[T]) get(key string) (T, bool) {
+	v, found := m.items[key]
+	return v.value, found && time.Since(v.at) < admissionTTL
+}
+
+func (m *ttlMap[T]) put(key string, value T) {
+	if m.items == nil || len(m.items) > 4096 {
+		m.items = map[string]ttlEntry[T]{}
+	}
+	m.items[key] = ttlEntry[T]{value: value, at: time.Now()}
+}
+
+func (m *ttlMap[T]) invalidate(prefix string) {
+	if prefix == "" {
+		m.items = nil
+		return
+	}
+	for k := range m.items {
+		if strings.HasPrefix(k, prefix) {
+			delete(m.items, k)
+		}
+	}
 }
 
 type cachedAdmission struct {
 	ok     bool
 	config string
-	at     time.Time
 }
 
-type cachedBinding struct {
-	value model.ProductProtocolBinding
-	at    time.Time
+type admissionCache struct {
+	mu       sync.RWMutex
+	profiles ttlMap[cachedAdmission]
+	products ttlMap[cachedAdmission]
+	bindings ttlMap[model.ProductProtocolBinding]
+	releases ttlMap[model.ProtocolRelease]
+	devices  ttlMap[model.ManagedDevice]
 }
 
-type cachedRelease struct {
-	value model.ProtocolRelease
-	at    time.Time
+func cacheGet[T any](mu *sync.RWMutex, m *ttlMap[T], key string) (T, bool) {
+	mu.RLock()
+	defer mu.RUnlock()
+	return m.get(key)
 }
 
-type cachedDevice struct {
-	value model.ManagedDevice
-	at    time.Time
-}
-
-func (c *admissionCache) getProfile(key string) (cachedAdmission, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	v, found := c.profiles[key]
-	return v, found && time.Since(v.at) < admissionTTL
-}
-
-func (c *admissionCache) putProfile(key string, v cachedAdmission) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.profiles == nil || len(c.profiles) > 4096 {
-		c.profiles = map[string]cachedAdmission{}
-	}
-	v.at = time.Now()
-	c.profiles[key] = v
-}
-
-func (c *admissionCache) getProduct(key string) (cachedAdmission, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	v, found := c.products[key]
-	return v, found && time.Since(v.at) < admissionTTL
-}
-
-func (c *admissionCache) putProduct(key string, v cachedAdmission) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.products == nil || len(c.products) > 4096 {
-		c.products = map[string]cachedAdmission{}
-	}
-	v.at = time.Now()
-	c.products[key] = v
-}
-
-func (c *admissionCache) getBinding(key string) (model.ProductProtocolBinding, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	v, found := c.bindings[key]
-	return v.value, found && time.Since(v.at) < admissionTTL
-}
-
-func (c *admissionCache) putBinding(key string, value model.ProductProtocolBinding) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.bindings == nil || len(c.bindings) > 4096 {
-		c.bindings = map[string]cachedBinding{}
-	}
-	c.bindings[key] = cachedBinding{value: value, at: time.Now()}
-}
-
-func (c *admissionCache) getRelease(key string) (model.ProtocolRelease, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	v, found := c.releases[key]
-	return v.value, found && time.Since(v.at) < admissionTTL
-}
-
-func (c *admissionCache) putRelease(key string, value model.ProtocolRelease) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.releases == nil || len(c.releases) > 4096 {
-		c.releases = map[string]cachedRelease{}
-	}
-	c.releases[key] = cachedRelease{value: value, at: time.Now()}
-}
-
-func (c *admissionCache) getDevice(key string) (model.ManagedDevice, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	v, found := c.devices[key]
-	return v.value, found && time.Since(v.at) < admissionTTL
-}
-
-func (c *admissionCache) putDevice(key string, value model.ManagedDevice) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.devices == nil || len(c.devices) > 4096 {
-		c.devices = map[string]cachedDevice{}
-	}
-	c.devices[key] = cachedDevice{value: value, at: time.Now()}
+func cachePut[T any](mu *sync.RWMutex, m *ttlMap[T], key string, value T) {
+	mu.Lock()
+	defer mu.Unlock()
+	m.put(key, value)
 }
 
 func (c *admissionCache) invalidate(tenantID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if tenantID == "" {
-		c.profiles = nil
-		c.products = nil
-		c.bindings = nil
-		c.releases = nil
-		c.devices = nil
-		return
+	prefix := ""
+	if tenantID != "" {
+		prefix = tenantID + "\x00"
 	}
-	prefix := tenantID + "\x00"
-	for k := range c.profiles {
-		if strings.HasPrefix(k, prefix) {
-			delete(c.profiles, k)
-		}
-	}
-	for k := range c.products {
-		if strings.HasPrefix(k, prefix) {
-			delete(c.products, k)
-		}
-	}
-	for k := range c.bindings {
-		if strings.HasPrefix(k, prefix) {
-			delete(c.bindings, k)
-		}
-	}
-	for k := range c.releases {
-		if strings.HasPrefix(k, prefix) {
-			delete(c.releases, k)
-		}
-	}
-	for k := range c.devices {
-		if strings.HasPrefix(k, prefix) {
-			delete(c.devices, k)
-		}
-	}
+	c.profiles.invalidate(prefix)
+	c.products.invalidate(prefix)
+	c.bindings.invalidate(prefix)
+	c.releases.invalidate(prefix)
+	c.devices.invalidate(prefix)
 }
 
 // ProtocolsChanged invalidates cached protocol bindings, releases, profiles,
@@ -349,14 +271,11 @@ func (r *Listeners) Status(tenant, profile string) (string, string, int64) {
 		return "ERROR", err.Error(), 0
 	}
 	h.mu.Lock()
-	last, lastError := h.lastAcceptedAt, h.lastError
+	last, lastError, sessionCount := h.lastAcceptedAt, h.lastError, len(h.sessions)
 	h.mu.Unlock()
 	if p.ConnectionMode == "dial" {
-		h.mu.Lock()
-		count, message := len(h.sessions), h.lastError
-		h.mu.Unlock()
-		if count == 0 {
-			return "CONNECTING", message, last
+		if sessionCount == 0 {
+			return "CONNECTING", lastError, last
 		}
 		return "CONNECTED", "", last
 	}
@@ -470,24 +389,24 @@ func (r *Listeners) warn(message string, err error) {
 
 func (r *Listeners) release(ctx context.Context, p model.DeviceAccessProfile) (model.ProtocolRelease, error) {
 	bindingKey := p.TenantID + "\x00" + p.ProductID
-	binding, ok := r.checks.getBinding(bindingKey)
+	binding, ok := cacheGet(&r.checks.mu, &r.checks.bindings, bindingKey)
 	if !ok {
 		var err error
 		binding, err = r.repo.GetProductProtocolBinding(ctx, p.TenantID, p.ProductID)
 		if err != nil {
 			return model.ProtocolRelease{}, fmt.Errorf("product binding: %w", err)
 		}
-		r.checks.putBinding(bindingKey, binding)
+		cachePut(&r.checks.mu, &r.checks.bindings, bindingKey, binding)
 	}
 	releaseKey := p.TenantID + "\x00" + binding.ProtocolID + "\x00" + binding.Version
-	release, ok := r.checks.getRelease(releaseKey)
+	release, ok := cacheGet(&r.checks.mu, &r.checks.releases, releaseKey)
 	if !ok {
 		var err error
 		release, err = r.repo.GetProtocolRelease(ctx, p.TenantID, binding.ProtocolID, binding.Version)
 		if err != nil {
 			return release, err
 		}
-		r.checks.putRelease(releaseKey, release)
+		cachePut(&r.checks.mu, &r.checks.releases, releaseKey, release)
 	}
 	if release.Status != "PUBLISHED" {
 		return release, errors.New("listener protocol release is not published")
@@ -805,15 +724,17 @@ func (s *listenerSession) prepareRelease(ctx context.Context, p model.DeviceAcce
 	return s.release, append(json.RawMessage(nil), s.state...), nil
 }
 
-func (s *listenerSession) invokeWith(ctx context.Context, p model.DeviceAccessProfile, release model.ProtocolRelease, state json.RawMessage, deviceID string, request protocolworker.Request) (protocolworker.Response, error) {
-	r := s.host.owner
+func profileTimeout(p model.DeviceAccessProfile) time.Duration {
 	timeout := time.Duration(p.TimeoutMs) * time.Millisecond
 	if timeout <= 0 {
-		timeout = 5 * time.Second
+		return 5 * time.Second
 	}
-	if timeout > 30*time.Second {
-		timeout = 30 * time.Second
-	}
+	return min(timeout, 30*time.Second)
+}
+
+func (s *listenerSession) invokeWith(ctx context.Context, p model.DeviceAccessProfile, release model.ProtocolRelease, state json.RawMessage, deviceID string, request protocolworker.Request) (protocolworker.Response, error) {
+	r := s.host.owner
+	timeout := profileTimeout(p)
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	select {
@@ -908,28 +829,8 @@ func (s *listenerSession) frame(data []byte, datagram bool) (int, bool, error) {
 			if err != nil {
 				return 0, false, err
 			}
-			s.mu.Lock()
-			if s.closed {
-				s.mu.Unlock()
-				return 0, false, errors.New("listener stopped")
-			}
-			wasUnidentified := s.deviceID == ""
-			s.partial = false
-			s.deviceID = device.ID
-			s.lastSeen = now
-			s.state = append(json.RawMessage(nil), response.State...)
-			s.mu.Unlock()
-			if wasUnidentified {
-				s.host.owner.reportConnection(p, device.ID, true)
-			}
-			s.host.mu.Lock()
-			previous := s.host.identified[device.ID]
-			s.host.identified[device.ID] = s
-			s.host.lastError = ""
-			s.host.lastAcceptedAt = max(s.host.lastAcceptedAt, now.UnixMilli())
-			s.host.mu.Unlock()
-			if previous != nil && previous != s {
-				go previous.close()
+			if err := s.commitIdentified(p, device, response.State, now); err != nil {
+				return 0, false, err
 			}
 		} else {
 			s.mu.Lock()
@@ -938,31 +839,8 @@ func (s *listenerSession) frame(data []byte, datagram bool) (int, bool, error) {
 			s.state = append(json.RawMessage(nil), response.State...)
 			s.mu.Unlock()
 		}
-		if len(reply) > 0 {
-			if err := s.write(reply); err != nil {
-				return 0, false, err
-			}
-		}
-		if response.CorrelationID != "" {
-			s.mu.Lock()
-			ch := s.pending[response.CorrelationID]
-			cmdChild := s.commandChild
-			matched := true
-			if ch != nil && cmdChild != nil {
-				matched = false
-				for _, c := range response.Children {
-					if c.Address == cmdChild.ChildAddress && c.Type == cmdChild.ChildType {
-						matched = true
-					}
-				}
-			}
-			if ch != nil && matched {
-				delete(s.pending, response.CorrelationID)
-			}
-			s.mu.Unlock()
-			if ch != nil && matched {
-				ch <- commandResult{value: map[string]any{"status": "acknowledged", "correlationId": response.CorrelationID, "protocolId": release.ProtocolID, "protocolVersion": release.Version}}
-			}
+		if err := s.replyAndAck(release, response, reply, ""); err != nil {
+			return 0, false, err
 		}
 		return response.Consumed, false, nil
 	}
@@ -1014,17 +892,26 @@ func (s *listenerSession) frame(data []byte, datagram bool) (int, bool, error) {
 	if err := s.ingestChildren(p, device, raw, response.Children); err != nil {
 		return 0, false, err
 	}
-	now := time.Now()
+	if err := s.commitIdentified(p, device, response.State, time.Now()); err != nil {
+		return 0, false, err
+	}
+	if err := s.replyAndAck(release, response, reply, raw.MessageID); err != nil {
+		return 0, false, err
+	}
+	return response.Consumed, false, nil
+}
+
+func (s *listenerSession) commitIdentified(p model.DeviceAccessProfile, device model.ManagedDevice, state json.RawMessage, now time.Time) error {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		return 0, false, errors.New("listener stopped")
+		return errors.New("listener stopped")
 	}
 	wasUnidentified := s.deviceID == ""
 	s.partial = false
 	s.deviceID = device.ID
 	s.lastSeen = now
-	s.state = append(json.RawMessage(nil), response.State...)
+	s.state = append(json.RawMessage(nil), state...)
 	s.mu.Unlock()
 	if wasUnidentified {
 		s.host.owner.reportConnection(p, device.ID, true)
@@ -1038,36 +925,43 @@ func (s *listenerSession) frame(data []byte, datagram bool) (int, bool, error) {
 	if previous != nil && previous != s {
 		go previous.close()
 	}
+	return nil
+}
+
+func (s *listenerSession) replyAndAck(release model.ProtocolRelease, response protocolworker.Response, reply []byte, rawMessageID string) error {
 	if len(reply) > 0 {
 		if err := s.write(reply); err != nil {
-			return 0, false, err
+			return err
 		}
 	}
-	if response.CorrelationID != "" {
-		s.mu.Lock()
-		ch := s.pending[response.CorrelationID]
-		cmdChild := s.commandChild
-		matched := true
-		if ch != nil && cmdChild != nil {
-			matched = false
-			for _, c := range response.Children {
-				if c.Address == cmdChild.ChildAddress && c.Type == cmdChild.ChildType {
-					matched = true
-				}
+	if response.CorrelationID == "" {
+		return nil
+	}
+	s.mu.Lock()
+	ch := s.pending[response.CorrelationID]
+	cmdChild := s.commandChild
+	matched := true
+	if ch != nil && cmdChild != nil {
+		matched = false
+		for _, c := range response.Children {
+			if c.Address == cmdChild.ChildAddress && c.Type == cmdChild.ChildType {
+				matched = true
+				break
 			}
 		}
-		if ch != nil && matched {
-			delete(s.pending, response.CorrelationID)
-		}
-		s.mu.Unlock()
-		if ch != nil && !matched {
-			return response.Consumed, false, nil
-		}
-		if ch != nil {
-			ch <- commandResult{value: map[string]any{"status": "acknowledged", "correlationId": response.CorrelationID, "rawMessageId": raw.MessageID, "protocolId": release.ProtocolID, "protocolVersion": release.Version}}
-		}
 	}
-	return response.Consumed, false, nil
+	if ch != nil && matched {
+		delete(s.pending, response.CorrelationID)
+	}
+	s.mu.Unlock()
+	if ch != nil && matched {
+		ack := map[string]any{"status": "acknowledged", "correlationId": response.CorrelationID, "protocolId": release.ProtocolID, "protocolVersion": release.Version}
+		if rawMessageID != "" {
+			ack["rawMessageId"] = rawMessageID
+		}
+		ch <- commandResult{value: ack}
+	}
+	return nil
 }
 
 func (r *Listeners) device(ctx context.Context, p model.DeviceAccessProfile, id, name string) (model.ManagedDevice, error) {
@@ -1080,7 +974,8 @@ func (r *Listeners) device(ctx context.Context, p model.DeviceAccessProfile, id,
 	// Profile and product state is checked at most every admissionTTL per
 	// listener, not with two queries on every frame.
 	profileKey := p.TenantID + "\x00" + p.ID
-	profile, cached := r.checks.getProfile(profileKey)
+	productKey := p.TenantID + "\x00" + p.ProductID
+	profile, cached := cacheGet(&r.checks.mu, &r.checks.profiles, profileKey)
 	if !cached || profile.config != p.Configuration() {
 		var current model.DeviceAccessProfile
 		var e error
@@ -1088,36 +983,38 @@ func (r *Listeners) device(ctx context.Context, p model.DeviceAccessProfile, id,
 			var prod model.Product
 			prod, e = r.repo.GetProduct(ctx, p.TenantID, p.ProductID)
 			current, _ = prod.ListenerProfile()
+			if e == nil {
+				cachePut(&r.checks.mu, &r.checks.products, productKey, cachedAdmission{ok: prod.Status == "ENABLED"})
+			}
 		} else {
 			current, e = r.repo.GetDeviceAccessProfile(ctx, p.TenantID, p.ID)
 		}
 		profile = cachedAdmission{ok: e == nil && current.Enabled, config: current.Configuration()}
 		if e == nil {
-			r.checks.putProfile(profileKey, profile)
+			cachePut(&r.checks.mu, &r.checks.profiles, profileKey, profile)
 		}
 	}
 	if !profile.ok || profile.config != p.Configuration() {
 		return model.ManagedDevice{}, errors.New("protocol access profile is disabled or changed")
 	}
-	productKey := p.TenantID + "\x00" + p.ProductID
-	product, cached := r.checks.getProduct(productKey)
+	product, cached := cacheGet(&r.checks.mu, &r.checks.products, productKey)
 	if !cached {
 		current, e := r.repo.GetProduct(ctx, p.TenantID, p.ProductID)
 		product = cachedAdmission{ok: e == nil && current.Status == "ENABLED"}
 		if e == nil {
-			r.checks.putProduct(productKey, product)
+			cachePut(&r.checks.mu, &r.checks.products, productKey, product)
 		}
 	}
 	if !product.ok {
 		return model.ManagedDevice{}, errors.New("protocol product is disabled or unavailable")
 	}
 	deviceKey := p.TenantID + "\x00" + id
-	if device, cached := r.checks.getDevice(deviceKey); cached {
+	if device, cached := cacheGet(&r.checks.mu, &r.checks.devices, deviceKey); cached {
 		return checkedProtocolDevice(device, p)
 	}
 	device, err := r.repo.GetManagedDevice(ctx, p.TenantID, id)
 	if err == nil {
-		r.checks.putDevice(deviceKey, device)
+		cachePut(&r.checks.mu, &r.checks.devices, deviceKey, device)
 		return checkedProtocolDevice(device, p)
 	}
 	if !p.AutoRegister {
@@ -1128,12 +1025,12 @@ func (r *Listeners) device(ctx context.Context, p model.DeviceAccessProfile, id,
 	r.registerMu.Lock()
 	defer r.registerMu.Unlock()
 	if device, err = r.repo.GetManagedDevice(ctx, p.TenantID, id); err == nil {
-		r.checks.putDevice(deviceKey, device)
+		cachePut(&r.checks.mu, &r.checks.devices, deviceKey, device)
 		return checkedProtocolDevice(device, p)
 	}
 	device, _, err = r.repo.RegisterProtocolDevice(ctx, p, id, name)
 	if err == nil {
-		r.checks.putDevice(deviceKey, device)
+		cachePut(&r.checks.mu, &r.checks.devices, deviceKey, device)
 	}
 	return device, err
 }
@@ -1313,14 +1210,7 @@ func (r *Listeners) sendSessionCommand(ctx context.Context, s *listenerSession, 
 	}
 	ioLocked = false
 	s.ioMu.Unlock()
-	timeout := time.Duration(p.TimeoutMs) * time.Millisecond
-	if timeout <= 0 {
-		timeout = 5 * time.Second
-	}
-	if timeout > 30*time.Second {
-		timeout = 30 * time.Second
-	}
-	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	waitCtx, cancel := context.WithTimeout(ctx, profileTimeout(p))
 	defer cancel()
 	defer func() {
 		s.mu.Lock()

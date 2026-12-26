@@ -106,27 +106,3 @@ SELECT count(*) FROM d`, args...).Scan(&n)
 	}
 	return deleted, nil
 }
-
-// OldestRetained returns the time of the oldest purgeable row of table.
-func (r *Repository) OldestRetained(ctx context.Context, table string) (time.Time, bool, error) {
-	spec, ok := retentionTables[table]
-	if !ok {
-		return time.Time{}, false, fmt.Errorf("unknown retention table %q", table)
-	}
-	where := ""
-	if spec.guard != "" {
-		where = " WHERE " + spec.guard
-	}
-	if spec.millis {
-		var v *int64
-		if err := r.pool.QueryRow(ctx, `SELECT min(`+spec.column+`) FROM `+table+where).Scan(&v); err != nil || v == nil {
-			return time.Time{}, false, err
-		}
-		return time.UnixMilli(*v), true, nil
-	}
-	var v *time.Time
-	if err := r.pool.QueryRow(ctx, `SELECT min(`+spec.column+`) FROM `+table+where).Scan(&v); err != nil || v == nil {
-		return time.Time{}, false, err
-	}
-	return *v, true, nil
-}

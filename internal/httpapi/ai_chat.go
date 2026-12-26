@@ -47,25 +47,30 @@ func (s *Server) aiAnalysis(w http.ResponseWriter, r *http.Request) {
 	write(w, 200, latest)
 }
 
+type aiChatRequest struct {
+	Question       string `json:"question"`
+	Workflow       string `json:"workflow,omitempty"`
+	WorkflowID     string `json:"workflowId,omitempty"`
+	ConversationID string `json:"conversationId,omitempty"`
+	Model          string `json:"model,omitempty"`
+	MaxTokens      int    `json:"maxTokens,omitempty"`
+}
+
+func (r aiChatRequest) workflowID() string {
+	if r.WorkflowID != "" {
+		return r.WorkflowID
+	}
+	return r.Workflow
+}
+
 func (s *Server) aiChat(w http.ResponseWriter, r *http.Request) {
 	extendWriteDeadline(w, r, max(s.engine.ChatRunTimeout, 90*time.Second))
-	var in struct {
-		Question       string `json:"question"`
-		Workflow       string `json:"workflow,omitempty"`
-		WorkflowID     string `json:"workflowId,omitempty"`
-		ConversationID string `json:"conversationId,omitempty"`
-		Model          string `json:"model,omitempty"`
-		MaxTokens      int    `json:"maxTokens,omitempty"`
-	}
+	var in aiChatRequest
 	if decode(w, r, &in) != nil {
 		return
 	}
 	if s.engine.AIWorkflows != nil {
-		workflowID := in.WorkflowID
-		if workflowID == "" {
-			workflowID = in.Workflow
-		}
-		result, err := s.runAIWorkflow(r.Context(), claims(r), in.Question, workflowID, in.ConversationID, in.Model, in.MaxTokens, nil)
+		result, err := s.runAIWorkflow(r.Context(), claims(r), in.Question, in.workflowID(), in.ConversationID, in.Model, in.MaxTokens, nil)
 		if err != nil {
 			s.aiProblem(w, r, err)
 			return
@@ -77,14 +82,7 @@ func (s *Server) aiChat(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) aiChatStream(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Question       string `json:"question"`
-		Workflow       string `json:"workflow,omitempty"`
-		WorkflowID     string `json:"workflowId,omitempty"`
-		ConversationID string `json:"conversationId,omitempty"`
-		Model          string `json:"model,omitempty"`
-		MaxTokens      int    `json:"maxTokens,omitempty"`
-	}
+	var in aiChatRequest
 	if decode(w, r, &in) != nil {
 		return
 	}
@@ -105,16 +103,12 @@ func (s *Server) aiChatStream(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	workflowID := in.WorkflowID
-	if workflowID == "" {
-		workflowID = in.Workflow
-	}
 	stream := newSSEWriter(w, flusher)
 	defer stream.close()
 	go stream.heartbeat(r.Context(), sseHeartbeatInterval)
 	terminal := false
 	var failed *ports.AIWorkflowEvent
-	result, err := s.runAIWorkflow(r.Context(), claims(r), in.Question, workflowID, in.ConversationID, in.Model, in.MaxTokens, func(event ports.AIWorkflowEvent) error {
+	result, err := s.runAIWorkflow(r.Context(), claims(r), in.Question, in.workflowID(), in.ConversationID, in.Model, in.MaxTokens, func(event ports.AIWorkflowEvent) error {
 		if event.Type == "run.failed" {
 			// Keep accounting, but classify the returned error exactly as for
 			// non-streaming requests. A runtime message may include diagnostics.

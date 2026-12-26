@@ -612,32 +612,10 @@ onMounted(() => {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
-.test-device-summary {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-  margin-bottom: 16px;
-}
-.test-device-summary > div {
-  min-width: 0;
-  padding: 13px;
-  border-radius: 0.625rem;
-  background: var(--surface-muted);
-}
-.test-device-summary span,
-.test-device-summary small,
 .credential-box span {
   display: block;
   color: var(--text-muted);
   font-size: 12px;
-}
-.test-device-summary strong {
-  display: block;
-  margin: 7px 0 3px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 14px;
 }
 .credential-box {
   display: grid;
@@ -808,13 +786,9 @@ onMounted(() => {
   }
 }
 @media (max-width: 640px) {
-  .test-device-summary,
   .quick-send-grid,
   .test-device-side {
     grid-template-columns: 1fr;
-  }
-  .test-device-summary strong {
-    font-size: 13px;
   }
   .template-editor :deep(textarea) {
     min-height: 270px;

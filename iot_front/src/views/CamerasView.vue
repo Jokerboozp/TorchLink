@@ -12,7 +12,8 @@ import {
   Video,
   Wifi
 } from '@lucide/vue'
-import { api, formatTime, notifyError } from '../api'
+import { api, formatTime, isAbort, notifyError } from '../api'
+import { useListLoader } from '../composables/useListLoader'
 import { copyText } from '../clipboard'
 import { confirmDelete } from '../deleteAction'
 import { can } from '../permissions'
@@ -169,10 +170,12 @@ async function loadMeta() {
   }
 }
 
+const camerasLoader = useListLoader(loading)
+const gbLoader = useListLoader(gbLoading)
+
 async function loadCameras() {
-  loading.value = true
   try {
-    const res = await api('/api/v1/cameras')
+    const res = await camerasLoader.run(signal => api('/api/v1/cameras', { signal }))
     cameras.value = res.items || []
     mediaConfigured.value = res.mediaConfigured !== false
     if (!wallSlots.value.length && cameras.value.length) {
@@ -182,22 +185,17 @@ async function loadCameras() {
         .map(c => c.id)
     }
   } catch (err) {
-    notifyError(err)
-  } finally {
-    loading.value = false
+    if (!isAbort(err)) notifyError(err)
   }
 }
 
 async function loadGBDevices() {
-  gbLoading.value = true
   try {
-    const res = await api('/api/v1/cameras/gb-devices')
+    const res = await gbLoader.run(signal => api('/api/v1/cameras/gb-devices', { signal }))
     gbDevices.value = res.items || []
     if (res.sipInfo) sipInfo.value = res.sipInfo
   } catch (err) {
-    notifyError(err)
-  } finally {
-    gbLoading.value = false
+    if (!isAbort(err)) notifyError(err)
   }
 }
 
@@ -271,11 +269,10 @@ async function testCameraConn(cam) {
     UiMessage[updated.status === 'online' ? 'success' : 'warning'](
       updated.status === 'online' ? `${cam.name} 拉流测试正常` : `${cam.name} 未能拉取到有效流：${updated.lastError || '请检查地址或设备状态'}`
     )
-    await loadCameras()
   } catch (err) {
     notifyError(err)
-    await loadCameras()
   } finally {
+    await loadCameras()
     testingId.value = ''
   }
 }

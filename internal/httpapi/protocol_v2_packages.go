@@ -50,7 +50,7 @@ const maxProtocolPackageV2 = int64(64 << 20)
 const maxProtocolPackageExpandedV2 = int64(128 << 20)
 
 func (s *Server) uploadProtocolPackageV2(w http.ResponseWriter, r *http.Request) {
-	if !s.protocolCodeAllowed(r) {
+	if !s.platformActionAllowed(r) {
 		problem(w, 403, "预编译 Go 协议包仅限平台管理员上传，业务租户请使用已发布协议")
 		return
 	}

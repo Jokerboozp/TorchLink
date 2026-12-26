@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { api, apiAll, session } from '../api'
+import { api, apiAll, saveBlob, session } from '../api'
 import { createClientId } from '../clientId'
 import { parseDeviceRows } from '../onboardingPlan'
 import { UiMessage, UiMessageBox } from '../ui/feedback'
@@ -229,12 +229,7 @@ async function clearSecrets() {
   secrets.value = null
 }
 function downloadJSON(name, value) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }))
-  const a = document.createElement('a')
-  a.href = url
-  a.download = name
-  a.click()
-  URL.revokeObjectURL(url)
+  saveBlob(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }), name)
 }
 function exportConfiguration() {
   downloadJSON(

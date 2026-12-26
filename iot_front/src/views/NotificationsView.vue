@@ -2,7 +2,8 @@
 // 告警通知：配置通知渠道（机器人、Webhook、邮件）和按等级逐级升级的通知策略。
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { Plus, RefreshCw, Search, Send, Trash2 } from '@lucide/vue'
-import { api, notifyError } from '../api'
+import { api, isAbort, notifyError } from '../api'
+import { useListLoader } from '../composables/useListLoader'
 import { can } from '../permissions'
 import { errorMessage } from '../presentation'
 import { confirmDelete } from '../deleteAction'
@@ -16,6 +17,7 @@ import {
   blankStage,
   policyForm,
   policyPayload,
+  splitList,
   stageSummary
 } from '../notifications'
 import DataTableCard from '../components/layout/DataTableCard.vue'
@@ -40,9 +42,11 @@ const channel = reactive(channelForm()),
   policy = reactive(policyForm())
 const testing = ref(''),
   testTarget = reactive({ emails: '', mobiles: '' })
+const channelTypeLabelMap = Object.fromEntries(channelTypes.map(item => [item.value, item.label]))
+const channelById = computed(() => new Map(channels.value.map(item => [item.id, item.name])))
 const typeInfo = computed(() => channelTypes.find(item => item.value === channel.type) || channelTypes[0])
-const channelName = id => channels.value.find(item => item.id === id)?.name || id
-const typeLabel = type => channelTypes.find(item => item.value === type)?.label || type
+const channelName = id => channelById.value.get(id) || id
+const typeLabel = type => channelTypeLabelMap[type] || type
 // 渠道与策略接口一次返回全部记录，表格在前端分页；页签与页码在刷新或切换菜单后恢复。
 const policyPage = ref(1),
   policyPageSize = ref(10),
@@ -95,22 +99,22 @@ async function closeDialog() {
   if (await confirmClose(Boolean(guard?.dirty()))) dialog.value = ''
 }
 
+const loader = useListLoader(loading)
 async function load() {
-  loading.value = true
   loadError.value = ''
   try {
-    const [c, p, o] = await Promise.all([
-      api('/api/v1/notifications/channels'),
-      api('/api/v1/notifications/policies'),
-      api('/api/v1/notifications/options')
-    ])
+    const [c, p, o] = await loader.run(signal =>
+      Promise.all([
+        api('/api/v1/notifications/channels', { signal }),
+        api('/api/v1/notifications/policies', { signal }),
+        api('/api/v1/notifications/options', { signal })
+      ])
+    )
     channels.value = c.items || []
     policies.value = p.items || []
     Object.assign(options, o)
   } catch (e) {
-    loadError.value = errorMessage(e) || '读取告警通知配置失败'
-  } finally {
-    loading.value = false
+    if (!isAbort(e)) loadError.value = errorMessage(e) || '读取告警通知配置失败'
   }
 }
 
@@ -151,45 +155,28 @@ function remove(kind, row) {
   return confirmDelete({ label: row.name, path: `/api/v1/notifications/${kind}/${encodeURIComponent(row.id)}`, onDeleted: load })
 }
 
-async function togglePolicyEnabled(row, nextEnabled) {
-  if (!can('PUT /api/v1/notifications/policies/:id') || togglingPolicies.has(row.id)) return
+async function toggleEnabled(kind, row, nextEnabled) {
+  const isPolicy = kind === 'policies'
+  const toggling = isPolicy ? togglingPolicies : togglingChannels
+  if (!can(`PUT /api/v1/notifications/${kind}/:id`) || toggling.has(row.id)) return
   const previous = row.enabled
-  togglingPolicies.add(row.id)
+  toggling.add(row.id)
   row.enabled = nextEnabled
   try {
-    const payload = policyPayload({ ...policyForm(row), enabled: nextEnabled })
-    const updated = await api(`/api/v1/notifications/policies/${encodeURIComponent(row.id)}`, {
+    const payload = isPolicy
+      ? policyPayload({ ...policyForm(row), enabled: nextEnabled })
+      : channelPayload({ ...channelForm(row), enabled: nextEnabled })
+    const updated = await api(`/api/v1/notifications/${kind}/${encodeURIComponent(row.id)}`, {
       method: 'PUT',
       body: JSON.stringify(payload)
     })
     if (updated?.version != null) row.version = updated.version
-    UiMessage.success(nextEnabled ? '通知策略已启用' : '通知策略已停用')
+    UiMessage.success(`${isPolicy ? '通知策略' : '通知渠道'}${nextEnabled ? '已启用' : '已停用'}`)
   } catch (e) {
     row.enabled = previous
     notifyError(e)
   } finally {
-    togglingPolicies.delete(row.id)
-  }
-}
-
-async function toggleChannelEnabled(row, nextEnabled) {
-  if (!can('PUT /api/v1/notifications/channels/:id') || togglingChannels.has(row.id)) return
-  const previous = row.enabled
-  togglingChannels.add(row.id)
-  row.enabled = nextEnabled
-  try {
-    const payload = channelPayload({ ...channelForm(row), enabled: nextEnabled })
-    const updated = await api(`/api/v1/notifications/channels/${encodeURIComponent(row.id)}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload)
-    })
-    if (updated?.version != null) row.version = updated.version
-    UiMessage.success(nextEnabled ? '通知渠道已启用' : '通知渠道已停用')
-  } catch (e) {
-    row.enabled = previous
-    notifyError(e)
-  } finally {
-    togglingChannels.delete(row.id)
+    toggling.delete(row.id)
   }
 }
 
@@ -203,14 +190,9 @@ async function sendTest() {
   saving.value = true
   saveError.value = ''
   try {
-    const split = v =>
-      v
-        .split(/[,，\s]+/)
-        .map(item => item.trim())
-        .filter(Boolean)
     await api(`/api/v1/notifications/channels/${encodeURIComponent(testing.value)}/test`, {
       method: 'POST',
-      body: JSON.stringify({ emails: split(testTarget.emails), mobiles: split(testTarget.mobiles) })
+      body: JSON.stringify({ emails: splitList(testTarget.emails), mobiles: splitList(testTarget.mobiles) })
     })
     dialog.value = ''
     UiMessage.success('测试消息已发送，请在接收端确认')
@@ -347,7 +329,7 @@ onMounted(load)
               :disabled="togglingPolicies.has(row.id)"
               :active-text="row.enabled ? '启用' : ''"
               :inactive-text="row.enabled ? '' : '停用'"
-              @update:model-value="val => togglePolicyEnabled(row, val)"
+              @update:model-value="val => toggleEnabled('policies', row, val)"
             />
             <StatusDot v-else :tone="row.enabled ? 'success' : 'neutral'" :label="row.enabled ? '启用' : '停用'" /></template
         ></ui-table-column>
@@ -392,7 +374,7 @@ onMounted(load)
               :disabled="togglingChannels.has(row.id)"
               :active-text="row.enabled ? '启用' : ''"
               :inactive-text="row.enabled ? '' : '停用'"
-              @update:model-value="val => toggleChannelEnabled(row, val)"
+              @update:model-value="val => toggleEnabled('channels', row, val)"
             />
             <StatusDot v-else :tone="row.enabled ? 'success' : 'neutral'" :label="row.enabled ? '启用' : '停用'" /></template
         ></ui-table-column>

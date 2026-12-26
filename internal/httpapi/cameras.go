@@ -20,7 +20,6 @@ import (
 	"iot-platform/internal/core"
 	"iot-platform/internal/devicescope"
 	"iot-platform/internal/model"
-	"iot-platform/internal/sites"
 )
 
 func (s *Server) SetCameras(svc *cameras.Service) {
@@ -403,11 +402,7 @@ func (s *Server) resolveAlarmLocation(ctx context.Context, alarm model.Alarm) (f
 	if s.sites == nil {
 		return "", "", ""
 	}
-	state, err := s.sites.Snapshot(ctx, alarm.TenantID)
-	if err != nil {
-		return "", "", ""
-	}
-	if loc := sites.Locate(state, alarm.DeviceID, alarm.ComponentID); loc != nil {
+	if loc := s.sites.AlarmLocation(ctx, alarm.TenantID, alarm.DeviceID, alarm.ComponentID); loc != nil {
 		return loc.FloorID, loc.BuildingID, loc.UnitID
 	}
 	return "", "", ""
@@ -565,6 +560,19 @@ func (s *Server) startCameraPlaybackSession(w http.ResponseWriter, r *http.Reque
 	write(w, 200, session)
 }
 
+func (s *Server) loadAlarmCamera(w http.ResponseWriter, r *http.Request, tenantID, cameraID string, alarm model.Alarm) (cameras.Camera, bool) {
+	cam, err := s.cameras.GetCamera(r.Context(), tenantID, cameraID)
+	if err != nil {
+		s.cameraProblem(w, r, err, "读取摄像头失败")
+		return cameras.Camera{}, false
+	}
+	if !s.cameraAccessible(r.Context(), tenantID, cam) && !s.cameraMatchesAlarm(r.Context(), tenantID, cam.ID, alarm) {
+		problem(w, 404, "摄像头不存在")
+		return cameras.Camera{}, false
+	}
+	return cam, true
+}
+
 func (s *Server) recordAlarmCameraClip(w http.ResponseWriter, r *http.Request) {
 	if !s.requireCameras(w) {
 		return
@@ -579,13 +587,8 @@ func (s *Server) recordAlarmCameraClip(w http.ResponseWriter, r *http.Request) {
 		problem(w, 404, "告警不存在")
 		return
 	}
-	cam, err := s.cameras.GetCamera(r.Context(), c.TenantID, r.PathValue("cameraId"))
-	if err != nil {
-		s.cameraProblem(w, r, err, "读取摄像头失败")
-		return
-	}
-	if !s.cameraAccessible(r.Context(), c.TenantID, cam) && !s.cameraMatchesAlarm(r.Context(), c.TenantID, cam.ID, alarm) {
-		problem(w, 404, "摄像头不存在")
+	cam, ok := s.loadAlarmCamera(w, r, c.TenantID, r.PathValue("cameraId"), alarm)
+	if !ok {
 		return
 	}
 	var in struct {
@@ -774,13 +777,8 @@ func (s *Server) captureAlarmCameraSnapshot(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	cam, err := s.cameras.GetCamera(r.Context(), c.TenantID, cameraID)
-	if err != nil {
-		s.cameraProblem(w, r, err, "读取摄像头失败")
-		return
-	}
-	if !s.cameraAccessible(r.Context(), c.TenantID, cam) && !s.cameraMatchesAlarm(r.Context(), c.TenantID, cam.ID, alarm) {
-		problem(w, 404, "摄像头不存在")
+	cam, ok := s.loadAlarmCamera(w, r, c.TenantID, cameraID, alarm)
+	if !ok {
 		return
 	}
 

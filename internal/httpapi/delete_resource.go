@@ -23,7 +23,7 @@ func (s *Server) deletionRoutes() {
 }
 
 func (s *Server) deleteProtocolRelease(w http.ResponseWriter, r *http.Request) {
-	if !s.protocolCodeAllowed(r) {
+	if !s.platformActionAllowed(r) {
 		problem(w, http.StatusForbidden, "预编译 Go 协议包仅限平台管理员删除")
 		return
 	}
@@ -60,7 +60,7 @@ func (s *Server) deleteResource(kind string) endpointHandler {
 			return
 		}
 		if kind == "protocol" {
-			if !s.protocolCodeAllowed(r) {
+			if !s.platformActionAllowed(r) {
 				problem(w, http.StatusForbidden, "预编译 Go 协议包仅限平台管理员删除")
 				return
 			}

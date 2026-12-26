@@ -235,7 +235,69 @@ func (s *Service) recoverEnroll(ctx context.Context, tenant string, d model.Mana
 	return result, nil
 }
 
+type enrollCache struct {
+	product    model.Product
+	plan       AccessPlan
+	hasBinding bool
+	productErr error
+	profiles   map[string]model.DeviceAccessProfile
+	missing    map[string]bool
+}
+
+func (s *Service) newEnrollCache(ctx context.Context, tenant, productID string) *enrollCache {
+	cache := &enrollCache{
+		profiles: map[string]model.DeviceAccessProfile{},
+		missing:  map[string]bool{},
+	}
+	product, err := s.Repo.GetProduct(ctx, tenant, productID)
+	if errors.Is(err, model.ErrNotFound) {
+		cache.productErr = invalid("设备模板不存在或当前账号无权查看")
+		return cache
+	}
+	if err != nil {
+		cache.productErr = err
+		return cache
+	}
+	if product.Status != "ENABLED" {
+		cache.productErr = invalid("设备模板未启用，不能添加新设备")
+		return cache
+	}
+	plan, err := s.Plan(ctx, tenant, product)
+	if err != nil {
+		cache.productErr = err
+		return cache
+	}
+	if plan.Mode == ModeUnsupported {
+		cache.productErr = invalid(plan.Reason)
+		return cache
+	}
+	if plan.Mode == ModeListener {
+		release := *plan.Release
+		if _, err = s.Repo.GetProtocolRelease(ctx, tenant, release.ProtocolID, release.Version); err != nil {
+			if errors.Is(err, model.ErrNotFound) {
+				cache.productErr = invalid("模板的协议没有可用版本，请先在设备模板中绑定已发布的协议版本")
+				return cache
+			}
+			cache.productErr = err
+			return cache
+		}
+		if _, err = s.Repo.GetProductProtocolBinding(ctx, tenant, product.ID); err == nil {
+			cache.hasBinding = true
+		} else if !errors.Is(err, model.ErrNotFound) {
+			cache.productErr = err
+			return cache
+		}
+	}
+	cache.product = product
+	cache.plan = plan
+	return cache
+}
+
 func (s *Service) planEnroll(ctx context.Context, tenant string, q EnrollRequest) (model.OnboardingBundle, EnrollResult, error) {
+	return s.planEnrollWithCache(ctx, tenant, q, nil)
+}
+
+func (s *Service) planEnrollWithCache(ctx context.Context, tenant string, q EnrollRequest, cache *enrollCache) (model.OnboardingBundle, EnrollResult, error) {
 	var b model.OnboardingBundle
 	var result EnrollResult
 	now := time.Now().UnixMilli()
@@ -253,24 +315,20 @@ func (s *Service) planEnroll(ctx context.Context, tenant string, q EnrollRequest
 			return b, result, err
 		}
 		plan, err = s.DraftPlan(ctx, tenant, product)
-	} else {
-		product, err = s.Repo.GetProduct(ctx, tenant, q.ProductID)
-		if errors.Is(err, model.ErrNotFound) {
-			return b, result, invalid("设备模板不存在或当前账号无权查看")
-		}
 		if err != nil {
 			return b, result, err
 		}
-		if product.Status != "ENABLED" {
-			return b, result, invalid("设备模板未启用，不能添加新设备")
+		if plan.Mode == ModeUnsupported {
+			return b, result, invalid(plan.Reason)
 		}
-		plan, err = s.Plan(ctx, tenant, product)
-	}
-	if err != nil {
-		return b, result, err
-	}
-	if plan.Mode == ModeUnsupported {
-		return b, result, invalid(plan.Reason)
+	} else {
+		if cache == nil {
+			cache = s.newEnrollCache(ctx, tenant, q.ProductID)
+		}
+		if cache.productErr != nil {
+			return b, result, cache.productErr
+		}
+		product, plan = cache.product, cache.plan
 	}
 	release := *plan.Release
 	c := q.Connection
@@ -282,24 +340,13 @@ func (s *Service) planEnroll(ctx context.Context, tenant string, q EnrollRequest
 			}
 			connector = t
 		}
-	}
-	if plan.Mode == ModeStandard {
 		// Standard reports are parsed by the tenant's standard release; create it
 		// with the device when the tenant has none yet.
 		b.Release = &release
 	}
 	if plan.Mode == ModeListener && q.NewProduct == nil {
-		// Connections are checked against a stored protocol version and binding.
-		if _, err = s.Repo.GetProtocolRelease(ctx, tenant, release.ProtocolID, release.Version); err != nil {
-			if errors.Is(err, model.ErrNotFound) {
-				return b, result, invalid("模板的协议没有可用版本，请先在设备模板中绑定已发布的协议版本")
-			}
-			return b, result, err
-		}
-		if _, err = s.Repo.GetProductProtocolBinding(ctx, tenant, product.ID); errors.Is(err, model.ErrNotFound) {
+		if !cache.hasBinding {
 			b.Binding = &model.ProductProtocolBinding{TenantID: tenant, ProductID: product.ID, ProtocolID: release.ProtocolID, Version: release.Version, UpdatedAt: now}
-		} else if err != nil {
-			return b, result, err
 		}
 		b.Release = &release
 	}
@@ -355,7 +402,7 @@ func (s *Service) planEnroll(ctx context.Context, tenant string, q EnrollRequest
 			result.Profile = &p
 			break
 		}
-		profile, reuse, err := s.listenerProfile(ctx, tenant, product, plan, release, b.Device.ID, c, now)
+		profile, reuse, err := s.listenerProfile(ctx, tenant, product, plan, release, b.Device.ID, c, now, cache)
 		if err != nil {
 			return b, result, err
 		}
@@ -370,7 +417,7 @@ func (s *Service) planEnroll(ctx context.Context, tenant string, q EnrollRequest
 	return b, result, nil
 }
 
-func (s *Service) listenerProfile(ctx context.Context, tenant string, product model.Product, plan AccessPlan, release model.ProtocolRelease, deviceID string, c EnrollConnection, now int64) (model.DeviceAccessProfile, bool, error) {
+func (s *Service) listenerProfile(ctx context.Context, tenant string, product model.Product, plan AccessPlan, release model.ProtocolRelease, deviceID string, c EnrollConnection, now int64, cache *enrollCache) (model.DeviceAccessProfile, bool, error) {
 	switch {
 	case c.Mode == "dial":
 		if !plan.Dial {
@@ -387,7 +434,24 @@ func (s *Service) listenerProfile(ctx context.Context, tenant string, product mo
 	case c.Mode != ModeListener:
 		return model.DeviceAccessProfile{}, false, invalid("请选择设备连接平台的监听，或由平台主动连接设备")
 	case c.ProfileID != "":
-		profile, err := s.Repo.GetDeviceAccessProfile(ctx, tenant, c.ProfileID)
+		var profile model.DeviceAccessProfile
+		var err error
+		if cache != nil {
+			if cached, ok := cache.profiles[c.ProfileID]; ok {
+				profile = cached
+			} else if cache.missing[c.ProfileID] {
+				err = model.ErrNotFound
+			} else {
+				profile, err = s.Repo.GetDeviceAccessProfile(ctx, tenant, c.ProfileID)
+				if errors.Is(err, model.ErrNotFound) {
+					cache.missing[c.ProfileID] = true
+				} else if err == nil {
+					cache.profiles[c.ProfileID] = profile
+				}
+			}
+		} else {
+			profile, err = s.Repo.GetDeviceAccessProfile(ctx, tenant, c.ProfileID)
+		}
 		if errors.Is(err, model.ErrNotFound) {
 			return profile, false, invalid("所选接入点已不存在，请刷新后重新选择")
 		}
@@ -550,71 +614,17 @@ func ApplyProtocolMetadata(product *model.Product, release model.ProtocolRelease
 			}
 		}
 	}
-	if rawEvents, ok := release.Artifact["events"]; ok && rawEvents != nil {
-		if data, err := json.Marshal(rawEvents); err == nil {
-			var defs []struct {
-				Code   string                `json:"code"`
-				Name   string                `json:"name"`
-				Fields []artifactPropertyDef `json:"fields"`
-			}
-			if json.Unmarshal(data, &defs) == nil && len(defs) > 0 {
-				ops := make([]model.ThingOperation, 0, len(defs))
-				for _, d := range defs {
-					code := strings.TrimSpace(d.Code)
-					if code == "" {
-						continue
-					}
-					name := strings.TrimSpace(d.Name)
-					if name == "" {
-						name = code
-					}
-					ops = append(ops, model.ThingOperation{
-						Identifier: code,
-						Name:       name,
-						Fields:     artifactFieldsToThingFields(d.Fields, nil),
-					})
-				}
-				if len(ops) > 0 {
-					if product.ThingModel == nil {
-						product.ThingModel = &model.ThingModel{}
-					}
-					product.ThingModel.Events = ops
-				}
-			}
+	if ops := parseArtifactOperations(release.Artifact["events"]); len(ops) > 0 {
+		if product.ThingModel == nil {
+			product.ThingModel = &model.ThingModel{}
 		}
+		product.ThingModel.Events = ops
 	}
-	if rawCmds, ok := release.Artifact["commands"]; ok && rawCmds != nil {
-		if data, err := json.Marshal(rawCmds); err == nil {
-			var defs []struct {
-				Code   string                `json:"code"`
-				Name   string                `json:"name"`
-				Params []artifactPropertyDef `json:"params"`
-			}
-			if json.Unmarshal(data, &defs) == nil && len(defs) > 0 {
-				ops := make([]model.ThingOperation, 0, len(defs))
-				for _, d := range defs {
-					code := strings.TrimSpace(d.Code)
-					if code == "" {
-						continue
-					}
-					name := strings.TrimSpace(d.Name)
-					if name == "" {
-						name = code
-					}
-					ops = append(ops, model.ThingOperation{
-						Identifier: code,
-						Name:       name,
-						Fields:     artifactFieldsToThingFields(d.Params, nil),
-					})
-				}
-				if len(ops) > 0 {
-					if product.ThingModel == nil {
-						product.ThingModel = &model.ThingModel{}
-					}
-					product.ThingModel.Commands = ops
-				}
-			}
+	if ops := parseArtifactOperations(release.Artifact["commands"]); len(ops) > 0 {
+		if product.ThingModel == nil {
+			product.ThingModel = &model.ThingModel{}
 		}
+		product.ThingModel.Commands = ops
 	}
 	if rawFaults, ok := release.Artifact["faultCodes"]; ok && rawFaults != nil {
 		if product.Metadata == nil {
@@ -628,4 +638,44 @@ func ApplyProtocolMetadata(product *model.Product, release model.ProtocolRelease
 		}
 		product.Metadata["defaultListener"] = rawListener
 	}
+}
+
+func parseArtifactOperations(raw any) []model.ThingOperation {
+	if raw == nil {
+		return nil
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var defs []struct {
+		Code   string                `json:"code"`
+		Name   string                `json:"name"`
+		Fields []artifactPropertyDef `json:"fields"`
+		Params []artifactPropertyDef `json:"params"`
+	}
+	if json.Unmarshal(data, &defs) != nil || len(defs) == 0 {
+		return nil
+	}
+	ops := make([]model.ThingOperation, 0, len(defs))
+	for _, d := range defs {
+		code := strings.TrimSpace(d.Code)
+		if code == "" {
+			continue
+		}
+		name := strings.TrimSpace(d.Name)
+		if name == "" {
+			name = code
+		}
+		fields := d.Fields
+		if len(fields) == 0 {
+			fields = d.Params
+		}
+		ops = append(ops, model.ThingOperation{
+			Identifier: code,
+			Name:       name,
+			Fields:     artifactFieldsToThingFields(fields, nil),
+		})
+	}
+	return ops
 }

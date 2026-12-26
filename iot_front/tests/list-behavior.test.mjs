@@ -958,6 +958,7 @@ test('alarm list batches alarm events and ignores device state events', async ()
     ref,
     reactive,
     computed,
+    watch,
     defineEmits: () => () => {},
     onMounted: fn => hooks.push(fn),
     onBeforeUnmount() {},

@@ -97,7 +97,7 @@ func (s cameraStore) FindGBDeviceByCode(ctx context.Context, gbDeviceID string) 
 }
 
 func (s cameraStore) SaveGBDevice(ctx context.Context, dev cameras.GBDevice) (cameras.GBDevice, error) {
-	_, err := s.r.pool.Exec(ctx, `
+	saved, err := scanGBDevice(s.r.pool.QueryRow(ctx, `
 		INSERT INTO gb_device (`+gbDeviceColumns+`)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 		ON CONFLICT (id) DO UPDATE SET
@@ -110,18 +110,16 @@ func (s cameraStore) SaveGBDevice(ctx context.Context, dev cameras.GBDevice) (ca
 			building_id = EXCLUDED.building_id,
 			enabled = EXCLUDED.enabled,
 			updated_at = EXCLUDED.updated_at
-		WHERE gb_device.tenant_id = EXCLUDED.tenant_id`,
+		WHERE gb_device.tenant_id = EXCLUDED.tenant_id
+		RETURNING `+gbDeviceColumns,
 		dev.ID, dev.TenantID, dev.GBDeviceID, dev.Name, dev.Vendor, dev.Transport, dev.PasswordEnc,
 		dev.RemoteIP, dev.RemotePort, dev.Status, dev.LastHeartbeatAt, dev.SiteID, dev.BuildingID,
 		dev.Enabled, dev.CreatedAt, dev.UpdatedAt,
-	)
+	))
 	if isPGUniqueViolation(err) {
 		return cameras.GBDevice{}, cameras.ErrConflict
 	}
-	if err != nil {
-		return cameras.GBDevice{}, err
-	}
-	return s.GetGBDevice(ctx, dev.TenantID, dev.ID)
+	return saved, err
 }
 
 func (s cameraStore) UpdateGBDeviceRuntime(ctx context.Context, id, remoteIP string, remotePort int, status string, heartbeatAt int64) error {
@@ -216,7 +214,7 @@ func (s cameraStore) GetCamera(ctx context.Context, tenantID, id string) (camera
 }
 
 func (s cameraStore) SaveCamera(ctx context.Context, cam cameras.Camera) (cameras.Camera, error) {
-	_, err := s.r.pool.Exec(ctx, `
+	saved, err := scanCamera(s.r.pool.QueryRow(ctx, `
 		INSERT INTO camera (`+cameraColumns+`)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
 		ON CONFLICT (id) DO UPDATE SET
@@ -235,23 +233,20 @@ func (s cameraStore) SaveCamera(ctx context.Context, cam cameras.Camera) (camera
 			y = EXCLUDED.y,
 			enabled = EXCLUDED.enabled,
 			updated_at = EXCLUDED.updated_at
-		WHERE camera.tenant_id = EXCLUDED.tenant_id`,
+		WHERE camera.tenant_id = EXCLUDED.tenant_id
+		RETURNING `+cameraColumns,
 		cam.ID, cam.TenantID, cam.Name, cam.Code, cam.AccessType, cam.GBDeviceID, cam.GBChannelID,
 		cam.StreamURLEnc, cam.SubStreamURLEnc, cam.Vendor, cam.SiteID, cam.BuildingID, cam.FloorID,
 		cam.X, cam.Y, cam.Status, cam.LastCheckedAt, cam.LastError, cam.Enabled, cam.CreatedAt, cam.UpdatedAt,
-	)
+	))
 	if isPGUniqueViolation(err) {
 		return cameras.Camera{}, cameras.ErrConflict
 	}
-	if err != nil {
-		return cameras.Camera{}, err
-	}
-	return s.GetCamera(ctx, cam.TenantID, cam.ID)
+	return saved, err
 }
 
 func (s cameraStore) UpsertGBChannel(ctx context.Context, cam cameras.Camera) (cameras.Camera, error) {
-	var id string
-	err := s.r.pool.QueryRow(ctx, `
+	return scanCamera(s.r.pool.QueryRow(ctx, `
 		INSERT INTO camera (
 			id, tenant_id, name, code, access_type, gb_device_id, gb_channel_id,
 			vendor, site_id, building_id, status, last_checked_at, enabled, created_at, updated_at
@@ -266,14 +261,10 @@ func (s cameraStore) UpsertGBChannel(ctx context.Context, cam cameras.Camera) (c
 			status = EXCLUDED.status,
 			last_checked_at = EXCLUDED.last_checked_at,
 			updated_at = EXCLUDED.updated_at
-		RETURNING id`,
+		RETURNING `+cameraColumns,
 		cam.ID, cam.TenantID, cam.Name, cam.Code, cam.GBDeviceID, cam.GBChannelID,
 		cam.Vendor, cam.SiteID, cam.BuildingID, cam.Status, cam.LastCheckedAt, cam.Enabled, cam.CreatedAt, cam.UpdatedAt,
-	).Scan(&id)
-	if err != nil {
-		return cameras.Camera{}, err
-	}
-	return s.GetCamera(ctx, cam.TenantID, id)
+	))
 }
 
 func (s cameraStore) UpdateCameraStatus(ctx context.Context, tenantID, id, status string, checkedAt int64, lastErr string) error {

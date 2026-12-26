@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"iot-platform/internal/aioutput"
@@ -224,32 +226,28 @@ func QueryDevices(ctx context.Context, engine *core.Engine, opts Options, in Dev
 
 	var devices []model.ManagedDevice
 	var total int
-	if siteID == "" && buildingID == "" {
+	if siteID != "" || buildingID != "" {
+		if len(siteAllowed) == 0 {
+			devices = []model.ManagedDevice{}
+		} else {
+			allowedIDs := make([]string, 0, len(siteAllowed))
+			for id := range siteAllowed {
+				allowedIDs = append(allowedIDs, id)
+			}
+			slices.Sort(allowedIDs)
+			filter.RestrictDevices = true
+			filter.DeviceIDs = allowedIDs
+			devices, total, err = engine.Repo.ListManagedDevicesFiltered(ctx, filter, limit, 0)
+			if err != nil {
+				recordAudit(ctx, engine, ToolQueryDevices, auditIn, nil, err)
+				return nil, err
+			}
+		}
+	} else {
 		devices, total, err = engine.Repo.ListManagedDevicesFiltered(ctx, filter, limit, 0)
 		if err != nil {
 			recordAudit(ctx, engine, ToolQueryDevices, auditIn, nil, err)
 			return nil, err
-		}
-	} else {
-		const pageSize = 500
-		for offset := 0; ; offset += pageSize {
-			page, _, pageErr := engine.Repo.ListManagedDevicesFiltered(ctx, filter, pageSize, offset)
-			if pageErr != nil {
-				recordAudit(ctx, engine, ToolQueryDevices, auditIn, nil, pageErr)
-				return nil, pageErr
-			}
-			for _, d := range page {
-				if !siteAllowed[d.ID] {
-					continue
-				}
-				total++
-				if len(devices) < limit {
-					devices = append(devices, d)
-				}
-			}
-			if len(page) < pageSize {
-				break
-			}
 		}
 	}
 
@@ -686,48 +684,100 @@ func BuildSystemOverview(ctx context.Context, engine *core.Engine, tenant string
 		}
 		return false
 	}
-	var err error
-	var products []model.Product
+	var (
+		products         []model.Product
+		protocols        []model.ProtocolPackage
+		devices          = model.NewDeviceOverview()
+		alarms           = model.NewAlarmOverview()
+		rules            []model.AlarmRule
+		knowledgeSummary model.KnowledgeSummary
+		errMu            sync.Mutex
+		firstErr         error
+		wg               sync.WaitGroup
+	)
+	recordErr := func(err error) {
+		if err == nil {
+			return
+		}
+		errMu.Lock()
+		if firstErr == nil {
+			firstErr = err
+		}
+		errMu.Unlock()
+	}
+	run := func(fn func() error) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			recordErr(fn())
+		}()
+	}
 	if can("products") {
-		products, err = engine.Repo.ListProducts(ctx, tenant)
-		if err != nil {
-			return nil, err
-		}
+		run(func() error {
+			var err error
+			products, err = engine.Repo.ListProducts(ctx, tenant)
+			return err
+		})
 	}
-	var protocols []model.ProtocolPackage
 	if can("protocols") {
-		protocols, err = engine.Repo.ListProtocolPackages(ctx, tenant)
-		if err != nil {
-			return nil, err
-		}
+		run(func() error {
+			var err error
+			protocols, err = engine.Repo.ListProtocolPackages(ctx, tenant)
+			return err
+		})
 	}
-	devices := model.NewDeviceOverview()
-	alarms := model.NewAlarmOverview()
 	if can("devices") {
-		devices, err = engine.Repo.DeviceOverviewCounts(ctx, tenant, false, nil)
-		if err != nil {
-			return nil, err
-		}
+		run(func() error {
+			var err error
+			devices, err = engine.Repo.DeviceOverviewCounts(ctx, tenant, false, nil)
+			return err
+		})
 	}
 	if can("alarms") {
-		alarms, err = engine.Repo.AlarmOverviewCounts(ctx, ports.AlarmFilter{TenantID: tenant}, time.Now().Add(-24*time.Hour).UnixMilli())
-		if err != nil {
-			return nil, err
-		}
+		since24h := time.Now().Add(-24 * time.Hour).UnixMilli()
+		run(func() error {
+			var err error
+			alarms, err = engine.Repo.AlarmOverviewCounts(ctx, ports.AlarmFilter{TenantID: tenant}, since24h)
+			return err
+		})
 	}
-	var rules []model.AlarmRule
 	if can("rules") {
-		rules, err = engine.Repo.ListRules(ctx, tenant)
-		if err != nil {
-			return nil, err
-		}
+		run(func() error {
+			var err error
+			rules, err = engine.Repo.ListRules(ctx, tenant)
+			return err
+		})
 	}
-	var knowledgeSummary model.KnowledgeSummary
 	if can("knowledge") {
-		knowledgeSummary, err = engine.Repo.KnowledgeDocSummary(ctx, tenant)
-		if err != nil {
-			return nil, err
-		}
+		run(func() error {
+			var err error
+			knowledgeSummary, err = engine.Repo.KnowledgeDocSummary(ctx, tenant)
+			return err
+		})
+	}
+
+	componentTargets := []struct {
+		name   string
+		target healthChecker
+	}{
+		{"repository", engine.Repo},
+		{"archive", engine.Archive},
+		{"eventBus", engine.Bus},
+		{"realtime", engine.Realtime},
+		{"knowledge", engine.KB},
+		{"aiWorkflow", engine.AIWorkflows},
+	}
+	componentResults := make([]string, len(componentTargets))
+	for i, target := range componentTargets {
+		wg.Add(1)
+		go func(idx int, t healthChecker) {
+			defer wg.Done()
+			componentResults[idx] = componentHealth(ctx, t)
+		}(i, target.target)
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
 	}
 
 	productStatus, productCategory := map[string]int{}, map[string]int{}
@@ -746,13 +796,9 @@ func BuildSystemOverview(ctx context.Context, engine *core.Engine, tenant string
 		}
 	}
 
-	components := map[string]string{
-		"repository": componentHealth(ctx, engine.Repo),
-		"archive":    componentHealth(ctx, engine.Archive),
-		"eventBus":   componentHealth(ctx, engine.Bus),
-		"realtime":   componentHealth(ctx, engine.Realtime),
-		"knowledge":  componentHealth(ctx, engine.KB),
-		"aiWorkflow": componentHealth(ctx, engine.AIWorkflows),
+	components := make(map[string]string, len(componentTargets))
+	for i, target := range componentTargets {
+		components[target.name] = componentResults[i]
 	}
 	status := "RUNNING"
 	for name, value := range components {

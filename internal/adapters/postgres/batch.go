@@ -12,23 +12,14 @@ func (r *Repository) GetProductsByIDs(ctx context.Context, tenant string, ids []
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := r.pool.Query(ctx, `SELECT body FROM iot_product WHERE tenant_id=$1 AND id=ANY($2::text[])`, tenant, ids)
+	items, err := queryJSON[model.Product](ctx, r.pool, len(ids), `SELECT body FROM iot_product WHERE tenant_id=$1 AND id=ANY($2::text[])`, tenant, ids)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var body []byte
-		var value model.Product
-		if err = rows.Scan(&body); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal(body, &value); err != nil {
-			return nil, err
-		}
+	for _, value := range items {
 		out[value.ID] = value
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (r *Repository) GetDeviceStatesByIDs(ctx context.Context, tenant string, ids []string) (map[string]model.DeviceState, error) {
@@ -36,23 +27,14 @@ func (r *Repository) GetDeviceStatesByIDs(ctx context.Context, tenant string, id
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := r.pool.Query(ctx, `SELECT body FROM device_state WHERE tenant_id=$1 AND device_id=ANY($2::text[])`, tenant, ids)
+	items, err := queryJSON[model.DeviceState](ctx, r.pool, len(ids), `SELECT body FROM device_state WHERE tenant_id=$1 AND device_id=ANY($2::text[])`, tenant, ids)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var body []byte
-		var value model.DeviceState
-		if err = rows.Scan(&body); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal(body, &value); err != nil {
-			return nil, err
-		}
+	for _, value := range items {
 		out[value.DeviceID] = value
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (r *Repository) GetProductProtocolBindingsByIDs(ctx context.Context, tenant string, ids []string) (map[string]model.ProductProtocolBinding, error) {

@@ -108,15 +108,7 @@ func reportDuration(ms int64, count int64) string {
 	if count == 0 {
 		return "—"
 	}
-	d := time.Duration(ms) * time.Millisecond
-	switch {
-	case d < time.Minute:
-		return fmt.Sprintf("%d 秒", int(d.Seconds()))
-	case d < time.Hour:
-		return fmt.Sprintf("%.1f 分钟", d.Minutes())
-	default:
-		return fmt.Sprintf("%.1f 小时", d.Hours())
-	}
+	return formatDurationZh(ms)
 }
 
 func drawAlarmReportMetrics(p *alarmReportPage) {

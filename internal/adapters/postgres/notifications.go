@@ -199,19 +199,7 @@ WHERE id IN (
   WHERE (status='PENDING' AND next_at<=$1) OR (status='SENDING' AND lease_until<=$1)
   ORDER BY next_at LIMIT $3 FOR UPDATE SKIP LOCKED
 ) RETURNING `+taskColumns, now, leaseMillis, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []notify.Task{}
-	for rows.Next() {
-		t, err := scanTask(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+	return collectNotificationTasks(rows, err)
 }
 
 func (s notificationStore) FinishTask(ctx context.Context, t notify.Task) error {

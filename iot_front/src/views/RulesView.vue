@@ -4,10 +4,10 @@ import { takeNavigation } from '../router/paths'
 // 页面统一接收父级导航事件，避免多根节点透传监听器警告。
 defineEmits(['navigate'])
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { UiMessage, UiMessageBox } from '../ui/feedback.js'
-import { api, isAbort, notifyError } from '../api'
+import { UiMessage } from '../ui/feedback.js'
+import { api, formatTime, isAbort, notifyError } from '../api'
 import { useListLoader } from '../composables/useListLoader'
-import { confirmDelete } from '../deleteAction'
+import { confirmDelete, confirmed } from '../deleteAction'
 import { alarmLevels, alarmType, alarmTypes, formatRuleAction, label, tagType } from '../labels'
 import { Plus, RefreshCw, Search, Wand2 } from '@lucide/vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
@@ -449,15 +449,12 @@ async function submitWithConflictConfirm(path, method, payload, confirmButtonTex
             )
             .join('；')
         : err.originalMessage || '与现有规则存在重叠或冲突'
-      try {
-        await UiMessageBox.confirm(`检测到规则冲突：${summary}。是否仍要继续操作？`, '规则冲突确认', {
-          type: 'warning',
-          confirmButtonText,
-          cancelButtonText: '返回修改'
-        })
-      } catch {
-        return false
-      }
+      const ok = await confirmed(`检测到规则冲突：${summary}。是否仍要继续操作？`, '规则冲突确认', {
+        type: 'warning',
+        confirmButtonText,
+        cancelButtonText: '返回修改'
+      })
+      if (!ok) return false
       await api(`${path}?confirmConflicts=true`, { method, body: payload })
       return true
     }
@@ -486,9 +483,12 @@ async function save(preview = false) {
     }
     if (!value.expression && !value.conditions.length) throw new Error('请至少填写一条触发条件')
     if (preview === true) {
-      const body = JSON.stringify({ rule: value, deviceId: trialDevice.value })
-      const result = await api('/api/v1/rules/preview', { method: 'POST', body })
-      if (dialog.value && trialDevice.value === JSON.parse(body).deviceId) trial.value = result
+      const deviceId = trialDevice.value
+      const result = await api('/api/v1/rules/preview', {
+        method: 'POST',
+        body: JSON.stringify({ rule: value, deviceId })
+      })
+      if (dialog.value && trialDevice.value === deviceId) trial.value = result
       return
     }
     const id = value.id
@@ -941,7 +941,7 @@ function rowActions(row) {
             </div>
             <p v-if="trial" class="rule-trial-result">
               命中 {{ trial.matches }} / {{ trial.total }} 条。{{
-                trial.last ? '最近命中 ' + new Date(trial.last).toLocaleString() + ' · ' + (trial.fields?.join('、') || '表达式成立') : ''
+                trial.last ? '最近命中 ' + formatTime(trial.last) + ' · ' + (trial.fields?.join('、') || '表达式成立') : ''
               }}
             </p>
           </div>
@@ -1199,9 +1199,6 @@ function rowActions(row) {
     padding: 12px;
   }
 }
-.rule-help-alert {
-  margin: 2px 0 14px;
-}
 .visual-cond-list {
   display: flex;
   flex-direction: column;
@@ -1215,9 +1212,6 @@ function rowActions(row) {
   align-items: center;
   width: 100%;
 }
-.visual-cond-row--action {
-  grid-template-columns: minmax(200px, 280px) max-content;
-}
 .rule-trial-row {
   display: flex;
   flex-wrap: wrap;
@@ -1228,13 +1222,6 @@ function rowActions(row) {
   margin: 10px 0 0;
   color: var(--text);
   font-size: 13px;
-}
-.rule-trial-hint {
-  display: block;
-  margin-top: 8px;
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.5;
 }
 .visual-cond-row :deep(.ui-select) {
   width: 100% !important;

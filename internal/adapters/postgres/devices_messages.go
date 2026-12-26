@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"iot-platform/internal/model"
 	"iot-platform/internal/ports"
+	"slices"
 	"time"
 )
 
@@ -134,16 +135,7 @@ SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11 WHERE NOT EXISTS (SELECT 1 FROM raw_me
 }
 
 func (r *Repository) GetRawMessage(ctx context.Context, tenant, messageID string) (model.RawMessage, error) {
-	var value model.RawMessage
-	var body []byte
-	err := r.pool.QueryRow(ctx, `SELECT body FROM raw_message_log WHERE tenant_id=$1 AND message_id=$2`, tenant, messageID).Scan(&body)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return value, ErrNotFound
-	}
-	if err == nil {
-		err = json.Unmarshal(body, &value)
-	}
-	return value, err
+	return queryJSONOne[model.RawMessage](ctx, r.pool, `SELECT body FROM raw_message_log WHERE tenant_id=$1 AND message_id=$2`, tenant, messageID)
 }
 
 func (r *Repository) MarkRawPublished(ctx context.Context, tenant, messageID string, receivedAt, publishedAt int64, lastError string) error {
@@ -351,16 +343,7 @@ func (r *Repository) MarkStandardMessageProcessed(ctx context.Context, tenant, m
 	return model.ErrStaleClaim
 }
 func (r *Repository) getStandard(ctx context.Context, query string, args ...any) (model.StandardMessage, error) {
-	var v model.StandardMessage
-	var body []byte
-	err := r.pool.QueryRow(ctx, query, args...).Scan(&body)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return v, ErrNotFound
-	}
-	if err == nil {
-		err = json.Unmarshal(body, &v)
-	}
-	return v, err
+	return queryJSONOne[model.StandardMessage](ctx, r.pool, query, args...)
 }
 func (r *Repository) GetStandardMessageByRaw(ctx context.Context, tenant, rawID string) (model.StandardMessage, error) {
 	return r.getStandard(ctx, `SELECT body FROM standard_message WHERE tenant_id=$1 AND raw_message_id=$2 ORDER BY ts DESC LIMIT 1`, tenant, rawID)
@@ -389,9 +372,7 @@ func (r *Repository) PropertyHistory(ctx context.Context, tenant, device, proper
 		_ = json.Unmarshal(raw, &value)
 		out = append(out, map[string]any{"timestamp": ts, "value": value, "messageId": id})
 	}
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
-	}
+	slices.Reverse(out)
 	return out, rows.Err()
 }
 func (r *Repository) PropertyHistoryPage(ctx context.Context, tenant, device, property string, start, end int64, limit, offset int) ([]map[string]any, int, error) {
@@ -421,9 +402,7 @@ func (r *Repository) PropertyHistoryPage(ctx context.Context, tenant, device, pr
 	if err := rows.Err(); err != nil {
 		return nil, 0, err
 	}
-	for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
-		items[i], items[j] = items[j], items[i]
-	}
+	slices.Reverse(items)
 	return items, total, nil
 }
 func (r *Repository) UpsertDeviceState(ctx context.Context, v model.DeviceState) error {
@@ -465,24 +444,7 @@ func (r *Repository) GetDeviceStateFresh(ctx context.Context, tenant, device str
 	return r.GetDeviceState(ctx, tenant, device)
 }
 func (r *Repository) ListDeviceStates(ctx context.Context, tenant string) ([]model.DeviceState, error) {
-	rows, err := r.pool.Query(ctx, `SELECT body FROM device_state WHERE ($1='' OR tenant_id=$1)`, tenant)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.DeviceState{}
-	for rows.Next() {
-		var b []byte
-		var v model.DeviceState
-		if err := rows.Scan(&b); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(b, &v); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return queryJSON[model.DeviceState](ctx, r.pool, 0, `SELECT body FROM device_state WHERE ($1='' OR tenant_id=$1)`, tenant)
 }
 
 // ListOfflineDue reads only due states through the partial index on
@@ -518,24 +480,8 @@ func (r *Repository) ListDeviceStatesForDevicesPage(ctx context.Context, tenant 
 	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM device_state WHERE tenant_id=$1 AND ($2::text[] IS NULL OR device_id=ANY($2::text[]))`, tenant, ids).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := r.pool.Query(ctx, `SELECT body FROM device_state WHERE tenant_id=$1 AND ($2::text[] IS NULL OR device_id=ANY($2::text[])) ORDER BY last_seen_at DESC,device_id LIMIT $3 OFFSET $4`, tenant, ids, limit, offset)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	items := make([]model.DeviceState, 0, limit)
-	for rows.Next() {
-		var body []byte
-		var item model.DeviceState
-		if err = rows.Scan(&body); err != nil {
-			return nil, 0, err
-		}
-		if err = json.Unmarshal(body, &item); err != nil {
-			return nil, 0, err
-		}
-		items = append(items, item)
-	}
-	return items, total, rows.Err()
+	items, err := queryJSON[model.DeviceState](ctx, r.pool, limit, `SELECT body FROM device_state WHERE tenant_id=$1 AND ($2::text[] IS NULL OR device_id=ANY($2::text[])) ORDER BY last_seen_at DESC,device_id LIMIT $3 OFFSET $4`, tenant, ids, limit, offset)
+	return items, total, err
 }
 func (r *Repository) ListUnregisteredDeviceStatesPage(ctx context.Context, tenant string, limit, offset int) ([]model.DeviceState, int, error) {
 	limit, offset = normalizePage(limit, offset)
@@ -544,24 +490,8 @@ func (r *Repository) ListUnregisteredDeviceStatesPage(ctx context.Context, tenan
 	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM device_state ds `+where, tenant).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := r.pool.Query(ctx, `SELECT ds.body FROM device_state ds `+where+` ORDER BY ds.last_seen_at DESC,ds.device_id LIMIT $2 OFFSET $3`, tenant, limit, offset)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	items := make([]model.DeviceState, 0, limit)
-	for rows.Next() {
-		var body []byte
-		var item model.DeviceState
-		if err = rows.Scan(&body); err != nil {
-			return nil, 0, err
-		}
-		if err = json.Unmarshal(body, &item); err != nil {
-			return nil, 0, err
-		}
-		items = append(items, item)
-	}
-	return items, total, rows.Err()
+	items, err := queryJSON[model.DeviceState](ctx, r.pool, limit, `SELECT ds.body FROM device_state ds `+where+` ORDER BY ds.last_seen_at DESC,ds.device_id LIMIT $2 OFFSET $3`, tenant, limit, offset)
+	return items, total, err
 }
 func (r *Repository) CountDeviceStates(ctx context.Context, tenant string, unregisteredOnly bool) (int, int, error) {
 	where := `WHERE ds.tenant_id=$1`

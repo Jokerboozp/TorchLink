@@ -15,36 +15,10 @@ func (r *Repository) SaveProduct(ctx context.Context, v model.Product) error {
 	return err
 }
 func (r *Repository) GetProduct(ctx context.Context, tenant, id string) (model.Product, error) {
-	var v model.Product
-	var b []byte
-	err := r.pool.QueryRow(ctx, `SELECT body FROM iot_product WHERE tenant_id=$1 AND id=$2`, tenant, id).Scan(&b)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return v, ErrNotFound
-	}
-	if err == nil {
-		err = json.Unmarshal(b, &v)
-	}
-	return v, err
+	return queryJSONOne[model.Product](ctx, r.pool, `SELECT body FROM iot_product WHERE tenant_id=$1 AND id=$2`, tenant, id)
 }
 func (r *Repository) ListProducts(ctx context.Context, tenant string) ([]model.Product, error) {
-	rows, err := r.pool.Query(ctx, `SELECT body FROM iot_product WHERE tenant_id=$1 ORDER BY updated_at DESC,id`, tenant)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.Product{}
-	for rows.Next() {
-		var b []byte
-		var v model.Product
-		if err = rows.Scan(&b); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal(b, &v); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return queryJSON[model.Product](ctx, r.pool, 0, `SELECT body FROM iot_product WHERE tenant_id=$1 ORDER BY updated_at DESC,id`, tenant)
 }
 func (r *Repository) ListProductsPage(ctx context.Context, tenant, query string, limit, offset int) ([]model.Product, int, error) {
 	limit, offset = normalizePage(limit, offset)
@@ -57,24 +31,8 @@ func (r *Repository) ListProductsPage(ctx context.Context, tenant, query string,
 	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM iot_product WHERE `+match, tenant, pattern).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := r.pool.Query(ctx, `SELECT body FROM iot_product WHERE `+match+` ORDER BY updated_at DESC,id DESC LIMIT $3 OFFSET $4`, tenant, pattern, limit, offset)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	items := make([]model.Product, 0, limit)
-	for rows.Next() {
-		var body []byte
-		var item model.Product
-		if err = rows.Scan(&body); err != nil {
-			return nil, 0, err
-		}
-		if err = json.Unmarshal(body, &item); err != nil {
-			return nil, 0, err
-		}
-		items = append(items, item)
-	}
-	return items, total, rows.Err()
+	items, err := queryJSON[model.Product](ctx, r.pool, limit, `SELECT body FROM iot_product WHERE `+match+` ORDER BY updated_at DESC,id DESC LIMIT $3 OFFSET $4`, tenant, pattern, limit, offset)
+	return items, total, err
 }
 func (r *Repository) SaveProtocolPackage(ctx context.Context, v model.ProtocolPackage) error {
 	b, _ := json.Marshal(v)
@@ -82,36 +40,10 @@ func (r *Repository) SaveProtocolPackage(ctx context.Context, v model.ProtocolPa
 	return err
 }
 func (r *Repository) GetProtocolPackage(ctx context.Context, tenant, id string) (model.ProtocolPackage, error) {
-	var v model.ProtocolPackage
-	var b []byte
-	err := r.pool.QueryRow(ctx, `SELECT body FROM protocol_package WHERE tenant_id=$1 AND id=$2`, tenant, id).Scan(&b)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return v, ErrNotFound
-	}
-	if err == nil {
-		err = json.Unmarshal(b, &v)
-	}
-	return v, err
+	return queryJSONOne[model.ProtocolPackage](ctx, r.pool, `SELECT body FROM protocol_package WHERE tenant_id=$1 AND id=$2`, tenant, id)
 }
 func (r *Repository) ListProtocolPackages(ctx context.Context, tenant string) ([]model.ProtocolPackage, error) {
-	rows, err := r.pool.Query(ctx, `SELECT body FROM protocol_package WHERE tenant_id=$1 ORDER BY updated_at DESC,id`, tenant)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.ProtocolPackage{}
-	for rows.Next() {
-		var b []byte
-		var v model.ProtocolPackage
-		if err = rows.Scan(&b); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal(b, &v); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return queryJSON[model.ProtocolPackage](ctx, r.pool, 0, `SELECT body FROM protocol_package WHERE tenant_id=$1 ORDER BY updated_at DESC,id`, tenant)
 }
 func (r *Repository) ListProtocolPackagesPage(ctx context.Context, tenant string, limit, offset int) ([]model.ProtocolPackage, int, error) {
 	limit, offset = normalizePage(limit, offset)
@@ -119,24 +51,8 @@ func (r *Repository) ListProtocolPackagesPage(ctx context.Context, tenant string
 	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM protocol_package WHERE tenant_id=$1`, tenant).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := r.pool.Query(ctx, `SELECT body FROM protocol_package WHERE tenant_id=$1 ORDER BY updated_at DESC,id DESC LIMIT $2 OFFSET $3`, tenant, limit, offset)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	items := make([]model.ProtocolPackage, 0, limit)
-	for rows.Next() {
-		var body []byte
-		var item model.ProtocolPackage
-		if err = rows.Scan(&body); err != nil {
-			return nil, 0, err
-		}
-		if err = json.Unmarshal(body, &item); err != nil {
-			return nil, 0, err
-		}
-		items = append(items, item)
-	}
-	return items, total, rows.Err()
+	items, err := queryJSON[model.ProtocolPackage](ctx, r.pool, limit, `SELECT body FROM protocol_package WHERE tenant_id=$1 ORDER BY updated_at DESC,id DESC LIMIT $2 OFFSET $3`, tenant, limit, offset)
+	return items, total, err
 }
 
 func (r *Repository) SaveProtocolDefinition(ctx context.Context, v model.ProtocolDefinition) error {
@@ -148,36 +64,10 @@ func (r *Repository) SaveProtocolDefinition(ctx context.Context, v model.Protoco
 	return err
 }
 func (r *Repository) GetProtocolDefinition(ctx context.Context, tenant, id string) (model.ProtocolDefinition, error) {
-	var v model.ProtocolDefinition
-	var b []byte
-	err := r.pool.QueryRow(ctx, `SELECT body FROM protocol_definition WHERE tenant_id=$1 AND id=$2`, tenant, id).Scan(&b)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return v, ErrNotFound
-	}
-	if err == nil {
-		err = json.Unmarshal(b, &v)
-	}
-	return v, err
+	return queryJSONOne[model.ProtocolDefinition](ctx, r.pool, `SELECT body FROM protocol_definition WHERE tenant_id=$1 AND id=$2`, tenant, id)
 }
 func (r *Repository) ListProtocolDefinitions(ctx context.Context, tenant string) ([]model.ProtocolDefinition, error) {
-	rows, err := r.pool.Query(ctx, `SELECT body FROM protocol_definition WHERE ($1='' OR tenant_id=$1) ORDER BY updated_at DESC,id`, tenant)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.ProtocolDefinition{}
-	for rows.Next() {
-		var b []byte
-		var v model.ProtocolDefinition
-		if err = rows.Scan(&b); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal(b, &v); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return queryJSON[model.ProtocolDefinition](ctx, r.pool, 0, `SELECT body FROM protocol_definition WHERE ($1='' OR tenant_id=$1) ORDER BY updated_at DESC,id`, tenant)
 }
 func (r *Repository) CreateProtocolRelease(ctx context.Context, v model.ProtocolRelease) error {
 	b, err := json.Marshal(v)
@@ -188,36 +78,10 @@ func (r *Repository) CreateProtocolRelease(ctx context.Context, v model.Protocol
 	return err
 }
 func (r *Repository) GetProtocolRelease(ctx context.Context, tenant, protocolID, version string) (model.ProtocolRelease, error) {
-	var v model.ProtocolRelease
-	var b []byte
-	err := r.pool.QueryRow(ctx, `SELECT body FROM protocol_release WHERE tenant_id=$1 AND protocol_id=$2 AND version=$3`, tenant, protocolID, version).Scan(&b)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return v, ErrNotFound
-	}
-	if err == nil {
-		err = json.Unmarshal(b, &v)
-	}
-	return v, err
+	return queryJSONOne[model.ProtocolRelease](ctx, r.pool, `SELECT body FROM protocol_release WHERE tenant_id=$1 AND protocol_id=$2 AND version=$3`, tenant, protocolID, version)
 }
 func (r *Repository) ListProtocolReleases(ctx context.Context, tenant, protocolID string) ([]model.ProtocolRelease, error) {
-	rows, err := r.pool.Query(ctx, `SELECT body FROM protocol_release WHERE ($1='' OR tenant_id=$1) AND ($2='' OR protocol_id=$2) ORDER BY created_at DESC,protocol_id,version`, tenant, protocolID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.ProtocolRelease{}
-	for rows.Next() {
-		var b []byte
-		var v model.ProtocolRelease
-		if err = rows.Scan(&b); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal(b, &v); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return queryJSON[model.ProtocolRelease](ctx, r.pool, 0, `SELECT body FROM protocol_release WHERE ($1='' OR tenant_id=$1) AND ($2='' OR protocol_id=$2) ORDER BY created_at DESC,protocol_id,version`, tenant, protocolID)
 }
 func (r *Repository) UpdateProtocolReleaseStatus(ctx context.Context, tenant, protocolID, version, status string, publishedAt int64) error {
 	tx, err := r.pool.Begin(ctx)
@@ -253,16 +117,7 @@ func (r *Repository) SaveProductProtocolBinding(ctx context.Context, v model.Pro
 	return err
 }
 func (r *Repository) GetProductProtocolBinding(ctx context.Context, tenant, productID string) (model.ProductProtocolBinding, error) {
-	var v model.ProductProtocolBinding
-	var b []byte
-	err := r.pool.QueryRow(ctx, `SELECT body FROM product_protocol_binding WHERE tenant_id=$1 AND product_id=$2`, tenant, productID).Scan(&b)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return v, ErrNotFound
-	}
-	if err == nil {
-		err = json.Unmarshal(b, &v)
-	}
-	return v, err
+	return queryJSONOne[model.ProductProtocolBinding](ctx, r.pool, `SELECT body FROM product_protocol_binding WHERE tenant_id=$1 AND product_id=$2`, tenant, productID)
 }
 func (r *Repository) SaveDeviceAccessProfile(ctx context.Context, v model.DeviceAccessProfile, options ...model.AccessProfileSaveOptions) error {
 	b, err := json.Marshal(v)
@@ -276,36 +131,10 @@ func (r *Repository) SaveDeviceAccessProfile(ctx context.Context, v model.Device
 	return err
 }
 func (r *Repository) GetDeviceAccessProfile(ctx context.Context, tenant, id string) (model.DeviceAccessProfile, error) {
-	var v model.DeviceAccessProfile
-	var b []byte
-	err := r.pool.QueryRow(ctx, `SELECT body FROM device_access_profile WHERE tenant_id=$1 AND id=$2`, tenant, id).Scan(&b)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return v, ErrNotFound
-	}
-	if err == nil {
-		err = json.Unmarshal(b, &v)
-	}
-	return v, err
+	return queryJSONOne[model.DeviceAccessProfile](ctx, r.pool, `SELECT body FROM device_access_profile WHERE tenant_id=$1 AND id=$2`, tenant, id)
 }
 func (r *Repository) ListDeviceAccessProfiles(ctx context.Context, tenant string) ([]model.DeviceAccessProfile, error) {
-	rows, err := r.pool.Query(ctx, `SELECT body FROM device_access_profile WHERE ($1='' OR tenant_id=$1) ORDER BY updated_at DESC,id`, tenant)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.DeviceAccessProfile{}
-	for rows.Next() {
-		var b []byte
-		var v model.DeviceAccessProfile
-		if err = rows.Scan(&b); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal(b, &v); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return queryJSON[model.DeviceAccessProfile](ctx, r.pool, 0, `SELECT body FROM device_access_profile WHERE ($1='' OR tenant_id=$1) ORDER BY updated_at DESC,id`, tenant)
 }
 
 func (r *Repository) ListListenerProducts(ctx context.Context) ([]model.Product, error) {

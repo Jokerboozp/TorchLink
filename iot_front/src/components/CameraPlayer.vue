@@ -1,6 +1,5 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import mpegts from 'mpegts.js'
 import {
   Camera,
   ChevronDown,
@@ -122,13 +121,15 @@ function toAbsoluteWSURL(relativePath) {
 async function startWSFLV(session, seq) {
   if (seq !== playSeq) return
   stopMedia()
-  if (!mpegts.isSupported()) {
-    status.value = 'error'
-    errorMessage.value = '当前浏览器不支持 MSE/FLV 播放'
-    return
-  }
   protocolLabel.value = 'WS-FLV'
   try {
+    const { default: mpegts } = await import('mpegts.js')
+    if (seq !== playSeq) return
+    if (!mpegts.isSupported()) {
+      status.value = 'error'
+      errorMessage.value = '当前浏览器不支持 MSE/FLV 播放'
+      return
+    }
     const player = mpegts.createPlayer(
       {
         type: 'flv',
@@ -257,29 +258,35 @@ async function startWebRTC(session, seq) {
   }
 }
 
-async function startPlay() {
-  if (!props.cameraId) return
-  playbackMode.value = false
+async function startSession(url, body, fallbackMsg, isPlayback) {
   const seq = ++playSeq
   stopMedia()
+  playbackMode.value = isPlayback
   status.value = 'loading'
   errorMessage.value = ''
   protocolLabel.value = ''
   try {
-    const body = { profile: profile.value }
-    if (props.alarmId) body.alarmId = props.alarmId
-    const session = await api(`/api/v1/cameras/${encodeURIComponent(props.cameraId)}/play-session`, {
-      method: 'POST',
-      body: JSON.stringify(body)
-    })
+    const session = await api(url, { method: 'POST', body: JSON.stringify(body) })
     if (seq !== playSeq) return
     sessionInfo.value = session
     await startWebRTC(session, seq)
   } catch (err) {
     if (seq !== playSeq) return
     status.value = 'error'
-    errorMessage.value = err?.message || '无法启动摄像头实时画面'
+    errorMessage.value = err?.message || fallbackMsg
   }
+}
+
+async function startPlay() {
+  if (!props.cameraId) return
+  const body = { profile: profile.value }
+  if (props.alarmId) body.alarmId = props.alarmId
+  await startSession(
+    `/api/v1/cameras/${encodeURIComponent(props.cameraId)}/play-session`,
+    body,
+    '无法启动摄像头实时画面',
+    false
+  )
 }
 
 function toggleMute() {
@@ -390,25 +397,12 @@ async function queryRecordings() {
 async function startPlayback(rec) {
   if (!props.cameraId || !rec?.startTime || !rec?.endTime) return
   recordingsOpen.value = false
-  const seq = ++playSeq
-  stopMedia()
-  playbackMode.value = true
-  status.value = 'loading'
-  errorMessage.value = ''
-  protocolLabel.value = ''
-  try {
-    const session = await api(`/api/v1/cameras/${encodeURIComponent(props.cameraId)}/playback-session`, {
-      method: 'POST',
-      body: JSON.stringify({ start: rec.startTime, end: rec.endTime })
-    })
-    if (seq !== playSeq) return
-    sessionInfo.value = session
-    await startWebRTC(session, seq)
-  } catch (err) {
-    if (seq !== playSeq) return
-    status.value = 'error'
-    errorMessage.value = err?.message || '历史录像回放启动失败'
-  }
+  await startSession(
+    `/api/v1/cameras/${encodeURIComponent(props.cameraId)}/playback-session`,
+    { start: rec.startTime, end: rec.endTime },
+    '历史录像回放启动失败',
+    true
+  )
 }
 
 watch(

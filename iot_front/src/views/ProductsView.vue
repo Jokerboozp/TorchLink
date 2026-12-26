@@ -2,14 +2,16 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { takeNavigation } from '../router/paths'
 import { errorMessage, transportLabel, formatLabel } from '../presentation'
+import { useListLoader } from '../composables/useListLoader'
+import { usePagedList } from '../composables/usePagedList'
 import { usePageState } from '../composables/usePageState.js'
 import { confirmClose, trackDialogForm } from '../composables/unsavedGuard.js'
-import { api, apiAll, notifyError } from '../api'
+import { api, isAbort, notifyError } from '../api'
 import { createClientId } from '../clientId'
-import { confirmDelete } from '../deleteAction'
+import { confirmDelete, confirmed } from '../deleteAction'
 import { categories, enabledStatuses, enabledStatusTones, label, tone } from '../labels'
 import { can } from '../permissions'
-import { UiMessage, UiMessageBox } from '../ui/feedback'
+import { UiMessage } from '../ui/feedback'
 import { LayoutGrid, List, Plus, RefreshCw, RotateCcw, Search } from '@lucide/vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
@@ -26,6 +28,7 @@ const productPage = ref(1)
 const productPageSize = ref(10)
 const productTotal = ref(0)
 const selectedProductIds = ref([])
+const selectedProductIdSet = computed(() => new Set(selectedProductIds.value))
 const batchAction = ref('')
 const togglingProductId = ref('')
 const batchSubmitting = computed(() => Boolean(batchAction.value))
@@ -36,20 +39,20 @@ const viewMode = ref('cards')
 usePageState('products', { page: productPage, pageSize: productPageSize, q: keyword, view: viewMode })
 
 let searchTimer = 0
-let loadVersion = 0
+const loader = useListLoader(loading)
 async function load({ catalog = true } = {}) {
-  const version = ++loadVersion
-  loading.value = true
   try {
     const params = new URLSearchParams({
       page: String(productPage.value),
       pageSize: String(productPageSize.value)
     })
     if (keyword.value.trim()) params.set('q', keyword.value.trim())
-    const [p, v2] = await Promise.all([
-      api(`/api/v1/products?${params.toString()}`),
-      catalog ? api('/api/v2/protocols') : null
-    ])
+    const [p, v2] = await loader.run(signal =>
+      Promise.all([
+        api(`/api/v1/products?${params.toString()}`, { signal }),
+        catalog ? api('/api/v2/protocols', { signal }) : null
+      ])
+    )
     if (v2) {
       protocolReleases.value = (v2.items || []).flatMap(item =>
         (item.releases || [])
@@ -65,28 +68,20 @@ async function load({ catalog = true } = {}) {
           }))
       )
     }
-    if (version !== loadVersion) return
     products.value = p.items || []
     productTotal.value = Number(p.total ?? products.value.length)
     const visibleIds = new Set(products.value.map(item => item.id))
     selectedProductIds.value = selectedProductIds.value.filter(id => visibleIds.has(id))
     loadError.value = ''
   } catch (error) {
-    if (version === loadVersion) loadError.value = error?.status === 401 ? '' : errorMessage(error) || '产品列表读取失败'
-  } finally {
-    if (version === loadVersion) loading.value = false
+    if (!isAbort(error)) loadError.value = error?.status === 401 ? '' : errorMessage(error) || '产品列表读取失败'
   }
 }
 
-function changePage(value) {
-  productPage.value = value
-  load({ catalog: false })
-}
-function changePageSize(value) {
-  productPageSize.value = value
-  productPage.value = 1
-  load({ catalog: false })
-}
+const { changePage, changePageSize } = usePagedList(() => load({ catalog: false }), {
+  page: productPage,
+  pageSize: productPageSize
+})
 function applySearch() {
   clearTimeout(searchTimer)
   productPage.value = 1
@@ -107,7 +102,7 @@ function onTableSelectionChange(rows) {
   selectedProductIds.value = (rows || []).map(row => row.id).filter(Boolean)
 }
 const allCurrentSelected = computed(
-  () => products.value.length > 0 && products.value.every(item => selectedProductIds.value.includes(item.id))
+  () => products.value.length > 0 && products.value.every(item => selectedProductIdSet.value.has(item.id))
 )
 function toggleSelectAllCurrent(checked) {
   selectedProductIds.value = checked ? products.value.map(item => item.id) : []
@@ -210,15 +205,12 @@ async function runBatchAction(action) {
   }
   const meta = batchActionLabels[action]
   const extraWarn = action === 'delete' ? '删除后无法恢复，仍关联设备的模板将被跳过。' : ''
-  try {
-    await UiMessageBox.confirm(`确定对已选的 ${ids.length} 个设备模板执行“${meta.verb}”？${extraWarn}`, meta.title, {
-      type: meta.type,
-      confirmButtonText: `确定${meta.verb}`,
-      cancelButtonText: '取消'
-    })
-  } catch {
-    return
-  }
+  const ok = await confirmed(`确定对已选的 ${ids.length} 个设备模板执行“${meta.verb}”？${extraWarn}`, meta.title, {
+    type: meta.type,
+    confirmButtonText: `确定${meta.verb}`,
+    cancelButtonText: '取消'
+  })
+  if (!ok) return
   await executeBatchAction(action, ids)
 }
 
@@ -499,15 +491,12 @@ async function toggleProductStatus(row) {
         disableConfirmOpen.value = true
         return
       }
-      try {
-        await UiMessageBox.confirm(`确定停用设备模板“${row.name || row.id}”吗？`, '停用设备模板', {
-          type: 'warning',
-          confirmButtonText: '确定停用',
-          cancelButtonText: '取消'
-        })
-      } catch {
-        return
-      }
+      const ok = await confirmed(`确定停用设备模板“${row.name || row.id}”吗？`, '停用设备模板', {
+        type: 'warning',
+        confirmButtonText: '确定停用',
+        cancelButtonText: '取消'
+      })
+      if (!ok) return
     }
     await executeBatchAction(disabling ? 'disable' : 'enable', [row.id])
   } finally {
@@ -551,7 +540,9 @@ onMounted(async () => {
   if (navigation?.productId) {
     const item =
       products.value.find(p => p.id === navigation.productId) ||
-      (await apiAll('/api/v1/products').catch(() => ({ items: [] }))).items?.find(p => p.id === navigation.productId)
+      (
+        await api(`/api/v1/products?page=1&pageSize=20&q=${encodeURIComponent(navigation.productId)}`).catch(() => ({ items: [] }))
+      ).items?.find(p => p.id === navigation.productId)
     if (item) openEdit(item)
   }
 })
@@ -641,12 +632,12 @@ onMounted(async () => {
             v-for="row in products"
             :key="row.id"
             class="product-card"
-            :class="{ 'is-selected': selectedProductIds.includes(row.id), 'is-disabled': row.status === 'DISABLED' }"
+            :class="{ 'is-selected': selectedProductIdSet.has(row.id), 'is-disabled': row.status === 'DISABLED' }"
           >
             <header class="product-card__head">
               <div class="product-card__pick">
                 <ui-checkbox
-                  :model-value="selectedProductIds.includes(row.id)"
+                  :model-value="selectedProductIdSet.has(row.id)"
                   :aria-label="`选择设备模板 ${row.name}`"
                   @update:model-value="checked => toggleCardSelect(row.id, checked)"
                 />

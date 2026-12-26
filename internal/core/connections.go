@@ -10,7 +10,7 @@ func (e *Engine) ReportConnection(ctx context.Context, tenant, product, device s
 	var before, after model.DeviceState
 	var written bool
 	var err error
-	if e.deviceOrGatewayDisabled(ctx, tenant, device) {
+	if e.DeviceOrGatewayDisabled(ctx, tenant, device) {
 		before, after, written, err = e.markDeviceDisabledLocked(ctx, tenant, product, device, "设备已停用")
 	} else {
 		before, after, written, err = e.mutateDeviceState(ctx, tenant, device, func(state *model.DeviceState, found bool) (bool, error) {

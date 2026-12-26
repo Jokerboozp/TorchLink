@@ -3,11 +3,11 @@
 import { FileText } from '@lucide/vue'
 import { formatTime } from '../../api'
 import { formatBytes } from '../../format'
-import { agentKey, agentName, categoryLabel, needsChunkRefresh, retryable } from '../../knowledge'
+import { agentLabel, categoryLabel, needsChunkRefresh, retryable } from '../../knowledge'
 import KnowledgeIndexStatus from '../KnowledgeIndexStatus.vue'
 
 const visible = defineModel({ type: Boolean, default: false })
-const props = defineProps({
+defineProps({
   // 列表中的文档与详情接口返回的索引、切片。
   selectedDocument: { type: Object, default: null },
   selectedDetail: { type: Object, default: null },
@@ -19,11 +19,6 @@ const props = defineProps({
 })
 // retry(文档)：重试索引。
 const emit = defineEmits(['retry'])
-function agentLabel(id) {
-  if (!id) return '未关联智能体'
-  const agent = props.agents.find(item => agentKey(item) === id)
-  return agent ? agentName(agent) : id
-}
 </script>
 
 <template>
@@ -41,7 +36,7 @@ function agentLabel(id) {
       <dl v-if="selectedDocument" class="knowledge-detail-meta">
         <div>
           <dt>关联智能体</dt>
-          <dd>{{ agentLabel(selectedDocument.workflowId) }}</dd>
+          <dd>{{ agentLabel(agents, selectedDocument.workflowId) }}</dd>
         </div>
         <div>
           <dt>知识分类</dt>

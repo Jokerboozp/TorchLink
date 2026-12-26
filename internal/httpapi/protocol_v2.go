@@ -89,7 +89,7 @@ func (s *Server) protocolReleasesV2(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) publishProtocolReleaseV2(w http.ResponseWriter, r *http.Request) {
-	if !s.protocolCodeAllowed(r) {
+	if !s.platformActionAllowed(r) {
 		problem(w, 403, "预编译 Go 协议包仅限平台管理员发布")
 		return
 	}
@@ -225,7 +225,7 @@ func (s *Server) productProtocolBindingImpact(w http.ResponseWriter, r *http.Req
 	}
 	candidateProduct := product
 	candidateProduct.ThingModel = nil
-	applyProtocolMetadataToProduct(&candidateProduct, target)
+	onboarding.ApplyProtocolMetadata(&candidateProduct, target)
 	targetProps := map[string]model.ThingField{}
 	if candidateProduct.ThingModel != nil {
 		for _, f := range candidateProduct.ThingModel.Properties {
@@ -558,7 +558,7 @@ func (s *Server) switchProduct(r *http.Request, protocolID, version, productID s
 	if expected == nil || expected.ProtocolID != protocolID || expected.Version != version {
 		delete(product.Metadata, "faultCodes")
 		delete(product.Metadata, "defaultListener")
-		applyProtocolMetadataToProduct(&product, release)
+		onboarding.ApplyProtocolMetadata(&product, release)
 	}
 	if err = onboarding.ValidateThingModel(product.ThingModel); err != nil {
 		return binding, model.Invalid(err.Error())
@@ -580,13 +580,6 @@ func (s *Server) notifyProtocolsChanged(tenant string) {
 	if notifier, ok := s.protocolListeners.(interface{ ProtocolsChanged(string) }); ok {
 		notifier.ProtocolsChanged(tenant)
 	}
-}
-
-// applyProtocolMetadataToProduct inherits self-declared deviceCategory,
-// thingModel properties/events/commands, faultCodes, and defaultListener from a
-// Go SDK protocol release.
-func applyProtocolMetadataToProduct(product *model.Product, release model.ProtocolRelease) {
-	onboarding.ApplyProtocolMetadata(product, release)
 }
 
 func validateProtocolReleaseV2(release model.ProtocolRelease) error {

@@ -126,6 +126,26 @@ func (s *Service) Import(ctx context.Context, tenant, actor string, rows []Impor
 			result.Errors = append(result.Errors, RowError{Line: line, Message: fmt.Sprintf(format, args...)})
 		}
 		seen := map[string]int{}
+		unitByName := make(map[string]int, len(state.Units))
+		unitByCode := make(map[string]string, len(state.Units))
+		for i := range state.Units {
+			unitByName[state.Units[i].Name] = i
+			if state.Units[i].Code != "" {
+				unitByCode[state.Units[i].Code] = state.Units[i].Name
+			}
+		}
+		buildingByKey := make(map[[2]string]int, len(state.Buildings))
+		for i := range state.Buildings {
+			buildingByKey[[2]string{state.Buildings[i].UnitID, state.Buildings[i].Name}] = i
+		}
+		floorByKey := make(map[[2]string]int, len(state.Floors))
+		for i := range state.Floors {
+			floorByKey[[2]string{state.Floors[i].BuildingID, state.Floors[i].Name}] = i
+		}
+		pointByKey := make(map[[2]string]int, len(state.Points))
+		for i := range state.Points {
+			pointByKey[[2]string{state.Points[i].DeviceID, state.Points[i].ComponentID}] = i
+		}
 		for _, row := range rows {
 			if err := texts(func() error { return text(&row.Unit, "单位名称", true, 100) }, func() error { return text(&row.UnitCode, "单位编码", false, 64) },
 				func() error { return text(&row.UnitAddress, "单位地址", false, 200) }, func() error { return text(&row.Building, "建筑名称", false, 100) },
@@ -158,52 +178,41 @@ func (s *Service) Import(ctx context.Context, tenant, actor string, rows []Impor
 					continue
 				}
 			}
-			unit := -1
-			for i := range state.Units {
-				if state.Units[i].Name == row.Unit {
-					unit = i
-				}
-			}
-			if unit < 0 {
-				taken := ""
-				for _, other := range state.Units {
-					if row.UnitCode != "" && other.Code == row.UnitCode {
-						taken = other.Name
+			unit, ok := unitByName[row.Unit]
+			if !ok {
+				if row.UnitCode != "" {
+					if taken := unitByCode[row.UnitCode]; taken != "" {
+						fail(row.Line, "单位编码 %s 已被单位“%s”使用", row.UnitCode, taken)
+						continue
 					}
-				}
-				if taken != "" {
-					fail(row.Line, "单位编码 %s 已被单位“%s”使用", row.UnitCode, taken)
-					continue
 				}
 				state.Units = append(state.Units, model.SiteUnit{SiteRecord: record(), Name: row.Unit, Code: row.UnitCode, Address: row.UnitAddress})
 				unit = len(state.Units) - 1
+				unitByName[row.Unit] = unit
+				if row.UnitCode != "" {
+					unitByCode[row.UnitCode] = row.Unit
+				}
 				result.Units++
 			}
 			point := model.SitePoint{UnitID: state.Units[unit].ID, DeviceID: row.DeviceID, ComponentID: row.ComponentID, Name: row.PointName}
 			if row.Building != "" {
-				building := -1
-				for i := range state.Buildings {
-					if state.Buildings[i].UnitID == point.UnitID && state.Buildings[i].Name == row.Building {
-						building = i
-					}
-				}
-				if building < 0 {
+				bKey := [2]string{point.UnitID, row.Building}
+				building, ok := buildingByKey[bKey]
+				if !ok {
 					state.Buildings = append(state.Buildings, model.SiteBuilding{SiteRecord: record(), UnitID: point.UnitID, Name: row.Building})
 					building = len(state.Buildings) - 1
+					buildingByKey[bKey] = building
 					result.Buildings++
 				}
 				point.BuildingID = state.Buildings[building].ID
 			}
 			if row.Floor != "" {
-				floor := -1
-				for i := range state.Floors {
-					if state.Floors[i].BuildingID == point.BuildingID && state.Floors[i].Name == row.Floor {
-						floor = i
-					}
-				}
-				if floor < 0 {
+				fKey := [2]string{point.BuildingID, row.Floor}
+				floor, ok := floorByKey[fKey]
+				if !ok {
 					state.Floors = append(state.Floors, model.SiteFloor{SiteRecord: record(), BuildingID: point.BuildingID, Name: row.Floor, Level: row.Level})
 					floor = len(state.Floors) - 1
+					floorByKey[fKey] = floor
 					result.Floors++
 				}
 				point.FloorID = state.Floors[floor].ID
@@ -211,15 +220,12 @@ func (s *Service) Import(ctx context.Context, tenant, actor string, rows []Impor
 			if row.DeviceID == "" {
 				continue
 			}
-			existing := -1
-			for i := range state.Points {
-				if state.Points[i].DeviceID == row.DeviceID && state.Points[i].ComponentID == row.ComponentID {
-					existing = i
-				}
-			}
-			if existing < 0 {
+			pKey := [2]string{row.DeviceID, row.ComponentID}
+			existing, ok := pointByKey[pKey]
+			if !ok {
 				point.SiteRecord = record()
 				state.Points = append(state.Points, point)
+				pointByKey[pKey] = len(state.Points) - 1
 				result.PointsCreated++
 				continue
 			}

@@ -337,32 +337,12 @@ func (p *Postgres) ResetIndex(ctx context.Context) error {
 	if _, err = tx.Exec(ctx, `DELETE FROM ai_knowledge_chunk c USING ai_knowledge_index_version v WHERE c.version_id=v.id AND v.status='failed'`); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT id FROM ai_knowledge_index_version WHERE status='failed'`)
+	failedIDs, err := listIndexVersionIDs(ctx, tx, "failed")
 	if err != nil {
 		return err
 	}
-	failedIDs := []string{}
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		if parseErr := idgen.Parse(id); parseErr != nil {
-			rows.Close()
-			return errors.New("knowledge index version has an invalid identifier")
-		}
-		failedIDs = append(failedIDs, id)
-	}
-	rows.Close()
-	if err = rows.Err(); err != nil {
+	if err = dropIndexVersions(ctx, tx, failedIDs); err != nil {
 		return err
-	}
-	for _, id := range failedIDs {
-		indexName := pgx.Identifier{"ai_knowledge_hnsw_" + strings.ReplaceAll(id, "-", "")}.Sanitize()
-		if _, err = tx.Exec(ctx, `DROP INDEX IF EXISTS `+indexName); err != nil {
-			return err
-		}
 	}
 	if err = p.cleanupRetiredVersions(ctx, tx); err != nil {
 		return err
@@ -378,42 +358,49 @@ func (p *Postgres) ResetIndex(ctx context.Context) error {
 	return nil
 }
 
+func listIndexVersionIDs(ctx context.Context, tx pgx.Tx, status string) ([]string, error) {
+	rows, err := tx.Query(ctx, `SELECT id FROM ai_knowledge_index_version WHERE status=$1`, status)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if parseErr := idgen.Parse(id); parseErr != nil {
+			return nil, errors.New("knowledge index version has an invalid identifier")
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func dropIndexVersions(ctx context.Context, tx pgx.Tx, ids []string) error {
+	for _, id := range ids {
+		indexName := pgx.Identifier{"ai_knowledge_hnsw_" + strings.ReplaceAll(id, "-", "")}.Sanitize()
+		if _, err := tx.Exec(ctx, `DROP INDEX IF EXISTS `+indexName); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // cleanupRetiredVersions removes chunks, partial HNSW indexes, and version
 // metadata for retired index versions so embedding model switches do not leak
 // duplicate indexes or vectors indefinitely.
 func (p *Postgres) cleanupRetiredVersions(ctx context.Context, tx pgx.Tx) error {
-	rows, err := tx.Query(ctx, `SELECT id FROM ai_knowledge_index_version WHERE status='retired'`)
-	if err != nil {
+	retiredIDs, err := listIndexVersionIDs(ctx, tx, "retired")
+	if err != nil || len(retiredIDs) == 0 {
 		return err
-	}
-	retiredIDs := []string{}
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		if parseErr := idgen.Parse(id); parseErr != nil {
-			rows.Close()
-			return errors.New("knowledge index version has an invalid identifier")
-		}
-		retiredIDs = append(retiredIDs, id)
-	}
-	rows.Close()
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	if len(retiredIDs) == 0 {
-		return nil
 	}
 	if _, err = tx.Exec(ctx, `DELETE FROM ai_knowledge_chunk WHERE version_id = ANY($1::text[])`, retiredIDs); err != nil {
 		return err
 	}
-	for _, id := range retiredIDs {
-		indexName := pgx.Identifier{"ai_knowledge_hnsw_" + strings.ReplaceAll(id, "-", "")}.Sanitize()
-		if _, err = tx.Exec(ctx, `DROP INDEX IF EXISTS `+indexName); err != nil {
-			return err
-		}
+	if err = dropIndexVersions(ctx, tx, retiredIDs); err != nil {
+		return err
 	}
 	_, err = tx.Exec(ctx, `DELETE FROM ai_knowledge_index_version WHERE id = ANY($1::text[])`, retiredIDs)
 	return err
@@ -588,7 +575,9 @@ func (p *Postgres) PersistActiveEmbeddingConfig(ctx context.Context) error {
 
 func (p *Postgres) readVersion(ctx context.Context) (string, error) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	sig, cachedID := p.signature, p.readID
+	p.mu.Unlock()
+
 	var id, signature string
 	err := p.pool.QueryRow(ctx, `SELECT id,signature FROM ai_knowledge_index_version WHERE status='active'`).Scan(&id, &signature)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -597,27 +586,35 @@ func (p *Postgres) readVersion(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if signature == p.signature {
-		p.readID = id
+	if signature == sig {
+		p.mu.Lock()
+		if p.signature == sig {
+			p.readID = id
+		}
+		p.mu.Unlock()
 		return id, nil
 	}
-	if p.readID != "" {
+	if cachedID != "" {
 		var present bool
-		err = p.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM ai_knowledge_index_version WHERE id=$1 AND signature=$2 AND status IN ('active','retired'))`, p.readID, p.signature).Scan(&present)
+		err = p.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM ai_knowledge_index_version WHERE id=$1 AND signature=$2 AND status IN ('active','retired'))`, cachedID, sig).Scan(&present)
 		if err != nil {
 			return "", err
 		}
 		if present {
-			return p.readID, nil
+			return cachedID, nil
 		}
 	}
 	// A runtime can restart while the configured replacement is still rebuilding
 	// or while its active configuration is being persisted. Recover the last
 	// fully activated snapshot for this exact vector space; a partial build must
 	// never be eligible. NeedsRebuild still reports the current mismatch.
-	err = p.pool.QueryRow(ctx, `SELECT id FROM ai_knowledge_index_version WHERE signature=$1 AND status='retired' ORDER BY activated_at DESC NULLS LAST,created_at DESC LIMIT 1`, p.signature).Scan(&id)
+	err = p.pool.QueryRow(ctx, `SELECT id FROM ai_knowledge_index_version WHERE signature=$1 AND status='retired' ORDER BY activated_at DESC NULLS LAST,created_at DESC LIMIT 1`, sig).Scan(&id)
 	if err == nil {
-		p.readID = id
+		p.mu.Lock()
+		if p.signature == sig {
+			p.readID = id
+		}
+		p.mu.Unlock()
 		return id, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -979,16 +976,8 @@ func (p *Postgres) keywordSearch(ctx context.Context, question, where string, ar
 	for _, term := range terms {
 		args = append(args, term)
 	}
-	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	hits, err := queryKnowledgeHits(ctx, p.pool, query, args...)
 	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-	hits, err := queryKnowledgeHits(ctx, tx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 	for i := range hits {
@@ -997,8 +986,12 @@ func (p *Postgres) keywordSearch(ctx context.Context, question, where string, ar
 	return p.rerank(ctx, question, hits, limit), nil
 }
 
-func queryKnowledgeHits(ctx context.Context, tx pgx.Tx, query string, args ...any) ([]ports.KnowledgeHit, error) {
-	rows, err := tx.Query(ctx, query, args...)
+type knowledgeQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func queryKnowledgeHits(ctx context.Context, q knowledgeQuerier, query string, args ...any) ([]ports.KnowledgeHit, error) {
+	rows, err := q.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1088,11 +1081,18 @@ func validateVectors(vectors [][]float32, count, dimensions int) error {
 }
 
 func vectorLiteral(vector []float32) string {
-	parts := make([]string, len(vector))
+	var b strings.Builder
+	b.Grow(len(vector)*10 + 2)
+	b.WriteByte('[')
+	var buf [32]byte
 	for i, value := range vector {
-		parts[i] = strconv.FormatFloat(float64(value), 'g', -1, 32)
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.Write(strconv.AppendFloat(buf[:0], float64(value), 'g', -1, 32))
 	}
-	return "[" + strings.Join(parts, ",") + "]"
+	b.WriteByte(']')
+	return b.String()
 }
 
 func normalizedValues(values []string) []string {

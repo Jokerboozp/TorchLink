@@ -13,8 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/cloudwego/eino/compose"
-
 	"iot-platform/internal/auth"
 	"iot-platform/internal/core"
 	"iot-platform/internal/metrics"
@@ -395,7 +393,7 @@ func (r *Runtime) StreamChat(ctx context.Context, req ports.AIWorkflowRequest, e
 
 	var answer string
 	if structured {
-		answer, err = runStructuredGraph(runCtx, r.engine, req.TenantID, manifest.ID, manifest.Persona, req.Question, cm, compose.WithCallbacks(observer.handler()))
+		answer, err = runStructuredWorkflow(runCtx, r.engine, req.TenantID, manifest.ID, manifest.Persona, req.Question, cm, observer)
 		if err == nil && answer != "" {
 			observer.send(ports.AIWorkflowEvent{
 				Type:       "text.delta",
@@ -412,7 +410,7 @@ func (r *Runtime) StreamChat(ctx context.Context, req ports.AIWorkflowRequest, e
 				if jsonCM, mErr := r.modelFactory(runCtx, cfg, maxTokens, true); mErr == nil {
 					repairCM = jsonCM
 				}
-				answer, err = repairStructuredAnswer(runCtx, r.engine, req.TenantID, manifest.ID, manifest.Persona, req.Question, answer, valErr, repairCM, compose.WithCallbacks(observer.handler()))
+				answer, err = repairStructuredAnswer(runCtx, r.engine, req.TenantID, manifest.ID, manifest.Persona, req.Question, answer, valErr, repairCM, observer)
 				if err == nil && answer != "" {
 					observer.send(ports.AIWorkflowEvent{
 						Type:       "text.delta",

@@ -229,7 +229,7 @@ func runTrackedAIJob[R any](
 				progress = 50
 				stage, msg = "calling_model", callMsg
 			}
-			if !onTick(stage, msg, progress, maxInt64(0, est-elapsed), now.UnixMilli()) {
+			if !onTick(stage, msg, progress, max(int64(0), est-elapsed), now.UnixMilli()) {
 				// The stored job was marked interrupted; stop reporting on it.
 				return
 			}
@@ -458,13 +458,6 @@ func aiAnalysisJobView(job model.AlarmAnalysisJob) map[string]any {
 		view["error"] = job.Error
 	}
 	return view
-}
-
-func maxInt64(left, right int64) int64 {
-	if left > right {
-		return left
-	}
-	return right
 }
 
 // runEstimate is this process's moving estimate of how long one run takes

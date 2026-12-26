@@ -13,7 +13,7 @@ test('editing a channel never echoes credentials and keeps them unless re-entere
     config: { urlHint: 'https://oapi.dingtalk.com' }
   }
   const form = channelForm(stored)
-  assert.deepEqual(form.secret, { url: '', signSecret: '', password: '' })
+  assert.deepEqual(form.secret, { url: '', signSecret: '', password: '', authToken: '' })
   const payload = channelPayload(form)
   assert.equal(payload.secret, undefined)
   assert.deepEqual(payload.config, {})

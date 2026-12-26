@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"iot-platform/internal/core"
+	"math"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -175,6 +177,7 @@ func (e *Service) buildAlarmContext(ctx context.Context, alarm model.Alarm) alar
 }
 
 type diagnosisProductKey struct{}
+type diagnosisAlarmKey struct{}
 
 func withDiagnosisProduct(ctx context.Context, product *model.Product) context.Context {
 	if product == nil {
@@ -188,20 +191,25 @@ func diagnosisProductFrom(ctx context.Context, productID string) (*model.Product
 	return p, ok && p != nil && p.ID == productID
 }
 
+func withDiagnosisAlarm(ctx context.Context, alarm *model.Alarm) context.Context {
+	if alarm == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, diagnosisAlarmKey{}, alarm)
+}
+
+func diagnosisAlarmFrom(ctx context.Context, alarmID string) (*model.Alarm, bool) {
+	a, ok := ctx.Value(diagnosisAlarmKey{}).(*model.Alarm)
+	return a, ok && a != nil && a.ID == alarmID
+}
+
 func (e *Service) collectDomainEvidence(ctx context.Context, alarm model.Alarm, product *model.Product) ([]plugin.EvidenceBlock, []model.PluginResult) {
-	ctx = withDiagnosisProduct(ctx, product)
+	ctx = withDiagnosisAlarm(withDiagnosisProduct(ctx, product), &alarm)
 	var providers []plugin.DiagnosisProvider
 	if e.Plugins != nil {
 		providers = e.Plugins.ActiveDiagnosisProviders()
 	} else {
-		providers = []plugin.DiagnosisProvider{
-			&protocolFaultCodesProvider{engine: e.engine},
-			&verifiedRootCauseMemoryProvider{engine: e.engine},
-			&smokeFalseAlarmProvider{engine: e.engine},
-			&waterSystemCorrelationProvider{engine: e.engine},
-			&electricalFireTrendProvider{engine: e.engine},
-			&spatialStormCorrelationProvider{engine: e.engine},
-		}
+		providers = defaultDiagnosisProviders(e.engine)
 	}
 	req := plugin.DiagnosisRequest{
 		TenantID:    alarm.TenantID,
@@ -327,16 +335,15 @@ func (c *alarmContext) fitBudgets() {
 				delete(c.blocks, name)
 			}
 		case []map[string]any:
-			for len(list) > 0 && jsonSize(list) > budget {
-				list = list[:len(list)-1]
-			}
-			c.blocks[name] = list
+			keep := sort.Search(len(list), func(i int) bool { return jsonSize(list[:i+1]) > budget })
+			c.blocks[name] = list[:keep]
 		case map[string]any:
 			if items, ok := list["items"].([]map[string]any); ok {
-				for len(items) > 0 && jsonSize(list) > budget {
-					items = items[:len(items)-1]
-					list["items"] = items
-				}
+				keep := sort.Search(len(items), func(i int) bool {
+					list["items"] = items[:i+1]
+					return jsonSize(list) > budget
+				})
+				list["items"] = items[:keep]
 				if jsonSize(list) <= budget {
 					continue
 				}
@@ -493,7 +500,7 @@ func alarmSymptoms(history []map[string]any) []string {
 	list := []symptom{}
 	for _, item := range history {
 		latest, _ := item["latest"].(map[string]any)
-		value, ok := historyNumber(latest["value"])
+		value, ok := toFloat(latest["value"])
 		if !ok {
 			continue
 		}
@@ -515,7 +522,7 @@ func alarmSymptoms(history []map[string]any) []string {
 		}
 		if stats, ok := item["stats1h"].(map[string]any); ok {
 			if mean, ok := stats["mean"].(float64); ok && mean != 0 {
-				switch change := (value - mean) / abs(mean); {
+				switch change := (value - mean) / math.Abs(mean); {
 				case change > 0.1:
 					text += " 持续上升"
 				case change < -0.1:
@@ -534,13 +541,6 @@ func alarmSymptoms(history []map[string]any) []string {
 		}
 	}
 	return out
-}
-
-func abs(v float64) float64 {
-	if v < 0 {
-		return -v
-	}
-	return v
 }
 
 // deviceSignalsContext lists a device's current signals for AI analysis.

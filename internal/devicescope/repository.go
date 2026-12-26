@@ -13,6 +13,9 @@ import (
 type Repository struct{ ports.Repository }
 
 func (r *Repository) scopedIDs(ctx context.Context, tenant string, ids []string) []string {
+	if !Limited(ctx) {
+		return ids
+	}
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
 		if Allowed(ctx, tenant, id) {
@@ -28,8 +31,8 @@ func (r *Repository) GetDeviceStatesByIDs(ctx context.Context, tenant string, id
 
 func (r *Repository) GetStandardMessagesByRawIDs(ctx context.Context, tenant string, ids []string) (map[string]model.StandardMessage, error) {
 	items, err := r.Repository.GetStandardMessagesByRawIDs(ctx, tenant, ids)
-	if err != nil {
-		return nil, err
+	if err != nil || !Limited(ctx) {
+		return items, err
 	}
 	for id, item := range items {
 		if !Allowed(ctx, tenant, item.DeviceID) {
@@ -108,7 +111,11 @@ func (r *Repository) ListManagedDevicesFiltered(ctx context.Context, f ports.Dev
 	if !Limited(ctx) {
 		return r.Repository.ListManagedDevicesFiltered(ctx, f, l, o)
 	}
-	f.RestrictDevices, f.DeviceIDs = true, GrantedIDs(ctx, f.TenantID)
+	if f.RestrictDevices {
+		f.DeviceIDs = r.scopedIDs(ctx, f.TenantID, f.DeviceIDs)
+	} else {
+		f.RestrictDevices, f.DeviceIDs = true, GrantedIDs(ctx, f.TenantID)
+	}
 	rows, total, e := r.Repository.ListManagedDevicesFiltered(ctx, f, l, o)
 	for i := range rows {
 		if !Allowed(ctx, f.TenantID, rows[i].GatewayID) {

@@ -15,29 +15,39 @@ func (s *listenerSession) ingestChildren(p model.DeviceAccessProfile, parent mod
 	if len(children) > 256 {
 		return errors.New("too many child observations")
 	}
+	if len(children) == 0 {
+		return nil
+	}
 	s.mu.Lock()
 	hasPending := len(s.pending) > 0
 	cmdChild := s.commandChild
 	cmdRelease := s.childRelease
 	s.mu.Unlock()
+
+	repo := s.host.owner.repo
+	fingerprint := p.ConfigurationFingerprint()
+	productByType := make(map[string]string, len(p.ChildProducts))
+	for _, v := range p.ChildProducts {
+		productByType[v.Type] = v.ProductID
+	}
+	releaseByProduct := make(map[string]model.ProtocolRelease, len(productByType))
+
 	for index, child := range children {
-		var product string
-		for _, v := range p.ChildProducts {
-			if v.Type == child.Type {
-				product = v.ProductID
-			}
-		}
+		product := productByType[child.Type]
 		if product == "" {
 			return fmt.Errorf("子设备类型 %q 未配置；发现信息已随主设备原文保留", child.Type)
 		}
-		repo := s.host.owner.repo
-		binding, err := repo.GetProductProtocolBinding(s.host.ctx, p.TenantID, product)
-		if err != nil {
-			return err
-		}
-		release, err := repo.GetProtocolRelease(s.host.ctx, p.TenantID, binding.ProtocolID, binding.Version)
-		if err != nil {
-			return err
+		release, cached := releaseByProduct[product]
+		if !cached {
+			binding, err := repo.GetProductProtocolBinding(s.host.ctx, p.TenantID, product)
+			if err != nil {
+				return err
+			}
+			release, err = repo.GetProtocolRelease(s.host.ctx, p.TenantID, binding.ProtocolID, binding.Version)
+			if err != nil {
+				return err
+			}
+			releaseByProduct[product] = release
 		}
 		if hasPending && cmdChild != nil && child.Address == cmdChild.ChildAddress && product == cmdChild.ProductID {
 			release = cmdRelease
@@ -57,7 +67,7 @@ func (s *listenerSession) ingestChildren(p model.DeviceAccessProfile, parent mod
 			continue
 		} // Inventory-only registration is not telemetry.
 		payload, _ := json.Marshal(strings.ToUpper(child.Payload))
-		raw := model.RawMessage{MessageID: fmt.Sprintf("%s_child_%d", source.MessageID, index), TenantID: p.TenantID, ProductID: product, DeviceID: device.ID, DeviceName: device.Name, GatewayID: parent.ID, Protocol: release.ProtocolID, ProtocolID: release.ProtocolID, ProtocolVersion: release.Version, PointTableVersion: release.PointTableVersion, Source: "go-protocol-child", Transport: source.Transport, PayloadFormat: "hex", Payload: payload, ReceivedAt: source.ReceivedAt, RemoteAddress: source.RemoteAddress, Metadata: map[string]any{"parentRawMessageId": source.MessageID, "parentProtocolId": source.ProtocolID, "parentProtocolVersion": source.ProtocolVersion, "childAddress": child.Address, "childType": child.Type, "profileId": p.ID, "profileFingerprint": p.ConfigurationFingerprint()}}
+		raw := model.RawMessage{MessageID: fmt.Sprintf("%s_child_%d", source.MessageID, index), TenantID: p.TenantID, ProductID: product, DeviceID: device.ID, DeviceName: device.Name, GatewayID: parent.ID, Protocol: release.ProtocolID, ProtocolID: release.ProtocolID, ProtocolVersion: release.Version, PointTableVersion: release.PointTableVersion, Source: "go-protocol-child", Transport: source.Transport, PayloadFormat: "hex", Payload: payload, ReceivedAt: source.ReceivedAt, RemoteAddress: source.RemoteAddress, Metadata: map[string]any{"parentRawMessageId": source.MessageID, "parentProtocolId": source.ProtocolID, "parentProtocolVersion": source.ProtocolVersion, "childAddress": child.Address, "childType": child.Type, "profileId": p.ID, "profileFingerprint": fingerprint}}
 		if err = s.host.owner.ingest(s.host.ctx, raw); err != nil {
 			return err
 		}

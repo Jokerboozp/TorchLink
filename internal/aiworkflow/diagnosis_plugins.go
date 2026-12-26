@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -61,9 +62,15 @@ func selectVisionAttachments(attachments []model.AlarmAttachment) (selected []mo
 }
 
 func (p *visualAttachmentProvider) Collect(ctx context.Context, req plugin.DiagnosisRequest) (plugin.EvidenceBlock, error) {
-	alarm, err := p.engine.Repo.GetAlarm(ctx, req.TenantID, req.AlarmID)
-	if err != nil {
-		return plugin.EvidenceBlock{}, err
+	var alarm model.Alarm
+	if cached, ok := diagnosisAlarmFrom(ctx, req.AlarmID); ok {
+		alarm = *cached
+	} else {
+		var err error
+		alarm, err = p.engine.Repo.GetAlarm(ctx, req.TenantID, req.AlarmID)
+		if err != nil {
+			return plugin.EvidenceBlock{}, err
+		}
 	}
 	selected, skipped := selectVisionAttachments(alarm.Attachments)
 	if len(selected) == 0 {
@@ -96,6 +103,18 @@ func (p *visualAttachmentProvider) Collect(ctx context.Context, req plugin.Diagn
 	}, nil
 }
 
+func defaultDiagnosisProviders(engine *core.Engine) []plugin.DiagnosisProvider {
+	return []plugin.DiagnosisProvider{
+		&protocolFaultCodesProvider{engine: engine},
+		&verifiedRootCauseMemoryProvider{engine: engine},
+		&smokeFalseAlarmProvider{engine: engine},
+		&waterSystemCorrelationProvider{engine: engine},
+		&electricalFireTrendProvider{engine: engine},
+		&spatialStormCorrelationProvider{engine: engine},
+		&visualAttachmentProvider{engine: engine},
+	}
+}
+
 // RegisterDefaultPlugins registers the built-in fire-safety DiagnosisProvider
 // and InspectionChecker plugins on reg.
 func RegisterDefaultPlugins(reg *plugin.Registry, engine *core.Engine) {
@@ -105,17 +124,12 @@ func RegisterDefaultPlugins(reg *plugin.Registry, engine *core.Engine) {
 	for _, m := range plugin.DefaultModules() {
 		reg.RegisterModule(m)
 	}
-	reg.RegisterDiagnosis(&protocolFaultCodesProvider{engine: engine})
-	reg.RegisterDiagnosis(&verifiedRootCauseMemoryProvider{engine: engine})
-	reg.RegisterDiagnosis(&smokeFalseAlarmProvider{engine: engine})
-	reg.RegisterDiagnosis(&waterSystemCorrelationProvider{engine: engine})
-	reg.RegisterDiagnosis(&electricalFireTrendProvider{engine: engine})
-	reg.RegisterDiagnosis(&spatialStormCorrelationProvider{engine: engine})
-	reg.RegisterDiagnosis(&visualAttachmentProvider{engine: engine})
-
-	reg.RegisterInspection(&offlineCommChecker{engine: engine})
-	reg.RegisterInspection(&sensorStuckChecker{engine: engine})
-	reg.RegisterInspection(&degradationTrendChecker{engine: engine})
+	for _, p := range defaultDiagnosisProviders(engine) {
+		reg.RegisterDiagnosis(p)
+	}
+	reg.RegisterInspection(&offlineCommChecker{})
+	reg.RegisterInspection(&sensorStuckChecker{})
+	reg.RegisterInspection(&degradationTrendChecker{})
 	reg.RegisterInspection(&alarmNoiseChecker{engine: engine})
 }
 
@@ -198,8 +212,6 @@ func (p *verifiedRootCauseMemoryProvider) Match(req plugin.DiagnosisRequest) boo
 	return req.DeviceID != ""
 }
 
-var errStopAlarmScan = errors.New("stop alarm scan")
-
 func (p *verifiedRootCauseMemoryProvider) Collect(ctx context.Context, req plugin.DiagnosisRequest) (plugin.EvidenceBlock, error) {
 	now := req.TriggeredAt
 	if now == 0 {
@@ -217,14 +229,14 @@ func (p *verifiedRootCauseMemoryProvider) Collect(ctx context.Context, req plugi
 			scanned++
 			if a.ID == req.AlarmID || seen[a.ID] || a.Disposition == nil || a.LastTriggeredAt < since || a.LastTriggeredAt > now {
 				if scanned >= maxScanned {
-					return errStopAlarmScan
+					return errAlarmScanLimit
 				}
 				return nil
 			}
 			d := a.Disposition
 			if d.RootCauseCategory == "" && d.RootCauseDetail == "" && d.Notes == "" {
 				if scanned >= maxScanned {
-					return errStopAlarmScan
+					return errAlarmScanLimit
 				}
 				return nil
 			}
@@ -253,11 +265,11 @@ func (p *verifiedRootCauseMemoryProvider) Collect(ctx context.Context, req plugi
 				cases = append(cases, item)
 			}
 			if len(cases) >= maxCases || scanned >= maxScanned {
-				return errStopAlarmScan
+				return errAlarmScanLimit
 			}
 			return nil
 		})
-		if errors.Is(err, errStopAlarmScan) {
+		if errors.Is(err, errAlarmScanLimit) {
 			return nil
 		}
 		return err
@@ -556,13 +568,17 @@ func (p *spatialStormCorrelationProvider) Collect(ctx context.Context, req plugi
 func toFloat(v any) (float64, bool) {
 	switch n := v.(type) {
 	case float64:
-		return n, true
+		return n, !math.IsNaN(n) && !math.IsInf(n, 0)
 	case float32:
-		return float64(n), true
+		f := float64(n)
+		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
 	case int:
 		return float64(n), true
 	case int64:
 		return float64(n), true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
 	default:
 		return 0, false
 	}

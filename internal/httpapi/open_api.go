@@ -245,7 +245,7 @@ type openIngestResult struct {
 
 // ingestOpenMessage sends one external message through the standard protocol,
 // so it is archived, parsed and evaluated by rules like any device report.
-func (s *Server) ingestOpenMessage(r *http.Request, index int, in openDeviceMessage) openIngestResult {
+func (s *Server) ingestOpenMessage(r *http.Request, index int, in openDeviceMessage, devicesByID map[string]model.ManagedDevice, productsByID map[string]model.Product) openIngestResult {
 	result := openIngestResult{Index: index, DeviceID: in.DeviceID, Status: "REJECTED"}
 	reject := func(code, message string) openIngestResult {
 		result.ErrorCode, result.Error = code, message
@@ -258,15 +258,15 @@ func (s *Server) ingestOpenMessage(r *http.Request, index int, in openDeviceMess
 	if in.ID == "" || len(in.ID) > openAPIMessageIDLimit || in.Timestamp <= 0 {
 		return reject("INVALID_MESSAGE", "id (at most 128 bytes) and positive millisecond timestamp are required")
 	}
-	// The scoped repository hides devices outside the bound user's scope.
-	device, err := s.engine.Repo.GetManagedDevice(ctx, tenantID, strings.TrimSpace(in.DeviceID))
-	if err != nil {
+	deviceID := strings.TrimSpace(in.DeviceID)
+	device, ok := devicesByID[deviceID]
+	if !ok {
 		return reject("DEVICE_NOT_FOUND", "设备不存在或无访问权限")
 	}
 	if device.Status != "ENABLED" {
 		return reject("DEVICE_DISABLED", "设备已停用")
 	}
-	if product, err := s.engine.Repo.GetProduct(ctx, tenantID, device.ProductID); err != nil || product.Status != "ENABLED" {
+	if product, ok := productsByID[device.ProductID]; !ok || product.Status != "ENABLED" {
 		return reject("DEVICE_DISABLED", "设备模板未启用")
 	}
 	if !s.onboarding.Allow(tenantID + "\x00" + device.ID) {
@@ -316,14 +316,44 @@ func (s *Server) openReportMessages(w http.ResponseWriter, r *http.Request) {
 		problem(w, 422, "messages must contain 1 to 100 items")
 		return
 	}
-	if err := s.onboarding.EnsureStandardRelease(r.Context(), claims(r).TenantID); err != nil {
+	ctx, tenantID := r.Context(), claims(r).TenantID
+	if err := s.onboarding.EnsureStandardRelease(ctx, tenantID); err != nil {
 		problem(w, 503, "standard protocol is unavailable")
 		return
+	}
+	deviceIDs := make([]string, 0, len(in.Messages))
+	seenDevices := make(map[string]struct{}, len(in.Messages))
+	for _, msg := range in.Messages {
+		if id := strings.TrimSpace(msg.DeviceID); id != "" {
+			if _, dup := seenDevices[id]; !dup {
+				seenDevices[id] = struct{}{}
+				deviceIDs = append(deviceIDs, id)
+			}
+		}
+	}
+	// The scoped repository hides devices outside the bound user's scope.
+	devicesByID, _ := loadDevicesByIDs(ctx, s.engine.Repo, tenantID, deviceIDs)
+	productIDs := make([]string, 0, len(devicesByID))
+	seenProducts := make(map[string]struct{}, len(devicesByID))
+	for _, dev := range devicesByID {
+		if dev.ProductID == "" {
+			continue
+		}
+		if _, dup := seenProducts[dev.ProductID]; !dup {
+			seenProducts[dev.ProductID] = struct{}{}
+			productIDs = append(productIDs, dev.ProductID)
+		}
+	}
+	productsByID := map[string]model.Product{}
+	if len(productIDs) > 0 {
+		if loaded, err := s.engine.Repo.GetProductsByIDs(ctx, tenantID, productIDs); err == nil {
+			productsByID = loaded
+		}
 	}
 	results := make([]openIngestResult, 0, len(in.Messages))
 	accepted, rateLimited := 0, 0
 	for index, message := range in.Messages {
-		result := s.ingestOpenMessage(r, index, message)
+		result := s.ingestOpenMessage(r, index, message, devicesByID, productsByID)
 		if result.Status == "ACCEPTED" {
 			accepted++
 		} else if result.ErrorCode == "RATE_LIMITED" || result.ErrorCode == "BACKPRESSURE" {
@@ -399,15 +429,6 @@ func (in *apiKeyInput) validate() error {
 	return nil
 }
 
-func publicAPIKeys(keys []model.APIKey) []model.APIKey {
-	out := make([]model.APIKey, 0, len(keys))
-	for _, key := range keys {
-		key.SecretHash = ""
-		out = append(out, key)
-	}
-	return out
-}
-
 func (s *Server) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 	_, state, ok := s.accessState(w, r)
 	if !ok {
@@ -417,8 +438,8 @@ func (s *Server) listAPIKeys(w http.ResponseWriter, r *http.Request) {
 	for _, id := range model.APICapabilities {
 		capabilities = append(capabilities, map[string]string{"id": id, "name": apiCapabilityNames[id]})
 	}
-	items := []map[string]any{}
-	for _, key := range publicAPIKeys(state.APIKeys) {
+	items := make([]map[string]any, 0, len(state.APIKeys))
+	for _, key := range state.APIKeys {
 		items = append(items, map[string]any{"id": key.ID, "name": key.Name, "username": key.Username, "capabilities": key.Capabilities, "enabled": key.Enabled, "createdBy": key.CreatedBy, "createdAt": key.CreatedAt, "expiresAt": key.ExpiresAt})
 	}
 	write(w, 200, map[string]any{"items": items, "capabilities": capabilities, "tenantId": claims(r).TenantID})
@@ -556,6 +577,5 @@ func (s *Server) rotateAPIKey(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, "openapi.key.rotate", "api-key", key.ID, nil)
 	key.SecretHash = ""
-	w.Header().Set("Cache-Control", "no-store")
 	write(w, 200, map[string]any{"item": key, "apiKey": formatAPIKey(claims(r).TenantID, key.ID, secret)})
 }

@@ -11,6 +11,7 @@ import (
 	"iot-platform/internal/auth"
 	"iot-platform/internal/model"
 	"iot-platform/internal/onboarding"
+	"iot-platform/internal/ports"
 )
 
 func (s *Server) onboardingTaskRoutes() {
@@ -229,19 +230,59 @@ func (s *Server) claimOnboardingBatchCredentials(w http.ResponseWriter, r *http.
 		s.onboardingTaskProblem(w, r, err)
 		return
 	}
+	tenant := claims(r).TenantID
+	deviceIDs := make([]string, 0, len(v.Items))
 	for i := range v.Items {
-		device, e := s.engine.Repo.GetManagedDevice(ctx, claims(r).TenantID, v.Items[i].DeviceID)
-		if e != nil {
-			continue
-		}
-		product, e := s.engine.Repo.GetProduct(ctx, claims(r).TenantID, device.ProductID)
-		if e == nil {
-			v.Items[i].AccessInfo = s.deviceAccessInfo(device, product)
+		if v.Items[i].DeviceID != "" {
+			deviceIDs = append(deviceIDs, v.Items[i].DeviceID)
 		}
 	}
+	devicesByID, _ := loadDevicesByIDs(ctx, s.engine.Repo, tenant, deviceIDs)
+	productsByID := map[string]model.Product{}
+	missingProducts := map[string]bool{}
+	for i := range v.Items {
+		device, ok := devicesByID[v.Items[i].DeviceID]
+		if !ok {
+			continue
+		}
+		product, ok := productsByID[device.ProductID]
+		if !ok {
+			if missingProducts[device.ProductID] {
+				continue
+			}
+			var e error
+			product, e = s.engine.Repo.GetProduct(ctx, tenant, device.ProductID)
+			if e != nil {
+				missingProducts[device.ProductID] = true
+				continue
+			}
+			productsByID[device.ProductID] = product
+		}
+		v.Items[i].AccessInfo = s.deviceAccessInfo(device, product)
+	}
 	s.audit(r, "device.batch.credentials.claim", "onboarding", r.PathValue("id"), map[string]any{"count": len(v.Items)})
-	w.Header().Set("Cache-Control", "no-store")
 	write(w, 200, v)
+}
+
+func loadDevicesByIDs(ctx context.Context, repo ports.Repository, tenant string, ids []string) (map[string]model.ManagedDevice, error) {
+	out := make(map[string]model.ManagedDevice, len(ids))
+	const chunkSize = 500
+	for start := 0; start < len(ids); start += chunkSize {
+		end := min(start+chunkSize, len(ids))
+		chunk := ids[start:end]
+		rows, _, err := repo.ListManagedDevicesFiltered(ctx, ports.DeviceFilter{
+			TenantID:        tenant,
+			RestrictDevices: true,
+			DeviceIDs:       chunk,
+		}, len(chunk), 0)
+		if err != nil {
+			return nil, err
+		}
+		for _, dev := range rows {
+			out[dev.ID] = dev
+		}
+	}
+	return out, nil
 }
 
 type batchVerificationSummary struct {
@@ -280,6 +321,16 @@ func (s *Server) enrichOnboardingRows(ctx context.Context, tenant, productID str
 		}
 	}
 	profiles := map[string]model.DeviceAccessProfile{}
+	succeededIDs := make([]string, 0, len(rows))
+	for i := range rows {
+		if rows[i].Status == "SUCCEEDED" && rows[i].DeviceID != "" {
+			succeededIDs = append(succeededIDs, rows[i].DeviceID)
+		}
+	}
+	devicesByID, err := loadDevicesByIDs(ctx, s.engine.Repo, tenant, succeededIDs)
+	if err != nil {
+		return out, err
+	}
 	for i := range rows {
 		row := &rows[i]
 		row.OnboardingStatus = "REGISTERED"
@@ -293,11 +344,8 @@ func (s *Server) enrichOnboardingRows(ctx context.Context, tenant, productID str
 			out.Pending++
 			continue
 		}
-		d, e := s.engine.Repo.GetManagedDevice(ctx, tenant, row.DeviceID)
-		if e != nil {
-			if !errors.Is(e, model.ErrNotFound) {
-				return out, e
-			}
+		d, ok := devicesByID[row.DeviceID]
+		if !ok {
 			row.OnboardingStatus = "ERROR"
 			out.Errors++
 			continue
@@ -316,6 +364,7 @@ func (s *Server) enrichOnboardingRows(ctx context.Context, tenant, productID str
 		} else if d.ConnectorProfileID != "" {
 			profile, found := profiles[d.ConnectorProfileID]
 			if !found {
+				var e error
 				profile, e = s.engine.Repo.GetDeviceAccessProfile(ctx, tenant, d.ConnectorProfileID)
 				if e != nil {
 					if !errors.Is(e, model.ErrNotFound) {

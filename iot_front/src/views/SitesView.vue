@@ -41,18 +41,14 @@ function isUnitOpen(id) {
 function isBuildingOpen(id) {
   return expandedBuildings.value.has(id)
 }
-function toggleUnit(id) {
-  const next = new Set(expandedUnits.value)
+function toggleSet(setRef, id) {
+  const next = new Set(setRef.value)
   if (next.has(id)) next.delete(id)
   else next.add(id)
-  expandedUnits.value = next
+  setRef.value = next
 }
-function toggleBuilding(id) {
-  const next = new Set(expandedBuildings.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  expandedBuildings.value = next
-}
+const toggleUnit = id => toggleSet(expandedUnits, id)
+const toggleBuilding = id => toggleSet(expandedBuildings, id)
 function collapseAllTree() {
   expandedUnits.value = new Set()
   expandedBuildings.value = new Set()
@@ -150,9 +146,9 @@ async function saveCameraPosition(cam, floorId, x, y) {
       )
     })
     UiMessage.success(x != null ? `已标注摄像头“${cam.name}”位置` : `已移除摄像头“${cam.name}”平面坐标`)
-    await loadCameras()
   } catch (error) {
     notifyError(error)
+  } finally {
     await loadCameras()
   }
 }
@@ -179,6 +175,7 @@ function confirmPickCamera() {
 const loader = useListLoader(loading)
 async function load() {
   loadError.value = ''
+  if (camerasEnabled.value) void loadCameras()
   try {
     const result = await loader.run(signal => api('/api/v1/sites', { signal }))
     Object.assign(data, {
@@ -190,7 +187,6 @@ async function load() {
     if (selected.kind && !data[`${selected.kind}s`]?.some(item => item.id === selected.id)) Object.assign(selected, { kind: '', id: '' })
     if (!selected.kind && data.units.length) Object.assign(selected, { kind: 'unit', id: data.units[0].id })
     expandPathForSelection()
-    if (camerasEnabled.value) void loadCameras()
   } catch (error) {
     if (!isAbort(error)) loadError.value = errorMessage(error)
   }
@@ -340,9 +336,9 @@ async function savePosition(point, x, y) {
       method: 'PUT',
       body: JSON.stringify(sitePayload({ ...point, x, y }))
     })
-    await load()
   } catch (error) {
     notifyError(error)
+  } finally {
     await load()
   }
 }
@@ -427,26 +423,18 @@ function startDrag(event, point) {
   if (!can('PUT /api/v1/sites/points/:id')) return
   beginPlanDrag(event, point, dragging, (x, y) => void savePosition(point, x, y))
 }
-onBeforeUnmount(() => {
-  stopDragListeners?.()
-  dragging.id = ''
-  draggingCamera.id = ''
-})
-const markerStyle = point => {
-  const x = dragging.id === point.id ? dragging.x : point.x,
-    y = dragging.id === point.id ? dragging.y : point.y
+const planMarkerStyle = (item, dragState) => {
+  const x = dragState.id === item.id ? dragState.x : item.x,
+    y = dragState.id === item.id ? dragState.y : item.y
   return { left: `${x * 100}%`, top: `${y * 100}%` }
 }
+const markerStyle = point => planMarkerStyle(point, dragging)
 function startDragCamera(event, cam) {
   if (!can('PUT /api/v1/cameras/:id') || !floor.value) return
   const floorId = floor.value.id
   beginPlanDrag(event, cam, draggingCamera, (x, y) => void saveCameraPosition(cam, floorId, x, y))
 }
-const cameraMarkerStyle = cam => {
-  const x = draggingCamera.id === cam.id ? draggingCamera.x : cam.x,
-    y = draggingCamera.id === cam.id ? draggingCamera.y : cam.y
-  return { left: `${x * 100}%`, top: `${y * 100}%` }
-}
+const cameraMarkerStyle = cam => planMarkerStyle(cam, draggingCamera)
 
 // 批量导入
 const importing = reactive({ visible: false, running: false, file: null, result: null, error: '' })
@@ -489,14 +477,18 @@ function pointActions(point) {
     { key: 'delete', label: '删除', type: 'danger', permission: 'DELETE /api/v1/sites/points/:id', onClick: () => remove('point', point) }
   ]
 }
+const buildingById = computed(() => new Map(data.buildings.map(item => [item.id, item])))
+const floorById = computed(() => new Map(data.floors.map(item => [item.id, item])))
 const locationText = point =>
-  [data.buildings.find(item => item.id === point.buildingId)?.name, floorLabel(data.floors.find(item => item.id === point.floorId))]
+  [buildingById.value.get(point.buildingId)?.name, floorLabel(floorById.value.get(point.floorId))]
     .filter(Boolean)
     .join(' · ') || '未指定建筑'
 
 onMounted(load)
 onBeforeUnmount(() => {
-  planLoader.cancel()
+  stopDragListeners?.()
+  dragging.id = ''
+  draggingCamera.id = ''
   releasePlan()
   deviceSearch.dispose()
 })
@@ -1147,22 +1139,6 @@ onBeforeUnmount(() => {
   display: block;
   color: var(--text-muted);
   font-size: 12px;
-}
-.site-form-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 0 var(--space-3);
-}
-.site-gap {
-  margin: var(--space-3) 0;
-}
-.site-import-errors {
-  max-height: 240px;
-  overflow: auto;
-  margin: var(--space-3) 0 0;
-  padding-left: 20px;
-  color: var(--danger-text);
-  font-size: 13px;
 }
 @media (max-width: 760px) {
   .site-layout {

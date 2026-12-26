@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,26 +22,27 @@ func (e *Engine) nowMilli() int64 {
 
 // DeviceOrGatewayDisabled reports whether the device or its parent gateway is DISABLED.
 func (e *Engine) DeviceOrGatewayDisabled(ctx context.Context, tenant, deviceID string) bool {
-	return e.deviceOrGatewayDisabled(ctx, tenant, deviceID)
+	_, disabled, _ := e.loadManagedDeviceDisabled(ctx, tenant, deviceID)
+	return disabled
 }
 
-func (e *Engine) deviceOrGatewayDisabled(ctx context.Context, tenant, deviceID string) bool {
+func (e *Engine) loadManagedDeviceDisabled(ctx context.Context, tenant, deviceID string) (model.ManagedDevice, bool, error) {
 	if e.Repo == nil || tenant == "" || deviceID == "" {
-		return false
+		return model.ManagedDevice{}, false, model.ErrNotFound
 	}
 	dev, err := e.Repo.GetManagedDevice(ctx, tenant, deviceID)
 	if err != nil {
-		return false
+		return model.ManagedDevice{}, false, err
 	}
 	if dev.Status == "DISABLED" {
-		return true
+		return dev, true, nil
 	}
 	if dev.GatewayID != "" {
 		if gw, gwErr := e.Repo.GetManagedDevice(ctx, tenant, dev.GatewayID); gwErr == nil && gw.Status == "DISABLED" {
-			return true
+			return dev, true, nil
 		}
 	}
-	return false
+	return dev, false, nil
 }
 
 // MarkDeviceDisabled forcefully transitions a disabled device (or child of a
@@ -127,7 +129,7 @@ func (e *Engine) MarkGatewayAndChildrenDisabled(ctx context.Context, dev model.M
 }
 
 func (e *Engine) touchState(ctx context.Context, msg model.StandardMessage) error {
-	if e.deviceOrGatewayDisabled(ctx, msg.TenantID, msg.DeviceID) {
+	if e.DeviceOrGatewayDisabled(ctx, msg.TenantID, msg.DeviceID) {
 		return nil
 	}
 	unlock := e.lockDeviceState(msg.TenantID, msg.DeviceID)
@@ -201,7 +203,7 @@ func nextMessageState(state *model.DeviceState, found bool, msg model.StandardMe
 }
 
 func (e *Engine) syncDeviceBusinessStatus(ctx context.Context, tenant, product, device string) error {
-	if e.deviceOrGatewayDisabled(ctx, tenant, device) {
+	if e.DeviceOrGatewayDisabled(ctx, tenant, device) {
 		return e.MarkDeviceDisabled(ctx, tenant, product, device, "设备已停用")
 	}
 	unlock := e.lockDeviceState(tenant, device)
@@ -209,7 +211,7 @@ func (e *Engine) syncDeviceBusinessStatus(ctx context.Context, tenant, product, 
 		if !found {
 			return false, nil
 		}
-		open, err := e.hasOpenAlarm(ctx, tenant, device)
+		open, err := e.Repo.HasOpenAlarm(ctx, tenant, device)
 		if err != nil {
 			return false, err
 		}
@@ -230,10 +232,6 @@ func (e *Engine) syncDeviceBusinessStatus(ctx context.Context, tenant, product, 
 		e.publishStateChange(ctx, before, after)
 	}
 	return err
-}
-
-func (e *Engine) hasOpenAlarm(ctx context.Context, tenant, device string) (bool, error) {
-	return e.Repo.HasOpenAlarm(ctx, tenant, device)
 }
 
 func (e *Engine) handleState(ctx context.Context, b []byte) error {
@@ -263,48 +261,26 @@ func (e *Engine) UpdateDeviceState(ctx context.Context, state model.DeviceState)
 // respecting open alarms), version-checked against concurrent writers.
 // Callers must hold lockDeviceState(state.TenantID, state.DeviceID).
 func (e *Engine) updateDeviceStateLocked(ctx context.Context, state model.DeviceState) (model.DeviceState, model.DeviceState, bool, error) {
-	if e.deviceOrGatewayDisabled(ctx, state.TenantID, state.DeviceID) {
+	if e.DeviceOrGatewayDisabled(ctx, state.TenantID, state.DeviceID) {
 		return e.markDeviceDisabledLocked(ctx, state.TenantID, state.ProductID, state.DeviceID, "设备已停用")
 	}
 	return e.mutateDeviceState(ctx, state.TenantID, state.DeviceID, func(current *model.DeviceState, found bool) (bool, error) {
 		next := state
 		if found {
-			if next.ProductID == "" {
-				next.ProductID = current.ProductID
-			}
-			if next.LastSeenAt == 0 {
-				next.LastSeenAt = current.LastSeenAt
-			}
-			if next.LastMessageID == "" {
-				next.LastMessageID = current.LastMessageID
-			}
-			if next.ReportIntervalSec == 0 {
-				next.ReportIntervalSec = current.ReportIntervalSec
-			}
-			if next.OfflineToleranceSec == 0 {
-				next.OfflineToleranceSec = current.OfflineToleranceSec
-			}
-			if next.OfflineAt == 0 {
-				next.OfflineAt = current.OfflineAt
-			}
-			if next.OfflineDetectedAt == 0 {
-				next.OfflineDetectedAt = current.OfflineDetectedAt
-			}
-			if next.DataStatus == "" {
-				next.DataStatus = current.DataStatus
-			}
-			if next.ConnectionStatus == "" {
-				next.ConnectionStatus = current.ConnectionStatus
-			}
-			if next.LastConnectAt == 0 {
-				next.LastConnectAt = current.LastConnectAt
-			}
-			if next.LastDisconnectAt == 0 {
-				next.LastDisconnectAt = current.LastDisconnectAt
-			}
+			next.ProductID = cmp.Or(next.ProductID, current.ProductID)
+			next.LastSeenAt = cmp.Or(next.LastSeenAt, current.LastSeenAt)
+			next.LastMessageID = cmp.Or(next.LastMessageID, current.LastMessageID)
+			next.ReportIntervalSec = cmp.Or(next.ReportIntervalSec, current.ReportIntervalSec)
+			next.OfflineToleranceSec = cmp.Or(next.OfflineToleranceSec, current.OfflineToleranceSec)
+			next.OfflineAt = cmp.Or(next.OfflineAt, current.OfflineAt)
+			next.OfflineDetectedAt = cmp.Or(next.OfflineDetectedAt, current.OfflineDetectedAt)
+			next.DataStatus = cmp.Or(next.DataStatus, current.DataStatus)
+			next.ConnectionStatus = cmp.Or(next.ConnectionStatus, current.ConnectionStatus)
+			next.LastConnectAt = cmp.Or(next.LastConnectAt, current.LastConnectAt)
+			next.LastDisconnectAt = cmp.Or(next.LastDisconnectAt, current.LastDisconnectAt)
 		}
 		if !strings.EqualFold(next.BusinessStatus, "ALARM") {
-			open, err := e.hasOpenAlarm(ctx, state.TenantID, state.DeviceID)
+			open, err := e.Repo.HasOpenAlarm(ctx, state.TenantID, state.DeviceID)
 			if err != nil {
 				return false, err
 			}
@@ -342,7 +318,8 @@ func (e *Engine) ScanOffline(ctx context.Context) error {
 					return false, nil
 				}
 				deadline := s.OfflineDeadline()
-				if e.deviceOrGatewayDisabled(ctx, s.TenantID, s.DeviceID) {
+				dev, disabled, devErr := e.loadManagedDeviceDisabled(ctx, s.TenantID, s.DeviceID)
+				if disabled {
 					if s.BusinessStatus == "OFFLINE" && s.ConnectionStatus == "DISCONNECTED" && s.DataStatus == "SILENT" && s.StatusSource == "DEVICE_DISABLED" && s.OfflineRetryAt == 0 {
 						return false, nil
 					}
@@ -362,7 +339,7 @@ func (e *Engine) ScanOffline(ctx context.Context) error {
 				hasAlarm := strings.EqualFold(s.BusinessStatus, "ALARM")
 				if !hasAlarm {
 					var alarmErr error
-					hasAlarm, alarmErr = e.hasOpenAlarm(ctx, s.TenantID, s.DeviceID)
+					hasAlarm, alarmErr = e.Repo.HasOpenAlarm(ctx, s.TenantID, s.DeviceID)
 					if alarmErr != nil {
 						return false, alarmErr
 					}
@@ -384,11 +361,10 @@ func (e *Engine) ScanOffline(ctx context.Context) error {
 					s.StatusSource = "RAW_MESSAGE_TIMEOUT"
 				}
 				if offlineStatus == "OFFLINE" {
-					dev, err := e.Repo.GetManagedDevice(ctx, s.TenantID, s.DeviceID)
-					if err != nil && !errors.Is(err, model.ErrNotFound) {
-						return false, err
+					if devErr != nil && !errors.Is(devErr, model.ErrNotFound) {
+						return false, devErr
 					}
-					if err == nil {
+					if devErr == nil {
 						if dev.MaintenanceUntil > now {
 							s.OfflineRetryAt = dev.MaintenanceUntil
 						}
@@ -520,28 +496,11 @@ func (e *Engine) maybeRaiseOfflineAlarm(ctx context.Context, state model.DeviceS
 }
 
 func (e *Engine) recoverOfflineTimeoutAlarms(ctx context.Context, tenant, deviceID string) error {
-	recovered := false
-	defer func() {
-		if recovered {
-			e.flushOutbox(ctx)
-		}
-	}()
-	for _, status := range []string{"ACTIVE", "ACKED"} {
-		err := e.recoverMatchingAlarms(ctx, ports.AlarmFilter{
-			TenantID: tenant,
-			DeviceID: deviceID,
-			Status:   status,
-			RuleID:   OfflineTimeoutRuleID,
-			Summary:  true,
-			Limit:    alarmRecoveryBatchSize,
-		}, func(listed model.Alarm) bool {
-			return listed.RuleID == OfflineTimeoutRuleID
-		}, func(model.Alarm) {
-			recovered = true
-		})
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return e.recoverOpenAlarms(ctx, ports.AlarmFilter{
+		TenantID: tenant,
+		DeviceID: deviceID,
+		RuleID:   OfflineTimeoutRuleID,
+	}, func(listed model.Alarm) bool {
+		return listed.RuleID == OfflineTimeoutRuleID
+	})
 }

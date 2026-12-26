@@ -22,18 +22,29 @@ func (e *Service) RunDeterministicCheckers(ctx context.Context, req plugin.Inspe
 	}
 	return findings, err
 }
-func readings(item plugin.InspectionDevice, key string, since int64, limit int) []map[string]any {
-	var out []map[string]any
+
+type propReading struct {
+	ts  int64
+	val float64
+}
+
+func readings(item plugin.InspectionDevice, key string, since int64, limit int) []propReading {
+	var out []propReading
 	for _, m := range item.Samples.Messages {
-		if val, ok := m.Properties[key]; ok && m.Timestamp >= since {
-			out = append(out, map[string]any{"value": val, "ts": m.Timestamp})
+		if m.Timestamp < since {
+			continue
+		}
+		if raw, ok := m.Properties[key]; ok {
+			if val, ok := toFloat(raw); ok {
+				out = append(out, propReading{ts: m.Timestamp, val: val})
+			}
 		}
 	}
 	return out[max(0, len(out)-limit):]
 }
 
 // 1. offline_comm: full-fleet offline, suspected offline, and >24h silent detector.
-type offlineCommChecker struct{ engine *core.Engine }
+type offlineCommChecker struct{}
 
 func (c *offlineCommChecker) ID() string   { return "offline_comm" }
 func (c *offlineCommChecker) Name() string { return "离线与通信静默巡检" }
@@ -93,7 +104,7 @@ func (c *offlineCommChecker) Check(ctx context.Context, req plugin.InspectionReq
 
 // 2. sensor_stuck: detects stuck/dead values (constant over >=5 recent points)
 // and out-of-range measurements using product thing-model bounds.
-type sensorStuckChecker struct{ engine *core.Engine }
+type sensorStuckChecker struct{}
 
 func (c *sensorStuckChecker) ID() string   { return "sensor_stuck" }
 func (c *sensorStuckChecker) Name() string { return "传感器死值与越界巡检" }
@@ -133,22 +144,20 @@ func (c *sensorStuckChecker) Check(ctx context.Context, req plugin.InspectionReq
 			pts := readings(item, field.Identifier, since24h, 8)
 			if field.Min != nil && field.Max != nil && *field.Max > *field.Min {
 				for i := len(pts) - 1; i > 0; i-- {
-					prev, a := toFloat(pts[i-1]["value"])
-					next, b := toFloat(pts[i]["value"])
-					gap := pts[i]["ts"].(int64) - pts[i-1]["ts"].(int64)
-					if a && b && gap > 0 && gap <= 300000 && math.Abs(next-prev) >= 0.3*(*field.Max-*field.Min) {
+					prev, next := pts[i-1].val, pts[i].val
+					gap := pts[i].ts - pts[i-1].ts
+					if gap > 0 && gap <= 300000 && math.Abs(next-prev) >= 0.3*(*field.Max-*field.Min) {
 						findings = append(findings, plugin.InspectionFinding{CheckerID: c.ID(), DeviceID: item.Device.ID, Severity: "MEDIUM", Category: "sensor_jump", Summary: fmt.Sprintf("测点 %s 在 %d 秒内由 %.2f 跳变至 %.2f，请核实现场工况", field.Identifier, gap/1000, prev, next), Evidence: map[string]any{"property": field.Identifier, "from": prev, "to": next, "intervalMs": gap}})
 						break
 					}
 				}
 			}
 			if len(pts) >= 5 {
-				firstVal, okFirst := toFloat(pts[0]["value"])
-				if okFirst && (firstVal != 0 || isContinuouslyVaryingSensor(field.Identifier)) {
+				firstVal := pts[0].val
+				if firstVal != 0 || isContinuouslyVaryingSensor(field.Identifier) {
 					allSame := true
 					for _, pt := range pts[1:] {
-						v, okV := toFloat(pt["value"])
-						if !okV || v != firstVal {
+						if pt.val != firstVal {
 							allSame = false
 							break
 						}
@@ -189,7 +198,7 @@ func isContinuouslyVaryingSensor(identifier string) bool {
 
 // 3. degradation_trend: detects low battery, low static water pressure,
 // elevated residual current, and 7-day monotonic degradation trends.
-type degradationTrendChecker struct{ engine *core.Engine }
+type degradationTrendChecker struct{}
 
 func (c *degradationTrendChecker) ID() string   { return "degradation_trend" }
 func (c *degradationTrendChecker) Name() string { return "电池/水压/漏电劣化趋势巡检" }
@@ -211,10 +220,10 @@ func (c *degradationTrendChecker) Check(ctx context.Context, req plugin.Inspecti
 	}
 	trendStart := func(item plugin.InspectionDevice, key string) (float64, bool) {
 		pts := readings(item, key, since7d, 27)
-		if len(pts) < 3 || pts[len(pts)-1]["ts"].(int64)-pts[0]["ts"].(int64) < 86400000 {
+		if len(pts) < 3 || pts[len(pts)-1].ts-pts[0].ts < 86400000 {
 			return 0, false
 		}
-		return toFloat(pts[0]["value"])
+		return pts[0].val, true
 	}
 	for _, item := range req.Page {
 		latest := map[string]any{}

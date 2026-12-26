@@ -821,10 +821,6 @@ func (s *Service) openGBRTPStream(ctx context.Context, cam Camera, stream string
 	return nil
 }
 
-func (s *Service) startGBStream(ctx context.Context, cam Camera, stream string) error {
-	return s.openGBRTPStream(ctx, cam, stream, false, 0, 0)
-}
-
 func (s *Service) startProxyStream(ctx context.Context, cam Camera, profile, app, stream string) error {
 	enc := cam.StreamURLEnc
 	if profile == "sub" && cam.SubStreamURLEnc != "" {
@@ -858,7 +854,7 @@ func (s *Service) ensureStreamActive(ctx context.Context, cam Camera, profile st
 			return nil, nil
 		}
 		if cam.AccessType == AccessTypeGB28181 {
-			return nil, s.startGBStream(ctx, cam, stream)
+			return nil, s.openGBRTPStream(ctx, cam, stream, false, 0, 0)
 		}
 		return nil, s.startProxyStream(ctx, cam, profile, app, stream)
 	})
@@ -868,22 +864,18 @@ func (s *Service) ensureStreamActive(ctx context.Context, cam Camera, profile st
 	return app, stream, nil
 }
 
-// StartPlaySession prepares an on-demand stream and signs a 60s PlayToken.
-func (s *Service) StartPlaySession(ctx context.Context, tenantID, userID, cameraID, profile string) (PlaySession, error) {
+func (s *Service) getEnabledCamera(ctx context.Context, tenantID, cameraID string) (Camera, error) {
 	cam, err := s.store.GetCamera(ctx, tenantID, cameraID)
 	if err != nil {
-		return PlaySession{}, err
+		return Camera{}, err
 	}
 	if !cam.Enabled {
-		return PlaySession{}, Invalid("该摄像头已停用")
+		return Camera{}, Invalid("该摄像头已停用")
 	}
-	if profile != "sub" || cam.SubStreamURLEnc == "" {
-		profile = "main"
-	}
-	app, stream, err := s.ensureStreamActive(ctx, cam, profile)
-	if err != nil {
-		return PlaySession{}, err
-	}
+	return cam, nil
+}
+
+func (s *Service) issuePlaySession(tenantID, userID string, cam Camera, profile, app, stream string, includeSub bool) (PlaySession, error) {
 	token, exp, err := s.tokens.Issue(tenantID, userID, cam.ID, app, stream, time.Now())
 	if err != nil {
 		return PlaySession{}, err
@@ -899,8 +891,24 @@ func (s *Service) StartPlaySession(ctx context.Context, tenantID, userID, camera
 		WebRTCURL:    "/api/v1/cameras/stream/webrtc?token=" + url.QueryEscape(token),
 		FLVURL:       "/api/v1/cameras/stream/flv?token=" + url.QueryEscape(token),
 		Preferred:    "webrtc",
-		HasSubStream: cam.SubStreamURLEnc != "",
+		HasSubStream: includeSub && cam.SubStreamURLEnc != "",
 	}, nil
+}
+
+// StartPlaySession prepares an on-demand stream and signs a 60s PlayToken.
+func (s *Service) StartPlaySession(ctx context.Context, tenantID, userID, cameraID, profile string) (PlaySession, error) {
+	cam, err := s.getEnabledCamera(ctx, tenantID, cameraID)
+	if err != nil {
+		return PlaySession{}, err
+	}
+	if profile != "sub" || cam.SubStreamURLEnc == "" {
+		profile = "main"
+	}
+	app, stream, err := s.ensureStreamActive(ctx, cam, profile)
+	if err != nil {
+		return PlaySession{}, err
+	}
+	return s.issuePlaySession(tenantID, userID, cam, profile, app, stream, true)
 }
 
 func (s *Service) waitStreamAlive(ctx context.Context, app, stream string, attempts int, interval time.Duration) (bool, error) {
@@ -951,12 +959,9 @@ func (s *Service) TestCamera(ctx context.Context, tenantID, cameraID string) (Ca
 
 // CaptureSnapshot pulls a JPEG frame from the camera via ZLM getSnap.
 func (s *Service) CaptureSnapshot(ctx context.Context, tenantID, cameraID string) ([]byte, Camera, error) {
-	cam, err := s.store.GetCamera(ctx, tenantID, cameraID)
+	cam, err := s.getEnabledCamera(ctx, tenantID, cameraID)
 	if err != nil {
 		return nil, Camera{}, err
-	}
-	if !cam.Enabled {
-		return nil, Camera{}, Invalid("该摄像头已停用")
 	}
 	app, stream, err := s.ensureStreamActive(ctx, cam, "main")
 	if err != nil {
@@ -1008,12 +1013,9 @@ func (s *Service) HandleZLMRTPTimeout(ctx context.Context, streamID string) {
 
 // ControlPTZ sends a GB/T 28181 PTZ command (up/down/left/right/zoom_in/zoom_out/stop).
 func (s *Service) ControlPTZ(ctx context.Context, tenantID, cameraID, cmd string, speed int) error {
-	cam, err := s.store.GetCamera(ctx, tenantID, cameraID)
+	cam, err := s.getEnabledCamera(ctx, tenantID, cameraID)
 	if err != nil {
 		return err
-	}
-	if !cam.Enabled {
-		return Invalid("该摄像头已停用")
 	}
 	if cam.AccessType != AccessTypeGB28181 {
 		return Invalid("仅 GB/T 28181 国标摄像头支持云台控制")
@@ -1027,12 +1029,9 @@ func (s *Service) ControlPTZ(ctx context.Context, tenantID, cameraID, cmd string
 
 // QueryRecordings lists historical recordings for a GB/T 28181 NVR channel or local ZLM MP4 clips.
 func (s *Service) QueryRecordings(ctx context.Context, tenantID, cameraID string, start, end time.Time) ([]RecordingItem, error) {
-	cam, err := s.store.GetCamera(ctx, tenantID, cameraID)
+	cam, err := s.getEnabledCamera(ctx, tenantID, cameraID)
 	if err != nil {
 		return nil, err
-	}
-	if !cam.Enabled {
-		return nil, Invalid("该摄像头已停用")
 	}
 	if !end.After(start) {
 		return nil, Invalid("结束时间须晚于开始时间")
@@ -1082,12 +1081,9 @@ func (s *Service) QueryRecordings(ctx context.Context, tenantID, cameraID string
 
 // StartPlaybackSession starts an on-demand GB/T 28181 NVR playback stream via ZLM and signs a PlayToken.
 func (s *Service) StartPlaybackSession(ctx context.Context, tenantID, userID, cameraID string, start, end time.Time) (PlaySession, error) {
-	cam, err := s.store.GetCamera(ctx, tenantID, cameraID)
+	cam, err := s.getEnabledCamera(ctx, tenantID, cameraID)
 	if err != nil {
 		return PlaySession{}, err
-	}
-	if !cam.Enabled {
-		return PlaySession{}, Invalid("该摄像头已停用")
 	}
 	if cam.AccessType != AccessTypeGB28181 {
 		return PlaySession{}, Invalid("仅 GB/T 28181 国标摄像头支持历史录像流回放")
@@ -1103,22 +1099,7 @@ func (s *Service) StartPlaybackSession(ctx context.Context, tenantID, userID, ca
 	if err := s.openGBRTPStream(ctx, cam, stream, true, start.Unix(), end.Unix()); err != nil {
 		return PlaySession{}, err
 	}
-	token, exp, err := s.tokens.Issue(tenantID, userID, cam.ID, appGB28181, stream, time.Now())
-	if err != nil {
-		return PlaySession{}, err
-	}
-	return PlaySession{
-		CameraID:   cam.ID,
-		CameraName: cam.Name,
-		Profile:    "playback",
-		App:        appGB28181,
-		Stream:     stream,
-		Token:      token,
-		ExpiresAt:  exp,
-		WebRTCURL:  "/api/v1/cameras/stream/webrtc?token=" + url.QueryEscape(token),
-		FLVURL:     "/api/v1/cameras/stream/flv?token=" + url.QueryEscape(token),
-		Preferred:  "webrtc",
-	}, nil
+	return s.issuePlaySession(tenantID, userID, cam, "playback", appGB28181, stream, false)
 }
 
 // StartAlarmClipRecord starts a short (default 30s, max 60s) MP4 clip recording on ZLM for evidence retention.
@@ -1129,12 +1110,9 @@ func (s *Service) StartAlarmClipRecord(ctx context.Context, tenantID, cameraID s
 	if seconds > 60 {
 		seconds = 60
 	}
-	cam, err := s.store.GetCamera(ctx, tenantID, cameraID)
+	cam, err := s.getEnabledCamera(ctx, tenantID, cameraID)
 	if err != nil {
 		return err
-	}
-	if !cam.Enabled {
-		return Invalid("该摄像头已停用")
 	}
 	app, stream, err := s.ensureStreamActive(ctx, cam, "main")
 	if err != nil {

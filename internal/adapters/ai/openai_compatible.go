@@ -38,7 +38,17 @@ type OpenAICompatible struct {
 var (
 	localHostsMu sync.RWMutex
 	localHosts   = ports.DefaultLocalAIHosts
+
+	sharedTransportOnce sync.Once
+	sharedTransport     *http.Transport
 )
+
+func sharedOpenAITransport() *http.Transport {
+	sharedTransportOnce.Do(func() {
+		sharedTransport = netguard.PrivateNetworks.Transport()
+	})
+	return sharedTransport
+}
 
 // SetLocalHosts replaces the list of self-hosted model services.
 func SetLocalHosts(hosts string) {
@@ -120,7 +130,7 @@ func NewOpenAICompatible(providerID, providerName, baseURL, modelName, apiKey st
 	trimmedKey := strings.TrimSpace(apiKey)
 	client := &http.Client{
 		Timeout:   2 * time.Minute,
-		Transport: boundedResponseTransport{base: netguard.PrivateNetworks.Transport(), stripAuth: trimmedKey == ""},
+		Transport: boundedResponseTransport{base: sharedOpenAITransport(), stripAuth: trimmedKey == ""},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return fmt.Errorf("too many AI provider redirects")

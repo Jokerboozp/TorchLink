@@ -184,6 +184,12 @@ func (r *Repository) GetRawIndexAt(ctx context.Context, tenant, messageID string
 	return r.GetRawIndex(ctx, tenant, messageID)
 }
 func (r *Repository) ListRawIndexes(_ context.Context, f ports.RawFilter) ([]model.RawArchiveIndex, error) {
+	return r.listRawIndexes(f, false), nil
+}
+func (r *Repository) ListRawIndexesAsc(_ context.Context, f ports.RawFilter) ([]model.RawArchiveIndex, error) {
+	return r.listRawIndexes(f, true), nil
+}
+func (r *Repository) listRawIndexes(f ports.RawFilter, asc bool) []model.RawArchiveIndex {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	standards := r.rawFilterStandards(f)
@@ -196,42 +202,26 @@ func (r *Repository) ListRawIndexes(_ context.Context, f ports.RawFilter) ([]mod
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].ReceivedAt == out[j].ReceivedAt {
+			if asc {
+				return out[i].MessageID < out[j].MessageID
+			}
 			return out[i].MessageID > out[j].MessageID
+		}
+		if asc {
+			return out[i].ReceivedAt < out[j].ReceivedAt
 		}
 		return out[i].ReceivedAt > out[j].ReceivedAt
 	})
 	if a := f.After; a != nil {
 		start := sort.Search(len(out), func(i int) bool {
+			if asc {
+				return out[i].ReceivedAt > a.ReceivedAt || out[i].ReceivedAt == a.ReceivedAt && out[i].MessageID > a.MessageID
+			}
 			return out[i].ReceivedAt < a.ReceivedAt || out[i].ReceivedAt == a.ReceivedAt && out[i].MessageID < a.MessageID
 		})
-		return page(out[start:], 0, f.Limit), nil
+		return page(out[start:], 0, f.Limit)
 	}
-	return page(out, f.Offset, f.Limit), nil
-}
-func (r *Repository) ListRawIndexesAsc(_ context.Context, f ports.RawFilter) ([]model.RawArchiveIndex, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	standards := r.rawFilterStandards(f)
-	out := []model.RawArchiveIndex{}
-	for _, v := range r.raw {
-		if !matchesRawFilter(v, standards[key(v.TenantID, v.MessageID)], f) {
-			continue
-		}
-		out = append(out, v)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].ReceivedAt == out[j].ReceivedAt {
-			return out[i].MessageID < out[j].MessageID
-		}
-		return out[i].ReceivedAt < out[j].ReceivedAt
-	})
-	if a := f.After; a != nil {
-		start := sort.Search(len(out), func(i int) bool {
-			return out[i].ReceivedAt > a.ReceivedAt || out[i].ReceivedAt == a.ReceivedAt && out[i].MessageID > a.MessageID
-		})
-		return page(out[start:], 0, f.Limit), nil
-	}
-	return page(out, f.Offset, f.Limit), nil
+	return page(out, f.Offset, f.Limit)
 }
 
 func (r *Repository) ResetStandardMessagesByRaw(_ context.Context, tenant, rawID string) error {

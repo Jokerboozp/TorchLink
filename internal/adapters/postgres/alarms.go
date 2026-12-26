@@ -17,24 +17,7 @@ func (r *Repository) SaveRule(ctx context.Context, v model.AlarmRule) error {
 	return err
 }
 func (r *Repository) ListRules(ctx context.Context, tenant string) ([]model.AlarmRule, error) {
-	rows, err := r.pool.Query(ctx, `SELECT body FROM alarm_rule WHERE ($1='' OR tenant_id=$1) ORDER BY updated_at DESC,id DESC`, tenant)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.AlarmRule{}
-	for rows.Next() {
-		var b []byte
-		var v model.AlarmRule
-		if err := rows.Scan(&b); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(b, &v); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return queryJSON[model.AlarmRule](ctx, r.pool, 0, `SELECT body FROM alarm_rule WHERE ($1='' OR tenant_id=$1) ORDER BY updated_at DESC,id DESC`, tenant)
 }
 func (r *Repository) ListRulesPage(ctx context.Context, tenant string, limit, offset int) ([]model.AlarmRule, int, error) {
 	limit, offset = normalizePage(limit, offset)
@@ -42,24 +25,8 @@ func (r *Repository) ListRulesPage(ctx context.Context, tenant string, limit, of
 	if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM alarm_rule WHERE ($1='' OR tenant_id=$1)`, tenant).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := r.pool.Query(ctx, `SELECT body FROM alarm_rule WHERE ($1='' OR tenant_id=$1) ORDER BY updated_at DESC,id DESC LIMIT $2 OFFSET $3`, tenant, limit, offset)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	items := make([]model.AlarmRule, 0, limit)
-	for rows.Next() {
-		var body []byte
-		var item model.AlarmRule
-		if err = rows.Scan(&body); err != nil {
-			return nil, 0, err
-		}
-		if err = json.Unmarshal(body, &item); err != nil {
-			return nil, 0, err
-		}
-		items = append(items, item)
-	}
-	return items, total, rows.Err()
+	items, err := queryJSON[model.AlarmRule](ctx, r.pool, limit, `SELECT body FROM alarm_rule WHERE ($1='' OR tenant_id=$1) ORDER BY updated_at DESC,id DESC LIMIT $2 OFFSET $3`, tenant, limit, offset)
+	return items, total, err
 }
 
 // DeleteRule removes the rule with its duration timers in one transaction.
@@ -317,6 +284,18 @@ func (r *Repository) UpdateAlarmIf(ctx context.Context, v model.Alarm) (bool, er
 	return r.UpdateAlarmIfWithOutbox(ctx, v)
 }
 
+func updateAlarmVersioned(ctx context.Context, q pgxQuerier, v model.Alarm, body []byte) (bool, error) {
+	tag, err := q.Exec(ctx, `UPDATE alarm_record SET status=$3,level=$4,last_triggered_at=$5,body=$6,version=version+1 WHERE tenant_id=$1 AND id=$2 AND version=$7`, v.TenantID, v.ID, v.Status, v.AlarmLevel, v.LastTriggeredAt, body, v.Version)
+	if err != nil || tag.RowsAffected() == 1 {
+		return err == nil, err
+	}
+	var exists bool
+	if err = q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM alarm_record WHERE tenant_id=$1 AND id=$2)`, v.TenantID, v.ID).Scan(&exists); err == nil && !exists {
+		err = ErrNotFound
+	}
+	return false, err
+}
+
 // UpdateAlarmIfWithOutbox writes only the stored version v.Version and commits
 // any outbox events in the same transaction.
 func (r *Repository) UpdateAlarmIfWithOutbox(ctx context.Context, v model.Alarm, events ...model.OutboxEvent) (bool, error) {
@@ -325,30 +304,15 @@ func (r *Repository) UpdateAlarmIfWithOutbox(ctx context.Context, v model.Alarm,
 		return false, err
 	}
 	if len(events) == 0 {
-		tag, err := r.pool.Exec(ctx, `UPDATE alarm_record SET status=$3,level=$4,last_triggered_at=$5,body=$6,version=version+1 WHERE tenant_id=$1 AND id=$2 AND version=$7`, v.TenantID, v.ID, v.Status, v.AlarmLevel, v.LastTriggeredAt, b, v.Version)
-		if err != nil || tag.RowsAffected() == 1 {
-			return err == nil, err
-		}
-		var exists bool
-		if err = r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM alarm_record WHERE tenant_id=$1 AND id=$2)`, v.TenantID, v.ID).Scan(&exists); err == nil && !exists {
-			err = ErrNotFound
-		}
-		return false, err
+		return updateAlarmVersioned(ctx, r.pool, v, b)
 	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `UPDATE alarm_record SET status=$3,level=$4,last_triggered_at=$5,body=$6,version=version+1 WHERE tenant_id=$1 AND id=$2 AND version=$7`, v.TenantID, v.ID, v.Status, v.AlarmLevel, v.LastTriggeredAt, b, v.Version)
-	if err != nil {
-		return false, err
-	}
-	if tag.RowsAffected() == 0 {
-		var exists bool
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM alarm_record WHERE tenant_id=$1 AND id=$2)`, v.TenantID, v.ID).Scan(&exists); err == nil && !exists {
-			err = ErrNotFound
-		}
+	updated, err := updateAlarmVersioned(ctx, tx, v, b)
+	if err != nil || !updated {
 		return false, err
 	}
 	for _, ev := range events {

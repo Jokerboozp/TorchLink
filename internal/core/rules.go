@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"go/ast"
@@ -331,7 +332,7 @@ func evalExpr(expr ast.Expr, byName map[string]expressionBinding, msg model.Stan
 		if err != nil {
 			return nil, err
 		}
-		if _, missing := v.(missingField); missing {
+		if isMissing(v) {
 			if e.Op == token.NOT {
 				return false, nil
 			}
@@ -363,7 +364,7 @@ func evalExpr(expr ast.Expr, byName map[string]expressionBinding, msg model.Stan
 			if err != nil {
 				return nil, err
 			}
-			if _, missing := lv.(missingField); missing {
+			if isMissing(lv) {
 				return false, nil
 			}
 			lb, ok := lv.(bool)
@@ -377,7 +378,7 @@ func evalExpr(expr ast.Expr, byName map[string]expressionBinding, msg model.Stan
 			if err != nil {
 				return nil, err
 			}
-			if _, missing := rv.(missingField); missing {
+			if isMissing(rv) {
 				return false, nil
 			}
 			rb, ok := rv.(bool)
@@ -392,7 +393,7 @@ func evalExpr(expr ast.Expr, byName map[string]expressionBinding, msg model.Stan
 				return nil, err
 			}
 			var lb bool
-			if _, missing := lv.(missingField); !missing {
+			if !isMissing(lv) {
 				var ok bool
 				lb, ok = lv.(bool)
 				if !ok {
@@ -406,7 +407,7 @@ func evalExpr(expr ast.Expr, byName map[string]expressionBinding, msg model.Stan
 			if err != nil {
 				return nil, err
 			}
-			if _, missing := rv.(missingField); missing {
+			if isMissing(rv) {
 				return false, nil
 			}
 			rb, ok := rv.(bool)
@@ -590,34 +591,29 @@ func evalBinaryOp(op token.Token, lv, rv any) (any, error) {
 		return eq, nil
 	case token.LSS, token.LEQ, token.GTR, token.GEQ:
 		if lok && rok {
-			switch op {
-			case token.LSS:
-				return lf < rf, nil
-			case token.LEQ:
-				return lf <= rf, nil
-			case token.GTR:
-				return lf > rf, nil
-			default:
-				return lf >= rf, nil
-			}
+			return compareTokenOrdered(op, lf, rf), nil
 		}
 		ls, lsOK := lv.(string)
 		rs, rsOK := rv.(string)
 		if lsOK && rsOK {
-			switch op {
-			case token.LSS:
-				return ls < rs, nil
-			case token.LEQ:
-				return ls <= rs, nil
-			case token.GTR:
-				return ls > rs, nil
-			default:
-				return ls >= rs, nil
-			}
+			return compareTokenOrdered(op, ls, rs), nil
 		}
 		return false, nil
 	}
 	return nil, fmt.Errorf("unsupported operator %s", op)
+}
+
+func compareTokenOrdered[T cmp.Ordered](op token.Token, a, b T) bool {
+	switch op {
+	case token.LSS:
+		return a < b
+	case token.LEQ:
+		return a <= b
+	case token.GTR:
+		return a > b
+	default:
+		return a >= b
+	}
 }
 
 var expressionField = regexp.MustCompile(`^(Properties|Tags|Event)\s*\[\s*(?:"([A-Za-z0-9_.-]+)"|'([A-Za-z0-9_.-]+)')\s*\]`)
@@ -786,36 +782,25 @@ func compare(a any, op string, b any) bool {
 	af, aok := asFloat(a)
 	bf, bok := asFloat(b)
 	if aok && bok {
-		switch op {
-		case ">", "gt":
-			return af > bf
-		case ">=", "gte":
-			return af >= bf
-		case "<", "lt":
-			return af < bf
-		case "<=", "lte":
-			return af <= bf
-		case "!=", "ne":
-			return af != bf
-		default:
-			return af == bf
-		}
+		return compareOrdered(op, af, bf)
 	}
-	as := strings.ToLower(fmt.Sprint(a))
-	bs := strings.ToLower(fmt.Sprint(b))
+	return compareOrdered(op, strings.ToLower(fmt.Sprint(a)), strings.ToLower(fmt.Sprint(b)))
+}
+
+func compareOrdered[T cmp.Ordered](op string, a, b T) bool {
 	switch op {
 	case ">", "gt":
-		return as > bs
+		return a > b
 	case ">=", "gte":
-		return as >= bs
+		return a >= b
 	case "<", "lt":
-		return as < bs
+		return a < b
 	case "<=", "lte":
-		return as <= bs
+		return a <= b
 	case "!=", "ne":
-		return as != bs
+		return a != b
 	default:
-		return as == bs
+		return a == b
 	}
 }
 

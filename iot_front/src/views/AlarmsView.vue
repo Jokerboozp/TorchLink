@@ -14,7 +14,6 @@ import DeviceFilterSelect from '../components/DeviceFilterSelect.vue'
 import { confirmDelete } from '../deleteAction'
 import { alarmNavigation, alarmQuery } from '../alarmNavigation'
 const canAcknowledgeAlarm = status => status === 'ACTIVE'
-const canCloseAlarm = status => status === 'ACTIVE' || status === 'ACKED'
 import {
   alarmLevel,
   alarmLevels,
@@ -554,8 +553,7 @@ onMounted(async () => {
     filters.deviceId = navigation.deviceId
     page.value = 1
   }
-  await load()
-  if (navigation.alarmId) await show(navigation.alarmId)
+  await Promise.all([load(), navigation.alarmId ? show(navigation.alarmId) : null])
 })
 onBeforeUnmount(() => {
   analysisViewToken += 1
@@ -573,17 +571,31 @@ function resetFilters() {
   load(true)
 }
 const selectedAlarmIds = ref([])
+const selectedAlarmIdSet = computed(() => new Set(selectedAlarmIds.value))
+const offPageSelectedCount = computed(() => {
+  const pageIds = new Set(items.value.map(row => row.alarmId))
+  let count = 0
+  for (const id of selectedAlarmIds.value) {
+    if (!pageIds.has(id)) count++
+  }
+  return count
+})
 const batchFailures = ref([])
 const batchBusy = ref(false)
 const batchDialogVisible = ref(false)
 const batchForm = reactive({ result: 'FALSE_ALARM', rootCauseCategory: '', rootCauseDetail: '', notes: '' })
-const allPageSelected = computed(() => items.value.length > 0 && items.value.every(row => selectedAlarmIds.value.includes(row.alarmId)))
+const allPageSelected = computed(() => items.value.length > 0 && items.value.every(row => selectedAlarmIdSet.value.has(row.alarmId)))
 function clearSelection() {
   selectedAlarmIds.value = []
   batchFailures.value = []
 }
 function toggleSelectAll(checked) {
-  for (const row of items.value) toggleSelectRow(row.alarmId, checked)
+  const next = new Set(selectedAlarmIds.value)
+  for (const row of items.value) {
+    if (checked) next.add(row.alarmId)
+    else next.delete(row.alarmId)
+  }
+  selectedAlarmIds.value = [...next]
 }
 function toggleSelectRow(alarmId, checked) {
   const next = new Set(selectedAlarmIds.value)
@@ -591,6 +603,14 @@ function toggleSelectRow(alarmId, checked) {
   else next.delete(alarmId)
   selectedAlarmIds.value = [...next]
 }
+const evidenceView = computed(() =>
+  (analysis.value?.evidence || []).map(ev => ({
+    ...ev,
+    trend: trendPoints(ev.data),
+    rows: evidenceRows(ev.data)
+  }))
+)
+const evidenceTitleByKey = computed(() => new Map((analysis.value?.evidence || []).map(ev => [ev.key, ev.title || ev.key])))
 async function runBatchAction(action, disposition = null) {
   if (!selectedAlarmIds.value.length || batchBusy.value) return
   if (selectedAlarmIds.value.length > 100) return UiMessage.warning('请将选择范围缩小至 100 条以内')
@@ -649,7 +669,7 @@ function rowActions(row) {
       label: '关闭告警',
       type: 'danger',
       permission: 'POST /api/v1/alarms/:id/actions',
-      hidden: !open || !canCloseAlarm(row.status),
+      hidden: !open,
       loading: actionPending[row.alarmId] === 'CLOSED',
       disabled: Boolean(actionPending[row.alarmId]),
       onClick: () => action(row.alarmId, 'CLOSED')
@@ -836,7 +856,7 @@ function selectCluster(cluster) {
   >
     <span
       >已选 <strong>{{ selectedAlarmIds.length }}</strong> 条告警（含其他页或筛选前选择
-      {{ selectedAlarmIds.filter(id => !items.some(row => row.alarmId === id)).length }} 条）</span
+      {{ offPageSelectedCount }} 条）</span
     >
     <details v-if="batchFailures.length">
       <summary>失败明细 · 已保留失败项，可重新操作</summary>
@@ -898,7 +918,7 @@ function selectCluster(cluster) {
           </template>
           <template #default="{ row }">
             <ui-checkbox
-              :model-value="selectedAlarmIds.includes(row.alarmId)"
+              :model-value="selectedAlarmIdSet.has(row.alarmId)"
               :aria-label="`选择告警 ${row.deviceName || row.deviceId}`"
               @update:model-value="checked => toggleSelectRow(row.alarmId, checked)"
             />
@@ -1047,7 +1067,7 @@ function selectCluster(cluster) {
                 <li v-for="(cause, index) in analysis.causes" :key="index">
                   {{ cause.reason }}（{{ Math.round(cause.confidence * 100) }}%）
                   <ui-button v-for="key in cause.evidenceKeys" :key="key" size="small" plain type="primary" @click="showEvidence(key)">
-                    {{ analysis.evidence?.find(ev => ev.key === key)?.title || key }}
+                    {{ evidenceTitleByKey.get(key) || key }}
                   </ui-button>
                 </li>
               </ol>
@@ -1076,23 +1096,23 @@ function selectCluster(cluster) {
                 <li v-for="item in analysis.suggestions" :key="item">{{ item }}</li>
               </ul>
             </div>
-            <div v-if="analysis.evidence?.length" class="evidence-section">
-              <strong>归因证据（{{ analysis.evidence.length }} 项）</strong>
-              <details :id="'analysis-evidence-' + ev.key" v-for="ev in analysis.evidence" :key="ev.key" class="evidence-item">
+            <div v-if="evidenceView.length" class="evidence-section">
+              <strong>归因证据（{{ evidenceView.length }} 项）</strong>
+              <details :id="'analysis-evidence-' + ev.key" v-for="ev in evidenceView" :key="ev.key" class="evidence-item">
                 <summary>{{ ev.title || ev.key }}</summary>
                 <svg
-                  v-if="trendPoints(ev.data)"
+                  v-if="ev.trend"
                   viewBox="0 0 320 80"
                   width="100%"
                   height="96"
                   role="img"
                   aria-label="按时间先后排列的测点采样趋势"
                 >
-                  <polyline :points="trendPoints(ev.data)" fill="none" stroke="currentColor" stroke-width="2" />
+                  <polyline :points="ev.trend" fill="none" stroke="currentColor" stroke-width="2" />
                 </svg>
                 <table class="evidence-table">
                   <tbody>
-                    <tr v-for="(row, i) in evidenceRows(ev.data)" :key="i">
+                    <tr v-for="(row, i) in ev.rows" :key="i">
                       <th>{{ row.label }}</th>
                       <td>{{ row.display }}</td>
                     </tr>
@@ -1141,7 +1161,7 @@ function selectCluster(cluster) {
         @click="action(detail.alarmId, 'ACKED')"
         >确认告警</ui-button
       ><ui-button
-        v-if="detailOpen && canCloseAlarm(detail.status)"
+        v-if="detailOpen"
         v-permission="'POST /api/v1/alarms/:id/actions'"
         plain
         type="danger"
@@ -1251,9 +1271,6 @@ function selectCluster(cluster) {
 .raw-detail summary {
   color: var(--text-secondary);
   cursor: pointer;
-}
-.alarm-ai-quality {
-  margin-top: 16px;
 }
 .monthly-report {
   display: inline-flex;

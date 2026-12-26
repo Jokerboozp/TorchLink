@@ -12,6 +12,7 @@ const props = defineProps({
 })
 const selected = ref('')
 const segments = computed(() => ringSegments(props.items))
+const activeSegments = computed(() => segments.value.filter(item => item.count))
 const total = computed(() => props.items.reduce((sum, item) => sum + item.count, 0))
 const maximum = computed(() => Math.max(1, ...props.items.map(item => item.count)))
 const focusItem = computed(() => segments.value.find(item => item.key === selected.value))
@@ -34,7 +35,7 @@ const summary = computed(() => `${props.title}：${segments.value.map(item => `$
           <svg viewBox="0 0 160 160" role="img" :aria-label="summary">
             <circle cx="80" cy="80" r="64" fill="none" stroke="var(--track-bg)" stroke-width="14" />
             <circle
-              v-for="item in segments.filter(item => item.count)"
+              v-for="item in activeSegments"
               :key="item.key"
               cx="80"
               cy="80"
@@ -83,7 +84,7 @@ const summary = computed(() => `${props.title}：${segments.value.map(item => `$
         </div>
         <div class="stack-chart" role="img" :aria-label="summary">
           <i
-            v-for="item in segments.filter(item => item.count)"
+            v-for="item in activeSegments"
             :key="item.key"
             :style="{ width: `${item.percent}%`, background: item.color }"
             :title="`${item.name}：${item.count} ${unit}（${item.percent.toFixed(1)}%）`"

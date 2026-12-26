@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"iot-platform/internal/model"
@@ -29,46 +30,80 @@ func (e *Engine) FireComplianceReport(ctx context.Context, tenant string, month 
 	}
 
 	filter := ports.AlarmFilter{TenantID: tenant, Start: report.Start, End: report.End - 1, Summary: true}
-	var err error
-	if report.Disposition, err = e.Repo.AlarmDispositionStats(ctx, filter); err != nil {
-		return report, err
-	}
-	report.TotalAlarms = report.Disposition.Total
-	report.TopFalseAlarmDevices = report.Disposition.TopFalseAlarmDevices
-
 	const (
 		threeMinMs = 3 * 60 * 1000
 		fiveMinMs  = 5 * 60 * 1000
 	)
-	alarmsByDevice := map[string]int64{}
-	err = e.Repo.EachAlarm(ctx, filter, func(a model.Alarm) error {
-		alarmsByDevice[a.DeviceID]++
-		if a.Status == "ACTIVE" || a.Status == "ACKED" {
-			report.ActiveAlarms++
-		}
-		if a.AckedAt > 0 && a.AckedAt >= a.FirstTriggeredAt {
-			dur := a.AckedAt - a.FirstTriggeredAt
-			report.SLA.AckedCount++
-			if dur <= threeMinMs {
-				report.SLA.Within3MinCount++
-			}
-			if dur <= fiveMinMs {
-				report.SLA.Within5MinCount++
-			}
-		} else {
-			report.SLA.UnackedCount++
-		}
-		if a.Disposition != nil {
-			cat := strings.TrimSpace(a.Disposition.RootCauseCategory)
-			if cat != "" {
-				report.RootCauseCounts[cat]++
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return report, err
+	siteSvc, ok := e.Locator.(*sites.Service)
+	if !ok || siteSvc == nil {
+		siteSvc = sites.New(e.Repo)
 	}
+	var (
+		dispErr, alarmErr, devErr, stateErr error
+		alarmsByDevice                      = map[string]int64{}
+		devices                             []model.ManagedDevice
+		states                              []model.DeviceState
+		siteState                           model.SiteState
+		latestJob                           model.HealthInspectionJob
+		latestJobErr                        error
+		wg                                  sync.WaitGroup
+	)
+	wg.Add(6)
+	go func() {
+		defer wg.Done()
+		report.Disposition, dispErr = e.Repo.AlarmDispositionStats(ctx, filter)
+	}()
+	go func() {
+		defer wg.Done()
+		alarmErr = e.Repo.EachAlarm(ctx, filter, func(a model.Alarm) error {
+			alarmsByDevice[a.DeviceID]++
+			if a.Status == "ACTIVE" || a.Status == "ACKED" {
+				report.ActiveAlarms++
+			}
+			if a.AckedAt > 0 && a.AckedAt >= a.FirstTriggeredAt {
+				dur := a.AckedAt - a.FirstTriggeredAt
+				report.SLA.AckedCount++
+				if dur <= threeMinMs {
+					report.SLA.Within3MinCount++
+				}
+				if dur <= fiveMinMs {
+					report.SLA.Within5MinCount++
+				}
+			} else {
+				report.SLA.UnackedCount++
+			}
+			if a.Disposition != nil {
+				if cat := strings.TrimSpace(a.Disposition.RootCauseCategory); cat != "" {
+					report.RootCauseCounts[cat]++
+				}
+			}
+			return nil
+		})
+	}()
+	go func() {
+		defer wg.Done()
+		devices, devErr = e.Repo.ListManagedDevices(ctx, tenant)
+	}()
+	go func() {
+		defer wg.Done()
+		states, stateErr = e.Repo.ListDeviceStates(ctx, tenant)
+	}()
+	go func() {
+		defer wg.Done()
+		siteState, _ = siteSvc.Snapshot(ctx, tenant)
+	}()
+	go func() {
+		defer wg.Done()
+		latestJob, latestJobErr = e.Repo.LatestHealthInspectionJob(ctx, tenant, "succeeded")
+	}()
+	wg.Wait()
+	for _, err := range []error{dispErr, alarmErr, devErr, stateErr} {
+		if err != nil {
+			return report, err
+		}
+	}
+	report.TotalAlarms = report.Disposition.Total
+	report.TopFalseAlarmDevices = report.Disposition.TopFalseAlarmDevices
 	report.SLA.AvgAckMs = report.Disposition.Acknowledge.AvgMs
 	report.SLA.P90AckMs = report.Disposition.Acknowledge.P90Ms
 	if report.TotalAlarms > 0 {
@@ -77,14 +112,6 @@ func (e *Engine) FireComplianceReport(ctx context.Context, tenant string, month 
 	}
 
 	// Compute unit online rate rankings strictly over devices visible in scope.
-	devices, err := e.Repo.ListManagedDevices(ctx, tenant)
-	if err != nil {
-		return report, err
-	}
-	states, err := e.Repo.ListDeviceStates(ctx, tenant)
-	if err != nil {
-		return report, err
-	}
 	stateByDev := make(map[string]model.DeviceState, len(states))
 	for _, st := range states {
 		stateByDev[st.DeviceID] = st
@@ -94,21 +121,15 @@ func (e *Engine) FireComplianceReport(ctx context.Context, tenant string, month 
 		visibleDevices[d.ID] = true
 	}
 
-	siteState, _ := sites.New(e.Repo).Snapshot(ctx, tenant)
 	unitNameByID := make(map[string]string, len(siteState.Units))
 	for _, u := range siteState.Units {
 		unitNameByID[u.ID] = u.Name
 	}
-	devUnit := map[string]string{}
-	for _, pt := range siteState.Points {
-		if pt.DeviceID != "" && pt.UnitID != "" {
-			devUnit[pt.DeviceID] = pt.UnitID
-		}
-	}
+	devUnits := sites.DeviceUnits(siteState)
 
 	unitStats := map[string]*model.UnitOnlineRank{}
 	for _, d := range devices {
-		uid := devUnit[d.ID]
+		uid := devUnits[d.ID]
 		uname := unitNameByID[uid]
 		if uid == "" {
 			uid = "__unassigned__"
@@ -144,10 +165,10 @@ func (e *Engine) FireComplianceReport(ctx context.Context, tenant string, month 
 	})
 
 	// Hazard closure statistics from latest succeeded inspection filtered by visibleDevices.
-	if job, err := e.Repo.LatestHealthInspectionJob(ctx, tenant, "succeeded"); err == nil && len(job.Report.Items) > 0 {
-		report.Hazards.ReportID = job.ID
-		report.Hazards.GeneratedAt = job.Report.GeneratedAt
-		for _, item := range job.Report.Items {
+	if latestJobErr == nil && len(latestJob.Report.Items) > 0 {
+		report.Hazards.ReportID = latestJob.ID
+		report.Hazards.GeneratedAt = latestJob.Report.GeneratedAt
+		for _, item := range latestJob.Report.Items {
 			if !visibleDevices[item.DeviceID] || strings.EqualFold(item.Severity, "INFO") {
 				continue
 			}
@@ -267,12 +288,17 @@ func formatReportDuration(ms int64) string {
 	if ms <= 0 {
 		return "—"
 	}
-	secs := ms / 1000
-	if secs < 60 {
-		return fmt.Sprintf("%d 秒", secs)
+	return formatDurationZh(ms)
+}
+
+func formatDurationZh(ms int64) string {
+	d := time.Duration(ms) * time.Millisecond
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%d 秒", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%.1f 分钟", d.Minutes())
+	default:
+		return fmt.Sprintf("%.1f 小时", d.Hours())
 	}
-	if secs < 3600 {
-		return fmt.Sprintf("%.1f 分钟", float64(secs)/60.0)
-	}
-	return fmt.Sprintf("%.1f 小时", float64(secs)/3600.0)
 }

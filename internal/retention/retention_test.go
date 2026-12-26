@@ -18,10 +18,9 @@ type call struct {
 }
 
 type fakeStore struct {
-	rows   map[string]int64
-	calls  []call
-	oldest time.Time
-	fail   string
+	rows  map[string]int64
+	calls []call
+	fail  string
 }
 
 func (f *fakeStore) PurgeRange(_ context.Context, table string, from, to time.Time, limit int) (int64, error) {
@@ -32,9 +31,6 @@ func (f *fakeStore) PurgeRange(_ context.Context, table string, from, to time.Ti
 	n := min(f.rows[table], int64(limit))
 	f.rows[table] -= n
 	return n, nil
-}
-func (f *fakeStore) OldestRetained(context.Context, string) (time.Time, bool, error) {
-	return f.oldest, !f.oldest.IsZero(), nil
 }
 
 type counters map[string]float64

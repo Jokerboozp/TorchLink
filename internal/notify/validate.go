@@ -3,6 +3,7 @@ package notify
 import (
 	"errors"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -130,20 +131,11 @@ func ReferencedBy(policies []Policy, channelID string) []string {
 	out := []string{}
 	for _, p := range policies {
 		for _, stage := range p.Stages {
-			if containsString(stage.ChannelIDs, channelID) {
+			if slices.Contains(stage.ChannelIDs, channelID) {
 				out = append(out, p.Name)
 				break
 			}
 		}
 	}
 	return out
-}
-
-func containsString(list []string, v string) bool {
-	for _, item := range list {
-		if item == v {
-			return true
-		}
-	}
-	return false
 }

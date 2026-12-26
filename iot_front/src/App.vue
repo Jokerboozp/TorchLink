@@ -405,75 +405,76 @@ async function downloadRuleLogs(deviceId, triggeredAt, windowMinutes) {
   }
 }
 
+function navigateFromRule(page, perm, detail, blockedMsg, doneMsg) {
+  if (perm && !can(perm)) return
+  // 自动跳转不能打断正在填写的表单：有未保存修改时只提示，由用户自行打开。
+  if (active.value !== page && hasUnsaved()) {
+    UiMessage.warning(blockedMsg)
+    return
+  }
+  openPage(page, detail)
+  UiMessage.warning(doneMsg)
+}
+
 function handleUIAction(payload) {
   try {
     const event = JSON.parse(payload)
     const action = event?.action || {}
     const type = String(action.type || '').trim().toUpperCase()
     const targetDeviceId = String(action.deviceId || event?.deviceId || '').trim()
+    const targetLabel = targetDeviceId || '触发设备'
 
-    if (type === 'DISABLE_DEVICE') {
-      UiMessage.warning(`规则联动：已自动停用设备 ${targetDeviceId || '触发设备'} 并置为离线`)
-      return
+    const notices = {
+      DISABLE_DEVICE: ['warning', `规则联动：已自动停用设备 ${targetLabel} 并置为离线`],
+      MAINTENANCE_SILENCE: ['info', `规则联动：设备 ${targetLabel} 已进入检修静默（${Number(action.durationMinutes) || 60} 分钟）`],
+      SNAPSHOT_EVIDENCE: ['success', '规则联动：已自动留存复盘证据包至告警附件'],
+      TRIGGER_AI_DIAGNOSIS: ['info', '规则联动：已自动启动 AI 告警归因分析'],
+      CAPTURE_CAMERA_SNAPSHOT: ['success', '规则联动：已触发关联摄像头自动抓拍留证']
     }
-    if (type === 'MAINTENANCE_SILENCE') {
-      const mins = Number(action.durationMinutes) || 60
-      UiMessage.info(`规则联动：设备 ${targetDeviceId || '触发设备'} 已进入检修静默（${mins} 分钟）`)
-      return
-    }
-    if (type === 'SNAPSHOT_EVIDENCE') {
-      UiMessage.success('规则联动：已自动留存复盘证据包至告警附件')
-      return
-    }
-    if (type === 'TRIGGER_AI_DIAGNOSIS') {
-      UiMessage.info('规则联动：已自动启动 AI 告警归因分析')
-      return
-    }
-    if (type === 'CAPTURE_CAMERA_SNAPSHOT') {
-      UiMessage.success('规则联动：已触发关联摄像头自动抓拍留证')
+    if (notices[type]) {
+      UiMessage[notices[type][0]](notices[type][1])
       return
     }
     if (type === 'LOCATE_FLOORPLAN') {
-      if (!can('menu:floorplan')) return
-      if (active.value !== 'floorplan' && hasUnsaved()) {
-        UiMessage.warning(`规则联动请求定位平面图点位「${targetDeviceId || '触发设备'}」，当前有未保存修改，未自动跳转`)
-        return
+      const detail = {
+        ...(event?.floorId ? { floorId: event.floorId } : {}),
+        ...(event?.pointId ? { pointId: event.pointId } : {})
       }
-      const detail = {}
-      if (event?.floorId) detail.floorId = event.floorId
-      if (event?.pointId) detail.pointId = event.pointId
-      openPage('floorplan', Object.keys(detail).length ? detail : null)
-      UiMessage.warning(
+      navigateFromRule(
+        'floorplan',
+        'menu:floorplan',
+        Object.keys(detail).length ? detail : null,
+        `规则联动请求定位平面图点位「${targetLabel}」，当前有未保存修改，未自动跳转`,
         event?.pointId
-          ? `规则联动：已在平面监控定位并高亮「${targetDeviceId || '触发设备'}」`
-          : `规则联动：已打开平面监控（设备 ${targetDeviceId || '触发设备'} 尚未布点）`
+          ? `规则联动：已在平面监控定位并高亮「${targetLabel}」`
+          : `规则联动：已打开平面监控（设备 ${targetLabel} 尚未布点）`
       )
       return
     }
     if (type === 'QUERY_DEVICE') {
-      if (!can('menu:devices')) return
-      if (active.value !== 'devices' && hasUnsaved()) {
-        UiMessage.warning(`规则联动请求查看设备「${targetDeviceId || '触发设备'}」，当前有未保存修改，未自动跳转`)
-        return
-      }
-      openPage('devices', targetDeviceId ? { deviceId: targetDeviceId } : null)
-      UiMessage.warning(`规则联动：已打开设备「${targetDeviceId || '触发设备'}」详情`)
+      navigateFromRule(
+        'devices',
+        'menu:devices',
+        targetDeviceId ? { deviceId: targetDeviceId } : null,
+        `规则联动请求查看设备「${targetLabel}」，当前有未保存修改，未自动跳转`,
+        `规则联动：已打开设备「${targetLabel}」详情`
+      )
       return
     }
     if (type === 'OPEN_RAW_WINDOW') {
-      if (!can('menu:raw')) return
-      if (active.value !== 'raw' && hasUnsaved()) {
-        UiMessage.warning('规则联动请求查看告警时段原始报文，当前有未保存修改，未自动跳转')
-        return
-      }
       const mins = Math.min(10080, Math.max(1, Number(action.windowMinutes) || 30))
       const anchor = Number(event?.triggeredAt) > 0 ? Number(event.triggeredAt) : Date.now()
-      openPage('raw', {
-        ...(targetDeviceId ? { deviceId: targetDeviceId } : {}),
-        start: anchor - mins * 60 * 1000,
-        end: anchor + 60 * 1000
-      })
-      UiMessage.warning(`规则联动：已打开「${targetDeviceId || '触发设备'}」告警前 ${mins} 分钟原始报文`)
+      navigateFromRule(
+        'raw',
+        'menu:raw',
+        {
+          ...(targetDeviceId ? { deviceId: targetDeviceId } : {}),
+          start: anchor - mins * 60 * 1000,
+          end: anchor + 60 * 1000
+        },
+        '规则联动请求查看告警时段原始报文，当前有未保存修改，未自动跳转',
+        `规则联动：已打开「${targetLabel}」告警前 ${mins} 分钟原始报文`
+      )
       return
     }
     if (type === 'DOWNLOAD_LOGS') {
@@ -481,19 +482,20 @@ function handleUIAction(payload) {
       return
     }
     if (type === 'OPEN_PAGE' && linkablePages.has(action.page)) {
-      // 自动跳转不能打断正在填写的表单：有未保存修改时只提示，由用户自行打开。
-      if (action.page !== active.value && hasUnsaved()) {
-        UiMessage.warning(`规则联动请求打开「${pages[action.page]?.title || action.page}」，当前有未保存的修改，未自动跳转`)
-        return
-      }
+      const title = pages[action.page]?.title || action.page
       const detail =
         action.page === 'alarms' && event?.alarmId
           ? { alarmId: event.alarmId }
           : (action.page === 'raw' || action.page === 'devices') && targetDeviceId
             ? { deviceId: targetDeviceId }
             : null
-      openPage(action.page, detail)
-      UiMessage.warning(`规则联动：已打开${pages[action.page]?.title || '业务页面'}`)
+      navigateFromRule(
+        action.page,
+        '',
+        detail,
+        `规则联动请求打开「${title}」，当前有未保存的修改，未自动跳转`,
+        `规则联动：已打开${pages[action.page]?.title || '业务页面'}`
+      )
     }
   } catch {
     // 忽略格式错误或不支持的联动动作。

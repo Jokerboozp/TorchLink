@@ -161,7 +161,7 @@ func historyStats(points []historyPoint, since int64) map[string]any {
 			continue
 		}
 		count++
-		if number, ok := historyNumber(point.value); ok {
+		if number, ok := toFloat(point.value); ok {
 			numeric++
 			minimum, maximum, sum = math.Min(minimum, number), math.Max(maximum, number), sum+number
 			continue
@@ -194,21 +194,6 @@ func historyMillis(value any) (int64, bool) {
 		return n, err == nil
 	case string:
 		n, err := strconv.ParseInt(v, 10, 64)
-		return n, err == nil
-	}
-	return 0, false
-}
-
-func historyNumber(value any) (float64, bool) {
-	switch v := value.(type) {
-	case float64:
-		return v, !math.IsNaN(v) && !math.IsInf(v, 0)
-	case int64:
-		return float64(v), true
-	case int:
-		return float64(v), true
-	case json.Number:
-		n, err := v.Float64()
 		return n, err == nil
 	}
 	return 0, false

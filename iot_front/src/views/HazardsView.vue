@@ -28,21 +28,19 @@ const findingSeverity = ref('')
 const actionFilter = ref('')
 const findingKeyword = ref('')
 
-const severityFilterOptions = [
-  { value: 'CRITICAL', label: '严重' },
-  { value: 'HIGH', label: '高风险' },
-  { value: 'MEDIUM', label: '关注' },
-  { value: 'LOW', label: '低风险' },
-  { value: 'INFO', label: '正常' }
-]
+const severityFilterOptions = Object.entries(inspectionSeverities).map(([value, label]) => ({ value, label }))
 const actionTagTypes = { pending: 'warning', processing: 'info', rechecked: 'primary', resolved: 'success' }
 const actionLabels = { pending: '待处理', processing: '处理中', rechecked: '已复查', resolved: '已消除' }
-const actionFilterOptions = [
-  { value: 'pending', label: '待处理' },
-  { value: 'processing', label: '处理中' },
-  { value: 'rechecked', label: '已复查' },
-  { value: 'resolved', label: '已消除' }
-]
+const actionFilterOptions = Object.entries(actionLabels).map(([value, label]) => ({ value, label }))
+const remediationTransitions = {
+  pending: [{ status: 'processing', label: '开始处理', primary: true }],
+  processing: [{ status: 'rechecked', label: '登记复查', primary: true }],
+  rechecked: [
+    { status: 'resolved', label: '确认消除', primary: true },
+    { status: 'processing', label: '继续处理', primary: false }
+  ]
+}
+const nextActionsOf = row => remediationTransitions[statusOf(row)] || []
 
 const actionRow = ref(null)
 const actionNote = ref('')
@@ -99,6 +97,15 @@ const filteredItems = computed(() => {
 })
 
 const hasLocalFilter = computed(() => Boolean(findingSeverity.value || actionFilter.value || findingKeyword.value.trim()))
+
+const cascadeByDevice = computed(() => {
+  const map = new Map()
+  for (const row of report.value?.items || []) {
+    const info = cascadeEvidence(row)
+    if (info) map.set(row.deviceId, info)
+  }
+  return map
+})
 
 let viewToken = 0
 
@@ -200,7 +207,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   viewToken += 1
-  pageLoader.cancel()
 })
 </script>
 
@@ -307,10 +313,10 @@ onBeforeUnmount(() => {
               round
               >{{ label(inspectionSeverities, String(row.severity || '').toUpperCase(), '未分级') }}</ui-tag
             >
-            <ui-tag v-if="cascadeEvidence(row)" type="warning" size="small" round class="cascade-badge">{{
-              cascadeEvidence(row).badge
+            <ui-tag v-if="cascadeByDevice.get(row.deviceId)" type="warning" size="small" round class="cascade-badge">{{
+              cascadeByDevice.get(row.deviceId).badge
             }}</ui-tag>
-            <small v-if="cascadeEvidence(row)?.note" class="subline">{{ cascadeEvidence(row).note }}</small>
+            <small v-if="cascadeByDevice.get(row.deviceId)?.note" class="subline">{{ cascadeByDevice.get(row.deviceId).note }}</small>
             <small v-if="row.repeatedFindings?.length" class="subline"
               >与上次巡检重复 {{ row.repeatedFindings.length }} 项 · {{ row.repeatedFindings.join('；') }}</small
             >
@@ -323,16 +329,15 @@ onBeforeUnmount(() => {
               <div class="remediation-cell__row">
                 <ui-tag size="small" round :type="actionTagTypes[statusOf(row)] || 'info'">{{ actionLabels[statusOf(row)] }}</ui-tag>
                 <div v-permission="'POST /api/v1/ai/health-inspection/reports/:jobId/actions'" class="remediation-cell__actions">
-                  <ui-button v-if="statusOf(row) === 'pending'" size="small" plain type="primary" @click="startAction(row, 'processing')"
-                    >开始处理</ui-button
+                  <ui-button
+                    v-for="act in nextActionsOf(row)"
+                    :key="act.status"
+                    size="small"
+                    :plain="act.primary"
+                    :type="act.primary ? 'primary' : 'default'"
+                    @click="startAction(row, act.status)"
+                    >{{ act.label }}</ui-button
                   >
-                  <ui-button v-if="statusOf(row) === 'processing'" size="small" plain type="primary" @click="startAction(row, 'rechecked')"
-                    >登记复查</ui-button
-                  >
-                  <template v-if="statusOf(row) === 'rechecked'">
-                    <ui-button size="small" plain type="primary" @click="startAction(row, 'resolved')">确认消除</ui-button>
-                    <ui-button size="small" @click="startAction(row, 'processing')">继续处理</ui-button>
-                  </template>
                 </div>
               </div>
               <button
@@ -392,16 +397,14 @@ onBeforeUnmount(() => {
             <div class="hazard-card__actions">
               <ui-button v-if="row.actions?.length" size="small" @click="openHistory(row)">记录({{ row.actions.length }})</ui-button>
               <template v-permission="'POST /api/v1/ai/health-inspection/reports/:jobId/actions'">
-                <ui-button v-if="statusOf(row) === 'pending'" size="small" type="primary" @click="startAction(row, 'processing')"
-                  >开始处理</ui-button
+                <ui-button
+                  v-for="act in nextActionsOf(row)"
+                  :key="act.status"
+                  size="small"
+                  :type="act.primary ? 'primary' : 'default'"
+                  @click="startAction(row, act.status)"
+                  >{{ act.label }}</ui-button
                 >
-                <ui-button v-if="statusOf(row) === 'processing'" size="small" type="primary" @click="startAction(row, 'rechecked')"
-                  >登记复查</ui-button
-                >
-                <template v-if="statusOf(row) === 'rechecked'">
-                  <ui-button size="small" type="primary" @click="startAction(row, 'resolved')">确认消除</ui-button>
-                  <ui-button size="small" @click="startAction(row, 'processing')">继续处理</ui-button>
-                </template>
               </template>
             </div>
           </div>
@@ -491,16 +494,14 @@ onBeforeUnmount(() => {
             v-permission="'POST /api/v1/ai/health-inspection/reports/:jobId/actions'"
             class="remediation-modal-footer__actions"
           >
-            <ui-button v-if="statusOf(historyRow) === 'pending'" plain type="primary" @click="startActionFromHistory('processing')"
-              >开始处理</ui-button
+            <ui-button
+              v-for="act in nextActionsOf(historyRow)"
+              :key="act.status"
+              :plain="act.primary"
+              :type="act.primary ? 'primary' : 'default'"
+              @click="startActionFromHistory(act.status)"
+              >{{ act.label }}</ui-button
             >
-            <ui-button v-if="statusOf(historyRow) === 'processing'" plain type="primary" @click="startActionFromHistory('rechecked')"
-              >登记复查</ui-button
-            >
-            <template v-if="statusOf(historyRow) === 'rechecked'">
-              <ui-button plain type="primary" @click="startActionFromHistory('resolved')">确认消除</ui-button>
-              <ui-button @click="startActionFromHistory('processing')">继续处理</ui-button>
-            </template>
           </div>
           <ui-button @click="historyDeviceId = ''">关闭</ui-button>
         </div>

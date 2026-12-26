@@ -37,24 +37,8 @@ func (r *Repository) ListDeviceMessages(ctx context.Context, t, d string, kind m
 	if e != nil {
 		return nil, 0, e
 	}
-	rows, e := r.reader().Query(ctx, `SELECT body FROM standard_message WHERE tenant_id=$1 AND device_id=$2 AND ($3='' OR message_type=$3) ORDER BY ts DESC,message_id DESC LIMIT $4 OFFSET $5`, t, d, string(kind), limit, offset)
-	if e != nil {
-		return nil, 0, e
-	}
-	defer rows.Close()
-	out := []model.StandardMessage{}
-	for rows.Next() {
-		var b []byte
-		var v model.StandardMessage
-		if e = rows.Scan(&b); e != nil {
-			return nil, 0, e
-		}
-		if e = json.Unmarshal(b, &v); e != nil {
-			return nil, 0, e
-		}
-		out = append(out, v)
-	}
-	return out, total, rows.Err()
+	out, e := queryJSON[model.StandardMessage](ctx, r.reader(), limit, `SELECT body FROM standard_message WHERE tenant_id=$1 AND device_id=$2 AND ($3='' OR message_type=$3) ORDER BY ts DESC,message_id DESC LIMIT $4 OFFSET $5`, t, d, string(kind), limit, offset)
+	return out, total, e
 }
 func (r *Repository) ChangeDeviceCredential(ctx context.Context, t, id, access, hash string, now int64) (d model.ManagedDevice, v model.CredentialRevocation, e error) {
 	tx, e := r.pool.Begin(ctx)
@@ -104,24 +88,7 @@ func (r *Repository) ChangeDeviceCredential(ctx context.Context, t, id, access, 
 	return
 }
 func (r *Repository) ListCredentialRevocations(ctx context.Context, t, d string, pending bool) ([]model.CredentialRevocation, error) {
-	rows, e := r.pool.Query(ctx, `SELECT body FROM device_credential_revocation WHERE ($1='' OR tenant_id=$1) AND ($2='' OR device_id=$2) AND (NOT $3 OR status!='REVOKED') ORDER BY tenant_id,id`, t, d, pending)
-	if e != nil {
-		return nil, e
-	}
-	defer rows.Close()
-	out := []model.CredentialRevocation{}
-	for rows.Next() {
-		var b []byte
-		var v model.CredentialRevocation
-		if e = rows.Scan(&b); e != nil {
-			return nil, e
-		}
-		if e = json.Unmarshal(b, &v); e != nil {
-			return nil, e
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+	return queryJSON[model.CredentialRevocation](ctx, r.pool, 0, `SELECT body FROM device_credential_revocation WHERE ($1='' OR tenant_id=$1) AND ($2='' OR device_id=$2) AND (NOT $3 OR status!='REVOKED') ORDER BY tenant_id,id`, t, d, pending)
 }
 func (r *Repository) UpdateCredentialRevocation(ctx context.Context, v model.CredentialRevocation) error {
 	b, e := json.Marshal(v)
@@ -175,32 +142,10 @@ func (r *Repository) ListDeviceCommands(ctx context.Context, t, d string, limit,
 	if e != nil {
 		return nil, 0, e
 	}
-	rows, e := r.pool.Query(ctx, `SELECT body FROM device_command WHERE tenant_id=$1 AND device_id=$2 ORDER BY created_at DESC,id DESC LIMIT $3 OFFSET $4`, t, d, limit, offset)
-	if e != nil {
-		return nil, 0, e
-	}
-	defer rows.Close()
-	out := []model.DeviceCommand{}
-	for rows.Next() {
-		var b []byte
-		var v model.DeviceCommand
-		if e = rows.Scan(&b); e != nil {
-			return nil, 0, e
-		}
-		if e = json.Unmarshal(b, &v); e != nil {
-			return nil, 0, e
-		}
-		out = append(out, v)
-	}
-	return out, total, rows.Err()
+	out, e := queryJSON[model.DeviceCommand](ctx, r.pool, limit, `SELECT body FROM device_command WHERE tenant_id=$1 AND device_id=$2 ORDER BY created_at DESC,id DESC LIMIT $3 OFFSET $4`, t, d, limit, offset)
+	return out, total, e
 }
 
 func (r *Repository) GetDeviceCommand(ctx context.Context, tenant, id string) (model.DeviceCommand, error) {
-	var c model.DeviceCommand
-	var b []byte
-	err := r.pool.QueryRow(ctx, `SELECT body FROM device_command WHERE tenant_id=$1 AND id=$2`, tenant, id).Scan(&b)
-	if err == nil {
-		err = json.Unmarshal(b, &c)
-	}
-	return c, err
+	return queryJSONOne[model.DeviceCommand](ctx, r.pool, `SELECT body FROM device_command WHERE tenant_id=$1 AND id=$2`, tenant, id)
 }

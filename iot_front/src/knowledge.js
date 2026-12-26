@@ -6,6 +6,11 @@ export function agentKey(item) {
 export function agentName(item) {
   return item?.name || item?.label || agentKey(item) || '未命名智能体'
 }
+export function agentLabel(agents, id) {
+  if (!id) return '未关联智能体'
+  const agent = (agents || []).find(item => agentKey(item) === id)
+  return agent ? agentName(agent) : id
+}
 const categoryNames = {
   manual: '设备手册',
   'alarm-sop': '告警处置操作规程',

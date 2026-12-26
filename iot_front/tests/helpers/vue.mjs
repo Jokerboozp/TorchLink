@@ -14,7 +14,8 @@ const shared = [
   '../../src/deleteAction.js',
   '../../src/composables/useRealtime.ts',
   '../../src/knowledge.js',
-  '../../src/composables/useKnowledgeBinding.js'
+  '../../src/composables/useKnowledgeBinding.js',
+  '../../src/composables/useMediaQuery.js'
 ].map(file =>
   (file.endsWith('.ts') ? stripTypeScriptTypes : String)(readFileSync(new URL(file, import.meta.url), 'utf8'))
     .replace(/^import\s[^'"]*['"][^'"]+['"];?$/gm, '')
@@ -35,11 +36,13 @@ const helpers = {
   useRealtime: shared[8],
   agentKey: shared[9],
   agentName: shared[9],
+  agentLabel: shared[9],
   categoryLabel: shared[9],
   isIndexing: shared[9],
   needsChunkRefresh: shared[9],
   retryable: shared[9],
-  useKnowledgeBinding: [shared[0], shared[1], shared[9], shared[10]].join('\n')
+  useKnowledgeBinding: [shared[0], shared[1], shared[9], shared[10]].join('\n'),
+  useMediaQuery: shared[11]
 }
 
 // vm contexts have no AbortController or Vue scope/async helpers unless a test provides its own.
