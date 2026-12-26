@@ -577,17 +577,24 @@ func (s *Server) recordAlarmCameraClip(w http.ResponseWriter, r *http.Request) {
 	if !s.requireCameras(w) {
 		return
 	}
-	c := claims(r)
-	alarm, err := s.engine.Repo.GetAlarm(r.Context(), c.TenantID, r.PathValue("id"))
-	if err != nil {
-		if errors.Is(err, devicescope.ErrDenied) {
-			scopeDenied(w, r, "无权处置该设备的告警")
-			return
-		}
-		problem(w, 404, "告警不存在")
+	if s.engine.Archive == nil {
+		problem(w, 503, "对象存储未配置，无法保存录像附件")
 		return
 	}
-	cam, ok := s.loadAlarmCamera(w, r, c.TenantID, r.PathValue("cameraId"), alarm)
+	c := claims(r)
+	alarmID := r.PathValue("id")
+	cameraID := r.PathValue("cameraId")
+	alarm, err := s.engine.Repo.GetAlarm(r.Context(), c.TenantID, alarmID)
+	if err == nil && alarm.Status == "CLOSED" {
+		err = model.ErrAlarmClosed
+	} else if err == nil && len(alarm.Attachments) >= model.MaxAlarmAttachments {
+		err = model.ErrTooManyAttachments
+	}
+	if err != nil {
+		s.attachmentProblem(w, r, err)
+		return
+	}
+	cam, ok := s.loadAlarmCamera(w, r, c.TenantID, cameraID, alarm)
 	if !ok {
 		return
 	}
@@ -600,7 +607,44 @@ func (s *Server) recordAlarmCameraClip(w http.ResponseWriter, r *http.Request) {
 	if in.Seconds <= 0 {
 		in.Seconds = 30
 	}
-	if err := s.cameras.StartAlarmClipRecord(r.Context(), c.TenantID, cam.ID, in.Seconds); err != nil {
+	if in.Seconds > 60 {
+		in.Seconds = 60
+	}
+	tenantID, username := c.TenantID, c.Username
+	onComplete := func(camMeta cameras.Camera, data []byte, clipErr error) {
+		if clipErr != nil {
+			s.log.Warn("alarm clip record finalize failed", "alarmId", alarmID, "cameraId", cameraID, "error", clipErr)
+			return
+		}
+		contentType, ext, valid := attachmentType(data)
+		if !valid {
+			s.log.Warn("alarm clip record produced invalid mp4", "alarmId", alarmID, "cameraId", cameraID, "size", len(data))
+			return
+		}
+		digest := sha256.Sum256(data)
+		fileLabel := fmt.Sprintf("录像_%s_%s", camMeta.Name, time.Now().Format("20060102_150405"))
+		att := model.AlarmAttachment{
+			ID:          core.NewAlarmAttachmentID(),
+			Name:        attachmentName(fileLabel, ext),
+			ContentType: contentType,
+			Size:        int64(len(data)),
+			SHA256:      hex.EncodeToString(digest[:]),
+		}
+		saveCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		key := model.AlarmAttachmentKey(tenantID, alarmID, att.ID)
+		if _, err := s.engine.Archive.PutObject(saveCtx, model.AlarmAttachmentBucket, key, bytes.NewReader(data), att.Size, contentType); err != nil {
+			s.log.Error("store camera clip attachment failed", "alarmId", alarmID, "cameraId", cameraID, "error", err)
+			return
+		}
+		if _, err := s.engine.AddAlarmAttachment(saveCtx, tenantID, alarmID, att, username); err != nil {
+			s.engine.DeleteObjectLater(saveCtx, model.AlarmAttachmentBucket, key)
+			s.log.Warn("add camera clip attachment failed", "alarmId", alarmID, "cameraId", cameraID, "error", err)
+			return
+		}
+		s.log.Info("saved alarm clip attachment", "alarmId", alarmID, "cameraId", cameraID, "attachmentId", att.ID, "size", att.Size)
+	}
+	if err := s.cameras.StartAlarmClipRecord(r.Context(), tenantID, cam.ID, in.Seconds, model.MaxAlarmAttachmentSize, onComplete); err != nil {
 		s.cameraProblem(w, r, err, "启动报警短录像失败")
 		return
 	}
@@ -836,8 +880,8 @@ func (s *Server) zlmHook(w http.ResponseWriter, r *http.Request) {
 
 	switch r.PathValue("event") {
 	case "on_stream_none_reader":
-		s.cameras.HandleZLMStreamNoneReader(r.Context(), payload.App, payload.Stream)
-		write(w, 200, map[string]any{"code": 0, "close": true})
+		shouldClose := s.cameras.HandleZLMStreamNoneReader(r.Context(), payload.App, payload.Stream)
+		write(w, 200, map[string]any{"code": 0, "close": shouldClose})
 	case "on_rtp_server_timeout":
 		streamID := payload.StreamID
 		if streamID == "" {

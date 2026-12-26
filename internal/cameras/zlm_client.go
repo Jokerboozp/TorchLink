@@ -309,6 +309,43 @@ func (c *ZLMClient) GetMP4RecordFiles(ctx context.Context, app, stream, period s
 	return data.Paths, nil
 }
 
+// DownloadMP4Record downloads a recorded MP4 file served under ZLM's HTTP rootPath/record.
+func (c *ZLMClient) DownloadMP4Record(ctx context.Context, app, stream, period, filename string, maxBytes int64) ([]byte, error) {
+	if !c.Configured() {
+		return nil, ErrMediaUnavailable
+	}
+	if maxBytes <= 0 {
+		maxBytes = 20 << 20
+	}
+	target := fmt.Sprintf("%s/record/%s/%s/%s/%s",
+		c.BaseURL,
+		url.PathEscape(app),
+		url.PathEscape(stream),
+		url.PathEscape(period),
+		url.PathEscape(filename),
+	)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("download mp4 record: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("download mp4 record http %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("recorded mp4 exceeds %d bytes", maxBytes)
+	}
+	return data, nil
+}
+
 // InternalFLVURL builds the internal HTTP-FLV URL on ZLM for streaming proxy.
 func (c *ZLMClient) InternalFLVURL(app, stream string) string {
 	return fmt.Sprintf("%s/%s/%s.live.flv", c.BaseURL, url.PathEscape(app), url.PathEscape(stream))

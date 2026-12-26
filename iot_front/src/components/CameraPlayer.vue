@@ -44,6 +44,10 @@ const protocolLabel = ref('')
 const errorMessage = ref('')
 const snapshotting = ref(false)
 const recordingClip = ref(false)
+const clipRemaining = ref(0)
+const clipSaving = ref(false)
+let clipCountdownTimer = null
+let clipPollCancelled = false
 const sessionInfo = ref(null)
 const ptzOpen = ref(false)
 const playbackMode = ref(false)
@@ -327,15 +331,73 @@ async function captureSnapshot() {
   }
 }
 
-async function recordAlarmClip() {
-  if (!props.alarmId || !props.cameraId || recordingClip.value) return
-  recordingClip.value = true
+function clearClipTimers() {
+  if (clipCountdownTimer) {
+    clearInterval(clipCountdownTimer)
+    clipCountdownTimer = null
+  }
+  clipPollCancelled = true
+}
+
+async function pollAlarmClipAttachment(alarmId, prevCount) {
+  clipSaving.value = true
+  clipPollCancelled = false
   try {
-    await api(`/api/v1/alarms/${encodeURIComponent(props.alarmId)}/cameras/${encodeURIComponent(props.cameraId)}/record-clip`, {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      if (clipPollCancelled) return
+      if (attempt > 0) {
+        await new Promise(resolve => setTimeout(resolve, 1000))
+      }
+      if (clipPollCancelled) return
+      try {
+        const latest = await api(`/api/v1/alarms/${encodeURIComponent(alarmId)}`)
+        const nextCount = Array.isArray(latest?.attachments) ? latest.attachments.length : 0
+        if (nextCount > prevCount) {
+          emit('snapshot-saved', latest)
+          UiMessage.success('30 秒报警录像已写入告警附件')
+          return
+        }
+      } catch {
+        /* ignore transient poll error */
+      }
+    }
+    UiMessage.info('录像已结束，请稍后刷新查看告警附件')
+  } finally {
+    clipSaving.value = false
+  }
+}
+
+async function recordAlarmClip() {
+  if (!props.alarmId || !props.cameraId || recordingClip.value || clipRemaining.value > 0 || clipSaving.value) return
+  const alarmId = props.alarmId
+  const duration = 30
+  recordingClip.value = true
+  let prevAttachmentCount = 0
+  try {
+    try {
+      const current = await api(`/api/v1/alarms/${encodeURIComponent(alarmId)}`)
+      prevAttachmentCount = Array.isArray(current?.attachments) ? current.attachments.length : 0
+    } catch {
+      /* ignore pre-check error */
+    }
+    const res = await api(`/api/v1/alarms/${encodeURIComponent(alarmId)}/cameras/${encodeURIComponent(props.cameraId)}/record-clip`, {
       method: 'POST',
-      body: JSON.stringify({ seconds: 30 })
+      body: JSON.stringify({ seconds: duration })
     })
-    UiMessage.success('已启动 30 秒报警短录像留证')
+    const secs = Number(res?.seconds) > 0 ? Number(res.seconds) : duration
+    clearClipTimers()
+    clipRemaining.value = secs
+    UiMessage.info(`已开始录制 ${secs} 秒报警视频，完成后将自动写入告警附件`)
+    clipCountdownTimer = window.setInterval(() => {
+      if (clipRemaining.value <= 1) {
+        clearInterval(clipCountdownTimer)
+        clipCountdownTimer = null
+        clipRemaining.value = 0
+        void pollAlarmClipAttachment(alarmId, prevAttachmentCount)
+      } else {
+        clipRemaining.value -= 1
+      }
+    }, 1000)
   } catch (err) {
     notifyError(err)
   } finally {
@@ -423,6 +485,7 @@ watch(
 
 onBeforeUnmount(() => {
   playSeq += 1
+  clearClipTimers()
   stopMedia()
 })
 </script>
@@ -446,9 +509,14 @@ onBeforeUnmount(() => {
 
       <div class="camera-player__badge-bar">
         <span v-if="cameraName" class="camera-player__name" :title="cameraName">{{ cameraName }}</span>
-        <span v-if="protocolLabel" class="camera-player__proto" :class="{ 'is-live': status === 'playing' }">
-          <i class="camera-player__dot" />{{ playbackMode ? `回放 · ${protocolLabel}` : protocolLabel }}
-        </span>
+        <div class="camera-player__badges-right">
+          <span v-if="clipRemaining > 0 || clipSaving" class="camera-player__rec">
+            <i class="camera-player__rec-dot" />{{ clipRemaining > 0 ? `REC · ${clipRemaining}s` : '正在保存录像…' }}
+          </span>
+          <span v-if="protocolLabel" class="camera-player__proto" :class="{ 'is-live': status === 'playing' }">
+            <i class="camera-player__dot" />{{ playbackMode ? `回放 · ${protocolLabel}` : protocolLabel }}
+          </span>
+        </div>
       </div>
 
       <div v-if="canPTZ && ptzOpen" class="camera-player__ptz" aria-label="云台控制">
@@ -513,14 +581,16 @@ onBeforeUnmount(() => {
           <Camera />抓拍存证
         </ui-button>
         <ui-button
-          v-if="showSnapshot && alarmId && !isGB"
+          v-if="showSnapshot && alarmId"
           size="small"
           plain
-          :loading="recordingClip"
-          title="录制 30 秒 MP4 短片段"
+          :type="clipRemaining > 0 ? 'danger' : 'default'"
+          :loading="recordingClip || clipSaving"
+          :disabled="clipRemaining > 0 || clipSaving"
+          title="录制 30 秒 MP4 短片段并自动写入告警附件"
           @click="recordAlarmClip"
         >
-          <Film />30s录像
+          <Film />{{ clipRemaining > 0 ? `录像中 ${clipRemaining}s` : clipSaving ? '保存中…' : '30s录像' }}
         </ui-button>
         <button type="button" class="camera-player__icon-btn" title="全屏" @click="toggleFullscreen"><Maximize2 /></button>
       </div>
@@ -653,6 +723,33 @@ onBeforeUnmount(() => {
 .camera-player__proto.is-live .camera-player__dot {
   background: #22c55e;
   box-shadow: 0 0 6px #22c55e;
+}
+.camera-player__badges-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.camera-player__rec {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(185, 28, 28, 0.88);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+}
+.camera-player__rec-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fecaca;
+  animation: camera-rec-blink 1s ease-in-out infinite;
+}
+@keyframes camera-rec-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
 }
 .camera-player__controls {
   flex: none;

@@ -41,11 +41,13 @@ type Service struct {
 	policy netguard.Policy
 	log    *slog.Logger
 
-	mu         sync.Mutex
-	proxyKeys  map[string]string // "app/stream" -> zlm proxy key
-	gbStreams  map[string]bool   // streamID -> active
-	startGroup singleflight.Group
-	rtcSynced  atomic.Bool
+	mu            sync.Mutex
+	proxyKeys     map[string]string // "app/stream" -> zlm proxy key
+	gbStreams     map[string]bool   // streamID -> active
+	activeClips   map[string]int    // "app/stream" -> active clip recordings count
+	startGroup    singleflight.Group
+	rtcSynced     atomic.Bool
+	mp4PathSynced atomic.Bool
 }
 
 func NewService(cfg config.CameraConfig, jwtSecret string, store Store, log *slog.Logger) (*Service, error) {
@@ -66,15 +68,16 @@ func NewService(cfg config.CameraConfig, jwtSecret string, store Store, log *slo
 		}
 	}
 	svc := &Service{
-		cfg:       cfg,
-		store:     store,
-		cipher:    cph,
-		tokens:    newPlayTokenSigner(jwtSecret),
-		zlm:       NewZLMClient(cfg.ZLMURL, cfg.ZLMSecret),
-		policy:    netguard.Policy{Allowed: allowed},
-		log:       log,
-		proxyKeys: map[string]string{},
-		gbStreams: map[string]bool{},
+		cfg:         cfg,
+		store:       store,
+		cipher:      cph,
+		tokens:      newPlayTokenSigner(jwtSecret),
+		zlm:         NewZLMClient(cfg.ZLMURL, cfg.ZLMSecret),
+		policy:      netguard.Policy{Allowed: allowed},
+		log:         log,
+		proxyKeys:   map[string]string{},
+		gbStreams:   map[string]bool{},
+		activeClips: map[string]int{},
 	}
 	if cfg.GB28181Configured() {
 		gbSrv, err := gb28181.NewServer(gb28181.Config{
@@ -978,9 +981,14 @@ func (s *Service) CaptureSnapshot(ctx context.Context, tenantID, cameraID string
 }
 
 // HandleZLMStreamNoneReader stops idle GB28181 dialogs or pull proxies when no viewer remains.
-func (s *Service) HandleZLMStreamNoneReader(ctx context.Context, app, stream string) {
+// Returns false when an alarm clip recording is still active on this stream.
+func (s *Service) HandleZLMStreamNoneReader(ctx context.Context, app, stream string) bool {
 	proxyMapKey := app + "/" + stream
 	s.mu.Lock()
+	if s.activeClips[proxyMapKey] > 0 {
+		s.mu.Unlock()
+		return false
+	}
 	isGB := s.gbStreams[stream]
 	delete(s.gbStreams, stream)
 	proxyKey := s.proxyKeys[proxyMapKey]
@@ -994,11 +1002,12 @@ func (s *Service) HandleZLMStreamNoneReader(ctx context.Context, app, stream str
 		if s.MediaConfigured() {
 			_ = s.zlm.CloseRtpServer(ctx, stream)
 		}
-		return
+		return true
 	}
 	if proxyKey != "" && s.MediaConfigured() {
 		_ = s.zlm.DelStreamProxy(ctx, proxyKey)
 	}
+	return true
 }
 
 // HandleZLMRTPTimeout cleans up a GB28181 SIP dialog if RTP stream timed out.
@@ -1102,8 +1111,23 @@ func (s *Service) StartPlaybackSession(ctx context.Context, tenantID, userID, ca
 	return s.issuePlaySession(tenantID, userID, cam, "playback", appGB28181, stream, false)
 }
 
+func (s *Service) ensureZLMRecordPath(ctx context.Context) {
+	if s.mp4PathSynced.Load() || !s.MediaConfigured() {
+		return
+	}
+	if err := s.zlm.SetServerConfig(ctx, map[string]string{
+		"protocol.mp4_save_path": "./www",
+		"record.fastStart":       "1",
+	}); err != nil {
+		s.log.Warn("sync zlm mp4_save_path failed", "error", err)
+		return
+	}
+	s.mp4PathSynced.Store(true)
+}
+
 // StartAlarmClipRecord starts a short (default 30s, max 60s) MP4 clip recording on ZLM for evidence retention.
-func (s *Service) StartAlarmClipRecord(ctx context.Context, tenantID, cameraID string, seconds int) error {
+// When onComplete is provided, the recorded MP4 bytes are fetched after stop and delivered to the callback.
+func (s *Service) StartAlarmClipRecord(ctx context.Context, tenantID, cameraID string, seconds int, maxBytes int64, onComplete func(Camera, []byte, error)) error {
 	if seconds <= 0 {
 		seconds = 30
 	}
@@ -1114,6 +1138,7 @@ func (s *Service) StartAlarmClipRecord(ctx context.Context, tenantID, cameraID s
 	if err != nil {
 		return err
 	}
+	s.ensureZLMRecordPath(ctx)
 	app, stream, err := s.ensureStreamActive(ctx, cam, "main")
 	if err != nil {
 		return err
@@ -1121,16 +1146,84 @@ func (s *Service) StartAlarmClipRecord(ctx context.Context, tenantID, cameraID s
 	if _, err := s.waitStreamAlive(ctx, app, stream, 6, 400*time.Millisecond); err != nil {
 		return err
 	}
+	period := time.Now().Format("2006-01-02")
+	beforeSet := map[string]bool{}
+	if existing, err := s.zlm.GetMP4RecordFiles(ctx, app, stream, period); err == nil {
+		for _, p := range existing {
+			beforeSet[p] = true
+		}
+	}
+	streamKeyStr := app + "/" + stream
+	s.mu.Lock()
+	s.activeClips[streamKeyStr]++
+	s.mu.Unlock()
 	if err := s.zlm.StartRecord(ctx, app, stream, seconds); err != nil {
+		s.mu.Lock()
+		if s.activeClips[streamKeyStr] <= 1 {
+			delete(s.activeClips, streamKeyStr)
+		} else {
+			s.activeClips[streamKeyStr]--
+		}
+		s.mu.Unlock()
 		return err
 	}
+	camMeta := s.decorateCamera(cam)
 	go func() {
+		defer func() {
+			s.mu.Lock()
+			if s.activeClips[streamKeyStr] <= 1 {
+				delete(s.activeClips, streamKeyStr)
+			} else {
+				s.activeClips[streamKeyStr]--
+			}
+			s.mu.Unlock()
+		}()
 		timer := time.NewTimer(time.Duration(seconds) * time.Second)
 		defer timer.Stop()
 		<-timer.C
-		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+
+		stopCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		_ = s.zlm.StopRecord(stopCtx, app, stream)
+		if onComplete == nil {
+			return
+		}
+		// Poll briefly for ZLM to finalize and rename the temporary MP4 file.
+		var pickedPeriod, pickedFile string
+		periods := []string{time.Now().Format("2006-01-02")}
+		if periods[0] != period {
+			periods = append(periods, period)
+		}
+		for attempt := 0; attempt < 12 && pickedFile == ""; attempt++ {
+			if attempt > 0 {
+				time.Sleep(500 * time.Millisecond)
+			}
+			for _, p := range periods {
+				files, err := s.zlm.GetMP4RecordFiles(stopCtx, app, stream, p)
+				if err != nil {
+					continue
+				}
+				for i := len(files) - 1; i >= 0; i-- {
+					name := files[i]
+					if strings.HasPrefix(name, ".") || !strings.HasSuffix(strings.ToLower(name), ".mp4") {
+						continue
+					}
+					if p != period || !beforeSet[name] {
+						pickedPeriod, pickedFile = p, name
+						break
+					}
+				}
+				if pickedFile != "" {
+					break
+				}
+			}
+		}
+		if pickedFile == "" {
+			onComplete(camMeta, nil, errors.New("未获取到录制的 MP4 文件"))
+			return
+		}
+		data, err := s.zlm.DownloadMP4Record(stopCtx, app, stream, pickedPeriod, pickedFile, maxBytes)
+		onComplete(camMeta, data, err)
 	}()
 	return nil
 }

@@ -40,18 +40,19 @@ async function upload(event) {
   }
 }
 
-// 图片在页内预览：关闭预览或离开页面时立即释放 Blob 地址，不留在新标签页里。
-const preview = ref({ visible: false, url: '', name: '', loading: false })
+// 图片与短视频在页内预览：关闭预览或离开页面时立即释放 Blob 地址，不留在新标签页里。
+const preview = ref({ visible: false, url: '', name: '', contentType: '', loading: false })
 let previewRequest = 0
 function releasePreview() {
   previewRequest++
   if (preview.value.url) URL.revokeObjectURL(preview.value.url)
-  preview.value = { visible: false, url: '', name: '', loading: false }
+  preview.value = { visible: false, url: '', name: '', contentType: '', loading: false }
 }
+const canPreview = att => att?.contentType?.startsWith('image/') || att?.contentType === 'video/mp4'
 async function view(att) {
   releasePreview()
   const request = previewRequest
-  preview.value = { visible: true, url: '', name: att.name, loading: true }
+  preview.value = { visible: true, url: '', name: att.name, contentType: att.contentType || '', loading: true }
   try {
     const blob = await apiBlob(`${base.value}/${encodeURIComponent(att.id)}?inline=1`)
     if (request !== previewRequest) return
@@ -112,7 +113,7 @@ function remove(att) {
       <li v-for="att in attachments" :key="att.id">
         <FileText class="attachment-icon" />
         <div class="attachment-meta">
-          <button v-if="att.contentType.startsWith('image/')" type="button" class="attachment-name link" @click="view(att)">
+          <button v-if="canPreview(att)" type="button" class="attachment-name link" @click="view(att)">
             {{ att.name }}
           </button>
           <span v-else class="attachment-name">{{ att.name }}</span>
@@ -138,7 +139,8 @@ function remove(att) {
       @update:model-value="value => !value && releasePreview()"
     >
       <div v-loading="preview.loading" class="attachment-preview">
-        <img v-if="preview.url" :src="preview.url" :alt="preview.name" />
+        <video v-if="preview.url && preview.contentType === 'video/mp4'" :src="preview.url" controls autoplay playsinline />
+        <img v-else-if="preview.url" :src="preview.url" :alt="preview.name" />
       </div>
     </ui-dialog>
   </ui-card>
@@ -151,7 +153,8 @@ function remove(att) {
   align-items: center;
   justify-content: center;
 }
-.attachment-preview img {
+.attachment-preview img,
+.attachment-preview video {
   display: block;
   max-width: 100%;
   max-height: 72vh;
