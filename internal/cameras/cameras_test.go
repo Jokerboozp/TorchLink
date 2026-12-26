@@ -123,6 +123,14 @@ func TestSSRFSecretMaskingPlayTokenAlarmLinkageAndSecurity(t *testing.T) {
 	if len(cams) != 1 || cams[0].Name != "合法通道" {
 		t.Fatalf("expected authentic catalog channel to sync, got %+v", cams)
 	}
+	// Deleting parent GB device marks its channels offline.
+	if err := svc.DeleteGBDevice(ctx, "t1", gbDev.ID); err != nil {
+		t.Fatalf("DeleteGBDevice failed: %v", err)
+	}
+	cams, _ = svc.ListCameras(ctx, CameraFilter{TenantID: "t1", AccessType: AccessTypeGB28181})
+	if len(cams) != 1 || cams[0].Status != StatusOffline {
+		t.Fatalf("expected channel to become offline after deleting parent GB device, got %+v", cams)
+	}
 
 	// Secret encryption & masking
 	camDev, err := svc.SaveCamera(ctx, "t1", SaveCameraInput{
@@ -138,6 +146,14 @@ func TestSSRFSecretMaskingPlayTokenAlarmLinkageAndSecurity(t *testing.T) {
 	}
 	if strings.Contains(camDev.StreamURL, "SuperSecret") || strings.Contains(camDev.StreamURL, "abc") {
 		t.Fatalf("credentials leaked in masked URL: %s", camDev.StreamURL)
+	}
+	// Switching access type without supplying a new URL must re-validate the stored URL scheme.
+	if _, err := svc.SaveCamera(ctx, "t1", SaveCameraInput{
+		ID:         camDev.ID,
+		Name:       camDev.Name,
+		AccessType: AccessTypeHLS,
+	}); err == nil {
+		t.Fatal("expected switching rtsp camera to hls without new URL to fail validation")
 	}
 
 	camFloor, err := svc.SaveCamera(ctx, "t1", SaveCameraInput{
@@ -165,11 +181,14 @@ func TestSSRFSecretMaskingPlayTokenAlarmLinkageAndSecurity(t *testing.T) {
 	if _, err := svc.ReplaceBindings(ctx, "t1", camDev.ID, []BindingInput{{TargetType: BindDevice, TargetID: "dev-1", Priority: 10, AutoPopup: true}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ReplaceBindings(ctx, "t1", camBldg.ID, []BindingInput{{TargetType: BindBuilding, TargetID: "b1", Priority: 10}}); err != nil {
+	if _, err := svc.ReplaceBindings(ctx, "t1", camBldg.ID, []BindingInput{
+		{TargetType: BindBuilding, TargetID: "b1", Priority: 10},
+		{TargetType: BindUnit, TargetID: "u1", Priority: 20},
+	}); err != nil {
 		t.Fatal(err)
 	}
 
-	matched, err := svc.MatchAlarmCameras(ctx, "t1", "dev-1", "f1", "b1")
+	matched, err := svc.MatchAlarmCameras(ctx, "t1", "dev-1", "f1", "b1", "u1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,12 +196,20 @@ func TestSSRFSecretMaskingPlayTokenAlarmLinkageAndSecurity(t *testing.T) {
 		t.Fatalf("unexpected tier 1+2 match result: %+v", matched)
 	}
 
-	fallback, err := svc.MatchAlarmCameras(ctx, "t1", "dev-other", "f-empty", "b1")
+	fallback, err := svc.MatchAlarmCameras(ctx, "t1", "dev-other", "f-empty", "b1", "u1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(fallback) != 1 || fallback[0].ID != camBldg.ID || fallback[0].MatchSource != "building" {
 		t.Fatalf("unexpected building fallback result: %+v", fallback)
+	}
+
+	unitFallback, err := svc.MatchAlarmCameras(ctx, "t1", "dev-other", "f-empty", "b-other", "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unitFallback) != 1 || unitFallback[0].ID != camBldg.ID || unitFallback[0].MatchSource != "unit" {
+		t.Fatalf("unexpected unit fallback result: %+v", unitFallback)
 	}
 
 	tok, _, err := svc.tokens.Issue("t1", "admin", camDev.ID, appProxy, camDev.ID+"_main", time.Now())

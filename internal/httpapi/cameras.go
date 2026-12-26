@@ -123,8 +123,8 @@ func (s *Server) cameraAccessible(ctx context.Context, tenantID string, cam came
 }
 
 func (s *Server) cameraMatchesAlarm(ctx context.Context, tenantID, cameraID string, alarm model.Alarm) bool {
-	floorID, buildingID := s.resolveAlarmLocation(ctx, alarm)
-	linked, err := s.cameras.MatchAlarmCameras(ctx, tenantID, alarm.DeviceID, floorID, buildingID)
+	floorID, buildingID, unitID := s.resolveAlarmLocation(ctx, alarm)
+	linked, err := s.cameras.MatchAlarmCameras(ctx, tenantID, alarm.DeviceID, floorID, buildingID, unitID)
 	if err != nil {
 		return false
 	}
@@ -392,21 +392,21 @@ func (s *Server) replaceCameraBindings(w http.ResponseWriter, r *http.Request) {
 
 // --- Alarm Linkage & Play Session ---
 
-func (s *Server) resolveAlarmLocation(ctx context.Context, alarm model.Alarm) (floorID, buildingID string) {
+func (s *Server) resolveAlarmLocation(ctx context.Context, alarm model.Alarm) (floorID, buildingID, unitID string) {
 	if alarm.Location != nil {
-		return alarm.Location.FloorID, alarm.Location.BuildingID
+		return alarm.Location.FloorID, alarm.Location.BuildingID, alarm.Location.UnitID
 	}
 	if s.sites == nil {
-		return "", ""
+		return "", "", ""
 	}
 	state, err := s.sites.Snapshot(ctx, alarm.TenantID)
 	if err != nil {
-		return "", ""
+		return "", "", ""
 	}
 	if loc := sites.Locate(state, alarm.DeviceID, alarm.ComponentID); loc != nil {
-		return loc.FloorID, loc.BuildingID
+		return loc.FloorID, loc.BuildingID, loc.UnitID
 	}
-	return "", ""
+	return "", "", ""
 }
 
 func (s *Server) alarmLinkedCameras(w http.ResponseWriter, r *http.Request) {
@@ -423,8 +423,8 @@ func (s *Server) alarmLinkedCameras(w http.ResponseWriter, r *http.Request) {
 		problem(w, 404, "告警不存在")
 		return
 	}
-	floorID, buildingID := s.resolveAlarmLocation(r.Context(), alarm)
-	linked, err := s.cameras.MatchAlarmCameras(r.Context(), tenant, alarm.DeviceID, floorID, buildingID)
+	floorID, buildingID, unitID := s.resolveAlarmLocation(r.Context(), alarm)
+	linked, err := s.cameras.MatchAlarmCameras(r.Context(), tenant, alarm.DeviceID, floorID, buildingID, unitID)
 	if err != nil {
 		s.cameraProblem(w, r, err, "查询告警联动摄像头失败")
 		return

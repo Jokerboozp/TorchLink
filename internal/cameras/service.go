@@ -425,7 +425,15 @@ func (s *Service) SaveGBDevice(ctx context.Context, tenantID string, in SaveGBDe
 }
 
 func (s *Service) DeleteGBDevice(ctx context.Context, tenantID, id string) error {
-	return s.store.DeleteGBDevice(ctx, tenantID, id)
+	dev, err := s.store.GetGBDevice(ctx, tenantID, id)
+	if err != nil {
+		return err
+	}
+	if err := s.store.DeleteGBDevice(ctx, tenantID, id); err != nil {
+		return err
+	}
+	_ = s.store.UpdateGBDeviceCamerasStatus(ctx, dev.GBDeviceID, StatusOffline, time.Now().UnixMilli())
+	return nil
 }
 
 func (s *Service) SyncGBCatalog(ctx context.Context, tenantID, id string) error {
@@ -499,6 +507,31 @@ type SaveCameraInput struct {
 	Enabled      *bool    `json:"enabled"`
 }
 
+func (s *Service) prepareStreamURL(tenantID, camID, prevAccessType, accessType, rawURL, existingEnc string, required bool) (string, error) {
+	if rawURL = strings.TrimSpace(rawURL); rawURL != "" {
+		if err := s.ValidatePullURL(accessType, rawURL); err != nil {
+			return "", err
+		}
+		return s.cipher.Seal(tenantID, camID, rawURL)
+	}
+	if existingEnc == "" {
+		if required {
+			return "", Invalid("请填写主码流地址")
+		}
+		return "", nil
+	}
+	if prevAccessType != "" && prevAccessType != accessType {
+		plain, err := s.cipher.Open(tenantID, camID, existingEnc)
+		if err != nil {
+			return "", err
+		}
+		if err := s.ValidatePullURL(accessType, plain); err != nil {
+			return "", err
+		}
+	}
+	return existingEnc, nil
+}
+
 func (s *Service) SaveCamera(ctx context.Context, tenantID string, in SaveCameraInput) (Camera, error) {
 	in.Name = strings.TrimSpace(in.Name)
 	in.AccessType = strings.ToLower(strings.TrimSpace(in.AccessType))
@@ -529,6 +562,7 @@ func (s *Service) SaveCamera(ctx context.Context, tenantID string, in SaveCamera
 		}
 	}
 
+	prevAccessType := existing.AccessType
 	existing.Name = in.Name
 	existing.Code = strings.TrimSpace(in.Code)
 	existing.AccessType = in.AccessType
@@ -551,29 +585,13 @@ func (s *Service) SaveCamera(ctx context.Context, tenantID string, in SaveCamera
 		existing.GBDeviceID = in.GBDeviceID
 		existing.GBChannelID = in.GBChannelID
 	} else {
-		streamURL := strings.TrimSpace(in.StreamURL)
-		if streamURL != "" {
-			if err := s.ValidatePullURL(in.AccessType, streamURL); err != nil {
-				return Camera{}, err
-			}
-			sealed, err := s.cipher.Seal(tenantID, existing.ID, streamURL)
-			if err != nil {
-				return Camera{}, err
-			}
-			existing.StreamURLEnc = sealed
-		} else if existing.StreamURLEnc == "" {
-			return Camera{}, Invalid("请填写主码流地址")
+		existing.StreamURLEnc, err = s.prepareStreamURL(tenantID, existing.ID, prevAccessType, in.AccessType, in.StreamURL, existing.StreamURLEnc, true)
+		if err != nil {
+			return Camera{}, err
 		}
-		subURL := strings.TrimSpace(in.SubStreamURL)
-		if subURL != "" {
-			if err := s.ValidatePullURL(in.AccessType, subURL); err != nil {
-				return Camera{}, err
-			}
-			sealed, err := s.cipher.Seal(tenantID, existing.ID, subURL)
-			if err != nil {
-				return Camera{}, err
-			}
-			existing.SubStreamURLEnc = sealed
+		existing.SubStreamURLEnc, err = s.prepareStreamURL(tenantID, existing.ID, prevAccessType, in.AccessType, in.SubStreamURL, existing.SubStreamURLEnc, false)
+		if err != nil {
+			return Camera{}, err
 		}
 	}
 	existing.UpdatedAt = now
@@ -644,10 +662,11 @@ func (s *Service) ReplaceBindings(ctx context.Context, tenantID, cameraID string
 	return s.store.ReplaceCameraBindings(ctx, tenantID, cameraID, out)
 }
 
-// MatchAlarmCameras resolves linked cameras using 3-tier fallback:
+// MatchAlarmCameras resolves linked cameras using 4-tier fallback:
 // 1) explicit device bindings, 2) floor bindings & cameras placed on the same floor,
-// 3) building bindings (only when tiers 1 and 2 returned none). Caps at 4 cameras.
-func (s *Service) MatchAlarmCameras(ctx context.Context, tenantID, deviceID, floorID, buildingID string) ([]LinkedCamera, error) {
+// 3) building bindings & same-building cameras (when tiers 1-2 returned none),
+// 4) explicit unit bindings (when tiers 1-3 returned none). Caps at 4 cameras.
+func (s *Service) MatchAlarmCameras(ctx context.Context, tenantID, deviceID, floorID, buildingID, unitID string) ([]LinkedCamera, error) {
 	const maxLinked = 4
 	allCameras, err := s.store.ListCameras(ctx, CameraFilter{TenantID: tenantID})
 	if err != nil {
@@ -716,6 +735,9 @@ func (s *Service) MatchAlarmCameras(ctx context.Context, tenantID, deviceID, flo
 				}
 			}
 		}
+	}
+	if len(result) == 0 && unitID != "" {
+		appendFromBindings(BindUnit, unitID, "unit")
 	}
 	return result, nil
 }

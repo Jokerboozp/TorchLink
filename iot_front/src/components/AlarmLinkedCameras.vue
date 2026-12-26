@@ -25,7 +25,8 @@ const matchSourceLabels = {
   device: '直连设备',
   floor: '同楼层联动',
   floor_point: '同楼层点位',
-  building: '同建筑联动'
+  building: '同建筑联动',
+  unit: '同单位联动'
 }
 
 const activeCamera = computed(() => items.value.find(c => c.id === activeId.value) || items.value[0] || null)
