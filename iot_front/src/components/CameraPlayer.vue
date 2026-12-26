@@ -32,6 +32,7 @@ let pc = null
 let flvPlayer = null
 let playSeq = 0
 let fallbackTimer = null
+let cleanupVideoListeners = null
 
 const canSwitchProfile = computed(() => Boolean(props.hasSubStream || sessionInfo.value?.hasSubStream))
 
@@ -44,6 +45,10 @@ function clearFallbackTimer() {
 
 function stopMedia() {
   clearFallbackTimer()
+  if (cleanupVideoListeners) {
+    cleanupVideoListeners()
+    cleanupVideoListeners = null
+  }
   if (pc) {
     try {
       pc.ontrack = null
@@ -149,23 +154,36 @@ async function startWebRTC(session, seq) {
   peer.addTransceiver('video', { direction: 'recvonly' })
   peer.addTransceiver('audio', { direction: 'recvonly' })
 
-  let gotTrack = false
+  let gotFrame = false
+  const markFrameReady = () => {
+    const v = videoEl.value
+    if (seq !== playSeq || gotFrame || !v || (v.readyState < 2 && !v.videoWidth)) return
+    gotFrame = true
+    clearFallbackTimer()
+    status.value = 'playing'
+  }
+  const el = videoEl.value
+  if (el) {
+    el.addEventListener('loadeddata', markFrameReady)
+    el.addEventListener('playing', markFrameReady)
+    cleanupVideoListeners = () => {
+      el.removeEventListener('loadeddata', markFrameReady)
+      el.removeEventListener('playing', markFrameReady)
+    }
+  }
+
   peer.ontrack = event => {
     if (seq !== playSeq || !videoEl.value) return
-    gotTrack = true
-    clearFallbackTimer()
     const stream = event.streams?.[0] || new MediaStream([event.track])
     videoEl.value.srcObject = stream
     void videoEl.value.play().catch(() => {})
-    status.value = 'playing'
+    markFrameReady()
   }
 
   peer.onconnectionstatechange = () => {
-    if (seq !== playSeq) return
+    if (seq !== playSeq || gotFrame) return
     if (peer.connectionState === 'failed' || peer.connectionState === 'disconnected') {
-      if (!gotTrack) {
-        void startWSFLV(session, seq)
-      }
+      void startWSFLV(session, seq)
     }
   }
 
@@ -191,10 +209,10 @@ async function startWebRTC(session, seq) {
     if (seq !== playSeq) return
     await peer.setRemoteDescription({ type: 'answer', sdp: answer.sdp })
     fallbackTimer = setTimeout(() => {
-      if (seq === playSeq && !gotTrack) {
+      if (seq === playSeq && !gotFrame) {
         void startWSFLV(session, seq)
       }
-    }, 4500)
+    }, 5000)
   } catch {
     if (seq === playSeq) {
       await startWSFLV(session, seq)
