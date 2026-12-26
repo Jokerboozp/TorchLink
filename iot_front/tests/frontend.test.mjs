@@ -681,3 +681,68 @@ test('useListLoader cancels in-flight requests automatically when effectScope di
   assert.equal(aborted, true)
   assert.equal(loader.loading.value, false)
 })
+
+test('wallboard helpers compute online rate, SLA breaches, alarm order, trend geometry and tenant-scoped prefs', async () => {
+  const {
+    wallboardOnlineStats,
+    sortWallboardAlarms,
+    isSlaBreached,
+    wallboardTrendModel,
+    normalizeRiskBadge,
+    loadWallboardPrefs,
+    saveWallboardPrefs
+  } = await import('../src/wallboard.js')
+
+  // Matches /api/v1/dashboard shape (devices/online/states) without needing legacy summary
+  const stats = wallboardOnlineStats({ devices: 40, online: 37, states: { ONLINE: 37, OFFLINE: 2, SUSPECTED_OFFLINE: 1 } })
+  assert.equal(stats.onlineRateText, '92.5%')
+  assert.equal(stats.offline, 2)
+  assert.equal(wallboardOnlineStats({ devices: 0, online: 0 }).onlineRateText, '—')
+
+  // Active before ACKED, CRITICAL before HIGH before MEDIUM, newest first on ties
+  const ordered = sortWallboardAlarms([
+    { alarmId: 'a1', status: 'ACKED', alarmLevel: 'CRITICAL', lastTriggeredAt: 500 },
+    { alarmId: 'a2', status: 'ACTIVE', alarmLevel: 'MEDIUM', lastTriggeredAt: 900 },
+    { alarmId: 'a3', status: 'ACTIVE', alarmLevel: 'CRITICAL', lastTriggeredAt: 300 },
+    { alarmId: 'a4', status: 'ACTIVE', alarmLevel: 'CRITICAL', lastTriggeredAt: 800 }
+  ])
+  assert.deepEqual(
+    ordered.map(a => a.alarmId),
+    ['a4', 'a3', 'a2', 'a1']
+  )
+
+  const now = 1_000_000
+  assert.equal(isSlaBreached({ status: 'ACTIVE', firstTriggeredAt: now - 181_000 }, now), true)
+  assert.equal(isSlaBreached({ status: 'ACTIVE', firstTriggeredAt: now - 120_000 }, now), false)
+  assert.equal(isSlaBreached({ status: 'ACKED', firstTriggeredAt: now - 600_000 }, now), false)
+
+  const trend = wallboardTrendModel([
+    { date: '2026-12-20', count: 2 },
+    { date: '2026-12-21', count: 8 },
+    { date: '2026-12-22', count: 5 }
+  ])
+  assert.equal(trend.total, 15)
+  assert.equal(trend.avg, 5)
+  assert.equal(trend.peak?.date, '2026-12-21')
+  assert.ok(trend.line.length > 0 && trend.area.length > 0)
+
+  // Normalizes lowercase/uppercase inspection severities and AI risk levels
+  assert.deepEqual(normalizeRiskBadge('critical', 'inspection'), { code: 'CRITICAL', label: '严重', tone: 'critical' })
+  assert.deepEqual(normalizeRiskBadge('high', 'alarm'), { code: 'HIGH', label: '高', tone: 'danger' })
+
+  // Tenant & user isolated preferences
+  const storage = enumerableStorage()
+  saveWallboardPrefs(storage, { tenant: 't1', user: 'alice' }, { autoPopup: false, soundEnabled: false, autoCycle: true, blueprintMode: false })
+  assert.deepEqual(loadWallboardPrefs(storage, { tenant: 't1', user: 'alice' }), {
+    autoPopup: false,
+    soundEnabled: false,
+    autoCycle: true,
+    blueprintMode: false
+  })
+  assert.deepEqual(loadWallboardPrefs(storage, { tenant: 't2', user: 'alice' }), {
+    autoPopup: true,
+    soundEnabled: true,
+    autoCycle: false,
+    blueprintMode: true
+  })
+})

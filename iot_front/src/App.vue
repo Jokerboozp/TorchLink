@@ -93,6 +93,7 @@ const menuPerm = name => 'menu:' + (name === 'wallboard' ? 'dashboard' : name)
 const current = computed(() => pages[active.value] || { title: '暂无可用功能' })
 const currentGroup = computed(() => menuGroups.find(group => group.items.includes(active.value))?.label || '')
 const hasActivePage = computed(() => Boolean(active.value && pages[active.value] && can(menuPerm(active.value))))
+const immersiveWallboard = computed(() => active.value === 'wallboard' && hasActivePage.value)
 const showHeader = computed(() => current.value.layout !== 'full' && current.value.header !== false && hasActivePage.value)
 const navigable = name => can(menuPerm(name))
 const visibleGroups = computed(() =>
@@ -642,7 +643,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-else class="app-shell" :class="{ 'is-collapsed': collapsed && !narrow, 'is-nav-open': navOpen }">
-      <aside class="app-sidebar" :inert="narrow && !navOpen ? true : undefined">
+      <aside v-if="!immersiveWallboard" class="app-sidebar" :inert="narrow && !navOpen ? true : undefined">
         <div class="app-sidebar__brand">
           <img :src="isDark ? '/firepulse-sidebar-dark.svg' : '/firepulse-sidebar.svg'" alt="烽哨 FirePulse" />
           <button v-if="narrow" type="button" class="app-sidebar__close" aria-label="关闭菜单" @click="navOpen = false"><X /></button>
@@ -680,10 +681,10 @@ onBeforeUnmount(() => {
           </section>
         </nav>
       </aside>
-      <div v-if="navOpen" class="app-sidebar-mask" @click="navOpen = false" />
+      <div v-if="navOpen && !immersiveWallboard" class="app-sidebar-mask" @click="navOpen = false" />
 
       <div class="app-main">
-        <header class="app-topbar">
+        <header v-if="!immersiveWallboard" class="app-topbar">
           <div class="app-topbar__left">
             <button
               ref="navToggle"
@@ -747,7 +748,7 @@ onBeforeUnmount(() => {
         <main
           ref="contentArea"
           class="app-content"
-          :class="{ 'app-content--full': current.layout === 'full' }"
+          :class="{ 'app-content--full': current.layout === 'full', 'app-content--immersive': immersiveWallboard }"
           @scroll.passive="rememberScroll"
         >
           <header v-if="showHeader" class="page-header">
@@ -761,7 +762,7 @@ onBeforeUnmount(() => {
         </main>
       </div>
     </div>
-    <GlobalAlertPopup v-if="authenticated && permissionState.ready && can('menu:alarms')" ref="globalAlertPopup" @navigate="navigate" />
+    <GlobalAlertPopup v-if="authenticated && permissionState.ready && can('menu:alarms') && !immersiveWallboard" ref="globalAlertPopup" @navigate="navigate" />
     <PasswordChangeDialog
       v-model="passwordDialog"
       :required="passwordChange.required"

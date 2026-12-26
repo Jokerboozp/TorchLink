@@ -609,6 +609,11 @@
   flex-direction: column;
   overflow: hidden;
 }
+.app-content--immersive {
+  padding: 0;
+  scrollbar-gutter: auto;
+  background: #030916;
+}
 .page-header {
   margin-bottom: var(--space-6);
 }
