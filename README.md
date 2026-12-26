@@ -33,17 +33,17 @@ FirePulse（烽哨）是一套面向消防与园区场景的**独立、轻底座
 
 | 实时监看 · 四宫格 WebRTC（浅色模式） | 实时监看 · 四宫格 WebRTC（深色模式） |
 |---|---|
-| ![视频监控（浅色）](docs/images/cameras.png) | ![视频监控（深色）](docs/images/cameras-dark.png) |
+| ![视频监控（浅色）](docs/images/cameras.png?v=2) | ![视频监控（深色）](docs/images/cameras-dark.png?v=2) |
 | 支持单画面/四宫格/九宫格按需拉流与低延迟 WebRTC / WS-FLV 自动降级播放，支持主码流/子码流一键切换、静音与全屏监看。 | 启用 `--profile video`（ZLMediaKit）即可接入 GB/T 28181、RTSP、RTMP、HLS 与 HTTP-FLV 视频源，支持按单位/建筑筛选上墙。 |
 
 | 摄像头台账与联动管理（浅色模式） | 国标 GB/T 28181 设备与 SIP 接入（深色模式） |
 |---|---|
-| ![摄像头台账与联动](docs/images/cameras-inventory.png) | ![国标 GB/T 28181 设备](docs/images/cameras-gb28181.png) |
+| ![摄像头台账与联动](docs/images/cameras-inventory.png?v=2) | ![国标 GB/T 28181 设备](docs/images/cameras-gb28181.png?v=2) |
 | 统一维护摄像头台账、流地址加密脱敏存储、一键测流、实时预览与「精确设备 / 同楼层 / 同建筑」三级报警联动绑定。 | 内置 Go GB/T 28181 SIP 信令服务（UDP/TCP 5060），展示可一键复制的 SIP 注册参数，支持 NVR/IPC 登记、保活与目录通道自动同步。 |
 
 **告警详情联动摄像头直播与抓拍存证（深色模式）**
 
-![告警联动视频直播与抓拍存证](docs/images/alarm-camera-linkage.png)
+![告警联动视频直播与抓拍存证](docs/images/alarm-camera-linkage.png?v=2)
 
 告警触发后自动按「精确设备 → 同楼层 → 同建筑」匹配最多 4 路关联摄像头，在告警详情与全局告警弹窗中直接播放实时画面、多路切换并支持一键「抓拍存证」写入告警现场附件。
 
