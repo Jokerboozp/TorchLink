@@ -165,7 +165,7 @@ async function syncIdentity() {
   try {
     await sessionStore.refresh()
     if (!routeApplied) applyRoute()
-    else if (!can('menu:' + active.value)) void router.replace(pathOf(firstAllowedPage() || 'dashboard'))
+    else if (!can(menuPerm(active.value))) void router.replace(pathOf(firstAllowedPage() || 'dashboard'))
   } catch (error) {
     notifyError(error)
   }
@@ -235,7 +235,7 @@ function rememberScroll() {
 router.beforeEach(async (to, from) => {
   if (!authenticated.value || !permissionState.ready) return true
   const page = to.meta.page
-  if (!page || !can('menu:' + page)) {
+  if (!page || !can(menuPerm(page))) {
     const first = firstAllowedPage()
     return first ? { path: pathOf(first), replace: true } : true
   }
@@ -250,7 +250,7 @@ router.afterEach((to, from, failure) => {
   pendingDetail = undefined
   if (failure || !authenticated.value || !permissionState.ready) return
   const page = to.meta.page
-  if (!page || !can('menu:' + page)) {
+  if (!page || !can(menuPerm(page))) {
     active.value = firstAllowedPage()
     return
   }
@@ -340,7 +340,7 @@ function handleAccountCommand(command) {
 }
 
 function openPage(name, detail, { force = false, confirmed = true } = {}) {
-  if (!pages[name] || !can('menu:' + name)) return
+  if (!pages[name] || !can(menuPerm(name))) return
   navOpen.value = false
   // 已在当前页面且没有新的定位条件时不再新增历史记录，也不重新打开页面。
   if (active.value === name && !detail && !force) return

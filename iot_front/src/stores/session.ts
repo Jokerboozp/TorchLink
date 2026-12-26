@@ -43,11 +43,13 @@ export const useSessionStore = defineStore('session', () => {
 
   function menuEnabled(page: string): boolean {
     if (!enabledMenus.value) return true
-    return enabledMenus.value.includes(page)
+    const target = page === 'wallboard' ? 'dashboard' : page
+    return enabledMenus.value.includes(target)
   }
 
   function can(permission: string | string[]): boolean {
     if (Array.isArray(permission)) return permission.some(can)
+    if (permission === 'menu:wallboard') return can('menu:dashboard')
     if (permission.startsWith('menu:') && !menuEnabled(permission.slice(5))) {
       return false
     }
