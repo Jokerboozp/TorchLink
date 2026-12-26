@@ -23,7 +23,8 @@ import {
   label,
   tone
 } from '../labels'
-import { AlarmSmoke, ChevronDown, Cpu, Droplets, Flame, LayoutGrid, List, Plus, Radio, RefreshCw, Router, Search, Zap } from '@lucide/vue'
+import { ChevronDown, LayoutGrid, List, Plus, RefreshCw, Search } from '@lucide/vue'
+import DeviceResourceCard from '../components/devices/DeviceResourceCard.vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import RowActions from '../components/layout/RowActions.vue'
 import StatusDot from '../components/layout/StatusDot.vue'
@@ -219,16 +220,6 @@ function handleBatchMaintenance(command) {
 const productById = computed(() => new Map(products.value.map(item => [item.id, item])))
 function categoryOf(productId) {
   return productById.value.get(productId)?.category || 'other'
-}
-function categoryIcon(productId) {
-  const category = categoryOf(productId)
-  if (category === 'smoke_detector' || category === 'smoke') return AlarmSmoke
-  if (category === 'electrical_fire') return Zap
-  if (category === 'fire') return Flame
-  if (category === 'water_pressure') return Droplets
-  if (category === 'gateway') return Router
-  if (category === 'sensor') return Radio
-  return Cpu
 }
 function productName(id) {
   return productById.value.get(id)?.name || id
@@ -764,56 +755,39 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-if="viewMode === 'cards'" class="device-cards-wrap" :class="{ 'ui-loading': loading }">
+      <div v-if="viewMode === 'cards'" class="resource-cards" :class="{ 'ui-loading': loading }">
         <ui-empty
           v-if="!registry.length && !loading"
           :description="filtered ? '没有符合筛选条件的设备' : '暂无设备，点击“添加设备”开始'"
         />
         <div v-else class="resource-card-grid">
-          <article
+          <DeviceResourceCard
             v-for="row in registry"
             :key="row.device.id"
-            class="jet-device-card"
-            :class="{
-              'is-selected': selectedDeviceIdSet.has(row.device.id),
-              'is-disabled': row.device.status === 'DISABLED'
-            }"
+            :item="row.device"
+            :category="categoryOf(row.device.productId)"
+            :selected="selectedDeviceIdSet.has(row.device.id)"
+            :select-label="`选择设备 ${row.device.name}`"
+            :status-tone="tone(businessStatusTones, displayBusinessStatus(row))"
+            :status-label="label(businessStatuses, displayBusinessStatus(row))"
+            :actions="rowActions(row)"
+            @select="toggleCardSelect(row.device.id, $event)"
+            @open="connectionDevice = row.device.id"
           >
-            <header class="jet-device-card__head">
-              <ui-checkbox
-                :model-value="selectedDeviceIdSet.has(row.device.id)"
-                :aria-label="`选择设备 ${row.device.name}`"
-                @update:model-value="checked => toggleCardSelect(row.device.id, checked)"
-              />
-              <component :is="categoryIcon(row.device.productId)" class="jet-device-card__icon" aria-hidden="true" />
-              <button type="button" class="jet-device-card__title" @click="connectionDevice = row.device.id">
-                <strong :title="row.device.name">{{ row.device.name }}</strong>
-                <small :title="row.device.id">{{ row.device.id }}</small>
-              </button>
-              <StatusDot
-                :tone="tone(businessStatusTones, displayBusinessStatus(row))"
-                :label="label(businessStatuses, displayBusinessStatus(row))"
-              />
-            </header>
-            <dl class="jet-device-card__meta">
-              <dt>设备模板</dt>
-              <dd class="jet-device-card__product" :title="productName(row.device.productId)">{{ productName(row.device.productId) }}</dd>
-              <dt>设备类型</dt>
-              <dd>
-                {{ label(categories, categoryOf(row.device.productId)) }} · {{ label(deviceRoles, roleOf(row.device), '独立设备') }}
-                <ui-tag v-if="row.device.status === 'DISABLED'" size="small" type="warning">已停用</ui-tag>
-              </dd>
-              <dt>最后活跃</dt>
-              <dd>{{ formatTime(row.runtimeState?.lastSeenAt) }}</dd>
-              <template v-if="maintenanceText(row.device)">
-                <dt>检修状态</dt>
-                <dd class="jet-device-card__maint">{{ maintenanceText(row.device) }}</dd>
-              </template>
-            </dl>
-            <footer class="jet-device-card__actions">
-              <RowActions bar :actions="rowActions(row)" />
-            </footer>
-          </article>
+            <dt>设备模板</dt>
+            <dd class="resource-card__ellipsis" :title="productName(row.device.productId)">{{ productName(row.device.productId) }}</dd>
+            <dt>设备类型</dt>
+            <dd>
+              {{ label(categories, categoryOf(row.device.productId)) }} · {{ label(deviceRoles, roleOf(row.device), '独立设备') }}
+              <ui-tag v-if="row.device.status === 'DISABLED'" size="small" type="warning">已停用</ui-tag>
+            </dd>
+            <dt>最后活跃</dt>
+            <dd>{{ formatTime(row.runtimeState?.lastSeenAt) }}</dd>
+            <template v-if="maintenanceText(row.device)">
+              <dt>检修状态</dt>
+              <dd class="device-maintenance">{{ maintenanceText(row.device) }}</dd>
+            </template>
+          </DeviceResourceCard>
         </div>
       </div>
 
@@ -987,100 +961,8 @@ onBeforeUnmount(() => {
   width: 100%;
   min-width: 0;
 }
-.device-cards-wrap {
-  padding: var(--space-4);
-  min-height: 180px;
-}
-.device-cards-wrap .resource-card-grid {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
-}
-.jet-device-card {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  background: var(--surface);
-  border: 2px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-xs);
-  transition:
-    border-color 0.16s ease,
-    box-shadow 0.16s ease;
-}
-.jet-device-card.is-disabled {
-  border-left-color: var(--warning);
-}
-.jet-device-card:hover {
-  border-color: var(--primary-hover);
-  box-shadow: var(--shadow-sm);
-}
-.jet-device-card.is-selected {
-  border-color: var(--primary);
-  background: var(--primary-soft);
-}
-.jet-device-card__head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-4) var(--space-4) 0;
-}
-.jet-device-card__icon {
-  flex: none;
-  width: 42px;
-  height: 42px;
-  padding: var(--space-2);
-  border-radius: var(--radius-md);
-  background: var(--primary-soft);
-  color: var(--primary-text);
-}
-.jet-device-card__title {
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-  cursor: pointer;
-}
-.jet-device-card__title strong,
-.jet-device-card__title small,
-.jet-device-card__product {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.jet-device-card__title strong {
-  color: var(--text-strong);
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-semibold);
-}
-.jet-device-card__title:hover strong {
-  color: var(--primary-text);
-  text-decoration: underline;
-}
-.jet-device-card__title small {
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
-}
-.jet-device-card__meta {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: baseline;
-  gap: 6px var(--space-4);
-  padding: var(--space-3) var(--space-4) var(--space-4);
-  overflow-wrap: anywhere;
-}
-.jet-device-card__meta dt {
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
-}
-.jet-device-card__maint {
+.device-maintenance {
   color: var(--warning-text);
-}
-.jet-device-card__actions {
-  margin-top: auto;
-  border-top: 1px solid var(--border-strong);
-  background: var(--surface-muted);
-  border-radius: 0 0 var(--radius-md) var(--radius-md);
-  overflow: hidden;
 }
 .device-name {
   padding: 0;
@@ -1166,14 +1048,6 @@ onBeforeUnmount(() => {
   .filter-panel__group :deep(.segmented-choice-group) {
     display: flex;
     flex-wrap: wrap;
-  }
-  .device-cards-wrap {
-    padding: var(--space-2);
-  }
-}
-@media (max-width: 359px) {
-  .jet-device-card__icon {
-    display: none;
   }
 }
 @container (max-width: 920px) {

@@ -13,6 +13,7 @@ import { categories, enabledStatuses, enabledStatusTones, label, tone } from '..
 import { can } from '../permissions'
 import { UiMessage } from '../ui/feedback'
 import { LayoutGrid, List, Plus, RefreshCw, RotateCcw, Search } from '@lucide/vue'
+import DeviceResourceCard from '../components/devices/DeviceResourceCard.vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
 import RowActions from '../components/layout/RowActions.vue'
@@ -622,50 +623,42 @@ onMounted(async () => {
         </div>
       </div>
 
-      <div v-if="viewMode === 'cards'" class="product-cards-wrap" :class="{ 'ui-loading': loading }">
+      <div v-if="viewMode === 'cards'" class="resource-cards" :class="{ 'ui-loading': loading }">
         <ui-empty
           v-if="!products.length && !loading"
           :description="keyword.trim() ? '没有符合搜索条件的设备模板' : '暂无设备模板，新建模板并绑定协议包后即可登记设备'"
         />
         <div v-else class="resource-card-grid">
-          <article
+          <DeviceResourceCard
             v-for="row in products"
             :key="row.id"
-            class="product-card"
-            :class="{ 'is-selected': selectedProductIdSet.has(row.id), 'is-disabled': row.status === 'DISABLED' }"
+            :item="row"
+            :category="row.category"
+            :selected="selectedProductIdSet.has(row.id)"
+            :select-label="`选择设备模板 ${row.name}`"
+            :status-tone="row.status === 'DISABLED' ? 'warning' : 'success'"
+            :status-label="row.status === 'DISABLED' ? '已停用' : '已启用'"
+            :actions="productActions(row)"
+            @select="toggleCardSelect(row.id, $event)"
           >
-            <header class="product-card__head">
-              <div class="product-card__pick">
-                <ui-checkbox
-                  :model-value="selectedProductIdSet.has(row.id)"
-                  :aria-label="`选择设备模板 ${row.name}`"
-                  @update:model-value="checked => toggleCardSelect(row.id, checked)"
-                />
-                <div class="product-card__title">
-                  <strong :title="row.name">{{ row.name }}</strong>
-                  <small :title="row.id">{{ row.id }}</small>
-                </div>
-              </div>
-              <StatusDot
-                :tone="row.status === 'DISABLED' ? 'warning' : 'success'"
-                :label="row.status === 'DISABLED' ? '已停用' : '已启用'"
-              />
-            </header>
-            <div class="product-card__badges">
-              <ui-tag size="small" type="info" round>{{ label(categories, row.category, row.category || '通用') }}</ui-tag>
-              <ui-tag size="small" round>{{ transportLabel(row.transport) }} · {{ formatLabel(row.payloadFormat) }}</ui-tag>
-              <ui-tag v-if="row.listener?.enabled" size="small" type="warning" round>
+            <dt>消防品类</dt>
+            <dd>{{ label(categories, row.category, row.category || '通用') }}</dd>
+            <dt>接入传输</dt>
+            <dd>
+              {{ transportLabel(row.transport) }} · {{ formatLabel(row.payloadFormat) }}
+              <ui-tag v-if="row.listener?.enabled" size="small" type="warning">
                 {{ (row.listener.network || 'tcp').toUpperCase() }}:{{ row.listener.port }}
               </ui-tag>
-            </div>
-            <div class="product-card__meta">
-              <span>协议包：<code>{{ row.protocolPackageId || 'iot-standard@1.0.0' }}</code></span>
-              <p class="product-card__desc">{{ row.description || '暂未填写模板说明' }}</p>
-            </div>
-            <footer class="product-card__actions">
-              <RowActions :actions="productActions(row)" />
-            </footer>
-          </article>
+            </dd>
+            <dt>协议包</dt>
+            <dd class="resource-card__ellipsis" :title="row.protocolPackageId || 'iot-standard@1.0.0'">
+              {{ row.protocolPackageId || 'iot-standard@1.0.0' }}
+            </dd>
+            <template v-if="row.description">
+              <dt>模板说明</dt>
+              <dd class="product-description" :title="row.description">{{ row.description }}</dd>
+            </template>
+          </DeviceResourceCard>
         </div>
       </div>
       <ui-table
@@ -951,92 +944,11 @@ onMounted(async () => {
 .products-search {
   width: 260px;
 }
-.product-cards-wrap {
-  padding: var(--space-4);
-  min-height: 180px;
-}
-.product-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  background: var(--surface-inset);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  transition:
-    border-color 0.16s ease,
-    box-shadow 0.16s ease;
-}
-.product-card:hover {
-  border-color: var(--primary-border);
-  box-shadow: var(--shadow-sm);
-}
-.product-card.is-disabled {
-  border-left: 3px solid var(--warning);
-}
-.product-card.is-selected {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 1px var(--primary-border);
-}
-.product-card__head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-.product-card__pick {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.product-card__title {
-  min-width: 0;
-}
-.product-card__title strong {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-strong);
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-semibold);
-}
-.product-card__title small {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
-}
-.product-card__badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.product-card__meta {
-  display: grid;
-  gap: 6px;
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary);
-}
-.product-card__desc {
-  margin: 0;
-  color: var(--text-muted);
+.product-description {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  min-height: 36px;
-}
-.product-card__actions {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: auto;
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--border);
 }
 @media (max-width: 680px) {
   .products-search {
