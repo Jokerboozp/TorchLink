@@ -143,11 +143,12 @@ type AIClient interface {
 }
 
 type AIPluginConfig struct {
-	Provider  string `json:"provider"`
-	BaseURL   string `json:"baseUrl,omitempty"`
-	Model     string `json:"model,omitempty"`
-	APIKey    string `json:"apiKey,omitempty"`
-	MaxTokens int    `json:"maxTokens,omitempty"`
+	Provider       string `json:"provider"`
+	BaseURL        string `json:"baseUrl,omitempty"`
+	Model          string `json:"model,omitempty"`
+	APIKey         string `json:"apiKey,omitempty"`
+	MaxTokens      int    `json:"maxTokens,omitempty"`
+	SupportsVision bool   `json:"supportsVision,omitempty"`
 }
 
 type AIPluginInfo struct {
@@ -258,17 +259,26 @@ type AIWorkflowManifest struct {
 	AllowedTools  []string `json:"allowedTools"`
 }
 
+// AIImageInput carries one bounded base64 image for cloud multimodal review.
+type AIImageInput struct {
+	AttachmentID string `json:"attachmentId,omitempty"`
+	Name         string `json:"name,omitempty"`
+	ContentType  string `json:"contentType"`
+	Base64Data   string `json:"-"`
+}
+
 type AIWorkflowRequest struct {
-	TenantID       string `json:"tenantId,omitempty"`
-	Actor          string `json:"actor,omitempty"`
-	RunID          string `json:"runId"`
-	ConversationID string `json:"conversationId"`
-	WorkflowID     string `json:"workflowId"`
-	Question       string `json:"question"`
-	MCPURL         string `json:"mcpUrl"`
-	Model          string `json:"model,omitempty"`
-	MaxTokens      int    `json:"maxTokens"`
-	MCPToken       string `json:"-"`
+	TenantID       string         `json:"tenantId,omitempty"`
+	Actor          string         `json:"actor,omitempty"`
+	RunID          string         `json:"runId"`
+	ConversationID string         `json:"conversationId"`
+	WorkflowID     string         `json:"workflowId"`
+	Question       string         `json:"question"`
+	Images         []AIImageInput `json:"-"`
+	MCPURL         string         `json:"mcpUrl"`
+	Model          string         `json:"model,omitempty"`
+	MaxTokens      int            `json:"maxTokens"`
+	MCPToken       string         `json:"-"`
 	// OneShot marks a run without conversation history (business runs).
 	OneShot bool `json:"-"`
 	// RawConversationID and AccessVersion allow an in-process runtime to reload

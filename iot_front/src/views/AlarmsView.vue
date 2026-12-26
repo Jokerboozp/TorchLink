@@ -3,9 +3,9 @@ import { can, permissionState } from '../permissions'
 import { takeNavigation } from '../router/paths'
 // 页面统一接收父级导航事件，避免多根节点透传监听器警告。
 const emit = defineEmits(['navigate'])
-import { computed, onBeforeUnmount, onMounted, reactive, ref, toRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, toRef, watch } from 'vue'
 import { UiMessage } from '../ui/feedback.js'
-import { api, formatTime, isAbort, notifyError, pretty } from '../api'
+import { api, apiBlob, formatTime, isAbort, notifyError, pretty } from '../api'
 import { downloadWithProgress, transferText } from '../transfer'
 import { useListLoader } from '../composables/useListLoader'
 import { usePageState } from '../composables/usePageState.js'
@@ -41,7 +41,10 @@ import AlarmLinkedCameras from '../components/AlarmLinkedCameras.vue'
 import AlarmLocation from '../components/AlarmLocation.vue'
 import AiAnalysisQuality from '../components/AiAnalysisQuality.vue'
 import { usePagedList } from '../composables/usePagedList'
+import { useMediaQuery } from '../composables/useMediaQuery'
 import { useRealtime } from '../composables/useRealtime'
+
+const isMobile = useMediaQuery('(max-width: 767px)')
 
 const filters = reactive({ status: '', level: '', deviceId: '', rootCauseCategory: '' })
 const items = ref([])
@@ -51,6 +54,10 @@ const detailVisible = ref(false)
 const detailTab = ref('overview')
 const failuresVisible = ref(false)
 const qualityVisible = ref(false)
+const complianceVisible = ref(false)
+const complianceLoading = ref(false)
+const complianceReport = ref(null)
+const complianceMonth = ref('')
 const analysis = ref(null)
 const analysisLoading = ref(false)
 const analysisProgress = ref(null)
@@ -118,6 +125,35 @@ const reportMonthOptions = (() => {
   return list
 })()
 const reportMonth = ref(reportMonthOptions[1]?.value || reportMonthOptions[0]?.value || '')
+complianceMonth.value = reportMonthOptions[0]?.value || ''
+
+async function openComplianceDialog() {
+  complianceVisible.value = true
+  await loadComplianceReport()
+}
+async function loadComplianceReport() {
+  complianceLoading.value = true
+  try {
+    const q = complianceMonth.value ? `?month=${encodeURIComponent(complianceMonth.value)}` : ''
+    complianceReport.value = await api(`/api/v1/reports/fire-compliance${q}`)
+  } catch (e) {
+    complianceReport.value = null
+    notifyError(e)
+  } finally {
+    complianceLoading.value = false
+  }
+}
+async function downloadCompliance(format) {
+  const m = complianceMonth.value || reportMonthOptions[0]?.value || ''
+  try {
+    await downloadWithProgress(
+      `/api/v1/reports/fire-compliance?month=${encodeURIComponent(m)}&format=${encodeURIComponent(format)}`,
+      `消防合规SLA报表-${m}.${format}`
+    )
+  } catch (e) {
+    notifyError(e)
+  }
+}
 function reportQuery() {
   const q = new URLSearchParams()
   for (const key of ['status', 'level', 'deviceId', 'rootCauseCategory']) if (filters[key]) q.set(key, filters[key])
@@ -194,6 +230,7 @@ function handleDetailClosed() {
   if (typeof window !== 'undefined' && window.location.pathname.startsWith('/alarms/')) window.history.replaceState(null, '', '/alarms')
   analysisViewToken += 1
   stopAnalysisPolling()
+  releaseVisionThumbs()
   analysisLoading.value = false
   analysisProgress.value = null
 }
@@ -294,6 +331,49 @@ function analysisKnowledgeText(item) {
   if (item?.knowledgeScope === 'legacy-tenant-knowledge') return '知识依据：早期结果，曾检索全租户知识库'
   return '知识依据：未引用知识库'
 }
+
+// 云端多模态视觉复核缩略图（仅展示随本轮研判提交的现场抓拍图，关闭详情时释放 Blob URL）
+const visionThumbs = ref([])
+let visionLoadSeq = 0
+function releaseVisionThumbs() {
+  visionLoadSeq++
+  for (const item of visionThumbs.value) {
+    if (item.url) URL.revokeObjectURL(item.url)
+  }
+  visionThumbs.value = []
+}
+const visionEvidenceImages = computed(() => {
+  const ev = (analysis.value?.evidence || []).find(item => item.key === 'visualAttachments')
+  return Array.isArray(ev?.data?.images) ? ev.data.images : []
+})
+watch(
+  () => [detailVisible.value, detail.value?.alarmId, visionEvidenceImages.value.map(i => i.attachmentId).join(',')],
+  async ([visible, alarmId]) => {
+    releaseVisionThumbs()
+    const seq = visionLoadSeq
+    const imgs = visionEvidenceImages.value
+    if (!visible || !alarmId || !imgs.length) return
+    const loaded = (
+      await Promise.all(
+        imgs.slice(0, 2).map(async img => {
+          try {
+            const blob = await apiBlob(
+              `/api/v1/alarms/${encodeURIComponent(alarmId)}/attachments/${encodeURIComponent(img.attachmentId)}?inline=1`
+            )
+            return { id: img.attachmentId, name: img.name || '抓拍图', url: URL.createObjectURL(blob) }
+          } catch {
+            return null
+          }
+        })
+      )
+    ).filter(Boolean)
+    if (seq === visionLoadSeq && detailVisible.value && detail.value?.alarmId === alarmId) {
+      visionThumbs.value = loaded
+    } else {
+      for (const item of loaded) URL.revokeObjectURL(item.url)
+    }
+  }
+)
 function formatRemaining(ms) {
   if (ms == null) return '研判进行中'
   const seconds = Math.ceil(Number(ms || 0) / 1000)
@@ -480,6 +560,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   analysisViewToken += 1
   stopAnalysisPolling()
+  releaseVisionThumbs()
 })
 const statusTone = value => tone(alarmStatusTones, value)
 const isCritical = value => String(value || '').toUpperCase() === 'CRITICAL'
@@ -650,6 +731,7 @@ function selectCluster(cluster) {
           ></span
         ><ui-button v-permission="'GET /api/v1/alarms/export'" :loading="exporting" @click="exportAlarms"
           ><Download />{{ exporting && transferProgress ? `正在导出 ${transferProgress}` : '导出近 30 天' }}</ui-button
+        ><ui-button plain type="primary" @click="openComplianceDialog">合规 SLA 报表</ui-button
         ><ui-button v-if="can('menu:ai')" plain type="primary" @click="qualityVisible = true">AI 研判质量统计</ui-button
         ><ui-button @click="failuresVisible = true">失败通知</ui-button
         ><ui-button :loading="loading" @click="load()"><RefreshCw />刷新</ui-button>
@@ -662,6 +744,62 @@ function selectCluster(cluster) {
   <ui-dialog v-model="qualityVisible" title="AI 研判质量统计" width="min(960px, 95vw)">
     <AiAnalysisQuality v-if="qualityVisible" />
     <template #footer><ui-button @click="qualityVisible = false">关闭</ui-button></template>
+  </ui-dialog>
+  <ui-dialog v-model="complianceVisible" title="消防接警 SLA 与合规运营报表" width="min(920px, 95vw)">
+    <div class="compliance-toolbar">
+      <ui-select v-model="complianceMonth" class="monthly-report__select" aria-label="合规报表月份" @change="loadComplianceReport">
+        <ui-option v-for="opt in reportMonthOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+      </ui-select>
+      <div class="compliance-toolbar__actions">
+        <ui-button size="small" @click="downloadCompliance('csv')"><Download />导出 CSV</ui-button>
+        <ui-button size="small" type="primary" @click="downloadCompliance('pdf')"><FileText />导出合规 PDF</ui-button>
+      </div>
+    </div>
+    <div v-loading="complianceLoading" class="compliance-body">
+      <template v-if="complianceReport">
+        <div class="alarm-stats">
+          <div>
+            <span>当月告警总数</span><strong>{{ complianceReport.totalAlarms }}</strong>
+            <small>活动中 {{ complianceReport.activeAlarms }} 条</small>
+          </div>
+          <div>
+            <span>3 分钟接警达标率</span><strong>{{ (Number(complianceReport.sla?.within3MinRate || 0) * 100).toFixed(1) }}%</strong>
+            <small>{{ complianceReport.sla?.within3MinCount || 0 }} / {{ complianceReport.totalAlarms }} 条</small>
+          </div>
+          <div>
+            <span>5 分钟接警达标率</span><strong>{{ (Number(complianceReport.sla?.within5MinRate || 0) * 100).toFixed(1) }}%</strong>
+            <small>平均确认 {{ formatDuration(complianceReport.sla?.avgAckMs) }}</small>
+          </div>
+          <div>
+            <span>隐患整改闭环率</span><strong>{{ (Number(complianceReport.hazards?.closureRate || 0) * 100).toFixed(1) }}%</strong>
+            <small>已消除 {{ complianceReport.hazards?.resolved || 0 }} / {{ complianceReport.hazards?.total || 0 }} 项</small>
+          </div>
+        </div>
+        <div class="compliance-grid">
+          <div class="compliance-panel">
+            <strong>各单位设备在线率排行</strong>
+            <ui-empty v-if="!complianceReport.unitOnlineRanks?.length" description="暂无设备在线统计" :image-size="44" />
+            <ul v-else class="compliance-list">
+              <li v-for="u in complianceReport.unitOnlineRanks" :key="u.unitId">
+                <span>{{ u.unitName }}</span>
+                <small>在线 {{ u.onlineCount }}/{{ u.totalDevices }}（{{ (u.onlineRate * 100).toFixed(1) }}%） · 告警 {{ u.alarmCount }}</small>
+              </li>
+            </ul>
+          </div>
+          <div class="compliance-panel">
+            <strong>高频误报点位（Top 10）</strong>
+            <ui-empty v-if="!complianceReport.topFalseAlarmDevices?.length" description="当月无已核实误报点位" :image-size="44" />
+            <ul v-else class="compliance-list">
+              <li v-for="d in complianceReport.topFalseAlarmDevices" :key="d.deviceId">
+                <span>{{ d.deviceName || d.deviceId }}</span>
+                <small>误报 {{ d.falseAlarms }} 次 / 共 {{ d.alarms }} 次</small>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </template>
+    </div>
+    <template #footer><ui-button @click="complianceVisible = false">关闭</ui-button></template>
   </ui-dialog>
   <div v-if="statistics" class="alarm-stats" aria-label="近 30 天核实统计">
     <div>
@@ -886,6 +1024,18 @@ function selectCluster(cluster) {
           </div>
           <ui-empty v-if="!analysis && !analysisLoading" description="该告警尚未研判，点击“开始研判”后执行" :image-size="52" />
           <div v-if="analysis" class="analysis-grid">
+            <div v-if="visionEvidenceImages.length" class="vision-review-banner">
+              <div class="vision-review-banner__head">
+                <ui-tag size="small" type="primary" round>已结合现场抓拍图复核（{{ visionEvidenceImages.length }} 张）</ui-tag>
+                <small class="subline">云端多模态辅助核实结果仅供参考，最终以人工现场确认为准</small>
+              </div>
+              <div v-if="visionThumbs.length" class="vision-thumbs">
+                <figure v-for="thumb in visionThumbs" :key="thumb.id" class="vision-thumb">
+                  <img :src="thumb.url" :alt="thumb.name" />
+                  <figcaption>{{ thumb.name }}</figcaption>
+                </figure>
+              </div>
+            </div>
             <ui-alert :title="analysis.summary || '智能未返回摘要'" :type="riskAlertType(analysis.riskLevel)" :closable="false" show-icon />
             <div>
               <strong>风险等级：</strong>{{ alarmLevel(analysis.riskLevel) }}
@@ -970,6 +1120,7 @@ function selectCluster(cluster) {
         <AlarmLinkedCameras
           v-if="detailVisible && detail && permissionState.menuEnabled('cameras')"
           :alarm="detail"
+          :compact="isMobile"
           @snapshot-saved="dispositionUpdated"
         />
         <AlarmAttachments v-if="detailVisible && detail" :alarm="detail" @updated="dispositionUpdated" />
@@ -1250,5 +1401,143 @@ function selectCluster(cluster) {
 }
 .alarm-cluster-row:last-child {
   border-bottom: none;
+}
+.compliance-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.compliance-toolbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.compliance-body {
+  min-height: 160px;
+}
+.compliance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.compliance-panel {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+}
+.compliance-panel > strong {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--text-strong);
+}
+.compliance-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.compliance-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--font-size-xs);
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--border);
+}
+.compliance-list li:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.compliance-list small {
+  color: var(--text-muted);
+}
+.vision-review-banner {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--primary-border);
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+}
+.vision-review-banner__head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.vision-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.vision-thumb {
+  margin: 0;
+  width: 140px;
+  display: grid;
+  gap: 4px;
+}
+.vision-thumb img {
+  width: 140px;
+  height: 88px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.vision-thumb figcaption {
+  font-size: 11px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 767px) {
+  .monthly-report {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .monthly-report__select {
+    flex: 1 1 140px;
+  }
+  .alarm-batch-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .alarm-cluster-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  :deep(.alarm-detail-dialog .ui-dialog) {
+    width: 100vw !important;
+    max-width: 100vw;
+    margin: 0;
+    border-radius: 0;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+  }
+  :deep(.alarm-detail-dialog .ui-dialog__body) {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding-bottom: 16px;
+  }
+  :deep(.alarm-detail-dialog .ui-dialog__footer) {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    display: flex;
+    gap: 8px;
+  }
+  :deep(.alarm-detail-dialog .ui-dialog__footer > *) {
+    flex: 1 1 0;
+  }
 }
 </style>

@@ -493,9 +493,10 @@ func (r *Repository) LoadAIProviderConfig(ctx context.Context) (ports.AIPluginCo
 		return ports.AIPluginConfig{}, false, err
 	}
 	var values struct {
-		BaseURL   string `json:"baseUrl"`
-		APIKey    string `json:"apiKey"`
-		MaxTokens int    `json:"maxTokens"`
+		BaseURL        string `json:"baseUrl"`
+		APIKey         string `json:"apiKey"`
+		MaxTokens      int    `json:"maxTokens"`
+		SupportsVision bool   `json:"supportsVision"`
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &values); err != nil {
@@ -506,14 +507,14 @@ func (r *Repository) LoadAIProviderConfig(ctx context.Context) (ports.AIPluginCo
 	if err != nil {
 		return ports.AIPluginConfig{}, false, err
 	}
-	return ports.AIPluginConfig{Provider: provider, BaseURL: values.BaseURL, Model: modelName, APIKey: apiKey, MaxTokens: values.MaxTokens}, true, nil
+	return ports.AIPluginConfig{Provider: provider, BaseURL: values.BaseURL, Model: modelName, APIKey: apiKey, MaxTokens: values.MaxTokens, SupportsVision: values.SupportsVision}, true, nil
 }
 func (r *Repository) SaveAIProviderConfig(ctx context.Context, v ports.AIPluginConfig) error {
 	storedKey, err := r.encryptAISecret(v.APIKey)
 	if err != nil {
 		return err
 	}
-	raw, _ := json.Marshal(map[string]any{"baseUrl": v.BaseURL, "apiKey": storedKey, "maxTokens": v.MaxTokens})
+	raw, _ := json.Marshal(map[string]any{"baseUrl": v.BaseURL, "apiKey": storedKey, "maxTokens": v.MaxTokens, "supportsVision": v.SupportsVision})
 	_, err = r.pool.Exec(ctx, `
 		INSERT INTO ai_model_config(id,tenant_id,provider,model,config,enabled,updated_at)
 		VALUES('__active__','__global__',$1,$2,$3,true,now())

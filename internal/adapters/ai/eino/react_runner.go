@@ -170,6 +170,45 @@ func (r *Runtime) buildMessages(ctx context.Context, req ports.AIWorkflowRequest
 			}
 		}
 	}
+	if r.CurrentConfig().SupportsVision && len(req.Images) > 0 {
+		parts := make([]schema.MessageInputPart, 0, 1+len(req.Images))
+		parts = append(parts, schema.MessageInputPart{
+			Type: schema.ChatMessagePartTypeText,
+			Text: req.Question,
+		})
+		added := 0
+		for _, img := range req.Images {
+			if added >= 2 {
+				break
+			}
+			b64 := strings.TrimSpace(img.Base64Data)
+			if b64 == "" {
+				continue
+			}
+			mimeType := img.ContentType
+			if mimeType == "" {
+				mimeType = "image/jpeg"
+			}
+			parts = append(parts, schema.MessageInputPart{
+				Type: schema.ChatMessagePartTypeImageURL,
+				Image: &schema.MessageInputImage{
+					MessagePartCommon: schema.MessagePartCommon{
+						Base64Data: &b64,
+						MIMEType:   mimeType,
+					},
+					Detail: schema.ImageURLDetailAuto,
+				},
+			})
+			added++
+		}
+		if added > 0 {
+			msgs = append(msgs, &schema.Message{
+				Role:                  schema.User,
+				UserInputMultiContent: parts,
+			})
+			return msgs
+		}
+	}
 	msgs = append(msgs, schema.UserMessage(req.Question))
 	return msgs
 }

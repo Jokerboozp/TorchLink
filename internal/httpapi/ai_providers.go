@@ -69,6 +69,7 @@ func (s *Server) aiProviderConfigView(r *http.Request, config ports.AIPluginConf
 		"providerName":     info.Name,
 		"model":            config.Model,
 		"maxTokens":        effectiveAIMaxTokens(config.MaxTokens),
+		"supportsVision":   config.SupportsVision,
 		"apiKeyConfigured": key != "",
 		"active":           info.Enabled,
 	}
@@ -102,11 +103,12 @@ func (s *Server) updateAIProviderConfig(w http.ResponseWriter, r *http.Request) 
 	s.aiProviderUpdateMu.Lock()
 	defer s.aiProviderUpdateMu.Unlock()
 	var in struct {
-		Provider  string  `json:"provider"`
-		BaseURL   string  `json:"baseUrl"`
-		Model     string  `json:"model"`
-		APIKey    *string `json:"apiKey"`
-		MaxTokens *int    `json:"maxTokens"`
+		Provider       string  `json:"provider"`
+		BaseURL        string  `json:"baseUrl"`
+		Model          string  `json:"model"`
+		APIKey         *string `json:"apiKey"`
+		MaxTokens      *int    `json:"maxTokens"`
+		SupportsVision *bool   `json:"supportsVision"`
 	}
 	if decode(w, r, &in) != nil {
 		return
@@ -177,7 +179,13 @@ func (s *Server) updateAIProviderConfig(w http.ResponseWriter, r *http.Request) 
 		}
 		maxTokens = *in.MaxTokens
 	}
-	candidate := ports.AIPluginConfig{Provider: provider, BaseURL: baseURL, Model: modelName, APIKey: apiKey, MaxTokens: maxTokens}
+	supportsVision := current.SupportsVision
+	if in.SupportsVision != nil {
+		supportsVision = *in.SupportsVision
+	} else if provider != current.Provider && provider == "deepseek" {
+		supportsVision = false
+	}
+	candidate := ports.AIPluginConfig{Provider: provider, BaseURL: baseURL, Model: modelName, APIKey: apiKey, MaxTokens: maxTokens, SupportsVision: supportsVision}
 	configureCtx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	if err := s.aiProviderRuntime.Configure(configureCtx, candidate); err != nil {

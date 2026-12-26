@@ -2,8 +2,10 @@ package aiworkflow
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"iot-platform/internal/aiprompt"
 	"iot-platform/internal/core"
 	"iot-platform/internal/devicescope"
@@ -49,7 +51,7 @@ func (e *Service) AIWorkflowsReady() bool {
 // knowledge tool follows the Agent's knowledge binding like chat. query is the
 // short retrieval question for prefetched evidence; the prompt itself carries
 // data (snapshots, statistics, samples) and is never used as one.
-func (e *Service) runBusinessWorkflow(ctx context.Context, tenantID, workflowID, promptVersion, prompt, query string, tools []string, maxTokens int) (ports.AIWorkflowResult, error) {
+func (e *Service) runBusinessWorkflow(ctx context.Context, tenantID, workflowID, promptVersion, prompt, query string, tools []string, maxTokens int, images ...ports.AIImageInput) (ports.AIWorkflowResult, error) {
 	if !e.AIWorkflowsReady() {
 		return ports.AIWorkflowResult{}, ErrAIWorkflowsUnavailable
 	}
@@ -176,7 +178,7 @@ func (e *Service) runBusinessWorkflow(ctx context.Context, tenantID, workflowID,
 			prompt += aiprompt.KnowledgeNotAuthorized
 		}
 	}
-	request := ports.AIWorkflowRequest{TenantID: tenantID, Actor: identity.Username, RunID: runID, ConversationID: runID, WorkflowID: workflowID, Question: prompt, MaxTokens: maxTokens, MCPToken: token, OneShot: true, Timeout: timeout}
+	request := ports.AIWorkflowRequest{TenantID: tenantID, Actor: identity.Username, RunID: runID, ConversationID: runID, WorkflowID: workflowID, Question: prompt, Images: images, MaxTokens: maxTokens, MCPToken: token, OneShot: true, Timeout: timeout}
 	if err := core.ValidateAIInput(prompt, 30<<10); err != nil {
 		return ports.AIWorkflowResult{RunID: runID}, err
 	}
@@ -253,8 +255,33 @@ func (e *Service) runAlarmAnalysisWorkflow(ctx context.Context, alarm model.Alar
 	if withKnowledge {
 		tools = append(tools, "query_knowledge_base")
 	}
+	var visionImages []ports.AIImageInput
+	if engineSupportsVision(e.engine) && e.engine.Archive != nil && len(alarm.Attachments) > 0 {
+		selected, _ := selectVisionAttachments(alarm.Attachments)
+		for _, att := range selected {
+			key := model.AlarmAttachmentKey(alarm.TenantID, alarm.ID, att.ID)
+			rc, err := e.engine.Archive.GetObject(ctx, model.AlarmAttachmentBucket, key)
+			if err != nil {
+				continue
+			}
+			raw, readErr := io.ReadAll(io.LimitReader(rc, maxVisionImageBytes+1))
+			_ = rc.Close()
+			if readErr != nil || len(raw) == 0 || len(raw) > maxVisionImageBytes {
+				continue
+			}
+			visionImages = append(visionImages, ports.AIImageInput{
+				AttachmentID: att.ID,
+				Name:         att.Name,
+				ContentType:  att.ContentType,
+				Base64Data:   base64.StdEncoding.EncodeToString(raw),
+			})
+		}
+		if len(visionImages) > 0 {
+			prompt += "\n\n[现场抓拍视觉证据说明]\n本轮请求已附带现场抓拍图，请结合遥测证据仅做现场画面辅助核实（识别是否存在可见明火、浓烟、施工扬尘、水蒸气/水渍或正常环境），并在结果中明确标注视觉判定的不确定性；若结合了抓拍图判断，请在 causes 的 evidenceKeys 中引用 \"visualAttachments\"。严禁替代人工现场确认或建议 AI 自动控制设备。"
+		}
+	}
 	// Alarm analysis retrieves its own evidence (alarmAnalysisKnowledge).
-	result, err := e.runBusinessWorkflow(ctx, alarm.TenantID, WorkflowAlarmAnalysis, aiprompt.AlarmAnalysisVersion, prompt, "", tools, 4096)
+	result, err := e.runBusinessWorkflow(ctx, alarm.TenantID, WorkflowAlarmAnalysis, aiprompt.AlarmAnalysisVersion, prompt, "", tools, 4096, visionImages...)
 	if err != nil {
 		return model.AIAnalysis{}, err
 	}

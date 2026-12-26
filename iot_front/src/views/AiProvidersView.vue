@@ -32,7 +32,8 @@ const providerForm = reactive({
   baseUrl: 'https://api.deepseek.com',
   model: 'deepseek-chat',
   apiKey: '',
-  maxTokens: 2048
+  maxTokens: 2048,
+  supportsVision: false
 })
 const loader = useListLoader(loading)
 
@@ -59,7 +60,8 @@ const candidateFingerprint = computed(() =>
     providerForm.baseUrl.trim(),
     providerForm.model.trim(),
     providerForm.apiKey.trim(),
-    providerForm.maxTokens
+    providerForm.maxTokens,
+    providerForm.supportsVision ? '1' : '0'
   ].join('\u0000')
 )
 
@@ -80,6 +82,7 @@ function syncProviderForm(value, force = false) {
   providerForm.baseUrl = config.baseUrl || providerForm.baseUrl
   providerForm.model = config.model || providerForm.model
   providerForm.maxTokens = config.maxTokens || 2048
+  providerForm.supportsVision = Boolean(config.supportsVision)
   providerForm.apiKey = ''
   syncedFingerprint.value = candidateFingerprint.value
 }
@@ -88,6 +91,7 @@ function providerChanged(provider) {
   if (provider === 'deepseek') {
     if (!providerForm.baseUrl.includes('api.deepseek.com')) providerForm.baseUrl = 'https://api.deepseek.com'
     if (!providerForm.model.startsWith('deepseek')) providerForm.model = 'deepseek-chat'
+    providerForm.supportsVision = false
     return
   }
   if (providerForm.baseUrl.includes('api.deepseek.com')) providerForm.baseUrl = ''
@@ -124,9 +128,12 @@ function candidateConfig() {
     providerError.value = '最大输出词元必须在 128 到 8192 之间'
     return null
   }
-  const body = { provider, baseUrl, model, maxTokens }
+  const body = { provider, baseUrl, model, maxTokens, supportsVision: Boolean(providerForm.supportsVision) }
   if (apiKey) body.apiKey = apiKey
-  return { body, fingerprint: [provider, baseUrl, model, apiKey, maxTokens].join('\u0000') }
+  return {
+    body,
+    fingerprint: [provider, baseUrl, model, apiKey, maxTokens, providerForm.supportsVision ? '1' : '0'].join('\u0000')
+  }
 }
 
 async function testProviderConfig() {
@@ -191,6 +198,7 @@ onMounted(() => {
         <span class="ai-active-provider-meta">{{
           activeProvider === 'disabled' ? '尚未配置模型' : `最大输出 ${runtime.config?.maxTokens || 2048} tokens`
         }}</span>
+        <ui-tag v-if="runtime.config?.supportsVision" size="small" type="primary" effect="light">多模态视觉复核已启用</ui-tag>
       </div>
       <ui-button size="small" plain :loading="loading" @click="loadRuntime">刷新状态</ui-button>
     </div>
@@ -257,6 +265,18 @@ onMounted(() => {
                   <p v-if="runtime.config?.apiKeyConfigured && providerForm.provider === activeProvider" class="provider-field-hint">
                     已保存密钥，留空测试或保存会继续使用。
                   </p>
+                </div>
+                <div class="config-vision-block">
+                  <div class="config-vision-row">
+                    <div>
+                      <strong>启用云端多模态视觉复核（Supports Vision）</strong>
+                      <p class="provider-field-hint">
+                        开启后，当告警存在现场抓拍附件（单张 ≤ 512KB，最多 2 张）时将随研判一并提交给模型做图文辅助核实；DeepSeek
+                        等纯文本模型请保持关闭，仅在配置 Qwen-VL / GPT-4o / Gemini 等多模态模型时开启。
+                      </p>
+                    </div>
+                    <ui-switch v-model="providerForm.supportsVision" />
+                  </div>
                 </div>
                 <div class="provider-actions">
                   <span :class="{ ready: testResult?.success }">{{
@@ -507,6 +527,23 @@ onMounted(() => {
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1.5;
+}
+.config-vision-block {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+}
+.config-vision-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+.config-vision-row strong {
+  color: var(--text-strong);
+  font-size: 13px;
 }
 @media (max-width: 980px) {
   .ai-management-grid {

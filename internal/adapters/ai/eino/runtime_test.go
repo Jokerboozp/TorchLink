@@ -299,6 +299,63 @@ func TestStructuredGraphReturnsErrorWhenRetryStillInvalidAndInjectsOverview(t *t
 	}
 }
 
+func TestBuildMessagesMultimodalSwitch(t *testing.T) {
+	cm := &stubChatModel{}
+	rt, _, _, _ := newTestSetup(t, cm)
+	ctx := context.Background()
+	req := ports.AIWorkflowRequest{
+		TenantID:   "t1",
+		Actor:      "admin",
+		RunID:      "run-mm-1",
+		WorkflowID: "ops-assistant",
+		Question:   "请结合抓拍图核实烟感告警",
+		OneShot:    true,
+		Images: []ports.AIImageInput{
+			{AttachmentID: "att1", ContentType: "image/jpeg", Base64Data: "AAAA"},
+			{AttachmentID: "att2", ContentType: "image/png", Base64Data: "BBBB"},
+			{AttachmentID: "att3", ContentType: "image/jpeg", Base64Data: "CCCC"},
+		},
+	}
+
+	// Default supportsVision=false must send plain text only.
+	if _, err := rt.StreamChat(ctx, req, nil); err != nil {
+		t.Fatalf("StreamChat plain failed: %v", err)
+	}
+	if len(cm.seenHistory) == 0 {
+		t.Fatal("expected model call for plain run")
+	}
+	plainUser := cm.seenHistory[0][len(cm.seenHistory[0])-1]
+	if len(plainUser.UserInputMultiContent) != 0 || plainUser.Content != req.Question {
+		t.Fatalf("expected plain text message when supportsVision=false, got %+v", plainUser)
+	}
+
+	// Enabling supportsVision sends text + at most 2 image parts.
+	if err := rt.ConfigureProvider(ctx, ports.AIPluginConfig{
+		Provider:       "openai-compatible",
+		BaseURL:        "https://api.example.com/v1",
+		Model:          "qwen-vl-max",
+		APIKey:         "sk-test",
+		SupportsVision: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cm.seenHistory = nil
+	req.RunID = "run-mm-2"
+	if _, err := rt.StreamChat(ctx, req, nil); err != nil {
+		t.Fatalf("StreamChat multimodal failed: %v", err)
+	}
+	if len(cm.seenHistory) == 0 {
+		t.Fatal("expected model call for multimodal run")
+	}
+	mmUser := cm.seenHistory[0][len(cm.seenHistory[0])-1]
+	if len(mmUser.UserInputMultiContent) != 3 {
+		t.Fatalf("expected 1 text + 2 image parts (capped at 2), got %+v", mmUser.UserInputMultiContent)
+	}
+	if mmUser.UserInputMultiContent[1].Image == nil || *mmUser.UserInputMultiContent[1].Image.Base64Data != "AAAA" {
+		t.Fatalf("unexpected first image part: %+v", mmUser.UserInputMultiContent[1])
+	}
+}
+
 func TestAlarmHandlerRetriesStructuredJSONValidation(t *testing.T) {
 	validJSON := `{"summary":"疑似粉尘误报","riskLevel":"LOW","confidence":0.85,"possibleReasons":["施工扬尘"],"suggestions":["现场核查"]}`
 	cm := &stubChatModel{

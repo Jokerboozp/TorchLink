@@ -18,7 +18,7 @@ FirePulse 采用**“Go 编译期注册 + 运行期配置开关”**的双重可
 | `core` | 设备、产品、协议包、规则、告警、权限（不可关闭） | `dashboard`, `alarms`, `devices`, `products`, `protocols`, `rules`, `access` | 始终启用 |
 | `raw-ingest` | 原始报文归档/回放与模拟测试 | `raw`, `integration` | `/api/v1/raw-messages*`、`/api/v1/replays*`、`/api/v1/test-devices*` 返回 404 |
 | `sites` | 单位、建筑与楼层点位 | `sites`, `floorplan` | `/api/v1/sites*` 返回 404，裁剪 `query_site_topology` AI 工具 |
-| `cameras` | 视频监控（GB/T 28181 与 RTSP/RTMP 直播、报警联动、抓拍入告警附件） | `cameras` | 不启动 SIP 监听与离线扫描任务，`/api/v1/cameras*` 与 `/api/v1/alarms/:id/cameras*` 返回 404 |
+| `cameras` | 视频监控（GB/T 28181 与 RTSP/RTMP 直播、平面图标点直播、PTZ 云台与录像回放、报警联动与自动抓拍留证） | `cameras` | 不启动 SIP 监听与离线扫描任务，`/api/v1/cameras*` 与 `/api/v1/alarms/:id/cameras*` 返回 404 |
 | `notifications` | 告警通知与升级策略 | `notifications` | 不启动通知消费与重试任务，`/api/v1/notifications*` 返回 404 |
 | `ai-diagnosis` | 云端 AI 告警原因归因与运维助手 | `ai`, `aiProviders` | 关闭研判、质量统计、规则草稿、对话和助手管理接口 |
 | `ai-inspection` | 两段式智能巡检 | `inspection`, `aiProviders` | 不启动定时巡检调度，`/api/v1/ai/health-inspection*` 返回 404，裁剪 `query_inspection_summary` AI 工具 |
@@ -41,6 +41,7 @@ FirePulse 采用**“Go 编译期注册 + 运行期配置开关”**的双重可
 - `water_system_correlation`：近 2 小时消防水系统同建筑/跨设备联动失压关联
 - `electrical_fire_trend`：剩余电流与线缆温度基线漂移分析
 - `spatial_storm_correlation`：同建筑/同楼层 10 分钟内多点并发告警空间风暴关联
+- `visual_attachment_evidence`：纯云端多模态视觉证据复核（仅当模型配置显式开启 `supportsVision=true` 且告警存在 ≤ 512KB 现场抓拍附件时触发，最多附带 2 张图辅助核实，绝不替代人工确认或触碰边缘 CV）
 
 研判按原因置信度排序，仅引用本次提供的证据。误报判断未给出时保持未知。模型建议供人工核实，不会自动处置。首次现场核实时冻结研判快照，后续更正核实结果仍沿用原预测。首选根因命中率比较首选分类和人工分类均存在的记录，误报判断准确率排除未判断、测试及维护记录。
 

@@ -201,3 +201,45 @@ func TestInspectionTargetsAndPartialFailures(t *testing.T) {
 		t.Fatal("category filter widened the report")
 	}
 }
+
+type stubVisionRuntime struct{ cfg ports.AIPluginConfig }
+
+func (s stubVisionRuntime) Chat(context.Context, string, string) (string, error) { return "", nil }
+func (s stubVisionRuntime) Health(context.Context) error                         { return nil }
+func (s stubVisionRuntime) CurrentConfig() ports.AIPluginConfig                  { return s.cfg }
+
+func TestVisualAttachmentProviderGuards(t *testing.T) {
+	e, repo, _ := newBusinessEngine(t, nil)
+	ctx := context.Background()
+	p := &visualAttachmentProvider{engine: e.Engine}
+
+	// Disabled when supportsVision is false (default).
+	e.Engine.AI = stubVisionRuntime{cfg: ports.AIPluginConfig{Provider: "deepseek", Model: "deepseek-chat", SupportsVision: false}}
+	if p.Match(plugin.DiagnosisRequest{TenantID: "t1", AlarmID: "a1"}) {
+		t.Fatal("expected visual provider not to match when supportsVision=false")
+	}
+
+	// Enabled when supportsVision is true; keeps at most 2 images <= 512KiB and skips oversized/non-image.
+	e.Engine.AI = stubVisionRuntime{cfg: ports.AIPluginConfig{Provider: "openai-compatible", Model: "qwen-vl-max", SupportsVision: true}}
+	if !p.Match(plugin.DiagnosisRequest{TenantID: "t1", AlarmID: "a1"}) {
+		t.Fatal("expected visual provider to match when supportsVision=true")
+	}
+	_, _, _ = repo.UpsertAlarm(ctx, model.Alarm{
+		ID: "a1", TenantID: "t1", DeviceID: "d1", RuleID: "r1", AlarmType: "SMOKE_DETECTED", AlarmLevel: "HIGH", Status: "ACTIVE",
+		Attachments: []model.AlarmAttachment{
+			{ID: "img-old", Name: "old.jpg", ContentType: "image/jpeg", Size: 100 << 10},
+			{ID: "doc-pdf", Name: "note.pdf", ContentType: "application/pdf", Size: 50 << 10},
+			{ID: "img-1", Name: "snap1.jpg", ContentType: "image/jpeg", Size: 120 << 10},
+			{ID: "img-2", Name: "snap2.png", ContentType: "image/png", Size: 200 << 10},
+			{ID: "img-big", Name: "big.jpg", ContentType: "image/jpeg", Size: 900 << 10},
+		},
+	})
+	block, err := p.Collect(ctx, plugin.DiagnosisRequest{TenantID: "t1", AlarmID: "a1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := block.Data.(map[string]any)
+	if block.Key != "visualAttachments" || data["imageCount"] != 2 || data["skippedOversized"] != 1 {
+		t.Fatalf("unexpected visual evidence block: %+v", block)
+	}
+}

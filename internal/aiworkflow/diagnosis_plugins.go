@@ -14,6 +14,88 @@ import (
 	"iot-platform/internal/ports"
 )
 
+// 7. visual_attachment_evidence: exposes bounded alarm snapshot attachments
+// as cloud multimodal evidence ONLY when the active model explicitly declares
+// supportsVision=true. Never performs edge video frame extraction.
+const (
+	maxVisionAttachments = 2
+	maxVisionImageBytes  = 512 << 10 // 512 KiB per snapshot
+)
+
+type visualAttachmentProvider struct{ engine *core.Engine }
+
+func (p *visualAttachmentProvider) ID() string   { return "visual_attachment_evidence" }
+func (p *visualAttachmentProvider) Name() string { return "现场抓拍图视觉复核" }
+func (p *visualAttachmentProvider) Match(req plugin.DiagnosisRequest) bool {
+	if req.AlarmID == "" || p.engine == nil || p.engine.Archive == nil {
+		return false
+	}
+	return engineSupportsVision(p.engine)
+}
+
+func engineSupportsVision(engine *core.Engine) bool {
+	if engine == nil {
+		return false
+	}
+	if rt, ok := engine.AI.(interface{ CurrentConfig() ports.AIPluginConfig }); ok {
+		return rt.CurrentConfig().SupportsVision
+	}
+	return false
+}
+
+func selectVisionAttachments(attachments []model.AlarmAttachment) (selected []model.AlarmAttachment, skippedOversized int) {
+	// Pick up to the 2 most recent JPEG/PNG attachments within 512 KiB.
+	for i := len(attachments) - 1; i >= 0 && len(selected) < maxVisionAttachments; i-- {
+		att := attachments[i]
+		ct := strings.ToLower(strings.TrimSpace(att.ContentType))
+		if ct != "image/jpeg" && ct != "image/png" {
+			continue
+		}
+		if att.Size <= 0 || att.Size > maxVisionImageBytes {
+			skippedOversized++
+			continue
+		}
+		selected = append(selected, att)
+	}
+	return selected, skippedOversized
+}
+
+func (p *visualAttachmentProvider) Collect(ctx context.Context, req plugin.DiagnosisRequest) (plugin.EvidenceBlock, error) {
+	alarm, err := p.engine.Repo.GetAlarm(ctx, req.TenantID, req.AlarmID)
+	if err != nil {
+		return plugin.EvidenceBlock{}, err
+	}
+	selected, skipped := selectVisionAttachments(alarm.Attachments)
+	if len(selected) == 0 {
+		return plugin.EvidenceBlock{}, nil
+	}
+	items := make([]map[string]any, 0, len(selected))
+	for _, att := range selected {
+		items = append(items, map[string]any{
+			"attachmentId": att.ID,
+			"name":         att.Name,
+			"contentType":  att.ContentType,
+			"size":         att.Size,
+			"uploadedAt":   att.UploadedAt,
+		})
+	}
+	data := map[string]any{
+		"visionEnabled": true,
+		"imageCount":    len(items),
+		"images":        items,
+		"maxSizeBytes":  maxVisionImageBytes,
+		"hint":          "已随本轮研判提交现场抓拍图用于云端多模态辅助核实（明火、浓烟、施工扬尘或正常环境），结果仅供人工复核参考",
+	}
+	if skipped > 0 {
+		data["skippedOversized"] = skipped
+	}
+	return plugin.EvidenceBlock{
+		Key:   "visualAttachments",
+		Title: p.Name(),
+		Data:  data,
+	}, nil
+}
+
 // RegisterDefaultPlugins registers the built-in fire-safety DiagnosisProvider
 // and InspectionChecker plugins on reg.
 func RegisterDefaultPlugins(reg *plugin.Registry, engine *core.Engine) {
@@ -29,6 +111,7 @@ func RegisterDefaultPlugins(reg *plugin.Registry, engine *core.Engine) {
 	reg.RegisterDiagnosis(&waterSystemCorrelationProvider{engine: engine})
 	reg.RegisterDiagnosis(&electricalFireTrendProvider{engine: engine})
 	reg.RegisterDiagnosis(&spatialStormCorrelationProvider{engine: engine})
+	reg.RegisterDiagnosis(&visualAttachmentProvider{engine: engine})
 
 	reg.RegisterInspection(&offlineCommChecker{engine: engine})
 	reg.RegisterInspection(&sensorStuckChecker{engine: engine})
