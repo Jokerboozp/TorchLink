@@ -90,16 +90,7 @@ func (s *Server) batchAlarmActions(w http.ResponseWriter, r *http.Request) {
 		problem(w, 422, "批量处置动作仅支持 ACKED、RECOVERED 或 CLOSED")
 		return
 	}
-	seen := map[string]bool{}
-	ids := make([]string, 0, len(in.AlarmIDs))
-	for _, raw := range in.AlarmIDs {
-		id := strings.TrimSpace(raw)
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		ids = append(ids, id)
-	}
+	ids := dedupTrimmedIDs(in.AlarmIDs)
 	if len(ids) == 0 {
 		problem(w, 422, "请至少选择一条告警")
 		return
@@ -110,25 +101,9 @@ func (s *Server) batchAlarmActions(w http.ResponseWriter, r *http.Request) {
 	}
 	var disp *model.AlarmDisposition
 	if in.Disposition != nil {
-		d := *in.Disposition
-		d.Result = strings.ToUpper(strings.TrimSpace(d.Result))
-		d.Notes = strings.TrimSpace(d.Notes)
-		d.RootCauseCategory = strings.TrimSpace(d.RootCauseCategory)
-		d.RootCauseDetail = strings.TrimSpace(d.RootCauseDetail)
-		if !model.ValidDispositionResult(d.Result) {
-			problem(w, 422, "请选择核实结论：真实火警、误报、测试、检修或设备故障")
-			return
-		}
-		if len([]rune(d.Notes)) > 2000 {
-			problem(w, 422, "处置说明不超过 2000 字")
-			return
-		}
-		if len([]rune(d.RootCauseCategory)) > 64 {
-			problem(w, 422, "真实根因分类不超过 64 字")
-			return
-		}
-		if len([]rune(d.RootCauseDetail)) > 1000 {
-			problem(w, 422, "真实根因详情不超过 1000 字")
+		d, msg := normalizeAlarmDisposition(*in.Disposition)
+		if msg != "" {
+			problem(w, 422, msg)
 			return
 		}
 		disp = &d

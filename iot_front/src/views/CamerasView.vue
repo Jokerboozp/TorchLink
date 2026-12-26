@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   Copy,
   Link2,
@@ -156,9 +156,12 @@ function statusLabel(status) {
   return '未知'
 }
 
+const accessTypeLabelMap = Object.fromEntries(accessTypeOptions.map(o => [o.value, o.label]))
 function accessTypeLabel(type) {
-  return accessTypeOptions.find(o => o.value === type)?.label || type
+  return accessTypeLabelMap[type] || type
 }
+const wallSlotSet = computed(() => new Set(wallSlots.value))
+const gbLoaded = ref(false)
 
 async function loadMeta() {
   if (!can('menu:sites') && !can('menu:cameras')) return
@@ -193,6 +196,7 @@ async function loadGBDevices() {
   try {
     const res = await gbLoader.run(signal => api('/api/v1/cameras/gb-devices', { signal }))
     gbDevices.value = res.items || []
+    gbLoaded.value = true
     if (res.sipInfo) sipInfo.value = res.sipInfo
   } catch (err) {
     if (!isAbort(err)) notifyError(err)
@@ -200,8 +204,14 @@ async function loadGBDevices() {
 }
 
 async function refreshAll() {
-  await Promise.all([loadCameras(), loadGBDevices()])
+  const jobs = [loadCameras()]
+  if (activeTab.value === 'gb28181' || gbLoaded.value) jobs.push(loadGBDevices())
+  await Promise.all(jobs)
 }
+
+watch(activeTab, tab => {
+  if (tab === 'gb28181' && !gbLoaded.value) void loadGBDevices()
+})
 
 function toggleWallCamera(id) {
   const idx = wallSlots.value.indexOf(id)
@@ -448,7 +458,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="live-wall-item"
-                  :class="{ active: wallSlots.includes(cam.id), disabled: !cam.enabled }"
+                  :class="{ active: wallSlotSet.has(cam.id), disabled: !cam.enabled }"
                   @click="toggleWallCamera(cam.id)"
                 >
                   <span class="live-wall-item__top">

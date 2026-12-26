@@ -439,13 +439,11 @@ onBeforeUnmount(() => {
   .ai-runtime {
     padding: 10px 12px;
     min-height: 0;
+    align-items: flex-start;
+    flex-direction: column;
   }
   .runtime-status {
     font-size: 12px;
-  }
-  .ai-runtime {
-    align-items: flex-start;
-    flex-direction: column;
   }
   .runtime-actions,
   .runtime-status {

@@ -264,9 +264,7 @@ function createAIConversation({ identity, storage, stream }: ConversationOptions
     }
     state.value += delta
     if (state.timer) return
-    const pending = state
     state.timer = setTimeout(() => {
-      const state = pending
       state.timer = 0
       const buffered = state.value
       state.value = ''
@@ -294,6 +292,49 @@ function createAIConversation({ identity, storage, stream }: ConversationOptions
 
   function flushPendingAssistantText(shouldNotify = true) {
     for (const assistant of pendingTextStates.keys()) flushAssistantText(assistant, shouldNotify)
+  }
+
+  function finalizeTurnFailure(
+    assistant: ChatMessage,
+    run: RunRecord,
+    {
+      status,
+      error = null,
+      fallbackText,
+      toolStatus,
+      durationMs,
+      finishedAt,
+      event,
+      title,
+      tone,
+      detail = ''
+    }: {
+      status: 'failed' | 'canceled'
+      error?: ErrorInfo | null
+      fallbackText: string
+      toolStatus?: 'failed' | 'canceled'
+      durationMs?: number
+      finishedAt?: number
+      event: StreamEvent
+      title: string
+      tone: string
+      detail?: string
+    }
+  ) {
+    assistant.status = status
+    if (error) {
+      assistant.error = error
+      run.error = error
+      run.traceId ||= error.traceId || ''
+    }
+    assistant.text ||= fallbackText
+    run.status = status
+    run.durationMs = durationMs ?? Math.max(0, Date.now() - run.startedAt)
+    if (finishedAt != null) run.finishedAt = finishedAt
+    if (toolStatus) {
+      for (const tool of run.tools.filter(item => item.status === 'running')) tool.status = toolStatus
+    }
+    addRunEvent(run, event, title, tone, detail)
   }
 
   function applyStreamEvent(raw: Record<string, any>, assistant: ChatMessage, run: RunRecord) {
@@ -349,6 +390,7 @@ function createAIConversation({ identity, storage, stream }: ConversationOptions
           assistant.ruleDraftPersisted = event.clientAction.persisted === true
           assistant.ruleDraftState = assistant.ruleDraftPersisted ? 'draft' : 'unsaved'
         }
+        schedulePersist()
         break
       }
       case 'run.completed':
@@ -362,20 +404,25 @@ function createAIConversation({ identity, storage, stream }: ConversationOptions
         run.durationMs = assistant.durationMs ?? null
         run.finishedAt = timestamp(event.completedAt || event.createdAt)
         addRunEvent(run, event, '工作流服务运行完成', 'success', run.durationMs != null ? `${run.durationMs} 毫秒` : '')
+        schedulePersist()
         break
       case 'run.failed': {
         flushAssistantText(assistant)
         const failure = normalizeError(event.error || event, '智能运行失败')
         const stopped = failure.code === 'RUN_STOPPED'
-        assistant.status = stopped ? 'canceled' : 'failed'
-        assistant.error = failure
-        assistant.text ||= '运行未能完成。'
-        run.status = stopped ? 'canceled' : 'failed'
-        run.error = failure
-        run.durationMs = event.durationMs ?? Math.max(0, Date.now() - run.startedAt)
-        run.finishedAt = timestamp(event.failedAt || event.createdAt)
-        for (const tool of run.tools.filter(item => item.status === 'running')) tool.status = 'failed'
-        addRunEvent(run, event, stopped ? '工作流已被管理员停止' : '工作流服务运行失败', stopped ? 'warning' : 'danger', failure.message)
+        finalizeTurnFailure(assistant, run, {
+          status: stopped ? 'canceled' : 'failed',
+          error: failure,
+          fallbackText: '运行未能完成。',
+          toolStatus: 'failed',
+          durationMs: event.durationMs,
+          finishedAt: timestamp(event.failedAt || event.createdAt),
+          event,
+          title: stopped ? '工作流已被管理员停止' : '工作流服务运行失败',
+          tone: stopped ? 'warning' : 'danger',
+          detail: failure.message
+        })
+        schedulePersist()
         break
       }
     }
@@ -418,6 +465,7 @@ function createAIConversation({ identity, storage, stream }: ConversationOptions
     assistant.runKey = run.id
     assistant.tools = run.tools
     sending.value = true
+    schedulePersist()
     notify()
 
     const controller = new AbortController()
@@ -430,32 +478,37 @@ function createAIConversation({ identity, storage, stream }: ConversationOptions
       )
       if (assistant.status === 'streaming') {
         const failure = normalizeError({ code: 'AI_STREAM_INCOMPLETE', retryable: true }, '智能流意外结束，请重试。')
-        assistant.status = 'failed'
-        assistant.error = failure
-        assistant.text ||= '响应流未完整结束。'
-        run.status = 'failed'
-        run.error = failure
-        run.durationMs = Math.max(0, Date.now() - run.startedAt)
-        addRunEvent(run, { type: 'run.failed' }, '响应流意外结束', 'danger', failure.message)
+        finalizeTurnFailure(assistant, run, {
+          status: 'failed',
+          error: failure,
+          fallbackText: '响应流未完整结束。',
+          event: { type: 'run.failed' },
+          title: '响应流意外结束',
+          tone: 'danger',
+          detail: failure.message
+        })
       }
     } catch (error: any) {
       if (error?.name === 'AbortError') {
-        assistant.status = 'canceled'
-        assistant.text ||= '已停止生成。'
-        run.status = 'canceled'
-        run.durationMs = Math.max(0, Date.now() - run.startedAt)
-        for (const tool of run.tools.filter(item => item.status === 'running')) tool.status = 'canceled'
-        addRunEvent(run, { type: 'run.canceled' }, '用户停止运行', 'info')
+        finalizeTurnFailure(assistant, run, {
+          status: 'canceled',
+          fallbackText: '已停止生成。',
+          toolStatus: 'canceled',
+          event: { type: 'run.canceled' },
+          title: '用户停止运行',
+          tone: 'info'
+        })
       } else {
         const failure = normalizeError(error)
-        assistant.status = 'failed'
-        assistant.error = failure
-        assistant.text ||= '运行未能完成。'
-        run.status = 'failed'
-        run.error = failure
-        run.traceId ||= failure.traceId || ''
-        run.durationMs = Math.max(0, Date.now() - run.startedAt)
-        addRunEvent(run, { type: 'run.failed' }, '请求失败', 'danger', failure.message)
+        finalizeTurnFailure(assistant, run, {
+          status: 'failed',
+          error: failure,
+          fallbackText: '运行未能完成。',
+          event: { type: 'run.failed' },
+          title: '请求失败',
+          tone: 'danger',
+          detail: failure.message
+        })
       }
     } finally {
       flushAssistantText(assistant)
@@ -464,6 +517,7 @@ function createAIConversation({ identity, storage, stream }: ConversationOptions
         abortController = null
         sending.value = false
       }
+      schedulePersist()
       notify()
     }
   }
@@ -527,7 +581,6 @@ function createAIConversation({ identity, storage, stream }: ConversationOptions
   restore()
   scope.run(() => {
     watch(selectedWorkflowId, workflowId => switchConversation(workflowId), { flush: 'sync' })
-    watch([messages, runs, conversationId, selectedWorkflowId], schedulePersist, { deep: true })
   })
 
   return {

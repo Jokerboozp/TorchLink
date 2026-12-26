@@ -336,7 +336,7 @@ func (c *alarmNoiseChecker) Check(ctx context.Context, req plugin.InspectionRequ
 	for _, item := range req.Page {
 		ids = append(ids, item.Device.ID)
 	}
-	err := c.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, DeviceIDs: ids, Start: since30d, End: req.Now}, func(a model.Alarm) error {
+	err := c.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, DeviceIDs: ids, Start: since30d, End: req.Now, Summary: true}, func(a model.Alarm) error {
 		st := byDevice[a.DeviceID]
 		if st == nil {
 			st = &stats{name: a.DeviceName}

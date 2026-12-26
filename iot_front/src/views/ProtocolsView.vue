@@ -1,6 +1,5 @@
 <script setup>
 import { takeNavigation } from '../router/paths'
-defineEmits(['navigate'])
 import ProtocolPackageUpload from '../components/ProtocolPackageUpload.vue'
 import ProtocolPreviewPanel from '../components/ProtocolPreviewPanel.vue'
 import { transportLabel, statusLabel } from '../presentation'
@@ -10,6 +9,7 @@ import { UiMessage } from '../ui/feedback.js'
 import { api, download, formatTime, isAbort, notifyError, pretty } from '../api'
 import { useListLoader } from '../composables/useListLoader'
 import { confirmDelete } from '../deleteAction'
+import { clientPagination } from '../listPagination'
 import { RefreshCw, Search, Upload } from '@lucide/vue'
 import DataTableCard from '../components/layout/DataTableCard.vue'
 import FilterBar from '../components/layout/FilterBar.vue'
@@ -21,12 +21,12 @@ const protocols = ref([])
 const keyword = ref('')
 const protocolPage = ref(1)
 const protocolPageSize = ref(10)
+const protocolRows = computed(() => protocols.value.map(row => ({ ...row, newest: newestRelease(row) })))
 const filteredProtocols = computed(() => {
   const q = keyword.value.trim().toLowerCase()
-  if (!q) return protocols.value
-  return protocols.value.filter(row => {
-    const newest = newestRelease(row)
-    const cat = newest.artifact?.deviceCategory
+  if (!q) return protocolRows.value
+  return protocolRows.value.filter(row => {
+    const cat = row.newest.artifact?.deviceCategory
     return [row.definition.name, row.definition.id, row.definition.vendor, cat, label(categories, cat, '')].some(v =>
       String(v || '')
         .toLowerCase()
@@ -34,18 +34,10 @@ const filteredProtocols = computed(() => {
     )
   })
 })
-const pagedProtocols = computed(() =>
-  filteredProtocols.value.slice((protocolPage.value - 1) * protocolPageSize.value, protocolPage.value * protocolPageSize.value)
-)
+const { paged: pagedProtocols } = clientPagination(filteredProtocols, protocolPage, protocolPageSize)
 watch(keyword, () => {
   protocolPage.value = 1
 })
-watch(
-  () => filteredProtocols.value.length,
-  total => {
-    protocolPage.value = Math.min(protocolPage.value, Math.max(1, Math.ceil(total / protocolPageSize.value)))
-  }
-)
 const loading = ref(false)
 const result = ref(null)
 const uploading = ref(false)
@@ -210,7 +202,7 @@ const statusText = value => statusLabel(value) || value || '—'
 const statusType = value => (value === 'PUBLISHED' ? 'success' : value === 'REVOKED' ? 'danger' : 'warning')
 
 function protocolActions(row) {
-  const newest = newestRelease(row)
+  const newest = row.newest || newestRelease(row)
   const actions = [{ key: 'versions', label: '版本管理', onClick: () => manageVersions(row) }]
   if (newest.version) {
     actions.unshift({ key: 'detail', label: '查看详情', onClick: () => viewRelease(row, newest) })
@@ -297,30 +289,19 @@ onMounted(async () => {
           ></ui-table-column
         >
         <ui-table-column label="最新版本" width="140" show-overflow-tooltip
-          ><template #default="{ row }">{{ newestRelease(row).version || '—' }}</template></ui-table-column
+          ><template #default="{ row }">{{ row.newest.version || '—' }}</template></ui-table-column
         >
         <ui-table-column label="消防品类" width="130"
-          ><template #default="{ row }">{{
-            label(categories, newestRelease(row).artifact?.deviceCategory, '通用')
-          }}</template></ui-table-column
+          ><template #default="{ row }">{{ label(categories, row.newest.artifact?.deviceCategory, '通用') }}</template></ui-table-column
         >
         <ui-table-column label="传输与解析" min-width="200"
           ><template #default="{ row }"
-            >{{ transportLabel(newestRelease(row).transport) }} ·
-            {{ label(parsers, newestRelease(row).parserType, 'Go 协议包') }}</template
+            >{{ transportLabel(row.newest.transport) }} · {{ label(parsers, row.newest.parserType, 'Go 协议包') }}</template
           ></ui-table-column
         >
         <ui-table-column label="状态" width="110"
           ><template #default="{ row }"
-            ><StatusDot
-              :tone="
-                statusType(newestRelease(row).status) === 'success'
-                  ? 'success'
-                  : statusType(newestRelease(row).status) === 'danger'
-                    ? 'danger'
-                    : 'warning'
-              "
-              :label="statusText(newestRelease(row).status)" /></template
+            ><StatusDot :tone="statusType(row.newest.status)" :label="statusText(row.newest.status)" /></template
         ></ui-table-column>
         <ui-table-column label="版本数" width="85"
           ><template #default="{ row }">{{ row.releases?.length || 0 }}</template></ui-table-column

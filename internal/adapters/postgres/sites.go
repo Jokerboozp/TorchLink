@@ -66,19 +66,15 @@ func (r *Repository) LoadSiteState(ctx context.Context, tenant string) (model.Si
 			return err
 		}
 		var err error
-		state, err = loadSites(ctx, tx, tenant, false)
+		state, err = loadSites(ctx, tx, tenant)
 		return err
 	})
 	return state, err
 }
 
-func loadSites(ctx context.Context, tx pgx.Tx, tenant string, forUpdate bool) (model.SiteState, error) {
+func loadSites(ctx context.Context, tx pgx.Tx, tenant string) (model.SiteState, error) {
 	var state model.SiteState
-	lock := ""
-	if forUpdate {
-		lock = " FOR UPDATE"
-	}
-	err := tx.QueryRow(ctx, `SELECT revision FROM site_revision WHERE tenant_id=$1`+lock, tenant).Scan(&state.Revision)
+	err := tx.QueryRow(ctx, `SELECT revision FROM site_revision WHERE tenant_id=$1`, tenant).Scan(&state.Revision)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return state, err
 	}

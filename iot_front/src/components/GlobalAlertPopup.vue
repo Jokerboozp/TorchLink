@@ -66,20 +66,23 @@ function handleStorage(event) {
 function handleRealtime(event) {
   const topic = String(event?.detail?.topic || '')
   const payload = event?.detail?.payload
-  if (topic.includes('/iot/alarm/')) {
+  let parsed = payload
+  if (typeof payload === 'string') {
     try {
-      const data = typeof payload === 'string' ? JSON.parse(payload) : payload
-      const status = String(data?.status || '').trim().toUpperCase()
-      const alarmId = String(data?.alarmId || data?.id || '')
-      if (alarmId && status && status !== 'ACTIVE') {
-        popupAlerts.value = popupAlerts.value.filter(item => item.alarmId !== alarmId && item.id !== alarmId)
-        if (!popupAlerts.value.length) hiddenCount.value = 0
-      }
+      parsed = JSON.parse(payload)
     } catch {
-      /* 忽略非 JSON 载荷 */
+      parsed = payload
     }
   }
-  const alert = parseRealtimeAlert(topic, payload)
+  if (topic.includes('/iot/alarm/') && parsed && typeof parsed === 'object') {
+    const status = String(parsed.status || '').trim().toUpperCase()
+    const alarmId = String(parsed.alarmId || parsed.id || '')
+    if (alarmId && status && status !== 'ACTIVE') {
+      popupAlerts.value = popupAlerts.value.filter(item => item.alarmId !== alarmId && item.id !== alarmId)
+      if (!popupAlerts.value.length) hiddenCount.value = 0
+    }
+  }
+  const alert = parseRealtimeAlert(topic, parsed)
   if (!alert || isDuplicate(alert)) return
 
   syncSettings()
@@ -160,18 +163,18 @@ async function testSound() {
 
 defineExpose({ openSettings })
 
-onMounted(() => {
-  syncSettings()
-  window.addEventListener('iot:realtime', handleRealtime)
-  window.addEventListener('storage', handleStorage)
-})
-
 const unlockEvents = ['pointerdown', 'keydown']
 function unlockOnce() {
   unlockAlarmAudio()
   for (const name of unlockEvents) window.removeEventListener(name, unlockOnce, true)
 }
-for (const name of unlockEvents) window.addEventListener(name, unlockOnce, true)
+
+onMounted(() => {
+  syncSettings()
+  window.addEventListener('iot:realtime', handleRealtime)
+  window.addEventListener('storage', handleStorage)
+  for (const name of unlockEvents) window.addEventListener(name, unlockOnce, true)
+})
 
 onBeforeUnmount(() => {
   for (const name of unlockEvents) window.removeEventListener(name, unlockOnce, true)

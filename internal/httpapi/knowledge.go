@@ -38,10 +38,6 @@ func (s *Server) knowledgeWorkflowExists(ctx context.Context, workflowID string)
 	return false, nil
 }
 
-func defaultWorkflowKnowledgeBinding(tenantID, workflowID string) model.WorkflowKnowledgeBinding {
-	return aiworkflow.DefaultWorkflowKnowledgeBinding(tenantID, workflowID)
-}
-
 func (s *Server) workflowKnowledgeBinding(w http.ResponseWriter, r *http.Request) {
 	c := claims(r)
 	workflowID := strings.TrimSpace(r.PathValue("id"))
@@ -56,7 +52,7 @@ func (s *Server) workflowKnowledgeBinding(w http.ResponseWriter, r *http.Request
 			return
 		}
 		if binding.WorkflowID == "" {
-			binding = defaultWorkflowKnowledgeBinding(c.TenantID, workflowID)
+			binding = aiworkflow.DefaultWorkflowKnowledgeBinding(c.TenantID, workflowID)
 		}
 		write(w, 200, binding)
 		return
@@ -121,11 +117,11 @@ func (s *Server) testWorkflowKnowledge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if binding.WorkflowID == "" {
-		binding = defaultWorkflowKnowledgeBinding(c.TenantID, workflowID)
+		binding = aiworkflow.DefaultWorkflowKnowledgeBinding(c.TenantID, workflowID)
 	}
 	binding.TopK, binding.MinScore = in.TopK, in.MinScore
 	started := time.Now()
-	hits, err := s.searchWorkflowKnowledge(r.Context(), c.TenantID, question, binding)
+	hits, err := aiworkflow.SearchWorkflowKnowledge(r.Context(), s.engine.KB, c.TenantID, question, binding)
 	if err != nil {
 		s.log.WarnContext(r.Context(), "knowledge test search failed", "workflowId", workflowID, "error", err)
 		problem(w, http.StatusBadGateway, "知识检索失败，请检查向量服务状态后重试")
@@ -140,10 +136,6 @@ func (s *Server) testWorkflowKnowledge(w http.ResponseWriter, r *http.Request) {
 		items = append(items, map[string]any{"documentId": hit.DocumentID, "filename": hit.Filename, "chunkIndex": hit.ChunkIndex, "score": math.Round(hit.Score*1000) / 1000, "keywordOnly": hit.KeywordOnly, "content": string(content)})
 	}
 	write(w, http.StatusOK, map[string]any{"items": items, "keywordOnly": aiworkflow.KeywordOnlyHits(hits), "durationMs": time.Since(started).Milliseconds()})
-}
-
-func (s *Server) searchWorkflowKnowledge(ctx context.Context, tenantID, question string, binding model.WorkflowKnowledgeBinding) ([]ports.KnowledgeHit, error) {
-	return aiworkflow.SearchWorkflowKnowledge(ctx, s.engine.KB, tenantID, question, binding)
 }
 
 func (s *Server) knowledgeDocs(w http.ResponseWriter, r *http.Request) {

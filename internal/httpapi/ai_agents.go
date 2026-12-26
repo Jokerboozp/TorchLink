@@ -89,37 +89,14 @@ func (s *Server) aiWorkflowManifests(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) saveAIWorkflow(w http.ResponseWriter, r *http.Request) {
-	if !s.platformActionAllowed(r) {
-		problem(w, http.StatusForbidden, "模型、向量服务与智能体配置对全平台生效，只能由平台管理员或运维租户修改")
-		return
-	}
-	manager, ok := s.engine.AIWorkflows.(ports.AIWorkflowManager)
-	if !ok {
-		problem(w, http.StatusServiceUnavailable, "AI runtime does not support dynamic agents")
-		return
-	}
-	var manifest ports.AIWorkflowManifest
-	if decode(w, r, &manifest) != nil {
-		return
-	}
-	if err := validateAIWorkflowManifest(manifest); err != nil {
-		problem(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	plugin, err := manager.SaveWorkflow(r.Context(), manifest)
-	err = s.recordAIWorkflowChange(r.Context(), ports.StoredAIWorkflowManifest{ID: manifest.ID, Manifest: manifest}, err)
-	if err != nil {
-		if s.log != nil {
-			s.log.WarnContext(r.Context(), "save dynamic AI workflow failed", "workflow", manifest.ID, "error", err)
-		}
-		problem(w, http.StatusBadGateway, "AI runtime rejected the agent manifest")
-		return
-	}
-	s.audit(r, "ai.workflow.agent.save", "ai-workflow", plugin.ID, map[string]any{"name": plugin.Name, "version": plugin.Version, "enabled": plugin.Enabled, "capabilities": len(plugin.Capabilities), "knowledgeEnabled": plugin.KnowledgeEnabled})
-	write(w, http.StatusCreated, plugin)
+	s.upsertAIWorkflow(w, r, false)
 }
 
 func (s *Server) updateAIWorkflow(w http.ResponseWriter, r *http.Request) {
+	s.upsertAIWorkflow(w, r, true)
+}
+
+func (s *Server) upsertAIWorkflow(w http.ResponseWriter, r *http.Request, update bool) {
 	if !s.platformActionAllowed(r) {
 		problem(w, http.StatusForbidden, "模型、向量服务与智能体配置对全平台生效，只能由平台管理员或运维租户修改")
 		return
@@ -133,47 +110,59 @@ func (s *Server) updateAIWorkflow(w http.ResponseWriter, r *http.Request) {
 	if decode(w, r, &manifest) != nil {
 		return
 	}
-	workflowID := strings.TrimSpace(r.PathValue("id"))
-	if workflowID == "" || workflowID != manifest.ID {
-		problem(w, http.StatusUnprocessableEntity, "workflow path id must match the manifest id")
-		return
+	if update {
+		workflowID := strings.TrimSpace(r.PathValue("id"))
+		if workflowID == "" || workflowID != manifest.ID {
+			problem(w, http.StatusUnprocessableEntity, "workflow path id must match the manifest id")
+			return
+		}
 	}
 	if err := validateAIWorkflowManifest(manifest); err != nil {
 		problem(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	if catalog, supportsCatalog := s.engine.AIWorkflows.(ports.AIWorkflowAdminManager); supportsCatalog {
-		items, err := catalog.ListWorkflowManifests(r.Context())
-		if err != nil {
-			if s.log != nil {
-				s.log.WarnContext(r.Context(), "check AI workflow before update failed", "workflow", manifest.ID, "error", err)
+	if update {
+		if catalog, supportsCatalog := s.engine.AIWorkflows.(ports.AIWorkflowAdminManager); supportsCatalog {
+			items, err := catalog.ListWorkflowManifests(r.Context())
+			if err != nil {
+				if s.log != nil {
+					s.log.WarnContext(r.Context(), "check AI workflow before update failed", "workflow", manifest.ID, "error", err)
+				}
+				problem(w, http.StatusBadGateway, "AI 工作流引擎无法读取智能体清单")
+				return
 			}
-			problem(w, http.StatusBadGateway, "AI 工作流引擎无法读取智能体清单")
-			return
-		}
-		found := false
-		for _, item := range items {
-			if item.ID == manifest.ID {
-				found = true
-				break
+			found := false
+			for _, item := range items {
+				if item.ID == manifest.ID {
+					found = true
+					break
+				}
 			}
-		}
-		if !found {
-			problem(w, http.StatusNotFound, "workflow plugin was not found")
-			return
+			if !found {
+				problem(w, http.StatusNotFound, "workflow plugin was not found")
+				return
+			}
 		}
 	}
 	plugin, err := manager.SaveWorkflow(r.Context(), manifest)
 	err = s.recordAIWorkflowChange(r.Context(), ports.StoredAIWorkflowManifest{ID: manifest.ID, Manifest: manifest}, err)
 	if err != nil {
+		action := "save"
+		if update {
+			action = "update"
+		}
 		if s.log != nil {
-			s.log.WarnContext(r.Context(), "update dynamic AI workflow failed", "workflow", manifest.ID, "error", err)
+			s.log.WarnContext(r.Context(), action+" dynamic AI workflow failed", "workflow", manifest.ID, "error", err)
 		}
 		problem(w, http.StatusBadGateway, "AI runtime rejected the agent manifest")
 		return
 	}
-	s.audit(r, "ai.workflow.agent.update", "ai-workflow", plugin.ID, map[string]any{"name": plugin.Name, "version": plugin.Version, "enabled": plugin.Enabled, "capabilities": len(plugin.Capabilities), "knowledgeEnabled": plugin.KnowledgeEnabled})
-	write(w, http.StatusOK, plugin)
+	auditAction, status := "ai.workflow.agent.save", http.StatusCreated
+	if update {
+		auditAction, status = "ai.workflow.agent.update", http.StatusOK
+	}
+	s.audit(r, auditAction, "ai-workflow", plugin.ID, map[string]any{"name": plugin.Name, "version": plugin.Version, "enabled": plugin.Enabled, "capabilities": len(plugin.Capabilities), "knowledgeEnabled": plugin.KnowledgeEnabled})
+	write(w, status, plugin)
 }
 
 func (s *Server) deleteAIWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -237,7 +226,7 @@ func validateAIWorkflowManifest(manifest ports.AIWorkflowManifest) error {
 	if ports.IsBuiltinAIWorkflow(manifest.ID) {
 		return errors.New("built-in Agent ids cannot be overwritten")
 	}
-	if !boundedText(manifest.Name, 128) || !boundedText(manifest.Description, 1024) || !boundedText(manifest.Version, 64) || !boundedText(manifest.Persona, 16384) || !validWorkflowModel(manifest.DefaultModel) {
+	if !boundedText(manifest.Name, 128) || !boundedText(manifest.Description, 1024) || !boundedText(manifest.Version, 64) || !boundedText(manifest.Persona, 16384) || !validAIModelName(manifest.DefaultModel) {
 		return errors.New("name, description, version, persona and defaultModel are required and exceed no field limits")
 	}
 	if manifest.MaxTokens < 1 || manifest.MaxTokens > 8192 || len(manifest.Capabilities) < 1 || len(manifest.Capabilities) > 32 || len(manifest.AllowedTools) < 1 || len(manifest.AllowedTools) > len(dynamicAgentTools) {
@@ -276,19 +265,6 @@ func validWorkflowIdentifier(value string) bool {
 	}
 	for index, char := range value {
 		if char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || index > 0 && strings.ContainsRune("._:-", char) {
-			continue
-		}
-		return false
-	}
-	return true
-}
-
-func validWorkflowModel(value string) bool {
-	if value == "" || len(value) > 128 {
-		return false
-	}
-	for index, char := range value {
-		if char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || index > 0 && strings.ContainsRune("._:/-", char) {
 			continue
 		}
 		return false

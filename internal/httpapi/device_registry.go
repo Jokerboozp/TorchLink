@@ -3,8 +3,6 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -176,19 +174,7 @@ func (s *Server) batchDeviceOperations(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnprocessableEntity, "维护时长须在 0 至 525600 分钟之间")
 		return
 	}
-	seen := make(map[string]struct{}, len(in.DeviceIDs))
-	ids := make([]string, 0, len(in.DeviceIDs))
-	for _, raw := range in.DeviceIDs {
-		id := strings.TrimSpace(raw)
-		if id == "" {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
-	}
+	ids := dedupTrimmedIDs(in.DeviceIDs)
 	if len(ids) == 0 {
 		problem(w, http.StatusUnprocessableEntity, "请至少选择一台设备")
 		return
@@ -586,9 +572,4 @@ func deviceAuthUnavailable(w http.ResponseWriter, err error) bool {
 
 func newDeviceCredential() model.DeviceCredential {
 	return model.DeviceCredential{AccessKey: "dk_" + randomHex(8), Secret: "ds_" + randomHex(18)}
-}
-
-func secretHash(secret string) string {
-	h := sha256.Sum256([]byte(secret))
-	return hex.EncodeToString(h[:])
 }

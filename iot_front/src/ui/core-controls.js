@@ -184,7 +184,7 @@ export const UiInput = defineComponent({
 
       const inputType = props.type === 'password' ? (passwordVisible.value ? 'text' : 'password') : props.type || 'text'
       const showClear = Boolean(props.clearable && val && !isDisabled && !props.readonly)
-      const showPwd = Boolean((props.showPassword || props.type === 'password') && props.showPassword)
+      const showPwd = Boolean(props.showPassword)
 
       return h(
         'div',

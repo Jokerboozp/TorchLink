@@ -312,8 +312,12 @@ func (p *smokeFalseAlarmProvider) Collect(ctx context.Context, req plugin.Diagno
 		now = time.Now().UnixMilli()
 	}
 	since30d := now - int64(30*24*time.Hour/time.Millisecond)
-	total30d, false30d, real30d := 0, 0, 0
+	total30d, false30d, real30d, scanned := 0, 0, 0, 0
 	err := p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, DeviceID: req.DeviceID, Start: since30d, End: now, Summary: true}, func(a model.Alarm) error {
+		if scanned >= alarmContextHistoryScan {
+			return errAlarmScanLimit
+		}
+		scanned++
 		if a.ID == req.AlarmID || a.LastTriggeredAt < since30d || a.LastTriggeredAt > now {
 			return nil
 		}
@@ -328,7 +332,7 @@ func (p *smokeFalseAlarmProvider) Collect(ctx context.Context, req plugin.Diagno
 		}
 		return nil
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, errAlarmScanLimit) {
 		return plugin.EvidenceBlock{}, err
 	}
 	hour := time.UnixMilli(now).In(model.ReportZone).Hour()
@@ -368,8 +372,12 @@ func (p *waterSystemCorrelationProvider) Collect(ctx context.Context, req plugin
 	}
 	since2h := now - 2*60*60*1000
 	var peerAlarms []map[string]any
-	sameBuildingCount, peerCount := 0, 0
+	sameBuildingCount, peerCount, scanned := 0, 0, 0
 	err := p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, Start: since2h, End: now, Summary: true}, func(a model.Alarm) error {
+		if scanned >= alarmContextHistoryScan {
+			return errAlarmScanLimit
+		}
+		scanned++
 		if a.ID == req.AlarmID || a.DeviceID == req.DeviceID || a.LastTriggeredAt < since2h || a.LastTriggeredAt > now {
 			return nil
 		}
@@ -400,7 +408,7 @@ func (p *waterSystemCorrelationProvider) Collect(ctx context.Context, req plugin
 		}
 		return nil
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, errAlarmScanLimit) {
 		return plugin.EvidenceBlock{}, err
 	}
 	return plugin.EvidenceBlock{
@@ -509,7 +517,12 @@ func (p *spatialStormCorrelationProvider) Collect(ctx context.Context, req plugi
 	alarmTypes := map[string]int{}
 	sameFloorCount := 0
 	sameBuildingCount := 0
+	scanned := 0
 	err := p.engine.Repo.EachAlarm(ctx, ports.AlarmFilter{TenantID: req.TenantID, Start: since10m, End: now, Summary: true}, func(a model.Alarm) error {
+		if scanned >= alarmContextHistoryScan {
+			return errAlarmScanLimit
+		}
+		scanned++
 		if a.ID == req.AlarmID || a.LastTriggeredAt < since10m || a.LastTriggeredAt > now {
 			return nil
 		}
@@ -543,7 +556,7 @@ func (p *spatialStormCorrelationProvider) Collect(ctx context.Context, req plugi
 		}
 		return nil
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, errAlarmScanLimit) {
 		return plugin.EvidenceBlock{}, err
 	}
 	if sameBuildingCount == 0 {

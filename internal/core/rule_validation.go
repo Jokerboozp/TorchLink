@@ -13,6 +13,10 @@ import (
 var ruleFieldPattern = regexp.MustCompile(`^(properties\.|tags\.|event\.)?[A-Za-z_][A-Za-z0-9_.-]*$`)
 
 func (e *Engine) ValidateRuleDraft(ctx context.Context, rule model.AlarmRule) ([]string, []string, error) {
+	return e.ValidateRuleDraftWithExisting(ctx, rule, nil)
+}
+
+func (e *Engine) ValidateRuleDraftWithExisting(ctx context.Context, rule model.AlarmRule, existing []model.AlarmRule) ([]string, []string, error) {
 	if strings.TrimSpace(rule.Name) == "" || strings.TrimSpace(rule.AlarmType) == "" {
 		return nil, nil, fmt.Errorf("rule schema: name and alarmType are required")
 	}
@@ -126,9 +130,12 @@ func (e *Engine) ValidateRuleDraft(ctx context.Context, rule model.AlarmRule) ([
 			warnings = append(warnings, "产品未声明物模型字段，已完成字段语法校验，启用前需人工核对")
 		}
 	}
-	existing, err := e.Repo.ListRules(ctx, rule.TenantID)
-	if err != nil {
-		return nil, nil, err
+	if existing == nil {
+		var err error
+		existing, err = e.Repo.ListRules(ctx, rule.TenantID)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	conflicts := []string{}
 	for _, other := range existing {

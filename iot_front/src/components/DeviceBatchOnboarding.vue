@@ -90,11 +90,13 @@ const credentialNames = {
   EXPIRED: '已过期，请到设备详情重签',
   REISSUE_REQUIRED: '请到设备详情重签'
 }
+let checkVersion = 0
 function invalidate() {
+  checkVersion += 1
   preflight.value = null
   savedRequest.value = null
 }
-watch([productId, profileId, mode, transport, text], invalidate)
+watch([productId, profileId, mode, transport, text, deviceRole], invalidate)
 async function chooseProduct() {
   const current = ++version
   plan.value = null
@@ -131,22 +133,14 @@ async function check() {
   try {
     if (!productId.value || !plan.value) throw new Error('请选择设备模板')
     if (defaultConnection.value.mode === 'listener' && !profileId.value) throw new Error('模板还没有可用公共连接，请先在模板中准备')
+    const currentCheck = checkVersion
     const body = {
       productId: productId.value,
       connection: defaultConnection.value,
       rows: parseDeviceRows(text.value, defaultConnection.value.mode, deviceRole.value)
     }
-    const snapshot = JSON.stringify(body)
-    const result = await api('/api/v1/onboarding/batches/preflight', { method: 'POST', body: snapshot })
-    if (
-      snapshot !==
-      JSON.stringify({
-        productId: productId.value,
-        connection: defaultConnection.value,
-        rows: parseDeviceRows(text.value, defaultConnection.value.mode, deviceRole.value)
-      })
-    )
-      return
+    const result = await api('/api/v1/onboarding/batches/preflight', { method: 'POST', body: JSON.stringify(body) })
+    if (currentCheck !== checkVersion) return
     preflight.value = result
     savedRequest.value = body
   } catch (cause) {

@@ -148,12 +148,7 @@ func (s *Server) downloadRaw(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err, "")
 		return
 	}
-	filename := strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' {
-			return r
-		}
-		return '_'
-	}, idx.MessageID) + ".json"
+	filename := safeAttachmentName(idx.MessageID) + ".json"
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 	w.Header().Set("X-Content-SHA256", idx.PayloadHash)
@@ -177,42 +172,76 @@ func (s *Server) downloadRawBatch(w http.ResponseWriter, r *http.Request) {
 		problem(w, 422, "no more than 500 raw messages may be downloaded at once")
 		return
 	}
+	ids := dedupTrimmedIDs(in.MessageIDs)
+	if len(ids) == 0 {
+		problem(w, http.StatusUnprocessableEntity, "at least one valid messageId is required")
+		return
+	}
 	type archivedRaw struct {
 		Index   model.RawArchiveIndex
 		Message model.RawMessage
 	}
-	items := make([]archivedRaw, 0, len(in.MessageIDs))
-	seen := make(map[string]struct{}, len(in.MessageIDs))
+	type fetchResult struct {
+		item     archivedRaw
+		notFound bool
+		err      error
+	}
+	fetched := make([]fetchResult, len(ids))
+	tenantID := claims(r).TenantID
+	ctx := r.Context()
+	// Bound concurrency to 8 so batch zip exports avoid 500x2 serial round-trips
+	// while keeping DB pool and archive I/O pressure bounded.
+	sem := make(chan struct{}, min(8, len(ids)))
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(pos int, msgID string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			idx, err := s.engine.Repo.GetRawIndex(ctx, tenantID, msgID)
+			if err != nil {
+				fetched[pos] = fetchResult{notFound: true, err: err}
+				return
+			}
+			fetched[pos] = fetchResult{item: archivedRaw{Index: idx}}
+		}(i, id)
+	}
+	wg.Wait()
 	totalPayloadSize := 0
-	for _, id := range in.MessageIDs {
-		id = strings.TrimSpace(id)
-		if id == "" {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		idx, err := s.engine.Repo.GetRawIndex(r.Context(), claims(r).TenantID, id)
-		if err != nil {
+	for i, id := range ids {
+		if fetched[i].notFound {
 			problem(w, 404, "raw message not found: "+id)
 			return
 		}
-		totalPayloadSize += idx.PayloadSize
+		totalPayloadSize += fetched[i].item.Index.PayloadSize
 		if totalPayloadSize > 100*1024*1024 {
 			problem(w, 413, "selected raw messages exceed the 100 MiB batch limit")
 			return
 		}
-		raw, err := s.engine.GetRaw(r.Context(), idx)
-		if err != nil {
-			s.fail(w, r, err, "raw archive could not be read: "+id)
+	}
+	for i := range ids {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(pos int) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			raw, err := s.engine.GetRaw(ctx, fetched[pos].item.Index)
+			if err != nil {
+				fetched[pos].err = err
+				return
+			}
+			fetched[pos].item.Message = raw
+		}(i)
+	}
+	wg.Wait()
+	items := make([]archivedRaw, len(ids))
+	for i, id := range ids {
+		if fetched[i].err != nil {
+			s.fail(w, r, fetched[i].err, "raw archive could not be read: "+id)
 			return
 		}
-		items = append(items, archivedRaw{Index: idx, Message: raw})
-	}
-	if len(items) == 0 {
-		problem(w, http.StatusUnprocessableEntity, "at least one valid messageId is required")
-		return
+		items[i] = fetched[i].item
 	}
 	var archive bytes.Buffer
 	zw := zip.NewWriter(&archive)

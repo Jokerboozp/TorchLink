@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"iot-platform/internal/model"
 )
@@ -74,16 +75,35 @@ func alarmHistoryProperties(product *model.Product, ruleFields []string) []model
 // context instead of repeating overlapping raw windows.
 func (e *Service) alarmPropertyHistory(ctx context.Context, alarm model.Alarm, product *model.Product, ruleFields []string) []map[string]any {
 	end := alarm.LastTriggeredAt
-	out := []map[string]any{}
-	for _, field := range alarmHistoryProperties(product, ruleFields) {
-		items, err := e.engine.Repo.PropertyHistory(ctx, alarm.TenantID, alarm.DeviceID, field.Identifier, end-alarmHistoryDayMs, end, alarmHistoryLimit)
-		if err != nil || len(items) == 0 {
-			continue
-		}
-		if summary := summarizePropertyHistory(field.Identifier, items, end); summary != nil {
-			for key, value := range thingFieldSemantics(field) {
-				summary[key] = value
+	fields := alarmHistoryProperties(product, ruleFields)
+	if len(fields) == 0 {
+		return []map[string]any{}
+	}
+	results := make([]map[string]any, len(fields))
+	sem := make(chan struct{}, min(4, len(fields)))
+	var wg sync.WaitGroup
+	for i, field := range fields {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(idx int, f model.ThingField) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			items, err := e.engine.Repo.PropertyHistory(ctx, alarm.TenantID, alarm.DeviceID, f.Identifier, end-alarmHistoryDayMs, end, alarmHistoryLimit)
+			if err != nil || len(items) == 0 {
+				return
 			}
+			if summary := summarizePropertyHistory(f.Identifier, items, end); summary != nil {
+				for key, value := range thingFieldSemantics(f) {
+					summary[key] = value
+				}
+				results[idx] = summary
+			}
+		}(i, field)
+	}
+	wg.Wait()
+	out := make([]map[string]any, 0, len(fields))
+	for _, summary := range results {
+		if summary != nil {
 			out = append(out, summary)
 		}
 	}

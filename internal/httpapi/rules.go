@@ -95,6 +95,7 @@ func (s *Server) saveRule(w http.ResponseWriter, r *http.Request) {
 	v.TenantID = c.TenantID
 	status := http.StatusCreated
 	wasEnabled := false
+	var existingRules []model.AlarmRule
 	if id := r.PathValue("id"); id != "" {
 		status = http.StatusOK
 		v.ID = id
@@ -103,6 +104,7 @@ func (s *Server) saveRule(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, err, "")
 			return
 		}
+		existingRules = items
 		found := false
 		for _, current := range items {
 			if current.ID == id {
@@ -128,17 +130,7 @@ func (s *Server) saveRule(w http.ResponseWriter, r *http.Request) {
 		v.CreatedAt = now
 	}
 	v.UpdatedAt = now
-	if len(v.Conditions) == 0 && strings.TrimSpace(v.Expression) == "" {
-		problem(w, 422, "at least one condition or a Gengine expression is required")
-		return
-	}
-	if v.Expression != "" {
-		if err := core.ValidateGengineExpression(v.Expression); err != nil {
-			problem(w, 422, err.Error())
-			return
-		}
-	}
-	_, conflicts, validationErr := s.engine.ValidateRuleDraft(r.Context(), v)
+	_, conflicts, validationErr := s.engine.ValidateRuleDraftWithExisting(r.Context(), v, existingRules)
 	if validationErr != nil {
 		problem(w, 422, validationErr.Error())
 		return

@@ -434,17 +434,20 @@ export const UiDateRange = defineComponent({
                           [h('small', null, '结束'), h('span', null, draftEnd.value ? formatDateTime(draftEnd.value.getTime()) : '未选择')]
                         )
                       ]),
-                      renderCalendar({
-                        viewYear: viewYear.value,
-                        viewMonth: viewMonth.value,
-                        onPrev: () => shiftMonth(-1),
-                        onNext: () => shiftMonth(1),
-                        selectedDate: activeDate,
-                        rangeStart: draftStart.value,
-                        rangeEnd: draftEnd.value,
-                        isDisabled: props.disableFuture ? d => startOfDayMs(d) > startOfDayMs(new Date()) : null,
-                        onSelect: setActiveDate
-                      }),
+                      (() => {
+                        const todayMs = props.disableFuture ? startOfDayMs(new Date()) : 0
+                        return renderCalendar({
+                          viewYear: viewYear.value,
+                          viewMonth: viewMonth.value,
+                          onPrev: () => shiftMonth(-1),
+                          onNext: () => shiftMonth(1),
+                          selectedDate: activeDate,
+                          rangeStart: draftStart.value,
+                          rangeEnd: draftEnd.value,
+                          isDisabled: props.disableFuture ? d => startOfDayMs(d) > todayMs : null,
+                          onSelect: setActiveDate
+                        })
+                      })(),
                       renderTimeRow(
                         curHour,
                         curMin,

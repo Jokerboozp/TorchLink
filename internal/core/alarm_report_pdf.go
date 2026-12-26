@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	"iot-platform/internal/model"
@@ -28,8 +29,7 @@ const alarmReportBottom = 52.0
 func (p *alarmReportPage) newPage() {
 	p.c = &inspectionPDFCanvas{}
 	p.pages = append(p.pages, p.c)
-	p.c.fillRect(0, 792, inspectionPDFPageWidth, 50, inspectionPDFNavy)
-	p.c.fillRect(0, 792, 6, 50, inspectionPDFRed)
+	p.c.drawBanner(inspectionPDFRed, true)
 	p.c.mixedText(inspectionPDFLeft, 812, "消防告警月报 "+p.report.Month, 14, inspectionPDFWhite, "F3")
 	p.c.rightText(inspectionPDFRight, 813, "生成 "+inspectionTime(p.report.GeneratedAt), 8, inspectionPDFWhite, "F2")
 	p.y = 768
@@ -87,16 +87,13 @@ func RenderAlarmMonthlyPDF(report model.AlarmMonthlyReport) ([]byte, error) {
 	drawAlarmReportHighlights(p)
 
 	for index, page := range p.pages {
-		page.line(inspectionPDFLeft, 37, inspectionPDFRight, 37, inspectionPDFLine, 0.7)
-		page.mixedText(inspectionPDFLeft, inspectionPDFFooterY, "iot-platform | 消防告警月报", 7.6, inspectionPDFMuted, "F2")
-		page.rightText(inspectionPDFRight, inspectionPDFFooterY, fmt.Sprintf("第 %d / %d 页", index+1, len(p.pages)), 7.6, inspectionPDFMuted, "F2")
+		page.footer("iot-platform | 消防告警月报", index+1, len(p.pages))
 	}
 	return renderCanvasPDF(p.pages, "Alarm Monthly Report")
 }
 
 func drawAlarmReportCover(c *inspectionPDFCanvas, r model.AlarmMonthlyReport) {
-	c.fillRect(0, 760, inspectionPDFPageWidth, 82, inspectionPDFNavy)
-	c.fillRect(0, 760, 7, 82, inspectionPDFRed)
+	c.drawBanner(inspectionPDFRed, false)
 	c.mixedText(inspectionPDFLeft, 807, "消防告警月报", 22, inspectionPDFWhite, "F3")
 	period := time.UnixMilli(r.Start).In(model.ReportZone).Format("2006-01-02") + " 至 " + time.UnixMilli(r.End-1).In(model.ReportZone).Format("2006-01-02")
 	c.mixedText(inspectionPDFLeft, 784, "统计期间 "+period+"（按告警最后发生时间，北京时间）", 9.5, inspectionPDFWhite, "F2")
@@ -335,23 +332,38 @@ func (e *Engine) AlarmMonthlyReport(ctx context.Context, tenant string, month ti
 	report := model.AlarmMonthlyReport{TenantID: tenant, Month: start.Format("2006-01"), Start: start.UnixMilli(), End: end.UnixMilli(), GeneratedAt: e.Clock.Now().UnixMilli(), Highlights: []model.Alarm{}}
 	// The filter's end is inclusive.
 	filter := ports.AlarmFilter{TenantID: tenant, Start: report.Start, End: report.End - 1, Summary: true}
-	var err error
-	if report.Stats, err = e.Repo.AlarmDispositionStats(ctx, filter); err != nil {
-		return report, err
-	}
-	if report.Breakdown, err = e.Repo.AlarmBreakdown(ctx, filter); err != nil {
-		return report, err
-	}
-	err = e.Repo.EachAlarm(ctx, filter, func(a model.Alarm) error {
-		if !keepHighlight(a) {
+	var (
+		statsErr, breakdownErr, eachErr error
+		wg                              sync.WaitGroup
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		report.Stats, statsErr = e.Repo.AlarmDispositionStats(ctx, filter)
+	}()
+	go func() {
+		defer wg.Done()
+		report.Breakdown, breakdownErr = e.Repo.AlarmBreakdown(ctx, filter)
+	}()
+	go func() {
+		defer wg.Done()
+		eachErr = e.Repo.EachAlarm(ctx, filter, func(a model.Alarm) error {
+			if !keepHighlight(a) {
+				return nil
+			}
+			if len(report.Highlights) >= MaxReportHighlights {
+				report.Omitted++
+				return nil
+			}
+			report.Highlights = append(report.Highlights, a)
 			return nil
+		})
+	}()
+	wg.Wait()
+	for _, err := range []error{statsErr, breakdownErr, eachErr} {
+		if err != nil {
+			return report, err
 		}
-		if len(report.Highlights) >= MaxReportHighlights {
-			report.Omitted++
-			return nil
-		}
-		report.Highlights = append(report.Highlights, a)
-		return nil
-	})
-	return report, err
+	}
+	return report, nil
 }

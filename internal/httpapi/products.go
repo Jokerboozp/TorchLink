@@ -171,19 +171,7 @@ func (s *Server) batchProductOperations(w http.ResponseWriter, r *http.Request) 
 		problem(w, http.StatusForbidden, "无权批量编辑设备模板")
 		return
 	}
-	seen := make(map[string]struct{}, len(in.ProductIDs))
-	ids := make([]string, 0, len(in.ProductIDs))
-	for _, raw := range in.ProductIDs {
-		id := strings.TrimSpace(raw)
-		if id == "" {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		ids = append(ids, id)
-	}
+	ids := dedupTrimmedIDs(in.ProductIDs)
 	if len(ids) == 0 {
 		problem(w, http.StatusUnprocessableEntity, "请至少选择一个设备模板")
 		return
@@ -198,6 +186,15 @@ func (s *Server) batchProductOperations(w http.ResponseWriter, r *http.Request) 
 	}
 	tenantID := claims(r).TenantID
 	now := time.Now().UnixMilli()
+	var preloaded map[string]model.Product
+	if action != "delete" {
+		loaded, err := s.engine.Repo.GetProductsByIDs(r.Context(), tenantID, ids)
+		if err != nil {
+			s.fail(w, r, err, "读取设备模板失败")
+			return
+		}
+		preloaded = loaded
+	}
 	succeeded := 0
 	disabledDevices := 0
 	errs := make([]batchProductError, 0)
@@ -205,9 +202,9 @@ func (s *Server) batchProductOperations(w http.ResponseWriter, r *http.Request) 
 		var opErr error
 		switch action {
 		case "enable", "disable":
-			prod, err := s.engine.Repo.GetProduct(r.Context(), tenantID, prodID)
-			if err != nil {
-				opErr = err
+			prod, ok := preloaded[prodID]
+			if !ok {
+				opErr = model.ErrNotFound
 				break
 			}
 			if action == "enable" {

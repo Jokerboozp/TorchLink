@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"iot-platform/internal/model"
+	"iot-platform/internal/onboarding"
 	"iot-platform/internal/parser"
 )
 
@@ -183,16 +184,13 @@ func (s *Server) ensureTestManagedDevice(ctx context.Context, tenantID, id, prod
 	created := false
 	credential := model.DeviceCredential{}
 	if err != nil {
-		credential = newDeviceCredential()
 		device = testManagedDevice(tenantID, id, productID, now)
-		device.AccessKey = credential.AccessKey
-		device.SecretHash = secretHash(credential.Secret)
-		device.SecretHint = credential.Secret[len(credential.Secret)-6:]
 		created = true
-	} else if device.AccessKey == "" {
+	}
+	if created || device.AccessKey == "" {
 		credential = newDeviceCredential()
 		device.AccessKey = credential.AccessKey
-		device.SecretHash = secretHash(credential.Secret)
+		device.SecretHash = onboarding.Hash(credential.Secret)
 		device.SecretHint = credential.Secret[len(credential.Secret)-6:]
 	}
 	if created || reset || device.ProductID != productID || device.Status != "ENABLED" || device.DeviceRole != "DIRECT" {

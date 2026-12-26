@@ -87,23 +87,23 @@ export const UiSelect = defineComponent({
     })
 
     return () => {
-      const slotOptions = nested(slots.default?.())
-        .filter(node => node.type === UiOption || node.type?.name === 'UiOption')
-        .map(node => ({
-          label: node.props?.label ?? String(node.props?.value ?? ''),
-          value: node.props?.value,
-          disabled: Boolean(node.props?.disabled)
-        }))
-      const allOptions = Array.isArray(props.options) ? props.options : slotOptions
+      const allOptions = Array.isArray(props.options)
+        ? props.options
+        : nested(slots.default?.())
+            .filter(node => node.type === UiOption || node.type?.name === 'UiOption')
+            .map(node => ({
+              label: node.props?.label ?? String(node.props?.value ?? ''),
+              value: node.props?.value,
+              disabled: Boolean(node.props?.disabled)
+            }))
       const selectedArray = props.multiple ? (Array.isArray(props.modelValue) ? props.modelValue : []) : []
+      const selectedSet = props.multiple ? new Set(selectedArray) : null
+      const optionLabelMap = new Map(allOptions.map(opt => [opt.value, opt.label]))
       const hasValue = props.multiple
         ? selectedArray.length > 0
         : props.modelValue !== '' && props.modelValue !== null && props.modelValue !== undefined
 
-      const labelOf = value => {
-        const hit = allOptions.find(opt => opt.value === value)
-        return hit ? hit.label : String(value)
-      }
+      const labelOf = value => (optionLabelMap.has(value) ? optionLabelMap.get(value) : String(value))
 
       const keyword = query.value.trim().toLowerCase()
       const filteredOptions =
@@ -154,18 +154,19 @@ export const UiSelect = defineComponent({
         const visibleTags = props.collapseTags ? selectedArray.slice(0, 2) : selectedArray
         const hiddenCount = selectedArray.length - visibleTags.length
         return h('span', { class: 'ui-select__tags' }, [
-          ...visibleTags.map(v =>
-            h('span', { key: String(v), class: 'ui-select__tag' }, [
-              h('span', labelOf(v)),
+          ...visibleTags.map(v => {
+            const text = labelOf(v)
+            return h('span', { key: String(v), class: 'ui-select__tag' }, [
+              h('span', text),
               !props.disabled
                 ? h(
                     'button',
-                    { type: 'button', class: 'ui-select__tag-remove', 'aria-label': `移除 ${labelOf(v)}`, onClick: e => removeTag(v, e) },
+                    { type: 'button', class: 'ui-select__tag-remove', 'aria-label': `移除 ${text}`, onClick: e => removeTag(v, e) },
                     [h(X)]
                   )
                 : null
             ])
-          ),
+          }),
           hiddenCount > 0 ? h('span', { class: 'ui-select__tag ui-select__tag--more' }, `+${hiddenCount}`) : null
         ])
       }
@@ -267,7 +268,7 @@ export const UiSelect = defineComponent({
                             )
                           : null,
                         ...filteredOptions.map(opt => {
-                          const selected = props.multiple ? selectedArray.includes(opt.value) : props.modelValue === opt.value
+                          const selected = props.multiple ? selectedSet.has(opt.value) : props.modelValue === opt.value
                           return h(
                             'button',
                             {

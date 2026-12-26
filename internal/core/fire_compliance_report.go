@@ -200,8 +200,7 @@ func (e *Engine) FireComplianceReport(ctx context.Context, tenant string, month 
 func RenderFireCompliancePDF(r model.FireComplianceReport) ([]byte, error) {
 	c := &inspectionPDFCanvas{}
 	pages := []*inspectionPDFCanvas{c}
-	c.fillRect(0, 760, inspectionPDFPageWidth, 82, inspectionPDFNavy)
-	c.fillRect(0, 760, 7, 82, inspectionPDFRed)
+	c.drawBanner(inspectionPDFRed, false)
 	c.mixedText(inspectionPDFLeft, 807, "消防合规与接警 SLA 运营报告", 20, inspectionPDFWhite, "F3")
 	c.mixedText(inspectionPDFLeft, 780, fmt.Sprintf("统计月份：%s    生成时间：%s", r.Month, inspectionTime(r.GeneratedAt)), 9.5, inspectionPDFWhite, "F2")
 
@@ -209,8 +208,7 @@ func RenderFireCompliancePDF(r model.FireComplianceReport) ([]byte, error) {
 	newPage := func() {
 		c = &inspectionPDFCanvas{}
 		pages = append(pages, c)
-		c.fillRect(0, 792, inspectionPDFPageWidth, 50, inspectionPDFNavy)
-		c.fillRect(0, 792, 6, 50, inspectionPDFRed)
+		c.drawBanner(inspectionPDFRed, true)
 		c.mixedText(inspectionPDFLeft, 812, "消防合规与接警 SLA 运营报告 "+r.Month, 13, inspectionPDFWhite, "F3")
 		y = 768
 	}
@@ -277,9 +275,7 @@ func RenderFireCompliancePDF(r model.FireComplianceReport) ([]byte, error) {
 	}
 
 	for idx, page := range pages {
-		page.line(inspectionPDFLeft, 37, inspectionPDFRight, 37, inspectionPDFLine, 0.7)
-		page.mixedText(inspectionPDFLeft, inspectionPDFFooterY, "FirePulse | 消防合规与接警 SLA 报告", 7.6, inspectionPDFMuted, "F2")
-		page.rightText(inspectionPDFRight, inspectionPDFFooterY, fmt.Sprintf("第 %d / %d 页", idx+1, len(pages)), 7.6, inspectionPDFMuted, "F2")
+		page.footer("FirePulse | 消防合规与接警 SLA 报告", idx+1, len(pages))
 	}
 	return renderCanvasPDF(pages, "Fire Compliance SLA Report")
 }

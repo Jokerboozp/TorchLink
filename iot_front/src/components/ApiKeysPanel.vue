@@ -1,10 +1,10 @@
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { Copy } from '@lucide/vue'
-import { UiMessage, UiMessageBox } from '../ui/feedback.js'
+import { UiMessage } from '../ui/feedback.js'
 import { api, formatTime, isAbort, notifyError } from '../api'
 import { useListLoader } from '../composables/useListLoader'
-import { confirmDelete } from '../deleteAction'
+import { confirmDelete, confirmed } from '../deleteAction'
 import DataTableCard from './layout/DataTableCard.vue'
 import RowActions from './layout/RowActions.vue'
 import StatusDot from './layout/StatusDot.vue'
@@ -20,9 +20,11 @@ const keys = ref([]),
   editingId = ref(''),
   issuedKey = ref('')
 const form = reactive({ name: '', username: '', capabilities: [], expiresAt: null })
-const capabilityName = id => capabilities.value.find(item => item.id === id)?.name || id
+const capabilityById = computed(() => new Map(capabilities.value.map(item => [item.id, item.name])))
+const userByUsername = computed(() => new Map(props.users.map(item => [item.username, item])))
+const capabilityName = id => capabilityById.value.get(id) || id
 const userName = username => {
-  const user = props.users.find(item => item.username === username)
+  const user = userByUsername.value.get(username)
   return user ? `${user.displayName || user.username}（${user.username}）` : `${username}（已不存在）`
 }
 const expired = key => key.expiresAt > 0 && key.expiresAt <= Date.now()
@@ -104,16 +106,17 @@ function remove(key) {
   })
 }
 async function rotate(key) {
+  const ok = await confirmed(`为“${key.name}”生成新密钥？旧密钥将立即失效，原有开放接口能力授权保持不变。`, '轮换密钥', {
+    type: 'warning'
+  })
+  if (!ok) return
   try {
-    await UiMessageBox.confirm(`为“${key.name}”生成新密钥？旧密钥将立即失效，原有开放接口能力授权保持不变。`, '轮换密钥', {
-      type: 'warning'
-    })
     const data = await api(`/api/v1/access/api-keys/${encodeURIComponent(key.id)}/rotate`, { method: 'POST' })
     issuedKey.value = data.apiKey
     dialog.value = 'issued'
     await load()
   } catch (e) {
-    if (e !== 'cancel' && e !== 'close') notifyError(e)
+    notifyError(e)
   }
 }
 async function copy(text, message) {
@@ -138,7 +141,7 @@ function actions(key) {
   ]
 }
 defineExpose({ load, create: () => edit() })
-load()
+onMounted(load)
 </script>
 
 <template>

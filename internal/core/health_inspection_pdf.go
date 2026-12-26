@@ -40,7 +40,6 @@ var (
 	inspectionPDFBlueTint  = inspectionPDFColor{r: 0.93, g: 0.97, b: 0.99}
 	inspectionPDFTealTint  = inspectionPDFColor{r: 0.92, g: 0.98, b: 0.97}
 	inspectionPDFAmberTint = inspectionPDFColor{r: 1.00, g: 0.97, b: 0.90}
-	inspectionPDFRedTint   = inspectionPDFColor{r: 1.00, g: 0.94, b: 0.94}
 	inspectionPDFWhite     = inspectionPDFColor{r: 1.00, g: 1.00, b: 1.00}
 )
 
@@ -54,7 +53,7 @@ func RenderHealthInspectionPDF(report model.DeviceHealthReport) ([]byte, error) 
 		pages = append(pages, &inspectionPDFCanvas{})
 	}
 	for index := range pages {
-		pages[index].footer(index+1, len(pages))
+		pages[index].footer("iot-platform | 智能巡检报告", index+1, len(pages))
 	}
 	return renderCanvasPDF(pages, "Health Inspection Report")
 }
@@ -140,9 +139,19 @@ func (c *inspectionPDFCanvas) rightText(right, y float64, value string, size flo
 	c.mixedText(right-inspectionPDFTextWidth(value, size), y, value, size, color, latinFont)
 }
 
-func (c *inspectionPDFCanvas) footer(page, total int) {
+func (c *inspectionPDFCanvas) drawBanner(accent inspectionPDFColor, compact bool) {
+	if compact {
+		c.fillRect(0, 792, inspectionPDFPageWidth, 50, inspectionPDFNavy)
+		c.fillRect(0, 792, 6, 50, accent)
+		return
+	}
+	c.fillRect(0, 760, inspectionPDFPageWidth, 82, inspectionPDFNavy)
+	c.fillRect(0, 760, 7, 82, accent)
+}
+
+func (c *inspectionPDFCanvas) footer(label string, page, total int) {
 	c.line(inspectionPDFLeft, 37, inspectionPDFRight, 37, inspectionPDFLine, 0.7)
-	c.mixedText(inspectionPDFLeft, inspectionPDFFooterY, "iot-platform | 智能巡检报告", 7.6, inspectionPDFMuted, "F2")
+	c.mixedText(inspectionPDFLeft, inspectionPDFFooterY, label, 7.6, inspectionPDFMuted, "F2")
 	c.rightText(inspectionPDFRight, inspectionPDFFooterY, fmt.Sprintf("第 %d / %d 页", page, total), 7.6, inspectionPDFMuted, "F2")
 }
 
@@ -209,16 +218,12 @@ func drawInspectionOverviewPages(report model.DeviceHealthReport) []*inspectionP
 }
 
 func drawInspectionHeader(c *inspectionPDFCanvas, report model.DeviceHealthReport, compact bool) {
+	c.drawBanner(inspectionPDFTeal, compact)
 	if compact {
-		c.fillRect(0, 792, inspectionPDFPageWidth, 50, inspectionPDFNavy)
-		c.fillRect(0, 792, 6, 50, inspectionPDFTeal)
 		c.mixedText(inspectionPDFLeft, 812, "设备智能巡检报告", 14, inspectionPDFWhite, "F3")
 		c.rightText(inspectionPDFRight, 813, "生成 "+inspectionTime(report.GeneratedAt), 8, inspectionPDFWhite, "F2")
 		return
 	}
-
-	c.fillRect(0, 760, inspectionPDFPageWidth, 82, inspectionPDFNavy)
-	c.fillRect(0, 760, 7, 82, inspectionPDFTeal)
 	c.mixedText(inspectionPDFLeft, 807, "设备智能巡检报告", 22, inspectionPDFWhite, "F3")
 	c.mixedText(inspectionPDFLeft, 784, "消防物联网设备健康与运行状态综合评估", 9.5, inspectionPDFWhite, "F2")
 	tenant := strings.TrimSpace(report.TenantID)
@@ -488,7 +493,7 @@ func drawInspectionDeviceRow(c *inspectionPDFCanvas, item model.DeviceHealthItem
 	drawInspectionBadge(c, 293, top-11, inspectionDataStatus(item.DataStatus), inspectionDataColor(item.DataStatus), 69)
 	c.mixedText(370, top-18, inspectionTime(item.LastSeenAt), 8, inspectionPDFText, "F2")
 
-	severity, _ := inspectionSeverityStyle(item.Severity)
+	severity := inspectionSeverityColor(item.Severity)
 	drawInspectionBadge(c, 470, top-11, inspectionSeverity(item.Severity), severity, 75)
 	c.mixedText(470, top-32, fmt.Sprintf("活动告警 %d", item.ActiveAlarmCount), 7.8, severity, "F2")
 
@@ -601,16 +606,16 @@ func inspectionDataColor(value string) inspectionPDFColor {
 	}
 }
 
-func inspectionSeverityStyle(value string) (inspectionPDFColor, inspectionPDFColor) {
+func inspectionSeverityColor(value string) inspectionPDFColor {
 	switch strings.ToUpper(strings.TrimSpace(value)) {
 	case "CRITICAL", "HIGH":
-		return inspectionPDFRed, inspectionPDFRedTint
+		return inspectionPDFRed
 	case "MEDIUM":
-		return inspectionPDFAmber, inspectionPDFAmberTint
+		return inspectionPDFAmber
 	case "INFO":
-		return inspectionPDFGreen, inspectionPDFTealTint
+		return inspectionPDFGreen
 	default:
-		return inspectionPDFMuted, inspectionPDFSurface
+		return inspectionPDFMuted
 	}
 }
 

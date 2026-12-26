@@ -121,18 +121,20 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const result = await api(
+    const connTask = api(
       `${base()}/connection${selectedProfile.value ? `?profileId=${encodeURIComponent(selectedProfile.value)}` : ''}`,
       { signal: controller.signal }
     )
+    const independentJobs = Promise.all([loadList('history'), loadList('events'), loadSignals(current)])
+    const result = await connTask
     if (current !== generation) return
     if (!result?.device?.id) throw new Error('设备连接信息不完整，请刷新后重试。')
     data.value = result
     selectedProfile.value = result.profile?.id || ''
-    const jobs = [loadList('history'), loadList('events'), loadSignals(current)]
-    if (isParent.value) jobs.push(loadList('children'))
-    if (result.connector === 'MQTT') jobs.push(loadList('commands'))
-    await Promise.all(jobs)
+    const dependentJobs = [independentJobs]
+    if (isParent.value) dependentJobs.push(loadList('children'))
+    if (result.connector === 'MQTT') dependentJobs.push(loadList('commands'))
+    await Promise.all(dependentJobs)
   } catch (cause) {
     if (current === generation && cause.name !== 'AbortError') {
       data.value = null

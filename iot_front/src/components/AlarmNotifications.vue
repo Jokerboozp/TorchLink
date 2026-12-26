@@ -1,6 +1,6 @@
 <script setup>
 // 告警详情中的通知记录：各级通知的渠道、接收人、发送状态与失败原因。
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { api, isAbort } from '../api'
 import { useListLoader } from '../composables/useListLoader'
 import { taskStatuses, taskTone } from '../notifications'
@@ -26,7 +26,6 @@ async function load() {
 const time = value => formatTime(value, '')
 const stageText = item => (item.kind === 'recovery' ? '恢复通知' : item.stage === 0 ? '第 1 级' : `第 ${item.stage + 1} 级（升级）`)
 watch(() => props.alarmId, load, { immediate: true })
-onBeforeUnmount(loader.cancel)
 defineExpose({ load })
 </script>
 

@@ -36,6 +36,24 @@ func (s *Server) alarmDispositionRoutes() {
 	s.router.GET(fireCompliancePath, s.authorize("viewer"), s.endpoint(s.fireComplianceReport))
 }
 
+func normalizeAlarmDisposition(d model.AlarmDisposition) (model.AlarmDisposition, string) {
+	d.Result = strings.ToUpper(strings.TrimSpace(d.Result))
+	d.Notes = strings.TrimSpace(d.Notes)
+	d.RootCauseCategory = model.NormalizeRootCauseCategory(d.RootCauseCategory)
+	d.RootCauseDetail = strings.TrimSpace(d.RootCauseDetail)
+	switch {
+	case !model.ValidDispositionResult(d.Result):
+		return d, "请选择核实结论：真实火警、误报、测试、检修或设备故障"
+	case len([]rune(d.Notes)) > 2000:
+		return d, "处置说明不超过 2000 字"
+	case len([]rune(d.RootCauseCategory)) > 64:
+		return d, "真实根因分类不超过 64 字"
+	case len([]rune(d.RootCauseDetail)) > 1000:
+		return d, "真实根因详情不超过 1000 字"
+	}
+	return d, ""
+}
+
 func (s *Server) verifyAlarm(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		model.AlarmDisposition
@@ -44,27 +62,12 @@ func (s *Server) verifyAlarm(w http.ResponseWriter, r *http.Request) {
 	if decode(w, r, &in) != nil {
 		return
 	}
-	in.Result = strings.ToUpper(strings.TrimSpace(in.Result))
-	in.Notes = strings.TrimSpace(in.Notes)
-	in.RootCauseCategory = model.NormalizeRootCauseCategory(in.RootCauseCategory)
-	in.RootCauseDetail = strings.TrimSpace(in.RootCauseDetail)
-	if !model.ValidDispositionResult(in.Result) {
-		problem(w, 422, "请选择核实结论：真实火警、误报、测试、检修或设备故障")
+	disp, msg := normalizeAlarmDisposition(in.AlarmDisposition)
+	if msg != "" {
+		problem(w, 422, msg)
 		return
 	}
-	if len([]rune(in.Notes)) > 2000 {
-		problem(w, 422, "处置说明不超过 2000 字")
-		return
-	}
-	if len([]rune(in.RootCauseCategory)) > 64 {
-		problem(w, 422, "真实根因分类不超过 64 字")
-		return
-	}
-	if len([]rune(in.RootCauseDetail)) > 1000 {
-		problem(w, 422, "真实根因详情不超过 1000 字")
-		return
-	}
-	a, err := s.engine.VerifyAlarm(r.Context(), claims(r).TenantID, r.PathValue("id"), in.AlarmDisposition, in.DispatchID, claims(r).Username)
+	a, err := s.engine.VerifyAlarm(r.Context(), claims(r).TenantID, r.PathValue("id"), disp, in.DispatchID, claims(r).Username)
 	switch {
 	case errors.Is(err, devicescope.ErrDenied):
 		scopeDenied(w, r, "无权处置该设备的告警")

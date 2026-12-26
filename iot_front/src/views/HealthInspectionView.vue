@@ -41,9 +41,11 @@ const sites = ref({ units: [], buildings: [] })
 const buildings = computed(() => (sites.value.buildings || []).filter(b => !scope.value.siteId || b.unitId === scope.value.siteId))
 const history = ref([])
 const historyLoading = ref(false)
+const unitNameById = computed(() => new Map((sites.value.units || []).map(u => [u.id, u.name])))
+const buildingNameById = computed(() => new Map((sites.value.buildings || []).map(b => [b.id, b.name])))
 function scopeLabel(s) {
-  const unit = (sites.value.units || []).find(u => u.id === s?.siteId)?.name || s?.siteId
-  const building = (sites.value.buildings || []).find(b => b.id === s?.buildingId)?.name || s?.buildingId
+  const unit = unitNameById.value.get(s?.siteId) || s?.siteId
+  const building = buildingNameById.value.get(s?.buildingId) || s?.buildingId
   return [unit, building, categories[s?.deviceCategory] || s?.deviceCategory].filter(Boolean).join(' / ') || '全部设备'
 }
 async function loadHistory() {
@@ -60,7 +62,24 @@ async function loadHistory() {
 }
 const pageLoader = useListLoader()
 const error = ref('')
-const trendHistory = computed(() => [...history.value].slice(0, 10).reverse())
+const trendHistory = computed(() =>
+  history.value
+    .slice(0, 10)
+    .reverse()
+    .map(h => {
+      const total = h.counts?.total || 0
+      const healthy = h.counts?.healthy || 0
+      const critical = h.counts?.critical || 0
+      const formattedTime = formatTime(h.generatedAt)
+      return {
+        ...h,
+        formattedTime,
+        shortDate: formattedTime.slice(5, 10),
+        healthyPct: total ? Math.round((healthy / total) * 100) : 0,
+        riskPct: critical > 0 ? Math.min(100, Math.round((critical / (total || 1)) * 100)) : 0
+      }
+    })
+)
 const progressPercentage = computed(() => Math.max(0, Math.min(100, Number(progress.value?.progress || 0))))
 const progressStatus = computed(() =>
   progress.value?.status === 'failed' ? 'exception' : progress.value?.status === 'succeeded' ? 'success' : undefined
@@ -112,8 +131,10 @@ function handleProgress(value, token, announce = false) {
     report.value = value.report
     saveHealthInspection(inspectionStorage, inspectionIdentity(), value.report)
     void loadReportSummary(value.report.reportId)
-    void loadHistory()
-    if (announce && previous?.status === 'running') UiMessage.success('设备健康巡检已完成')
+    if (announce && previous?.status === 'running') {
+      void loadHistory()
+      UiMessage.success('设备健康巡检已完成')
+    }
   }
   if (value.status === 'failed') {
     error.value = value.error || '智能巡检失败，请稍后重试'
@@ -222,11 +243,7 @@ async function downloadPDF() {
 }
 
 onMounted(async () => {
-  const tasks = [
-    loadProgress().then(() => {
-      if (!history.value.length) void loadHistory()
-    })
-  ]
+  const tasks = [loadProgress(), loadHistory()]
   if (sessionStore.can('menu:sites')) {
     tasks.push(
       api('/api/v1/sites')
@@ -343,28 +360,15 @@ onBeforeUnmount(() => {
               type="button"
               class="trend-col"
               :class="{ active: h.reportId === report?.reportId }"
-              :title="`${formatTime(h.generatedAt)} · 正常 ${h.counts?.healthy || 0} / 关注 ${h.counts?.attention || 0} / 高风险 ${h.counts?.critical || 0} / 离线 ${h.counts?.offline || 0}`"
+              :title="`${h.formattedTime} · 正常 ${h.counts?.healthy || 0} / 关注 ${h.counts?.attention || 0} / 高风险 ${h.counts?.critical || 0} / 离线 ${h.counts?.offline || 0}`"
               @click="loadReportSummary(h.reportId)"
             >
               <span class="trend-bar-track">
-                <span
-                  class="trend-bar-healthy"
-                  :style="{
-                    height: `${h.counts?.total ? Math.round(((h.counts?.healthy || 0) / h.counts.total) * 100) : 0}%`
-                  }"
-                />
-                <span
-                  v-if="(h.counts?.critical || 0) > 0"
-                  class="trend-bar-risk"
-                  :style="{
-                    height: `${Math.min(100, Math.round(((h.counts?.critical || 0) / (h.counts?.total || 1)) * 100))}%`
-                  }"
-                />
+                <span class="trend-bar-healthy" :style="{ height: `${h.healthyPct}%` }" />
+                <span v-if="h.riskPct > 0" class="trend-bar-risk" :style="{ height: `${h.riskPct}%` }" />
               </span>
-              <small class="trend-pct"
-                >{{ h.counts?.total ? Math.round(((h.counts?.healthy || 0) / h.counts.total) * 100) : 0 }}%</small
-              >
-              <small class="trend-date">{{ formatTime(h.generatedAt).slice(5, 10) }}</small>
+              <small class="trend-pct">{{ h.healthyPct }}%</small>
+              <small class="trend-date">{{ h.shortDate }}</small>
             </button>
           </div>
         </div>

@@ -173,20 +173,23 @@ func saveAccess(ctx context.Context, tx pgx.Tx, tenant string, current, next mod
 		devices []string
 	}
 	sync := func(table, kind, idColumn string, old, desired []row) error {
-		oldBodies := map[string][]byte{}
-		oldDevices := map[string][]string{}
-		for _, r := range old {
-			oldBodies[r.id], oldDevices[r.id] = r.body, r.devices
+		oldBodies := make(map[string][]byte, len(old))
+		oldDevices := make(map[string][]string, len(old))
+		oldPos := make(map[string]int, len(old))
+		for pos, r := range old {
+			oldBodies[r.id], oldDevices[r.id], oldPos[r.id] = r.body, r.devices, pos
 		}
-		keep := map[string]bool{}
+		keep := make(map[string]bool, len(desired))
 		for position, r := range desired {
 			keep[r.id] = true
 			if previous, ok := oldBodies[r.id]; !ok || string(previous) != string(r.body) {
 				if _, err := tx.Exec(ctx, `INSERT INTO `+table+`(tenant_id,`+idColumn+`,position,body) VALUES($1,$2,$3,$4) ON CONFLICT(tenant_id,`+idColumn+`) DO UPDATE SET position=excluded.position,body=excluded.body`, tenant, r.id, position, r.body); err != nil {
 					return err
 				}
-			} else if _, err := tx.Exec(ctx, `UPDATE `+table+` SET position=$3 WHERE tenant_id=$1 AND `+idColumn+`=$2 AND position<>$3`, tenant, r.id, position); err != nil {
-				return err
+			} else if oldPos[r.id] != position {
+				if _, err := tx.Exec(ctx, `UPDATE `+table+` SET position=$3 WHERE tenant_id=$1 AND `+idColumn+`=$2 AND position<>$3`, tenant, r.id, position); err != nil {
+					return err
+				}
 			}
 			if kind != "" && !slices.Equal(oldDevices[r.id], r.devices) {
 				if _, err := tx.Exec(ctx, `DELETE FROM access_device_grant WHERE tenant_id=$1 AND subject_kind=$2 AND subject_id=$3`, tenant, kind, r.id); err != nil {

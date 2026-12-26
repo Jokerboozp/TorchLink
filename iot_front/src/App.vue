@@ -190,7 +190,7 @@ const scrollPositions = new Map()
 let historyNavigation = false
 const historyPosition = () => window.history.state?.position
 // 由路由历史在处理 popstate 时同步通知，早于本次导航完成；直接监听 popstate 会晚于路由自己的处理。
-router.options.history.listen((to, from, info) => {
+const stopHistoryListen = router.options.history.listen((to, from, info) => {
   historyNavigation = info.type === 'pop'
 })
 let cancelRestoreScroll = null
@@ -233,7 +233,7 @@ function rememberScroll() {
   const position = historyPosition()
   if (position !== undefined && contentArea.value) scrollPositions.set(position, contentArea.value.scrollTop)
 }
-router.beforeEach(async (to, from) => {
+const removeBeforeEach = router.beforeEach(async (to, from) => {
   if (!authenticated.value || !permissionState.ready) return true
   const page = to.meta.page
   if (!page || !can(menuPerm(page))) {
@@ -246,7 +246,7 @@ router.beforeEach(async (to, from) => {
   if (!confirmed && from.matched.length && hasUnsaved() && !(await confirmDiscard())) return false
   return true
 })
-router.afterEach((to, from, failure) => {
+const removeAfterEach = router.afterEach((to, from, failure) => {
   const detail = pendingDetail === undefined ? detailFromLocation(to.params, to.query) : pendingDetail
   pendingDetail = undefined
   if (failure || !authenticated.value || !permissionState.ready) return
@@ -561,6 +561,10 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  stopHistoryListen?.()
+  removeBeforeEach?.()
+  removeAfterEach?.()
+  cancelRestoreScroll?.()
   window.removeEventListener('iot:unauthorized', unauthorized)
   window.removeEventListener('storage', onStorage)
   window.removeEventListener('focus', syncOnFocus)

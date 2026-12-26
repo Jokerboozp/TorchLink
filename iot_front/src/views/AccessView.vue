@@ -1,8 +1,9 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { UiMessage, UiMessageBox } from '../ui/feedback.js'
+import { UiMessage } from '../ui/feedback.js'
 import { api, isAbort, notifyError, session } from '../api'
 import { useListLoader } from '../composables/useListLoader'
+import { confirmDelete } from '../deleteAction'
 import DeviceScopePicker from '../components/DeviceScopePicker.vue'
 import { userAccessPayload } from '../userAccess'
 import { roleDeviceScope } from '../permissionPresets'
@@ -18,7 +19,6 @@ import StatusDot from '../components/layout/StatusDot.vue'
 import { clientPagination } from '../listPagination'
 import { usePageState } from '../composables/usePageState.js'
 import { confirmClose, trackDialogForm } from '../composables/unsavedGuard.js'
-defineEmits(['navigate'])
 const tab = ref('roles'),
   users = ref([]),
   roles = ref([]),
@@ -27,6 +27,7 @@ const tab = ref('roles'),
   saving = ref(false),
   dialog = ref(''),
   editing = ref(false)
+const roleNameById = computed(() => new Map(roles.value.map(r => [r.id, r.name])))
 const user = reactive(userAccessPayload())
 const role = reactive({ id: '', name: '', description: '', permissions: [], deviceScope: 'none', deviceIds: [], unitIds: [] })
 const tenantId = ref(session.tenant),
@@ -181,18 +182,13 @@ async function save() {
     saving.value = false
   }
 }
-async function remove(kind, value) {
-  try {
-    await UiMessageBox.confirm(
-      `确认删除${kind === 'users' ? '用户' : '角色'}“${value.displayName || value.name || value.username}”？`,
-      '删除确认',
-      { type: 'warning' }
-    )
-    await api(`/api/v1/access/${kind}/${encodeURIComponent(value.username || value.id)}`, { method: 'DELETE' })
-    await load()
-  } catch (e) {
-    if (e !== 'cancel' && e !== 'close') notifyError(e)
-  }
+function remove(kind, value) {
+  const label = `${kind === 'users' ? '用户' : '角色'}“${value.displayName || value.name || value.username}”`
+  return confirmDelete({
+    label,
+    path: `/api/v1/access/${kind}/${encodeURIComponent(value.username || value.id)}`,
+    onDeleted: load
+  })
 }
 function reset(value) {
   password.username = value.username
@@ -290,7 +286,7 @@ function roleActions(row) {
         ><template #default="{ row }">{{ scopeLabel(row) }}</template></ui-table-column
       ><ui-table-column label="角色"
         ><template #default="{ row }">{{
-          row.roleIds.map(id => roles.find(r => r.id === id)?.name || id).join('、') || '未分配'
+          row.roleIds.map(id => roleNameById.get(id) || id).join('、') || '未分配'
         }}</template></ui-table-column
       ><ui-table-column label="状态" width="100"
         ><template #default="{ row }"

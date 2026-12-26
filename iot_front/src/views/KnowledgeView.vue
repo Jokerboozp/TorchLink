@@ -13,14 +13,18 @@ import KnowledgeBindingPanel from '../components/knowledge/KnowledgeBindingPanel
 import KnowledgeUploadDialog from '../components/knowledge/KnowledgeUploadDialog.vue'
 import KnowledgeDocumentDialog from '../components/knowledge/KnowledgeDocumentDialog.vue'
 import { useKnowledgeBinding } from '../composables/useKnowledgeBinding'
+import { useMediaQuery } from '../composables/useMediaQuery'
 import { confirmDelete } from '../deleteAction'
 import { usePagedList } from '../composables/usePagedList'
 import { formatBytes } from '../format'
-import { agentLabel, categoryLabel, isIndexing, needsChunkRefresh, retryable } from '../knowledge'
+import { agentKey, agentName, categoryLabel, isIndexing, needsChunkRefresh, retryable } from '../knowledge'
 
 const emit = defineEmits(['navigate'])
+const isNarrow = useMediaQuery('(max-width: 640px)')
 const documents = ref([])
 const agents = ref([])
+const agentNameById = computed(() => new Map(agents.value.map(item => [agentKey(item), agentName(item)])))
+const agentNameOf = id => (!id ? '未关联智能体' : agentNameById.value.get(id) || id)
 const loading = ref(false)
 const documentsError = ref('')
 const documentsLoaded = ref(false)
@@ -62,7 +66,7 @@ const filteredDocuments = computed(() => {
       }
     }
     if (!q) return true
-    return [doc.filename, doc.title, categoryLabel(doc.category), agentLabel(agents.value, doc.workflowId)]
+    return [doc.filename, doc.title, categoryLabel(doc.category), agentNameOf(doc.workflowId)]
       .some(v => String(v || '').toLowerCase().includes(q))
   })
 })
@@ -76,8 +80,10 @@ const summary = ref({ documents: 0, indexed: 0, failed: 0, chunks: 0, bytes: 0 }
 async function load(silent = false) {
   silent = silent === true
   const version = ++loadVersion
-  if (!silent) loading.value = true
-  if (!silent) agentError.value = ''
+  if (!silent) {
+    loading.value = true
+    agentError.value = ''
+  }
   try {
     const [documentResult, agentResult] = await Promise.allSettled([
       api(`/api/v1/knowledge/documents?page=${page.value}&pageSize=${pageSize.value}`),
@@ -101,7 +107,7 @@ async function load(silent = false) {
         const previous = selectedDocument.value
         const current = documents.value.find(item => item.id === previous.id)
         if (current) selectedDocument.value = current
-        if (silent && isIndexing(previous)) await showDocument(current || previous, true)
+        if (silent && isIndexing(previous)) void showDocument(current || previous, true)
       }
     } else {
       throw documentResult.reason
@@ -337,7 +343,7 @@ function removeDocument(row) {
           @update:page-size="changePageSize"
         >
 
-          <ui-table v-loading="loading" :data="filteredDocuments" class="knowledge-table">
+          <ui-table v-if="!isNarrow" v-loading="loading" :data="filteredDocuments" class="knowledge-table">
             <ui-table-column label="文档" min-width="280"
               ><template #default="{ row }"
                 ><div class="document-name">
@@ -350,7 +356,7 @@ function removeDocument(row) {
               ></ui-table-column
             >
             <ui-table-column label="关联智能体" min-width="150"
-              ><template #default="{ row }">{{ agentLabel(agents, row.workflowId) }}</template></ui-table-column
+              ><template #default="{ row }">{{ agentNameOf(row.workflowId) }}</template></ui-table-column
             >
             <ui-table-column label="索引状态与进度" min-width="165"
               ><template #default="{ row }"><KnowledgeIndexStatus :document="row" /></template
@@ -367,7 +373,7 @@ function removeDocument(row) {
             <template #empty><ui-empty :description="keyword.trim() || statusFilter ? '没有符合筛选条件的知识文档' : '还没有知识文档'" /></template>
           </ui-table>
 
-          <div v-loading="loading" class="knowledge-mobile-list">
+          <div v-else v-loading="loading" class="knowledge-mobile-list">
             <article v-for="row in filteredDocuments" :key="row.id" class="knowledge-mobile-document">
               <div class="knowledge-mobile-document-head">
                 <FileText class="document-icon" />
@@ -377,7 +383,7 @@ function removeDocument(row) {
                 </div>
               </div>
               <div class="knowledge-mobile-document-meta">
-                <span>{{ agentLabel(agents, row.workflowId) }}</span
+                <span>{{ agentNameOf(row.workflowId) }}</span
                 ><KnowledgeIndexStatus :document="row" />
               </div>
               <div class="knowledge-mobile-document-foot">

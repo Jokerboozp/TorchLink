@@ -325,7 +325,7 @@ async function preview() {
             v-for="item in releases"
             :key="item.id"
             :value="item.id"
-            :label="`${item.name} · ${item.version} · ${{ DRAFT: '草稿', VALIDATED: '已校验', PUBLISHED: '已发布', DEPRECATED: '已弃用' }[item.status] || item.status}`" /></ui-select
+            :label="`${item.name} · ${item.version} · ${statusLabel(item.status) || item.status}`" /></ui-select
       ></ui-form-item>
       <p v-if="selectedRelease" class="muted-text">
         {{ selectedRelease.protocolId }} @ {{ selectedRelease.version }} · {{ transportLabel(selectedRelease.transport) }}
