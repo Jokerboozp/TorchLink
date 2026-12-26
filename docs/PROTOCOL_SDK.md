@@ -43,6 +43,10 @@ GB/T 26875 和消防 Modbus TCP 示例从 1.0.1 起通过 `event.components` 按
 一键打包默认使用当前架构，可设置 `TARGET_OS=linux TARGET_ARCH=amd64`。多架构参数 `TARGET_PLATFORMS=linux/amd64,linux/arm64` 优先。
 
 ```bash
+# 运行内置示例协议包单元测试（含 GB/T 26875 与消防 Modbus TCP 分帧/解码/编码断言）
+go test -count=1 ./examples/protocols/...
+
+# 一键打包示例协议包
 bash scripts/build-example-protocols.sh ./dist/protocols
 ```
 

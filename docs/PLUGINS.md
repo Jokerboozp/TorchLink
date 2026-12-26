@@ -15,7 +15,7 @@ FirePulse 采用**“Go 编译期注册 + 运行期配置开关”**的双重可
 
 | 模块 ID | 说明 | 前端菜单 | 关闭后的后端裁剪 |
 |---|---|---|---|
-| `core` | 设备、产品、协议包、规则、告警、权限（不可关闭） | `dashboard`, `alarms`, `devices`, `products`, `protocols`, `rules`, `access` | 始终启用 |
+| `core` | 设备、产品、协议包、规则、告警、消控室大屏（`/wallboard`）、权限（不可关闭） | `dashboard`, `alarms`, `devices`, `products`, `protocols`, `rules`, `access` | 始终启用 |
 | `raw-ingest` | 原始报文归档/回放与模拟测试 | `raw`, `integration` | `/api/v1/raw-messages*`、`/api/v1/replays*`、`/api/v1/test-devices*` 返回 404 |
 | `sites` | 单位、建筑与楼层点位 | `sites`, `floorplan` | `/api/v1/sites*` 返回 404，裁剪 `query_site_topology` AI 工具 |
 | `cameras` | 视频监控（GB/T 28181 与 RTSP/RTMP 直播、平面图标点直播、PTZ 云台与录像回放、报警联动与自动抓拍留证） | `cameras` | 不启动 SIP 监听与离线扫描任务，`/api/v1/cameras*` 与 `/api/v1/alarms/:id/cameras*` 返回 404 |

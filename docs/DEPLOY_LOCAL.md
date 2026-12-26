@@ -13,7 +13,7 @@
 # 生成 .env.local、安装依赖并启动 PostgreSQL
 bash scripts/setup-local.sh
 
-# 可选组件可重复指定 --profile
+# 可选组件可重复指定 --profile（如 emqx、embedding、reranker、video）
 bash scripts/setup-local.sh --skip-code-deps --profile emqx --profile embedding
 
 # 3. 宿主机运行后端（默认监听 :8081）

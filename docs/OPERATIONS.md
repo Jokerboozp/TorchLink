@@ -30,6 +30,7 @@ POSTGRES_DB=restored bash scripts/pg-restore.sh ./backups/site.dump --files-to .
 - **协议包上传失败**：检查 `manifest.json` 架构与运行平台（`linux-amd64` / `linux-arm64`）是否一致、SHA256 是否匹配、内置样例是否通过。
 - **AI 告警归因或巡检无建议**：检查 `IOT_AI_API_KEY` / 模型管理配置是否有效，或 `IOT_ENABLED_PLUGINS` 是否禁用了 `ai-diagnosis` / `ai-inspection`。
 - **知识库检索无命中**：确认 `knowledge` 插件已启用，且外部 Embedding API 或 `--profile embedding` 容器健康。
+- **视频监控与国标接入异常**：确认已启用 `--profile video`（`zlmediakit`）且未禁用 `cameras` 插件；核对 `deploy/zlmediakit/config.ini` 与 `IOT_ZLM_SECRET` 一致，检查 `IOT_ZLM_RTC_HOST` / `IOT_ZLM_RTP_HOST` / `IOT_GB28181_SIP_HOST`、`IOT_CAMERA_ALLOWED_CIDRS` 白名单，以及宿主机 `5060`（SIP UDP/TCP）、`8000`（WebRTC）、`30000-30500`（国标 RTP）端口放行情况。
 - **升级注意事项**：禁止使用 `docker compose down -v`；修改 `.env` 中的 `POSTGRES_PASSWORD` 不会自动改已有数据卷内数据库密码。
 
 ## 4. 规则、巡检与协议升级核对
