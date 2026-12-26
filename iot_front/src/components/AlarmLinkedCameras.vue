@@ -108,6 +108,7 @@ watch(
         v-if="mediaConfigured"
         :camera-id="activeCamera.id"
         :camera-name="activeCamera.name"
+        :access-type="activeCamera.accessType"
         :alarm-id="alarm.alarmId || alarm.id"
         :has-sub-stream="activeCamera.hasSubStreamUrl"
         :initial-profile="compact && activeCamera.hasSubStreamUrl ? 'sub' : 'main'"

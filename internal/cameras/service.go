@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/netip"
 	"net/url"
@@ -570,6 +571,15 @@ func (s *Service) SaveCamera(ctx context.Context, tenantID string, in SaveCamera
 	existing.SiteID = strings.TrimSpace(in.SiteID)
 	existing.BuildingID = strings.TrimSpace(in.BuildingID)
 	existing.FloorID = strings.TrimSpace(in.FloorID)
+	if (in.X != nil) != (in.Y != nil) {
+		return Camera{}, Invalid("平面图坐标 X 与 Y 须同时提供或同时留空")
+	}
+	if in.X != nil && in.Y != nil {
+		if math.IsNaN(*in.X) || math.IsInf(*in.X, 0) || *in.X < 0 || *in.X > 1 ||
+			math.IsNaN(*in.Y) || math.IsInf(*in.Y, 0) || *in.Y < 0 || *in.Y > 1 {
+			return Camera{}, Invalid("平面图坐标 X 与 Y 须在 0 到 1 之间")
+		}
+	}
 	existing.X = in.X
 	existing.Y = in.Y
 	if in.Enabled != nil {
@@ -754,19 +764,27 @@ func streamKey(cam Camera, profile string) (app, stream string) {
 	return appProxy, cam.ID + "_main"
 }
 
-func (s *Service) startGBStream(ctx context.Context, cam Camera, stream string) error {
+func (s *Service) resolveOnlineGBDevice(ctx context.Context, tenantID, gbDeviceID string) (GBDevice, error) {
 	if s.gb == nil {
-		return ErrGBUnavailable
+		return GBDevice{}, ErrGBUnavailable
 	}
-	dev, err := s.store.FindGBDeviceByCode(ctx, cam.GBDeviceID)
+	dev, err := s.store.FindGBDeviceByCode(ctx, gbDeviceID)
 	if err != nil {
-		return err
+		return GBDevice{}, err
 	}
-	if dev.TenantID != cam.TenantID {
-		return ErrNotFound
+	if dev.TenantID != tenantID {
+		return GBDevice{}, ErrNotFound
 	}
 	if dev.Status != StatusOnline || dev.RemoteIP == "" || dev.RemotePort <= 0 {
-		return ErrDeviceOffline
+		return GBDevice{}, ErrDeviceOffline
+	}
+	return dev, nil
+}
+
+func (s *Service) openGBRTPStream(ctx context.Context, cam Camera, stream string, playback bool, startUnix, endUnix int64) error {
+	dev, err := s.resolveOnlineGBDevice(ctx, cam.TenantID, cam.GBDeviceID)
+	if err != nil {
+		return err
 	}
 	rtpIP := cmp.Or(s.cfg.ZLMRTCPublicIP, s.cfg.SIPHost)
 	if rtpIP == "" {
@@ -777,12 +795,23 @@ func (s *Service) startGBStream(ctx context.Context, cam Camera, stream string) 
 	if tcpPassive {
 		tcpMode = 1
 	}
-	ssrcStr, ssrcNum := s.gb.NextSSRC()
+	var ssrcStr string
+	var ssrcNum uint32
+	if playback {
+		ssrcStr, ssrcNum = s.gb.NextPlaybackSSRC()
+	} else {
+		ssrcStr, ssrcNum = s.gb.NextSSRC()
+	}
 	rtpPort, err := s.zlm.OpenRtpServer(ctx, stream, tcpMode, ssrcNum)
 	if err != nil {
 		return err
 	}
-	if _, err := s.gb.StartPlay(ctx, stream, dev.GBDeviceID, cam.GBChannelID, dev.RemoteIP, dev.RemotePort, rtpIP, rtpPort, tcpPassive, ssrcStr); err != nil {
+	if playback {
+		_, err = s.gb.StartPlayback(ctx, stream, dev.GBDeviceID, cam.GBChannelID, dev.RemoteIP, dev.RemotePort, rtpIP, rtpPort, tcpPassive, ssrcStr, startUnix, endUnix)
+	} else {
+		_, err = s.gb.StartPlay(ctx, stream, dev.GBDeviceID, cam.GBChannelID, dev.RemoteIP, dev.RemotePort, rtpIP, rtpPort, tcpPassive, ssrcStr)
+	}
+	if err != nil {
 		_ = s.zlm.CloseRtpServer(context.Background(), stream)
 		return err
 	}
@@ -790,6 +819,10 @@ func (s *Service) startGBStream(ctx context.Context, cam Camera, stream string) 
 	s.gbStreams[stream] = true
 	s.mu.Unlock()
 	return nil
+}
+
+func (s *Service) startGBStream(ctx context.Context, cam Camera, stream string) error {
+	return s.openGBRTPStream(ctx, cam, stream, false, 0, 0)
 }
 
 func (s *Service) startProxyStream(ctx context.Context, cam Camera, profile, app, stream string) error {
@@ -971,4 +1004,155 @@ func (s *Service) HandleZLMRTPTimeout(ctx context.Context, streamID string) {
 	if s.gb != nil {
 		_ = s.gb.StopPlay(ctx, streamID)
 	}
+}
+
+// ControlPTZ sends a GB/T 28181 PTZ command (up/down/left/right/zoom_in/zoom_out/stop).
+func (s *Service) ControlPTZ(ctx context.Context, tenantID, cameraID, cmd string, speed int) error {
+	cam, err := s.store.GetCamera(ctx, tenantID, cameraID)
+	if err != nil {
+		return err
+	}
+	if !cam.Enabled {
+		return Invalid("该摄像头已停用")
+	}
+	if cam.AccessType != AccessTypeGB28181 {
+		return Invalid("仅 GB/T 28181 国标摄像头支持云台控制")
+	}
+	dev, err := s.resolveOnlineGBDevice(ctx, tenantID, cam.GBDeviceID)
+	if err != nil {
+		return err
+	}
+	return s.gb.SendPTZ(ctx, dev.GBDeviceID, cam.GBChannelID, dev.RemoteIP, dev.RemotePort, cmd, speed)
+}
+
+// QueryRecordings lists historical recordings for a GB/T 28181 NVR channel or local ZLM MP4 clips.
+func (s *Service) QueryRecordings(ctx context.Context, tenantID, cameraID string, start, end time.Time) ([]RecordingItem, error) {
+	cam, err := s.store.GetCamera(ctx, tenantID, cameraID)
+	if err != nil {
+		return nil, err
+	}
+	if !cam.Enabled {
+		return nil, Invalid("该摄像头已停用")
+	}
+	if !end.After(start) {
+		return nil, Invalid("结束时间须晚于开始时间")
+	}
+	if cam.AccessType == AccessTypeGB28181 {
+		dev, err := s.resolveOnlineGBDevice(ctx, tenantID, cam.GBDeviceID)
+		if err != nil {
+			return nil, err
+		}
+		items, err := s.gb.QueryRecordInfo(ctx, dev.GBDeviceID, cam.GBChannelID, dev.RemoteIP, dev.RemotePort, start.Format("2006-01-02T15:04:05"), end.Format("2006-01-02T15:04:05"))
+		if err != nil {
+			return nil, err
+		}
+		out := make([]RecordingItem, 0, len(items))
+		for i, it := range items {
+			out = append(out, RecordingItem{
+				ID:        fmt.Sprintf("gb-%d", i+1),
+				Name:      cmp.Or(it.Name, fmt.Sprintf("%s ~ %s", it.StartTime, it.EndTime)),
+				Source:    "gb28181",
+				StartTime: it.StartTime,
+				EndTime:   it.EndTime,
+				FilePath:  it.FilePath,
+			})
+		}
+		return out, nil
+	}
+	if !s.MediaConfigured() {
+		return []RecordingItem{}, nil
+	}
+	app, stream := streamKey(cam, "main")
+	paths, err := s.zlm.GetMP4RecordFiles(ctx, app, stream, start.Format("2006-01-02"))
+	if err != nil {
+		return []RecordingItem{}, nil
+	}
+	out := make([]RecordingItem, 0, len(paths))
+	for i, p := range paths {
+		out = append(out, RecordingItem{
+			ID:        fmt.Sprintf("mp4-%d", i+1),
+			Name:      p,
+			Source:    "zlm_mp4",
+			StartTime: start.Format("2006-01-02"),
+			FilePath:  p,
+		})
+	}
+	return out, nil
+}
+
+// StartPlaybackSession starts an on-demand GB/T 28181 NVR playback stream via ZLM and signs a PlayToken.
+func (s *Service) StartPlaybackSession(ctx context.Context, tenantID, userID, cameraID string, start, end time.Time) (PlaySession, error) {
+	cam, err := s.store.GetCamera(ctx, tenantID, cameraID)
+	if err != nil {
+		return PlaySession{}, err
+	}
+	if !cam.Enabled {
+		return PlaySession{}, Invalid("该摄像头已停用")
+	}
+	if cam.AccessType != AccessTypeGB28181 {
+		return PlaySession{}, Invalid("仅 GB/T 28181 国标摄像头支持历史录像流回放")
+	}
+	if !s.MediaConfigured() {
+		return PlaySession{}, ErrMediaUnavailable
+	}
+	if !end.After(start) {
+		return PlaySession{}, Invalid("回放结束时间须晚于开始时间")
+	}
+	s.syncZLMWebRTCHost(ctx)
+	stream := fmt.Sprintf("gb_pb_%s_%d", cam.GBChannelID, time.Now().UnixMilli())
+	if err := s.openGBRTPStream(ctx, cam, stream, true, start.Unix(), end.Unix()); err != nil {
+		return PlaySession{}, err
+	}
+	token, exp, err := s.tokens.Issue(tenantID, userID, cam.ID, appGB28181, stream, time.Now())
+	if err != nil {
+		return PlaySession{}, err
+	}
+	return PlaySession{
+		CameraID:   cam.ID,
+		CameraName: cam.Name,
+		Profile:    "playback",
+		App:        appGB28181,
+		Stream:     stream,
+		Token:      token,
+		ExpiresAt:  exp,
+		WebRTCURL:  "/api/v1/cameras/stream/webrtc?token=" + url.QueryEscape(token),
+		FLVURL:     "/api/v1/cameras/stream/flv?token=" + url.QueryEscape(token),
+		Preferred:  "webrtc",
+	}, nil
+}
+
+// StartAlarmClipRecord starts a short (default 30s, max 60s) MP4 clip recording on ZLM for evidence retention.
+func (s *Service) StartAlarmClipRecord(ctx context.Context, tenantID, cameraID string, seconds int) error {
+	if seconds <= 0 {
+		seconds = 30
+	}
+	if seconds > 60 {
+		seconds = 60
+	}
+	cam, err := s.store.GetCamera(ctx, tenantID, cameraID)
+	if err != nil {
+		return err
+	}
+	if !cam.Enabled {
+		return Invalid("该摄像头已停用")
+	}
+	app, stream, err := s.ensureStreamActive(ctx, cam, "main")
+	if err != nil {
+		return err
+	}
+	if _, err := s.waitStreamAlive(ctx, app, stream, 6, 400*time.Millisecond); err != nil {
+		return err
+	}
+	if err := s.zlm.StartRecord(ctx, app, stream, seconds); err != nil {
+		return err
+	}
+	go func() {
+		timer := time.NewTimer(time.Duration(seconds) * time.Second)
+		defer timer.Stop()
+		<-timer.C
+		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = s.zlm.StopRecord(stopCtx, app, stream)
+	}()
+	return nil
 }

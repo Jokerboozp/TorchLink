@@ -110,11 +110,11 @@ func allowsRoute(p map[string]bool, method, path string) bool {
 	if path == "/api/v1/device-registry/:id/verification" {
 		return p["menu:devices"]
 	}
-	if method == "POST" && path == "/api/v1/cameras/:id/play-session" {
+	if method == "POST" && (path == "/api/v1/cameras/:id/play-session" || path == "/api/v1/cameras/:id/playback-session") {
 		return p["menu:cameras"] || p["menu:alarms"] || p["menu:dashboard"] || p["menu:floorplan"]
 	}
-	if method == "POST" && path == "/api/v1/alarms/:id/cameras/:cameraId/snapshot" {
-		return p["menu:alarms"] && (p["POST /api/v1/alarms/:id/cameras/:cameraId/snapshot"] || p["POST /api/v1/alarms/:id/attachments"])
+	if method == "POST" && (path == "/api/v1/alarms/:id/cameras/:cameraId/snapshot" || path == "/api/v1/alarms/:id/cameras/:cameraId/record-clip") {
+		return p["menu:alarms"] && (p[method+" "+path] || p["POST /api/v1/alarms/:id/attachments"])
 	}
 	menu := routeMenu(path)
 	if menu == "" {

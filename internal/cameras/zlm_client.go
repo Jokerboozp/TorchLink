@@ -261,6 +261,54 @@ func (c *ZLMClient) InternalStreamRTSPURL(app, stream string) string {
 	return fmt.Sprintf("rtsp://127.0.0.1:554/%s/%s", url.PathEscape(app), url.PathEscape(stream))
 }
 
+// StartRecord starts an MP4 short-clip recording on ZLMediaKit (type=1).
+func (c *ZLMClient) StartRecord(ctx context.Context, app, stream string, maxSecond int) error {
+	if maxSecond <= 0 {
+		maxSecond = 30
+	}
+	params := url.Values{}
+	params.Set("type", "1")
+	params.Set("vhost", "__defaultVhost__")
+	params.Set("app", app)
+	params.Set("stream", stream)
+	params.Set("max_second", strconv.Itoa(maxSecond))
+	_, err := c.call(ctx, "/index/api/startRecord", params)
+	return err
+}
+
+// StopRecord stops an MP4 recording on ZLMediaKit (type=1).
+func (c *ZLMClient) StopRecord(ctx context.Context, app, stream string) error {
+	params := url.Values{}
+	params.Set("type", "1")
+	params.Set("vhost", "__defaultVhost__")
+	params.Set("app", app)
+	params.Set("stream", stream)
+	_, err := c.call(ctx, "/index/api/stopRecord", params)
+	return err
+}
+
+// GetMP4RecordFiles returns MP4 file paths recorded by ZLM for one date period (YYYY-MM-DD).
+func (c *ZLMClient) GetMP4RecordFiles(ctx context.Context, app, stream, period string) ([]string, error) {
+	params := url.Values{}
+	params.Set("vhost", "__defaultVhost__")
+	params.Set("app", app)
+	params.Set("stream", stream)
+	if period != "" {
+		params.Set("period", period)
+	}
+	res, err := c.call(ctx, "/index/api/getMP4RecordFile", params)
+	if err != nil {
+		return nil, err
+	}
+	var data struct {
+		Paths []string `json:"paths"`
+	}
+	if len(res.Data) > 0 {
+		_ = json.Unmarshal(res.Data, &data)
+	}
+	return data.Paths, nil
+}
+
 // InternalFLVURL builds the internal HTTP-FLV URL on ZLM for streaming proxy.
 func (c *ZLMClient) InternalFLVURL(app, stream string) string {
 	return fmt.Sprintf("%s/%s/%s.live.flv", c.BaseURL, url.PathEscape(app), url.PathEscape(stream))

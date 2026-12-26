@@ -92,6 +92,7 @@
 | `DELETE` | `/api/v1/alarms/:id/attachments/:attachmentId` | 告警中心 | 删除告警附件 |
 | `GET` | `/api/v1/alarms/:id/attachments/:attachmentId` | 告警中心 | — |
 | `POST` | `/api/v1/alarms/:id/attachments` | 告警中心 | 上传告警附件 |
+| `POST` | `/api/v1/alarms/:id/cameras/:cameraId/record-clip` | 告警中心 | 联动摄像头报警短录像 |
 | `POST` | `/api/v1/alarms/:id/cameras/:cameraId/snapshot` | 告警中心 | 联动摄像头抓拍存证 |
 | `GET` | `/api/v1/alarms/:id/cameras` | 告警中心 | — |
 | `POST` | `/api/v1/alarms/:id/disposition` | 告警中心 | 填写告警核实结论 |
@@ -123,6 +124,9 @@
 | `GET` | `/api/v1/cameras/:id/bindings` | 视频监控 | — |
 | `PUT` | `/api/v1/cameras/:id/bindings` | 视频监控 | 配置报警联动绑定 |
 | `POST` | `/api/v1/cameras/:id/play-session` | 视频监控 | — |
+| `POST` | `/api/v1/cameras/:id/playback-session` | 视频监控 | 发起国标录像回放 |
+| `POST` | `/api/v1/cameras/:id/ptz` | 视频监控 | 国标云台控制 |
+| `GET` | `/api/v1/cameras/:id/recordings` | 视频监控 | — |
 | `POST` | `/api/v1/cameras/:id/test` | 视频监控 | 测试摄像头连通性 |
 | `DELETE` | `/api/v1/cameras/:id` | 视频监控 | 删除摄像头 |
 | `GET` | `/api/v1/cameras/:id` | 视频监控 | — |
@@ -294,6 +298,12 @@
 | `POST` | `/api/v1/replays/:id/cancel` | 原始报文 | 回放报文 |
 | `GET` | `/api/v1/replays/:id` | 原始报文 | — |
 | `GET` | `/api/v1/replays` | 原始报文 | — |
+
+## `/api/v1/reports`
+
+| 方法 | 路径 | 菜单 | 单独授权的操作 |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/reports/fire-compliance` | 告警中心 | — |
 
 ## `/api/v1/rules`
 

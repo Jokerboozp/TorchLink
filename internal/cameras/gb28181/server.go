@@ -71,10 +71,16 @@ type Server struct {
 	snSeq   atomic.Uint32
 	ssrcSeq atomic.Uint32
 
-	mu         sync.Mutex
-	nonces     map[string]nonceEntry
-	transports map[string]string // gbDeviceID -> "UDP" | "TCP"
-	dialogs    map[string]*playDialog
+	mu            sync.Mutex
+	nonces        map[string]nonceEntry
+	transports    map[string]string // gbDeviceID -> "UDP" | "TCP"
+	dialogs       map[string]*playDialog
+	recordWaiters map[string]chan recordBatch
+}
+
+type recordBatch struct {
+	sumNum int
+	items  []RecordItem
 }
 
 func NewServer(cfg Config, cb Callbacks, log *slog.Logger) (*Server, error) {
@@ -117,15 +123,16 @@ func NewServer(cfg Config, cb Callbacks, log *slog.Logger) (*Server, error) {
 		return nil, fmt.Errorf("init sip client: %w", err)
 	}
 	s := &Server{
-		cfg:        cfg,
-		callbacks:  cb,
-		log:        log,
-		ua:         ua,
-		srv:        srv,
-		client:     client,
-		nonces:     map[string]nonceEntry{},
-		transports: map[string]string{},
-		dialogs:    map[string]*playDialog{},
+		cfg:           cfg,
+		callbacks:     cb,
+		log:           log,
+		ua:            ua,
+		srv:           srv,
+		client:        client,
+		nonces:        map[string]nonceEntry{},
+		transports:    map[string]string{},
+		dialogs:       map[string]*playDialog{},
+		recordWaiters: map[string]chan recordBatch{},
 	}
 	srv.OnRegister(s.handleRegister)
 	srv.OnMessage(s.handleMessage)
@@ -334,6 +341,16 @@ func (s *Server) handleMessage(req *sip.Request, tx sip.ServerTransaction) {
 		if s.callbacks.OnCatalog != nil && len(env.DeviceList) > 0 {
 			s.callbacks.OnCatalog(ctx, deviceID, remoteIP, env.DeviceList)
 		}
+	case "recordinfo":
+		s.mu.Lock()
+		ch := s.recordWaiters[env.SN]
+		s.mu.Unlock()
+		if ch != nil {
+			select {
+			case ch <- recordBatch{sumNum: env.SumNum, items: env.RecordList}:
+			default:
+			}
+		}
 	}
 }
 
@@ -376,29 +393,33 @@ func (s *Server) newSIPRequest(method sip.RequestMethod, recipient sip.Uri, tran
 	return req
 }
 
-// QueryCatalog sends a GB/T 28181 Catalog query MESSAGE to discover IPC/NVR channels.
-func (s *Server) QueryCatalog(ctx context.Context, gbDeviceID, remoteIP string, remotePort int) error {
+func (s *Server) sendMANSCDP(ctx context.Context, gbDeviceID, targetUser, remoteIP string, remotePort int, body []byte, actionLabel string) error {
 	if remoteIP == "" || remotePort <= 0 {
 		return errors.New("国标设备未记录有效注册地址")
 	}
-	recipient := sip.Uri{Scheme: "sip", User: gbDeviceID, Host: remoteIP, Port: remotePort}
+	recipient := sip.Uri{Scheme: "sip", User: targetUser, Host: remoteIP, Port: remotePort}
 	fromURI := sip.Uri{Scheme: "sip", User: s.cfg.SIPID, Host: s.cfg.SIPDomain}
-	toURI := sip.Uri{Scheme: "sip", User: gbDeviceID, Host: s.cfg.SIPDomain}
+	toURI := sip.Uri{Scheme: "sip", User: targetUser, Host: s.cfg.SIPDomain}
 	req := s.newSIPRequest(
 		sip.MESSAGE, recipient, s.deviceTransport(gbDeviceID), net.JoinHostPort(remoteIP, strconv.Itoa(remotePort)),
 		fromURI, randomHex(6), toURI, "", randomHex(12)+"@"+s.localSIPHost(), 1,
 	)
 	req.AppendHeader(sip.NewHeader("Content-Type", "Application/MANSCDP+xml"))
-	req.SetBody(buildCatalogQueryXML(gbDeviceID, s.snSeq.Add(1)))
+	req.SetBody(body)
 
 	res, err := s.client.Do(ctx, req)
 	if err != nil {
-		return fmt.Errorf("发送国标目录查询失败: %w", err)
+		return fmt.Errorf("发送%s失败: %w", actionLabel, err)
 	}
 	if res != nil && res.StatusCode >= 300 {
-		return fmt.Errorf("国标设备拒绝目录查询: %d %s", res.StatusCode, res.Reason)
+		return fmt.Errorf("国标设备拒绝%s: %d %s", actionLabel, res.StatusCode, res.Reason)
 	}
 	return nil
+}
+
+// QueryCatalog sends a GB/T 28181 Catalog query MESSAGE to discover IPC/NVR channels.
+func (s *Server) QueryCatalog(ctx context.Context, gbDeviceID, remoteIP string, remotePort int) error {
+	return s.sendMANSCDP(ctx, gbDeviceID, gbDeviceID, remoteIP, remotePort, buildCatalogQueryXML(gbDeviceID, s.snSeq.Add(1)), "国标目录查询")
 }
 
 // NextSSRC allocates the next 10-digit GB/T 28181 live-play SSRC and its uint32 value.
@@ -408,13 +429,92 @@ func (s *Server) NextSSRC() (string, uint32) {
 	return str, uint32(n)
 }
 
+// NextPlaybackSSRC allocates the next 10-digit GB/T 28181 playback SSRC (prefix 1).
+func (s *Server) NextPlaybackSSRC() (string, uint32) {
+	str := FormatPlaybackSSRC(s.cfg.SIPDomain, s.ssrcSeq.Add(1))
+	n, _ := strconv.ParseUint(str, 10, 32)
+	return str, uint32(n)
+}
+
+// SendPTZ sends a GB/T 28181 DeviceControl PTZ SIP MESSAGE to a camera channel.
+func (s *Server) SendPTZ(ctx context.Context, gbDeviceID, channelID, remoteIP string, remotePort int, cmd string, speed int) error {
+	ptzHex, err := EncodePTZCommand(cmd, speed)
+	if err != nil {
+		return err
+	}
+	return s.sendMANSCDP(ctx, gbDeviceID, channelID, remoteIP, remotePort, buildPTZControlXML(channelID, ptzHex, s.snSeq.Add(1)), "国标云台控制")
+}
+
+// QueryRecordInfo queries historical recording segments from a GB/T 28181 NVR/IPC.
+func (s *Server) QueryRecordInfo(ctx context.Context, gbDeviceID, channelID, remoteIP string, remotePort int, startTime, endTime string) ([]RecordItem, error) {
+	sn := s.snSeq.Add(1)
+	snKey := strconv.FormatUint(uint64(sn), 10)
+	ch := make(chan recordBatch, 16)
+	s.mu.Lock()
+	s.recordWaiters[snKey] = ch
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.recordWaiters, snKey)
+		s.mu.Unlock()
+	}()
+
+	if err := s.sendMANSCDP(ctx, gbDeviceID, channelID, remoteIP, remotePort, buildRecordInfoQueryXML(channelID, startTime, endTime, sn), "录像目录查询"); err != nil {
+		return nil, err
+	}
+
+	waitCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	var collected []RecordItem
+	expected := -1
+	idle := time.NewTimer(2 * time.Second)
+	defer idle.Stop()
+	for {
+		select {
+		case <-waitCtx.Done():
+			return collected, nil
+		case <-idle.C:
+			return collected, nil
+		case batch := <-ch:
+			if batch.sumNum >= 0 {
+				expected = batch.sumNum
+			}
+			collected = append(collected, batch.items...)
+			if expected >= 0 && len(collected) >= expected {
+				return collected, nil
+			}
+			if !idle.Stop() {
+				select {
+				case <-idle.C:
+				default:
+				}
+			}
+			idle.Reset(1500 * time.Millisecond)
+		}
+	}
+}
+
+// StartPlayback sends SIP INVITE + ACK with s=Playback to stream a historical time window to ZLM.
+func (s *Server) StartPlayback(ctx context.Context, streamID, gbDeviceID, gbChannelID, remoteIP string, remotePort int, rtpIP string, rtpPort int, tcpPassive bool, ssrc string, startUnix, endUnix int64) (string, error) {
+	if ssrc == "" {
+		ssrc, _ = s.NextPlaybackSSRC()
+	}
+	sdp := BuildPlaybackSDP(gbChannelID, rtpIP, rtpPort, tcpPassive, ssrc, startUnix, endUnix)
+	return s.startInvite(ctx, streamID, gbDeviceID, gbChannelID, remoteIP, remotePort, ssrc, sdp)
+}
+
 // StartPlay sends SIP INVITE + ACK to ask a GB/T 28181 camera/NVR to push PS-over-RTP to ZLM.
 func (s *Server) StartPlay(ctx context.Context, streamID, gbDeviceID, gbChannelID, remoteIP string, remotePort int, rtpIP string, rtpPort int, tcpPassive bool, ssrc string) (string, error) {
-	if remoteIP == "" || remotePort <= 0 {
-		return "", errors.New("国标设备未记录有效注册地址")
-	}
 	if ssrc == "" {
 		ssrc, _ = s.NextSSRC()
+	}
+	sdp := BuildPlaySDP(gbChannelID, rtpIP, rtpPort, tcpPassive, ssrc)
+	return s.startInvite(ctx, streamID, gbDeviceID, gbChannelID, remoteIP, remotePort, ssrc, sdp)
+}
+
+func (s *Server) startInvite(ctx context.Context, streamID, gbDeviceID, gbChannelID, remoteIP string, remotePort int, ssrc string, sdp []byte) (string, error) {
+	if remoteIP == "" || remotePort <= 0 {
+		return "", errors.New("国标设备未记录有效注册地址")
 	}
 	tp := s.deviceTransport(gbDeviceID)
 	dest := net.JoinHostPort(remoteIP, strconv.Itoa(remotePort))
@@ -428,7 +528,7 @@ func (s *Server) StartPlay(ctx context.Context, streamID, gbDeviceID, gbChannelI
 	req.AppendHeader(sip.NewHeader("Contact", fmt.Sprintf("<sip:%s@%s:%d>", s.cfg.SIPID, s.localSIPHost(), s.cfg.SIPPort)))
 	req.AppendHeader(sip.NewHeader("Subject", fmt.Sprintf("%s:0,%s:0", gbChannelID, s.cfg.SIPID)))
 	req.AppendHeader(sip.NewHeader("Content-Type", "application/sdp"))
-	req.SetBody(BuildPlaySDP(gbChannelID, rtpIP, rtpPort, tcpPassive, ssrc))
+	req.SetBody(sdp)
 
 	tx, err := s.client.TransactionRequest(ctx, req)
 	if err != nil {

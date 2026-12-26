@@ -289,3 +289,33 @@ func TestEnsureStreamActiveSingleflightDeduplicatesConcurrentStarts(t *testing.T
 		t.Fatalf("expected rtc.externIP to sync to ZLM, got %q", got)
 	}
 }
+
+func TestSaveCameraCoordinateValidation(t *testing.T) {
+	store := NewMemoryStore()
+	svc, err := NewService(config.CameraConfig{
+		AllowedCIDRs: []*net.IPNet{mustCIDR(t, "192.168.0.0/16")},
+	}, "test-jwt-secret-32-chars-minimum-value", store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	half, over := 0.5, 1.2
+	if _, err := svc.SaveCamera(context.Background(), "t1", SaveCameraInput{
+		Name: "单边坐标", AccessType: AccessTypeRTSP, StreamURL: "rtsp://192.168.1.50:554/s1", X: &half,
+	}); err == nil {
+		t.Fatal("expected error when only X is set")
+	}
+	if _, err := svc.SaveCamera(context.Background(), "t1", SaveCameraInput{
+		Name: "越界坐标", AccessType: AccessTypeRTSP, StreamURL: "rtsp://192.168.1.50:554/s1", X: &over, Y: &half,
+	}); err == nil {
+		t.Fatal("expected error when X > 1")
+	}
+	saved, err := svc.SaveCamera(context.Background(), "t1", SaveCameraInput{
+		Name: "合法坐标", AccessType: AccessTypeRTSP, StreamURL: "rtsp://192.168.1.50:554/s1", FloorID: "fl-1", X: &half, Y: &half,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error for valid coordinates: %v", err)
+	}
+	if saved.X == nil || saved.Y == nil || *saved.X != 0.5 || *saved.Y != 0.5 {
+		t.Fatalf("expected coordinates (0.5, 0.5), got (%v, %v)", saved.X, saved.Y)
+	}
+}

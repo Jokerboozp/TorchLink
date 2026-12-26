@@ -137,6 +137,16 @@ type PlaySession struct {
 	HasSubStream bool   `json:"hasSubStream"`
 }
 
+// RecordingItem describes one historical recording segment (GB28181 NVR or local ZLM MP4 clip).
+type RecordingItem struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Source    string `json:"source"` // gb28181 | zlm_mp4
+	StartTime string `json:"startTime"`
+	EndTime   string `json:"endTime,omitempty"`
+	FilePath  string `json:"filePath,omitempty"`
+}
+
 // CameraFilter filters listed cameras within one tenant.
 type CameraFilter struct {
 	TenantID   string

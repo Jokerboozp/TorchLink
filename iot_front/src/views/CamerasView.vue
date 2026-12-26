@@ -472,6 +472,7 @@ onBeforeUnmount(() => {
                 :key="cam.id"
                 :camera-id="cam.id"
                 :camera-name="cam.name"
+                :access-type="cam.accessType"
                 :has-sub-stream="cam.hasSubStreamUrl"
                 :initial-profile="gridLayout > 1 && cam.hasSubStreamUrl ? 'sub' : 'main'"
                 :compact="gridLayout > 1"
@@ -815,6 +816,7 @@ onBeforeUnmount(() => {
         v-if="previewCamera"
         :camera-id="previewCamera.id"
         :camera-name="previewCamera.name"
+        :access-type="previewCamera.accessType"
         :has-sub-stream="previewCamera.hasSubStreamUrl"
       />
       <template #footer>

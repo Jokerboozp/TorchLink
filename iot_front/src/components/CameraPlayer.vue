@@ -1,13 +1,31 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import mpegts from 'mpegts.js'
-import { Camera, Maximize2, Play, RefreshCw, Volume2, VolumeX } from '@lucide/vue'
+import {
+  Camera,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Compass,
+  Film,
+  History,
+  Maximize2,
+  Play,
+  RefreshCw,
+  Volume2,
+  VolumeX,
+  ZoomIn,
+  ZoomOut
+} from '@lucide/vue'
 import { api, notifyError } from '../api'
+import { can } from '../permissions'
 import { UiMessage } from '../ui/feedback.js'
 
 const props = defineProps({
   cameraId: { type: String, required: true },
   cameraName: { type: String, default: '' },
+  accessType: { type: String, default: '' },
   alarmId: { type: String, default: '' },
   hasSubStream: { type: Boolean, default: false },
   initialProfile: { type: String, default: 'main' },
@@ -26,7 +44,26 @@ const status = ref('idle') // idle | loading | playing | error
 const protocolLabel = ref('')
 const errorMessage = ref('')
 const snapshotting = ref(false)
+const recordingClip = ref(false)
 const sessionInfo = ref(null)
+const ptzOpen = ref(false)
+const playbackMode = ref(false)
+const recordingsOpen = ref(false)
+const recordingsLoading = ref(false)
+const recordings = ref([])
+function formatLocalISO(date) {
+  const pad = n => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+const playbackRange = ref({
+  start: formatLocalISO(new Date(Date.now() - 2 * 3600_000)),
+  end: formatLocalISO(new Date())
+})
+
+const isGB = computed(() => String(props.accessType || '').toLowerCase() === 'gb28181')
+const canPTZ = computed(() => isGB.value && can('POST /api/v1/cameras/:id/ptz'))
+let ptzMoving = false
 
 let pc = null
 let flvPlayer = null
@@ -222,6 +259,7 @@ async function startWebRTC(session, seq) {
 
 async function startPlay() {
   if (!props.cameraId) return
+  playbackMode.value = false
   const seq = ++playSeq
   stopMedia()
   status.value = 'loading'
@@ -282,6 +320,97 @@ async function captureSnapshot() {
   }
 }
 
+async function recordAlarmClip() {
+  if (!props.alarmId || !props.cameraId || recordingClip.value) return
+  recordingClip.value = true
+  try {
+    await api(`/api/v1/alarms/${encodeURIComponent(props.alarmId)}/cameras/${encodeURIComponent(props.cameraId)}/record-clip`, {
+      method: 'POST',
+      body: JSON.stringify({ seconds: 30 })
+    })
+    UiMessage.success('已启动 30 秒报警短录像留证')
+  } catch (err) {
+    notifyError(err)
+  } finally {
+    recordingClip.value = false
+  }
+}
+
+async function sendPTZ(command) {
+  if (!props.cameraId || !canPTZ.value) return
+  try {
+    await api(`/api/v1/cameras/${encodeURIComponent(props.cameraId)}/ptz`, {
+      method: 'POST',
+      body: JSON.stringify({ command, speed: 128 })
+    })
+  } catch (err) {
+    if (command !== 'stop') notifyError(err)
+  }
+}
+
+function startPTZ(command) {
+  ptzMoving = true
+  void sendPTZ(command)
+}
+
+function stopPTZ(force = false) {
+  if (!force && !ptzMoving) return
+  ptzMoving = false
+  void sendPTZ('stop')
+}
+
+async function openRecordings() {
+  const now = new Date()
+  playbackRange.value = {
+    start: formatLocalISO(new Date(now.getTime() - 2 * 3600_000)),
+    end: formatLocalISO(now)
+  }
+  recordingsOpen.value = true
+  await queryRecordings()
+}
+
+async function queryRecordings() {
+  if (!props.cameraId) return
+  recordingsLoading.value = true
+  try {
+    const q = new URLSearchParams({
+      start: playbackRange.value.start,
+      end: playbackRange.value.end
+    })
+    const res = await api(`/api/v1/cameras/${encodeURIComponent(props.cameraId)}/recordings?${q}`)
+    recordings.value = res.items || []
+  } catch (err) {
+    recordings.value = []
+    notifyError(err)
+  } finally {
+    recordingsLoading.value = false
+  }
+}
+
+async function startPlayback(rec) {
+  if (!props.cameraId || !rec?.startTime || !rec?.endTime) return
+  recordingsOpen.value = false
+  const seq = ++playSeq
+  stopMedia()
+  playbackMode.value = true
+  status.value = 'loading'
+  errorMessage.value = ''
+  protocolLabel.value = ''
+  try {
+    const session = await api(`/api/v1/cameras/${encodeURIComponent(props.cameraId)}/playback-session`, {
+      method: 'POST',
+      body: JSON.stringify({ start: rec.startTime, end: rec.endTime })
+    })
+    if (seq !== playSeq) return
+    sessionInfo.value = session
+    await startWebRTC(session, seq)
+  } catch (err) {
+    if (seq !== playSeq) return
+    status.value = 'error'
+    errorMessage.value = err?.message || '历史录像回放启动失败'
+  }
+}
+
 watch(
   () => props.cameraId,
   id => {
@@ -324,8 +453,38 @@ onBeforeUnmount(() => {
       <div class="camera-player__badge-bar">
         <span v-if="cameraName" class="camera-player__name" :title="cameraName">{{ cameraName }}</span>
         <span v-if="protocolLabel" class="camera-player__proto" :class="{ 'is-live': status === 'playing' }">
-          <i class="camera-player__dot" />{{ protocolLabel }}
+          <i class="camera-player__dot" />{{ playbackMode ? `回放 · ${protocolLabel}` : protocolLabel }}
         </span>
+      </div>
+
+      <div v-if="canPTZ && ptzOpen" class="camera-player__ptz" aria-label="云台控制">
+        <div class="ptz-pad">
+          <span />
+          <button type="button" title="向上" @pointerdown="startPTZ('up')" @pointerup="stopPTZ()" @pointercancel="stopPTZ()" @pointerleave="stopPTZ()">
+            <ChevronUp />
+          </button>
+          <span />
+          <button type="button" title="向左" @pointerdown="startPTZ('left')" @pointerup="stopPTZ()" @pointercancel="stopPTZ()" @pointerleave="stopPTZ()">
+            <ChevronLeft />
+          </button>
+          <button type="button" title="停止" @click="stopPTZ(true)">停</button>
+          <button type="button" title="向右" @pointerdown="startPTZ('right')" @pointerup="stopPTZ()" @pointercancel="stopPTZ()" @pointerleave="stopPTZ()">
+            <ChevronRight />
+          </button>
+          <span />
+          <button type="button" title="向下" @pointerdown="startPTZ('down')" @pointerup="stopPTZ()" @pointercancel="stopPTZ()" @pointerleave="stopPTZ()">
+            <ChevronDown />
+          </button>
+          <span />
+        </div>
+        <div class="ptz-zoom">
+          <button type="button" title="放大" @pointerdown="startPTZ('zoom_in')" @pointerup="stopPTZ()" @pointercancel="stopPTZ()" @pointerleave="stopPTZ()">
+            <ZoomIn />
+          </button>
+          <button type="button" title="缩小" @pointerdown="startPTZ('zoom_out')" @pointerup="stopPTZ()" @pointercancel="stopPTZ()" @pointerleave="stopPTZ()">
+            <ZoomOut />
+          </button>
+        </div>
       </div>
     </div>
 
@@ -334,19 +493,64 @@ onBeforeUnmount(() => {
         <button type="button" class="camera-player__icon-btn" :title="muted ? '取消静音' : '静音'" @click="toggleMute">
           <VolumeX v-if="muted" /><Volume2 v-else />
         </button>
-        <button type="button" class="camera-player__icon-btn" title="重连" @click="startPlay"><RefreshCw /></button>
-        <div v-if="canSwitchProfile" class="camera-player__profile-switch">
+        <button type="button" class="camera-player__icon-btn" :title="playbackMode ? '切回实时画面' : '重连'" @click="startPlay">
+          <RefreshCw />
+        </button>
+        <div v-if="canSwitchProfile && !playbackMode" class="camera-player__profile-switch">
           <button type="button" :class="{ active: profile === 'main' }" @click="switchProfile('main')">主码流</button>
           <button type="button" :class="{ active: profile === 'sub' }" @click="switchProfile('sub')">子码流</button>
         </div>
       </div>
       <div class="camera-player__controls-right">
+        <button
+          v-if="canPTZ"
+          type="button"
+          class="camera-player__icon-btn"
+          :class="{ active: ptzOpen }"
+          title="云台控制"
+          @click="ptzOpen = !ptzOpen"
+        >
+          <Compass />
+        </button>
+        <button v-if="isGB" type="button" class="camera-player__icon-btn" title="国标录像回放" @click="openRecordings">
+          <History />
+        </button>
         <ui-button v-if="showSnapshot && alarmId" size="small" plain type="primary" :loading="snapshotting" @click="captureSnapshot">
           <Camera />抓拍存证
+        </ui-button>
+        <ui-button
+          v-if="showSnapshot && alarmId && !isGB"
+          size="small"
+          plain
+          :loading="recordingClip"
+          title="录制 30 秒 MP4 短片段"
+          @click="recordAlarmClip"
+        >
+          <Film />30s录像
         </ui-button>
         <button type="button" class="camera-player__icon-btn" title="全屏" @click="toggleFullscreen"><Maximize2 /></button>
       </div>
     </div>
+
+    <ui-dialog v-model="recordingsOpen" title="历史录像查询与回放" width="min(620px, 94vw)">
+      <div class="recordings-filter">
+        <ui-input v-model="playbackRange.start" placeholder="开始时间 YYYY-MM-DDTHH:MM:SS" />
+        <ui-input v-model="playbackRange.end" placeholder="结束时间 YYYY-MM-DDTHH:MM:SS" />
+        <ui-button type="primary" :loading="recordingsLoading" @click="queryRecordings">查询</ui-button>
+      </div>
+      <div v-loading="recordingsLoading" class="recordings-list">
+        <ui-empty v-if="!recordings.length && !recordingsLoading" description="所选时段暂无历史录像记录" :image-size="48" />
+        <ul v-else class="recordings-ul">
+          <li v-for="rec in recordings" :key="rec.id">
+            <div>
+              <strong>{{ rec.name }}</strong>
+              <small>{{ rec.startTime }} ~ {{ rec.endTime || '—' }}</small>
+            </div>
+            <ui-button v-if="rec.source === 'gb28181'" size="small" type="primary" plain @click="startPlayback(rec)">回放</ui-button>
+          </li>
+        </ul>
+      </div>
+    </ui-dialog>
   </div>
 </template>
 
@@ -506,5 +710,91 @@ onBeforeUnmount(() => {
   background: var(--primary-soft);
   color: var(--primary-text);
   font-weight: 600;
+}
+.camera-player__icon-btn.active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+.camera-player__ptz {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 10px;
+  background: rgba(7, 12, 22, 0.8);
+  backdrop-filter: blur(4px);
+}
+.ptz-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 28px);
+  grid-template-rows: repeat(3, 28px);
+  gap: 4px;
+}
+.ptz-zoom {
+  display: grid;
+  gap: 6px;
+}
+.ptz-pad button,
+.ptz-zoom button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.9);
+  color: #f8fafc;
+  font-size: 11px;
+  cursor: pointer;
+}
+.ptz-pad button:hover,
+.ptz-zoom button:hover {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.25);
+}
+.ptz-pad button svg,
+.ptz-zoom button svg {
+  width: 14px;
+  height: 14px;
+}
+.recordings-filter {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.recordings-ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.recordings-ul li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.recordings-ul li small {
+  display: block;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+@media (max-width: 767px) {
+  .camera-player__controls {
+    flex-wrap: wrap;
+  }
+  .recordings-filter {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

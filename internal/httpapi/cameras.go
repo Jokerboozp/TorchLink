@@ -52,10 +52,14 @@ func (s *Server) cameraRoutes() {
 	s.router.GET("/api/v1/cameras/:id/bindings", s.authorize("viewer"), s.endpoint(s.listCameraBindings, "id"))
 	s.router.PUT("/api/v1/cameras/:id/bindings", s.authorize("operator"), s.endpoint(s.replaceCameraBindings, "id"))
 	s.router.POST("/api/v1/cameras/:id/play-session", s.authorize("viewer"), s.endpoint(s.startCameraPlaySession, "id"))
+	s.router.POST("/api/v1/cameras/:id/ptz", s.authorize("operator"), s.endpoint(s.controlCameraPTZ, "id"))
+	s.router.GET("/api/v1/cameras/:id/recordings", s.authorize("viewer"), s.endpoint(s.listCameraRecordings, "id"))
+	s.router.POST("/api/v1/cameras/:id/playback-session", s.authorize("viewer"), s.endpoint(s.startCameraPlaybackSession, "id"))
 
 	// Alarm linkage & snapshot-to-attachment
 	s.router.GET("/api/v1/alarms/:id/cameras", s.authorize("viewer"), s.endpoint(s.alarmLinkedCameras, "id"))
 	s.router.POST("/api/v1/alarms/:id/cameras/:cameraId/snapshot", s.authorize("operator"), s.endpoint(s.captureAlarmCameraSnapshot, "id", "cameraId"))
+	s.router.POST("/api/v1/alarms/:id/cameras/:cameraId/record-clip", s.authorize("operator"), s.endpoint(s.recordAlarmCameraClip, "id", "cameraId"))
 
 	// Internal ZLMediaKit webhook callbacks (authenticated via IOT_ZLM_SECRET)
 	s.router.POST("/internal/zlm/hooks/:event", s.endpoint(s.zlmHook, "event"))
@@ -471,6 +475,133 @@ func (s *Server) startCameraPlaySession(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	write(w, 200, session)
+}
+
+func (s *Server) controlCameraPTZ(w http.ResponseWriter, r *http.Request) {
+	cam, ok := s.loadAccessibleCamera(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Command string `json:"command"`
+		Speed   int    `json:"speed"`
+	}
+	if decode(w, r, &in) != nil {
+		return
+	}
+	if err := s.cameras.ControlPTZ(r.Context(), claims(r).TenantID, cam.ID, in.Command, in.Speed); err != nil {
+		s.cameraProblem(w, r, err, "云台控制失败")
+		return
+	}
+	write(w, 200, map[string]any{"status": "sent", "command": in.Command})
+}
+
+func parseTimeParam(raw string, fallback time.Time) (time.Time, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return fallback, nil
+	}
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05", "2006-01-02 15:04:05"} {
+		if t, err := time.ParseInLocation(layout, raw, model.ReportZone); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, errors.New("时间格式无效，请使用 RFC3339 或 YYYY-MM-DD HH:MM:SS")
+}
+
+func (s *Server) listCameraRecordings(w http.ResponseWriter, r *http.Request) {
+	cam, ok := s.loadAccessibleCamera(w, r)
+	if !ok {
+		return
+	}
+	now := time.Now().In(model.ReportZone)
+	start, err := parseTimeParam(r.URL.Query().Get("start"), now.Add(-24*time.Hour))
+	if err != nil {
+		problem(w, 422, err.Error())
+		return
+	}
+	end, err := parseTimeParam(r.URL.Query().Get("end"), now)
+	if err != nil {
+		problem(w, 422, err.Error())
+		return
+	}
+	items, err := s.cameras.QueryRecordings(r.Context(), claims(r).TenantID, cam.ID, start, end)
+	if err != nil {
+		s.cameraProblem(w, r, err, "查询历史录像列表失败")
+		return
+	}
+	write(w, 200, map[string]any{"items": items})
+}
+
+func (s *Server) startCameraPlaybackSession(w http.ResponseWriter, r *http.Request) {
+	cam, ok := s.loadAccessibleCamera(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Start string `json:"start"`
+		End   string `json:"end"`
+	}
+	if decode(w, r, &in) != nil {
+		return
+	}
+	now := time.Now().In(model.ReportZone)
+	start, err := parseTimeParam(in.Start, now.Add(-1*time.Hour))
+	if err != nil {
+		problem(w, 422, err.Error())
+		return
+	}
+	end, err := parseTimeParam(in.End, now)
+	if err != nil {
+		problem(w, 422, err.Error())
+		return
+	}
+	c := claims(r)
+	session, err := s.cameras.StartPlaybackSession(r.Context(), c.TenantID, c.Username, cam.ID, start, end)
+	if err != nil {
+		s.cameraProblem(w, r, err, "发起录像回放失败")
+		return
+	}
+	write(w, 200, session)
+}
+
+func (s *Server) recordAlarmCameraClip(w http.ResponseWriter, r *http.Request) {
+	if !s.requireCameras(w) {
+		return
+	}
+	c := claims(r)
+	alarm, err := s.engine.Repo.GetAlarm(r.Context(), c.TenantID, r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, devicescope.ErrDenied) {
+			scopeDenied(w, r, "无权处置该设备的告警")
+			return
+		}
+		problem(w, 404, "告警不存在")
+		return
+	}
+	cam, err := s.cameras.GetCamera(r.Context(), c.TenantID, r.PathValue("cameraId"))
+	if err != nil {
+		s.cameraProblem(w, r, err, "读取摄像头失败")
+		return
+	}
+	if !s.cameraAccessible(r.Context(), c.TenantID, cam) && !s.cameraMatchesAlarm(r.Context(), c.TenantID, cam.ID, alarm) {
+		problem(w, 404, "摄像头不存在")
+		return
+	}
+	var in struct {
+		Seconds int `json:"seconds"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&in)
+	}
+	if in.Seconds <= 0 {
+		in.Seconds = 30
+	}
+	if err := s.cameras.StartAlarmClipRecord(r.Context(), c.TenantID, cam.ID, in.Seconds); err != nil {
+		s.cameraProblem(w, r, err, "启动报警短录像失败")
+		return
+	}
+	write(w, 200, map[string]any{"status": "recording", "seconds": in.Seconds})
 }
 
 // --- Media Proxies (WebRTC SDP & WS/HTTP-FLV) ---
